@@ -75,7 +75,7 @@ const OVERALL_PRESETS: OverallPreset[] = [
   },
 ];
 
-export function CreateOverallDitributionRuleModal({
+export function CreateOverallDistributionRuleModal({
   children,
 }: CreateOverallDitributionRuleModalProps) {
   const mockContext = {
