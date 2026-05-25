@@ -3,7 +3,7 @@ import type { NextRequest } from "next/server";
 
 const GUEST_ONLY = ["/login", "/signup"];
 
-export function middleware(req: NextRequest) {
+export function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
   const hasSession = req.cookies.has("refresh_token");
 
