@@ -6,6 +6,8 @@
   --background: #0d0e12;
   --foreground: #ffffff;
 
+  --bento-card: #131317;
+
   --card: #18191e;
   --card-foreground: #ffffff;
 
@@ -44,7 +46,7 @@
 
   --rating-common: #ffffff;
   --rating-good: #9cff93;
-  --rating-great: #ffe333; 
+  --rating-great: #ffe333;
   --rating-elite: #ff6e81;
 
   --radius: 0.25rem;
@@ -81,6 +83,7 @@
   --color-foreground: var(--foreground);
   --color-card: var(--card);
   --color-card-foreground: var(--card-foreground);
+  --color-bento-card: var(--bento-card);
   --color-popover: var(--popover);
   --color-popover-foreground: var(--popover-foreground);
 

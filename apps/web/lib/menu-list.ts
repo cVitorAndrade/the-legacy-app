@@ -21,10 +21,10 @@ export function getMenuList(pathname: string) {
         isActive: pathname === "/app",
       },
       {
-        title: "Explorar Ligas",
-        url: "#",
+        title: "Explorar Federações",
+        url: "/app/federations",
         icon: Globe,
-        isActive: pathname === "#",
+        isActive: pathname === "/app/federations",
       },
       {
         title: "Minha Conta",
@@ -70,7 +70,7 @@ export function getMenuList(pathname: string) {
         icon: Handshake,
         isActive: pathname === "#",
       },
-      {    
+      {
         title: "Financeiro",
         url: "#",
         icon: Landmark,
