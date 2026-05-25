@@ -10,7 +10,7 @@ import {
   DialogFooter,
 } from "@repo/ui/components/ui/dialog";
 import { Button } from "@repo/ui/components/ui/button";
-import { Users, Activity, Minus, Plus } from "lucide-react";
+import { Users, Activity, Minus, Plus, SlidersHorizontal } from "lucide-react";
 import { ReactNode } from "react";
 import { DynamicSlider } from "@repo/ui/components/ui/dynamic-slider";
 import z from "zod";
@@ -132,77 +132,88 @@ export function CreateOverallDistributionRuleModal({
           onSubmit={createOverallDistributionRuleForm.handleSubmit(onSubmit)}
         >
           <div className="p-4 flex flex-col gap-4">
-            <div className="flex flex-col gap-3">
-              <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">
-                Definições Rápidas
-              </label>
-              <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-                {OVERALL_PRESETS.map((preset) => {
-                  const isActive =
-                    currentMin === preset.min && currentMax === preset.max;
+            <div className="bg-muted/10 border border-border/50 rounded-lg p-4 space-y-5">
+              <div className="border-b border-border/40 pb-2">
+                <h3 className="font-bold tracking-wide text-sm flex items-center gap-2 text-muted-foreground font-heading uppercase">
+                  <SlidersHorizontal className="w-5 h-5 text-primary" />
+                  Parâmetros de Qualidade
+                </h3>
+              </div>
+
+              <div className="flex flex-col gap-3">
+                <label className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">
+                  Definições Rápidas
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+                  {OVERALL_PRESETS.map((preset) => {
+                    const isActive =
+                      currentMin === preset.min && currentMax === preset.max;
+
+                    return (
+                      <Button
+                        key={preset.label}
+                        type="button"
+                        onClick={() =>
+                          createOverallDistributionRuleForm.setValue(
+                            "overall",
+                            [preset.min, preset.max],
+                            { shouldValidate: true },
+                          )
+                        }
+                        className={`h-12 border font-heading font-bold tracking-wider uppercase transition-all duration-700 ${
+                          isActive
+                            ? preset.activeClassName
+                            : cn(
+                                "bg-transparent border-border text-muted-foreground hover:border-primary/50 hover:text-primary hover:bg-primary/5",
+                                preset.className,
+                              )
+                        }`}
+                      >
+                        {preset.label}
+                      </Button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <Controller
+                control={createOverallDistributionRuleForm.control}
+                name="overall"
+                render={({ field }) => {
+                  const [min, max] = field.value;
 
                   return (
-                    <Button
-                      key={preset.label}
-                      type="button"
-                      onClick={() =>
-                        createOverallDistributionRuleForm.setValue(
-                          "overall",
-                          [preset.min, preset.max],
-                          { shouldValidate: true },
-                        )
-                      }
-                      className={`h-12 border font-heading font-bold tracking-wider uppercase transition-all duration-700 ${
-                        isActive
-                          ? preset.activeClassName
-                          : cn(
-                              "bg-transparent border-border text-muted-foreground hover:border-primary/50 hover:text-primary hover:bg-primary/5",
-                              preset.className,
-                            )
-                      }`}
-                    >
-                      {preset.label}
-                    </Button>
+                    <div className="flex flex-col gap-2 pt-2">
+                      <div className="flex justify-between items-center ">
+                        <Label className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">
+                          Faixa customizada
+                        </Label>
+                        <span className="font-heading tracking-widest text-primary font-bold">
+                          {min} — {max}
+                        </span>
+                      </div>
+
+                      <DynamicSlider
+                        value={field.value}
+                        onValueChange={field.onChange}
+                        min={60}
+                        max={99}
+                      />
+                    </div>
                   );
-                })}
-              </div>
+                }}
+              />
             </div>
 
-            <Controller
-              control={createOverallDistributionRuleForm.control}
-              name="overall"
-              render={({ field }) => {
-                const [min, max] = field.value;
+            <div className="bg-muted/10 border border-border/50 rounded-lg p-4 space-y-4">
+              <div className="border-b border-border/40 pb-2">
+                <h3 className="font-bold tracking-wide text-sm flex items-center gap-2 text-muted-foreground font-heading uppercase">
+                  <Users className="w-5 h-5 text-primary" />
+                  Volume de Alocação
+                </h3>
+              </div>
 
-                return (
-                  <div className="flex flex-col gap-2">
-                    <div className="flex justify-between items-center ">
-                      <Label className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">
-                        Faixa customizada
-                      </Label>
-                      <span className="font-heading tracking-widest text-primary font-bold">
-                        {min} — {max}
-                      </span>
-                    </div>
-
-                    <DynamicSlider
-                      value={field.value}
-                      onValueChange={field.onChange}
-                      min={60}
-                      max={99}
-                    />
-                  </div>
-                );
-              }}
-            />
-
-            <div className="h-px w-full bg-border/50" />
-
-            <div className="flex items-center justify-between bg-muted/20 border border-border p-4">
-              <div className="flex items-center gap-4">
-                <div className="w-10 h-10 rounded-md bg-muted flex items-center justify-center border border-border text-foreground">
-                  <Users className="w-5 h-5" />
-                </div>
+              <div className="flex items-center justify-between pt-2">
                 <div>
                   <p className="text-sm font-bold text-foreground">
                     Jogadores por Equipe
@@ -211,44 +222,46 @@ export function CreateOverallDistributionRuleModal({
                     Quantidade alocada por time
                   </p>
                 </div>
-              </div>
-              <div className="flex items-center gap-3">
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  disabled={quantityPerClub <= 1}
-                  onClick={() =>
-                    createOverallDistributionRuleForm.setValue(
-                      "quantityPerClub",
-                      Math.max(1, quantityPerClub - 1),
-                    )
-                  }
-                  className="w-8 h-8 rounded-md bg-transparent border-border hover:border-primary hover:text-primary transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <Minus className="w-4 h-4" />
-                </Button>
-                <span className="text-2xl font-heading font-black tabular-nums text-foreground w-8 text-center">
-                  {quantityPerClub}
-                </span>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="icon"
-                  disabled={quantityPerClub >= maxAllowedForThisRule}
-                  onClick={() =>
-                    createOverallDistributionRuleForm.setValue(
-                      "quantityPerClub",
-                      Math.min(maxAllowedForThisRule, quantityPerClub + 1),
-                    )
-                  }
-                  className="w-8 h-8 rounded-md bg-transparent border-border hover:border-primary hover:text-primary transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  <Plus className="w-4 h-4" />
-                </Button>
+
+                <div className="flex items-center gap-3">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    disabled={quantityPerClub <= 1}
+                    onClick={() =>
+                      createOverallDistributionRuleForm.setValue(
+                        "quantityPerClub",
+                        Math.max(1, quantityPerClub - 1),
+                      )
+                    }
+                    className="w-8 h-8 rounded-md bg-transparent border-border hover:border-primary hover:text-primary transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Minus className="w-4 h-4" />
+                  </Button>
+                  <span className="text-2xl font-heading font-black tabular-nums text-foreground w-8 text-center">
+                    {quantityPerClub}
+                  </span>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="icon"
+                    disabled={quantityPerClub >= maxAllowedForThisRule}
+                    onClick={() =>
+                      createOverallDistributionRuleForm.setValue(
+                        "quantityPerClub",
+                        Math.min(maxAllowedForThisRule, quantityPerClub + 1),
+                      )
+                    }
+                    className="w-8 h-8 rounded-md bg-transparent border-border hover:border-primary hover:text-primary transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                  >
+                    <Plus className="w-4 h-4" />
+                  </Button>
+                </div>
               </div>
             </div>
 
+           
             <div className="relative overflow-hidden bg-card/40 border border-border py-2 px-4 flex gap-3 items-start group w-full">
               <div className="absolute top-0 left-0 w-1 h-full bg-secondary shadow-[0_0_12px_var(--secondary)]" />
 
@@ -286,7 +299,7 @@ export function CreateOverallDistributionRuleModal({
           <DialogFooter className="p-4 border-t border-border/50 bg-card/30 flex sm:justify-end gap-3">
             <DialogTrigger asChild>
               <Button variant="outline" className="font-semibold" type="button">
-                Fechar
+                Cancelar
               </Button>
             </DialogTrigger>
 
