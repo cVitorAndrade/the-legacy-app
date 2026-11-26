@@ -33,7 +33,7 @@
   --accent-foreground: #9cff93;
 
   --destructive: #ff6e81;
-  --destructive-foreground: #ffffff;
+  --destructive-foreground: #0d0e12;
 
   --border: #232428;
   --input: #000000;
@@ -106,6 +106,7 @@
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
   --color-destructive: var(--destructive);
+  --color-destructive-foreground: var(--destructive-foreground);
 
   --color-border: var(--border);
   --color-input: var(--input);

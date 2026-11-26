@@ -1,7 +1,13 @@
-import { columns, Player } from "./columns";
+"use client";
+
+import {
+  EXTRA_OPT_PLAYERS,
+  type PositionFilterCategory,
+} from "../draft-setup-types";
+import { columns, type Player } from "./columns";
 import { DataTable } from "./data-table";
 
-const data: Player[] = [
+const BASE_OPT_PLAYERS: Player[] = [
   {
     id: "1",
     name: "Adriano",
@@ -575,11 +581,11 @@ const data: Player[] = [
   },
   {
     id: "72",
-    name: "Ballack",
+    name: "Torsten Frings",
     nationality: "Germany",
-    originalClub: "Bayern Munich",
-    overall: 92,
-    position: "CMF",
+    originalClub: "Werder Bremen",
+    overall: 85,
+    position: "DMF",
   },
   {
     id: "73",
@@ -1215,10 +1221,10 @@ const data: Player[] = [
 
   {
     id: "151",
-    name: "Cicinho",
-    nationality: "Brazil",
-    originalClub: "Real Madrid",
-    overall: 78,
+    name: "Miguel",
+    nationality: "Portugal",
+    originalClub: "Valencia",
+    overall: 80,
     position: "RB",
   },
   {
@@ -1295,6 +1301,45 @@ const data: Player[] = [
   },
 ];
 
-export function PlayerSelectionTable() {
-  return <DataTable columns={columns} data={data} />;
+export const ALL_OPT_PLAYERS: Player[] = [
+  ...BASE_OPT_PLAYERS,
+  ...EXTRA_OPT_PLAYERS,
+];
+
+interface PlayerSelectionTableProps {
+  players: Player[];
+  selectedPlayerIds: string[];
+  positionCategoryFilter: PositionFilterCategory;
+  overallRangeFilter: [number | undefined, number | undefined] | null;
+  filterResetNonce: number;
+  onSelectedPlayerIdsChange: (playerIds: string[]) => void;
+  onPositionCategoryFilterChange: (category: PositionFilterCategory) => void;
+  onOverallRangeFilterChange: (
+    range: [number | undefined, number | undefined] | null,
+  ) => void;
+}
+
+export function PlayerSelectionTable({
+  players,
+  selectedPlayerIds,
+  positionCategoryFilter,
+  overallRangeFilter,
+  filterResetNonce,
+  onSelectedPlayerIdsChange,
+  onPositionCategoryFilterChange,
+  onOverallRangeFilterChange,
+}: PlayerSelectionTableProps) {
+  return (
+    <DataTable
+      columns={columns}
+      data={players}
+      selectedPlayerIds={selectedPlayerIds}
+      positionCategoryFilter={positionCategoryFilter}
+      overallRangeFilter={overallRangeFilter}
+      filterResetNonce={filterResetNonce}
+      onSelectedPlayerIdsChange={onSelectedPlayerIdsChange}
+      onPositionCategoryFilterChange={onPositionCategoryFilterChange}
+      onOverallRangeFilterChange={onOverallRangeFilterChange}
+    />
+  );
 }

@@ -1,230 +1,181 @@
 import { cn } from "@repo/ui/lib/utils";
-import { PlayerRating } from "../../../../../../../types/players";
+import type { PlayerRating } from "../../../../../../../types/players";
+
+export type OverallAllocationStatRow = {
+  id: string;
+  label: string;
+  tier: PlayerRating;
+  base: number;
+  added: number;
+  max: number;
+};
 
 interface OverallDistributionStatsProps {
-  ovrSelectionCounts: Record<PlayerRating, number>;
+  rows: OverallAllocationStatRow[];
+  hasCustomRules?: boolean;
 }
 
-const BASE_OVR_COMPOSITION = { common: 4, good: 3, great: 2, elite: 0 };
-const MAX_OVR_COMPOSITION = { common: 5, good: 4, great: 3, elite: 2 };
+const TIER_STYLES: Record<
+  PlayerRating,
+  { textClass: string; barClass: string; deltaClass: string }
+> = {
+  common: {
+    textClass: "text-rating-common",
+    barClass: "bg-rating-common",
+    deltaClass: "bg-rating-common/15 text-rating-common",
+  },
+  good: {
+    textClass: "text-rating-good",
+    barClass: "bg-rating-good",
+    deltaClass: "bg-rating-good/15 text-rating-good",
+  },
+  great: {
+    textClass: "text-rating-great",
+    barClass: "bg-rating-great",
+    deltaClass: "bg-rating-great/15 text-rating-great",
+  },
+  elite: {
+    textClass: "text-rating-elite",
+    barClass: "bg-rating-elite",
+    deltaClass: "bg-rating-elite/15 text-rating-elite",
+  },
+};
 
 export function OverallDistributionStats({
-  ovrSelectionCounts,
+  rows,
+  hasCustomRules = true,
 }: OverallDistributionStatsProps) {
   return (
-    <div>
-      <div className="flex justify-between items-end border-b border-border/40 pb-3">
-        <div className="flex flex-col gap-0.5">
-          <h4 className="font-heading font-black text-sm text-foreground uppercase tracking-wider">
-            Distribuição por Overall
-          </h4>
-          <p className="font-sans text-[10px] text-muted-foreground uppercase tracking-widest font-medium">
-            Análise de impacto no elenco
-          </p>
-        </div>
+    <div className="space-y-2.5">
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="font-heading font-bold text-xs text-muted-foreground uppercase tracking-wider">
+          Faixas de Overall
+        </h4>
+        <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">
+          {hasCustomRules ? "Regras ativas" : "Sem limite por OVR"}
+        </span>
       </div>
 
-      <div className="bg-bento-card p-4 rounded-xl border border-border shadow-sm relative overflow-hidden space-y-4">
-        <div
-          className={cn(
-            "group transition-all duration-300",
-            ovrSelectionCounts.common === 0 && "opacity-70 hover:opacity-100",
-          )}
-        >
-          <div className="flex justify-between items-center mb-2">
-            <div className="flex items-center gap-2">
-              <span
-                className={cn(
-                  "font-heading text-xs uppercase tracking-wider transition-colors",
-                  ovrSelectionCounts.common > 0
-                    ? "font-black text-foreground"
-                    : "font-bold text-foreground/80",
-                )}
-              >
-                OVR 70-79
-              </span>
-            </div>
-            <span className="font-sans text-xs font-black text-rating-common tabular-nums">
-              {BASE_OVR_COMPOSITION.common + ovrSelectionCounts.common}{" "}
-              <span className="text-muted-foreground font-bold text-[10px]">
-                / {MAX_OVR_COMPOSITION.common}
-              </span>
-            </span>
-          </div>
-          <div className="flex gap-1 h-1.5 w-full">
-            {Array.from({ length: MAX_OVR_COMPOSITION.common }).map((_, i) => {
-              const isBase = i < BASE_OVR_COMPOSITION.common;
-              const isActive =
-                i < BASE_OVR_COMPOSITION.common + ovrSelectionCounts.common;
-              const isNewlySelected = isActive && !isBase;
+      <div className="bg-bento-card p-3.5 rounded-lg border border-border/70 space-y-3">
+        {rows.map((row) => {
+          const style = TIER_STYLES[row.tier];
+          const total = row.base + row.added;
+          const max = Math.max(1, row.max);
+          const remaining = Math.max(0, max - total);
+          const isOverflow = total > max;
+          const displaySegments = Math.min(max, 12);
+          const scaledBase =
+            row.base > 0
+              ? Math.max(
+                  1,
+                  Math.min(
+                    displaySegments,
+                    Math.round((row.base / max) * displaySegments),
+                  ),
+                )
+              : 0;
+          const scaledTotal =
+            total > 0
+              ? Math.min(
+                  displaySegments,
+                  Math.max(
+                    scaledBase + (row.added > 0 ? 1 : 0),
+                    Math.round((total / max) * displaySegments),
+                  ),
+                )
+              : 0;
 
-              return (
-                <div
-                  key={i}
-                  className={cn(
-                    "flex-1 rounded-sm transition-all duration-500",
-                    isActive
-                      ? "bg-rating-common shadow-[0_0_5px_var(--rating-common)]"
-                      : "bg-muted/30 border border-border/50",
-                    isNewlySelected && "animate-pulse brightness-125",
+          return (
+            <div key={row.id} className="space-y-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className={cn(
+                      "font-heading text-xs uppercase tracking-wider truncate",
+                      row.added > 0
+                        ? "font-black text-foreground"
+                        : "font-bold text-foreground/85",
+                    )}
+                  >
+                    {row.label}
+                  </span>
+
+                  {row.added > 0 && (
+                    <span
+                      className={cn(
+                        "font-mono text-[9px] font-bold px-1.5 py-0.5 rounded-sm leading-none tabular-nums shrink-0",
+                        isOverflow
+                          ? "bg-destructive/15 text-destructive"
+                          : style.deltaClass,
+                      )}
+                    >
+                      +{row.added}
+                    </span>
                   )}
-                />
-              );
-            })}
-          </div>
-        </div>
+                </div>
 
-        {/* good (80-84) */}
-        <div
-          className={cn(
-            "group transition-all duration-300",
-            ovrSelectionCounts.good === 0 && "opacity-70 hover:opacity-100",
-          )}
-        >
-          <div className="flex justify-between items-center mb-2">
-            <div className="flex items-center gap-2">
-              <span
-                className={cn(
-                  "font-heading text-xs uppercase tracking-wider transition-colors",
-                  ovrSelectionCounts.good > 0
-                    ? "font-black text-foreground"
-                    : "font-bold text-foreground/80",
-                )}
-              >
-                OVR 80-84
-              </span>
-            </div>
-            <span className="font-sans text-xs font-black text-rating-good tabular-nums">
-              {BASE_OVR_COMPOSITION.good + ovrSelectionCounts.good}{" "}
-              <span className="text-muted-foreground font-bold text-[10px]">
-                / {MAX_OVR_COMPOSITION.good}
-              </span>
-            </span>
-          </div>
-          <div className="flex gap-1 h-1.5 w-full">
-            {Array.from({ length: MAX_OVR_COMPOSITION.good }).map((_, i) => {
-              const isBase = i < BASE_OVR_COMPOSITION.good;
-              const isActive =
-                i < BASE_OVR_COMPOSITION.good + ovrSelectionCounts.good;
-              const isNewlySelected = isActive && !isBase;
-
-              return (
-                <div
-                  key={i}
-                  className={cn(
-                    "flex-1 rounded-sm transition-all duration-500",
-                    isActive
-                      ? "bg-rating-good shadow-[0_0_5px_var(--rating-good)]"
-                      : "bg-muted/30 border border-border/50",
-                    isNewlySelected && "animate-pulse brightness-125",
+                <div className="flex items-center gap-2 shrink-0 tabular-nums">
+                  {hasCustomRules && (
+                    <span
+                      className={cn(
+                        "font-mono text-[9px] font-bold uppercase tracking-wider",
+                        isOverflow
+                          ? "text-destructive"
+                          : remaining === 0
+                            ? "text-quaternary"
+                            : "text-muted-foreground",
+                      )}
+                    >
+                      {isOverflow
+                        ? "Excede"
+                        : remaining === 0
+                          ? "Lotada"
+                          : `${remaining} ${remaining === 1 ? "livre" : "livres"}`}
+                    </span>
                   )}
-                />
-              );
-            })}
-          </div>
-        </div>
+                  <span
+                    className={cn(
+                      "font-heading text-xs font-black",
+                      isOverflow ? "text-destructive" : style.textClass,
+                    )}
+                  >
+                    {total}
+                    <span className="text-muted-foreground font-bold text-[10px]">
+                      /{max}
+                    </span>
+                  </span>
+                </div>
+              </div>
 
-        {/* great (85-89) */}
-        <div
-          className={cn(
-            "group transition-all duration-300",
-            ovrSelectionCounts.great === 0 && "opacity-70 hover:opacity-100",
-          )}
-        >
-          <div className="flex justify-between items-center mb-2">
-            <div className="flex items-center gap-2">
-              <span
-                className={cn(
-                  "font-heading text-xs uppercase tracking-wider transition-colors",
-                  ovrSelectionCounts.great > 0
-                    ? "font-black text-foreground"
-                    : "font-bold text-foreground/80",
-                )}
-              >
-                OVR 85-89
-              </span>
+              <div className="flex gap-1 h-1.5 w-full" aria-hidden="true">
+                {Array.from({ length: displaySegments }).map((_, i) => {
+                  const isBase = i < scaledBase;
+                  const isActive = i < scaledTotal;
+                  const isNewlySelected = isActive && !isBase;
+
+                  return (
+                    <div
+                      key={i}
+                      className={cn(
+                        "flex-1 rounded-sm transition-all motion-reduce:transition-none duration-300",
+                        isActive
+                          ? isOverflow
+                            ? "bg-destructive"
+                            : isNewlySelected
+                              ? cn(
+                                  style.barClass,
+                                  "motion-safe:animate-pulse brightness-125",
+                                )
+                              : cn(style.barClass, "opacity-65")
+                          : "bg-muted/35 border border-border/50",
+                      )}
+                    />
+                  );
+                })}
+              </div>
             </div>
-            <span className="font-sans text-xs font-black text-rating-great tabular-nums">
-              {BASE_OVR_COMPOSITION.great + ovrSelectionCounts.great}{" "}
-              <span className="text-muted-foreground font-bold text-[10px]">
-                / {MAX_OVR_COMPOSITION.great}
-              </span>
-            </span>
-          </div>
-          <div className="flex gap-1 h-1.5 w-full">
-            {Array.from({ length: MAX_OVR_COMPOSITION.great }).map((_, i) => {
-              const isBase = i < BASE_OVR_COMPOSITION.great;
-              const isActive =
-                i < BASE_OVR_COMPOSITION.great + ovrSelectionCounts.great;
-              const isNewlySelected = isActive && !isBase;
-
-              return (
-                <div
-                  key={i}
-                  className={cn(
-                    "flex-1 rounded-sm transition-all duration-500",
-                    isActive
-                      ? "bg-rating-great shadow-[0_0_8px_var(--rating-great)]"
-                      : "bg-muted/30 border border-border/50",
-                    isNewlySelected && "animate-pulse brightness-125",
-                  )}
-                />
-              );
-            })}
-          </div>
-        </div>
-
-        {/* elite (90+) */}
-        <div
-          className={cn(
-            "group transition-all duration-300",
-            ovrSelectionCounts.elite === 0 && "opacity-70 hover:opacity-100",
-          )}
-        >
-          <div className="flex justify-between items-center mb-2">
-            <div className="flex items-center gap-2">
-              <span
-                className={cn(
-                  "font-heading text-xs uppercase tracking-wider transition-colors",
-                  ovrSelectionCounts.elite > 0
-                    ? "font-black text-foreground"
-                    : "font-bold text-foreground/80",
-                )}
-              >
-                OVR 90+
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="font-sans text-xs font-black text-rating-elite tabular-nums">
-                {BASE_OVR_COMPOSITION.elite + ovrSelectionCounts.elite}{" "}
-                <span className="text-muted-foreground font-bold text-[10px]">
-                  / {MAX_OVR_COMPOSITION.elite}
-                </span>
-              </span>
-            </div>
-          </div>
-          <div className="flex gap-1 h-1.5 w-full">
-            {Array.from({ length: MAX_OVR_COMPOSITION.elite }).map((_, i) => {
-              const isBase = i < BASE_OVR_COMPOSITION.elite;
-              const isActive =
-                i < BASE_OVR_COMPOSITION.elite + ovrSelectionCounts.elite;
-              const isNewlySelected = isActive && !isBase;
-
-              return (
-                <div
-                  key={i}
-                  className={cn(
-                    "flex-1 rounded-sm transition-all duration-500",
-                    isActive
-                      ? "bg-rating-elite shadow-[0_0_8px_var(--rating-elite)]"
-                      : "bg-muted/30 border border-border/50",
-                    isNewlySelected && "animate-pulse brightness-125",
-                  )}
-                />
-              );
-            })}
-          </div>
-        </div>
+          );
+        })}
       </div>
     </div>
   );

@@ -1,5 +1,6 @@
 "use client";
 
+import Image from "next/image";
 import pesUnitedDefaultClubLogo from "../../../../../../public/clubs/pes-united-default-club-logo.png";
 import weUnitedDefaultClubLogo from "../../../../../../public/clubs/we-united-default-club-logo.png";
 
@@ -12,6 +13,7 @@ import { Checkbox } from "@repo/ui/components/ui/checkbox";
 import { ColumnDef } from "@tanstack/react-table";
 
 export type Club = {
+  id: string;
   logoUrl: string;
   name: string;
   abbreviation: string;
@@ -34,11 +36,11 @@ export const columns: ColumnDef<Club>[] = [
               alt={`Logo do ${name}`}
             />
             <AvatarFallback className="rounded-md bg-transparent">
-              <img
+              <Image
                 src={
                   row.index % 2 === 0
-                    ? pesUnitedDefaultClubLogo.src
-                    : weUnitedDefaultClubLogo.src
+                    ? pesUnitedDefaultClubLogo
+                    : weUnitedDefaultClubLogo
                 }
                 alt={`Logo padrão para o time ${name}`}
                 className="h-full w-full object-cover"
@@ -67,14 +69,15 @@ export const columns: ColumnDef<Club>[] = [
           (table.getIsSomePageRowsSelected() && "indeterminate")
         }
         onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-        aria-label="Select all"
+        aria-label="Selecionar todos os clubes da página"
       />
     ),
     cell: ({ row }) => (
       <Checkbox
         checked={row.getIsSelected()}
+        onClick={(event) => event.stopPropagation()}
         onCheckedChange={(value) => row.toggleSelected(!!value)}
-        aria-label="Select row"
+        aria-label={`Selecionar ${row.original.name}`}
       />
     ),
   },

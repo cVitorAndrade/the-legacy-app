@@ -1,3 +1,5 @@
+"use client";
+
 import { Button } from "@repo/ui/components/ui/button";
 import {
   Select,
@@ -21,22 +23,30 @@ interface DataTablePaginationProps<TData> {
 export function DataTablePagination<TData>({
   table,
 }: DataTablePaginationProps<TData>) {
+  const pageCount = Math.max(1, table.getPageCount());
+
   return (
-    <div className="flex items-center justify-between px-2">
-      <div className="flex-1 text-sm text-muted-foreground">
-        {table.getFilteredSelectedRowModel().rows.length} of{" "}
-        {table.getFilteredRowModel().rows.length} row(s) selected.
+    <div className="flex flex-wrap items-center justify-between gap-4 px-2">
+      <div className="flex-1 text-sm text-muted-foreground tabular-nums">
+        {table.getFilteredSelectedRowModel().rows.length} de{" "}
+        {table.getFilteredRowModel().rows.length} jogador(es) selecionado(s) no
+        filtro.
       </div>
-      <div className="flex items-center space-x-6 lg:space-x-8">
+      <div className="flex flex-wrap items-center gap-4 lg:gap-6">
         <div className="flex items-center space-x-2">
-          <p className="text-sm font-medium">Rows per page</p>
+          <p className="text-sm font-medium text-muted-foreground">
+            Por página
+          </p>
           <Select
             value={`${table.getState().pagination.pageSize}`}
             onValueChange={(value) => {
               table.setPageSize(Number(value));
             }}
           >
-            <SelectTrigger className="h-8 w-[70px]">
+            <SelectTrigger
+              aria-label="Jogadores por página"
+              className="h-8 w-[70px]"
+            >
               <SelectValue placeholder={table.getState().pagination.pageSize} />
             </SelectTrigger>
             <SelectContent side="top">
@@ -48,50 +58,53 @@ export function DataTablePagination<TData>({
             </SelectContent>
           </Select>
         </div>
-        <div className="flex w-[100px] items-center justify-center text-sm font-medium">
-          Page {table.getState().pagination.pageIndex + 1} of{" "}
-          {table.getPageCount()}
+        <div className="flex min-w-[100px] items-center justify-center text-sm font-medium tabular-nums">
+          Página {table.getState().pagination.pageIndex + 1} de {pageCount}
         </div>
         <div className="flex items-center space-x-2">
           <Button
+            type="button"
             variant="outline"
             size="icon"
             className="hidden size-8 lg:flex"
             onClick={() => table.setPageIndex(0)}
             disabled={!table.getCanPreviousPage()}
           >
-            <span className="sr-only">Go to first page</span>
-            <ChevronsLeft />
+            <span className="sr-only">Ir para primeira página</span>
+            <ChevronsLeft aria-hidden="true" />
           </Button>
           <Button
+            type="button"
             variant="outline"
             size="icon"
             className="size-8"
             onClick={() => table.previousPage()}
             disabled={!table.getCanPreviousPage()}
           >
-            <span className="sr-only">Go to previous page</span>
-            <ChevronLeft />
+            <span className="sr-only">Página anterior</span>
+            <ChevronLeft aria-hidden="true" />
           </Button>
           <Button
+            type="button"
             variant="outline"
             size="icon"
             className="size-8"
             onClick={() => table.nextPage()}
             disabled={!table.getCanNextPage()}
           >
-            <span className="sr-only">Go to next page</span>
-            <ChevronRight />
+            <span className="sr-only">Próxima página</span>
+            <ChevronRight aria-hidden="true" />
           </Button>
           <Button
+            type="button"
             variant="outline"
             size="icon"
             className="hidden size-8 lg:flex"
-            onClick={() => table.setPageIndex(table.getPageCount() - 1)}
+            onClick={() => table.setPageIndex(pageCount - 1)}
             disabled={!table.getCanNextPage()}
           >
-            <span className="sr-only">Go to last page</span>
-            <ChevronsRight />
+            <span className="sr-only">Ir para última página</span>
+            <ChevronsRight aria-hidden="true" />
           </Button>
         </div>
       </div>

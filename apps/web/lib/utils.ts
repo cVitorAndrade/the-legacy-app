@@ -25,7 +25,7 @@ export const getPlayerPositionStyle = (
 ): PlayerPositionStyle => {
   const midfield = ["CMF", "DMF", "AMF", "LMF", "RMF"];
   const forward = ["CF", "SS", "LWF", "RWF"];
-  const defender = ["CB", "LB", "RB", "SWB"];
+  const defender = ["SW", "CB", "LB", "RB", "LWB", "RWB", "SWB"];
   const goalkeeper = ["GK"];
 
   if (midfield.includes(position)) {
@@ -38,7 +38,7 @@ export const getPlayerPositionStyle = (
 
   if (forward.includes(position)) {
     return {
-      bg: "bg-pos-forward/25",
+      bg: "bg-pos-forward/15",
       border: "border-pos-forward",
       text: "text-pos-forward",
     };
@@ -112,16 +112,25 @@ export const getRating = (overall: number): PlayerRating => {
 
 const POSITION_MAP: Record<string, PositionCategory> = {
   GK: "GK",
+  SW: "DEF",
   CB: "DEF",
   RB: "DEF",
   LB: "DEF",
+  RWB: "DEF",
+  LWB: "DEF",
+  SWB: "DEF",
   DMF: "MID",
   CMF: "MID",
   AMF: "MID",
   RMF: "MID",
   LMF: "MID",
+  LWF: "FWD",
+  RWF: "FWD",
+  SS: "FWD",
+  CF: "FWD",
 };
 
 export const getPositionCategory = (label: string): PositionCategory => {
-  return POSITION_MAP[label] || "FWD";
+  const normalized = label.trim().toUpperCase();
+  return POSITION_MAP[normalized] ?? "FWD";
 };

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 
 export type UploadStatus = "idle" | "uploading" | "completed" | "error";
 
@@ -19,22 +19,42 @@ export function useUploader(options?: UploaderOptions) {
   const [files, setFiles] = useState<UploadFile[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const intervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const validatorRef = useRef(options?.validator);
+  const fileCounterRef = useRef(1);
 
-  const addFiles = (newFiles: FileList | File[]) => {
+  useEffect(() => {
+    validatorRef.current = options?.validator;
+  }, [options?.validator]);
+
+  const clearUploadInterval = useCallback(() => {
+    if (intervalRef.current !== null) {
+      clearInterval(intervalRef.current);
+      intervalRef.current = null;
+    }
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearUploadInterval();
+    };
+  }, [clearUploadInterval]);
+
+  const addFiles = useCallback((newFiles: FileList | File[]) => {
     if (!newFiles || newFiles.length === 0) return;
 
     const newUploads: UploadFile[] = Array.from(newFiles).map((file) => {
       let isValid = true;
-      let errorMessage = undefined;
+      let errorMessage: string | undefined = undefined;
 
-      if (options?.validator) {
-        const validation = options.validator(file);
+      if (validatorRef.current) {
+        const validation = validatorRef.current(file);
         isValid = validation.isValid;
         errorMessage = validation.errorMessage;
       }
 
       return {
-        id: Math.random().toString(36).substring(7),
+        id: `upload-${fileCounterRef.current++}`,
         file,
         name: file.name,
         progress: 0,
@@ -44,14 +64,15 @@ export function useUploader(options?: UploaderOptions) {
     });
 
     setFiles((prevFiles) => [...prevFiles, ...newUploads]);
-  };
+  }, []);
 
-  const removeFile = () => {
+  const removeFile = useCallback(() => {
+    clearUploadInterval();
     setFiles([]);
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
-  };
+  }, [clearUploadInterval]);
 
   const onDragOver = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -63,34 +84,42 @@ export function useUploader(options?: UploaderOptions) {
     setIsDragging(false);
   }, []);
 
-  const onDrop = useCallback((e: React.DragEvent) => {
-    e.preventDefault();
-    setIsDragging(false);
-    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
-      addFiles(e.dataTransfer.files);
-    }
-  }, []);
+  const onDrop = useCallback(
+    (e: React.DragEvent) => {
+      e.preventDefault();
+      setIsDragging(false);
+      if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        addFiles(e.dataTransfer.files);
+      }
+    },
+    [addFiles],
+  );
 
-  const onFileInputChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    if (e.target.files && e.target.files.length > 0) {
-      addFiles(e.target.files);
-    }
-    e.target.value = "";
-  };
+  const onFileInputChange = useCallback(
+    (e: React.ChangeEvent<HTMLInputElement>) => {
+      if (e.target.files && e.target.files.length > 0) {
+        addFiles(e.target.files);
+      }
+      e.target.value = "";
+    },
+    [addFiles],
+  );
 
-  const startUpload = () => {
+  const startUpload = useCallback(() => {
+    clearUploadInterval();
+
     setFiles((prev) =>
       prev.map((f) =>
         f.status === "idle" ? { ...f, status: "uploading" } : f,
       ),
     );
 
-    const interval = setInterval(() => {
+    intervalRef.current = setInterval(() => {
       setFiles((prev) => {
         let allDone = true;
-        const updated = prev.map((f) => {
+        const updated: UploadFile[] = prev.map((f) => {
           if (f.status === "uploading") {
-            const newProgress = Math.min(f.progress + Math.random() * 15, 100);
+            const newProgress = Math.min(f.progress + 18, 100);
             if (newProgress < 100) allDone = false;
             return {
               ...f,
@@ -101,11 +130,17 @@ export function useUploader(options?: UploaderOptions) {
           return f;
         });
 
-        if (allDone) clearInterval(interval);
-        return updated as UploadFile[];
+        if (allDone) {
+          clearUploadInterval();
+        }
+        return updated;
       });
     }, 300);
-  };
+  }, [clearUploadInterval]);
+
+  const openPicker = useCallback(() => {
+    fileInputRef.current?.click();
+  }, []);
 
   return {
     files,
@@ -117,6 +152,6 @@ export function useUploader(options?: UploaderOptions) {
     onFileInputChange,
     removeFile,
     startUpload,
-    openPicker: () => fileInputRef.current?.click(),
+    openPicker,
   };
 }

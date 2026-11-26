@@ -1,12 +1,6 @@
 "use client";
 
 import { Button } from "@repo/ui/components/ui/button";
-import {
-  DropdownMenu,
-  DropdownMenuCheckboxItem,
-  DropdownMenuContent,
-  DropdownMenuTrigger,
-} from "@repo/ui/components/ui/dropdown-menu";
 import { Input } from "@repo/ui/components/ui/input";
 import {
   Table,
@@ -18,63 +12,100 @@ import {
 } from "@repo/ui/components/ui/table";
 import { cn } from "@repo/ui/lib/utils";
 import {
-  ColumnDef,
-  ColumnFiltersState,
+  type ColumnDef,
+  type ColumnFiltersState,
   flexRender,
   getCoreRowModel,
   getFilteredRowModel,
   getPaginationRowModel,
   getSortedRowModel,
-  SortingState,
+  type RowSelectionState,
+  type SortingState,
+  type Updater,
   useReactTable,
-  VisibilityState,
 } from "@tanstack/react-table";
-import React from "react";
+import React, { useCallback, useMemo } from "react";
 import { DataTablePagination } from "./club-selection-table-pagination";
 
 interface DataTableProps<TData, TValue> {
   columns: ColumnDef<TData, TValue>[];
   data: TData[];
+  selectedRowIds: string[];
+  onSelectedRowIdsChange: (ids: string[]) => void;
+  getRowId: (row: TData) => string;
 }
 
 export function ClubSelectionDataTable<TData, TValue>({
   columns,
   data,
+  selectedRowIds,
+  onSelectedRowIdsChange,
+  getRowId,
 }: DataTableProps<TData, TValue>) {
   const [sorting, setSorting] = React.useState<SortingState>([]);
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>(
     [],
   );
 
-  const [columnVisibility, setColumnVisibility] =
-    React.useState<VisibilityState>({});
+  const rowSelection = useMemo<RowSelectionState>(() => {
+    const selection: RowSelectionState = {};
+    for (const id of selectedRowIds) {
+      selection[id] = true;
+    }
+    return selection;
+  }, [selectedRowIds]);
 
-  const [rowSelection, setRowSelection] = React.useState({});
+  const handleRowSelectionChange = useCallback(
+    (updater: Updater<RowSelectionState>) => {
+      const next =
+        typeof updater === "function" ? updater(rowSelection) : updater;
+      const nextIds = Object.keys(next).filter((key) => Boolean(next[key]));
+      onSelectedRowIdsChange(nextIds);
+    },
+    [onSelectedRowIdsChange, rowSelection],
+  );
 
   const table = useReactTable({
     data,
     columns,
+    getRowId,
     getCoreRowModel: getCoreRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
     onSortingChange: setSorting,
     getSortedRowModel: getSortedRowModel(),
     onColumnFiltersChange: setColumnFilters,
     getFilteredRowModel: getFilteredRowModel(),
-    onColumnVisibilityChange: setColumnVisibility,
-    onRowSelectionChange: setRowSelection,
+    onRowSelectionChange: handleRowSelectionChange,
     state: {
       sorting,
       columnFilters,
-      columnVisibility,
       rowSelection,
     },
   });
 
+  const handleSelectAllFiltered = () => {
+    const filteredIds = table
+      .getFilteredRowModel()
+      .rows.map((row) => row.id);
+    const merged = Array.from(new Set([...selectedRowIds, ...filteredIds]));
+    onSelectedRowIdsChange(merged);
+  };
+
+  const handleClearFiltered = () => {
+    const filteredSet = new Set(
+      table.getFilteredRowModel().rows.map((row) => row.id),
+    );
+    onSelectedRowIdsChange(
+      selectedRowIds.filter((id) => !filteredSet.has(id)),
+    );
+  };
+
   return (
     <div>
-      <div className="flex items-center py-4">
+      <div className="flex flex-wrap items-center justify-between gap-3 py-4">
         <Input
-          placeholder="Buscar por nome do clube"
+          placeholder="Buscar por nome do clube..."
+          aria-label="Buscar por nome do clube"
           value={(table.getColumn("club")?.getFilterValue() as string) ?? ""}
           onChange={(event) =>
             table.getColumn("club")?.setFilterValue(event.target.value)
@@ -82,51 +113,44 @@ export function ClubSelectionDataTable<TData, TValue>({
           className="max-w-sm bg-card"
         />
 
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button variant="outline" className="ml-auto">
-              Columns
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            {table
-              .getAllColumns()
-              .filter((column) => column.getCanHide())
-              .map((column) => {
-                return (
-                  <DropdownMenuCheckboxItem
-                    key={column.id}
-                    className="capitalize"
-                    checked={column.getIsVisible()}
-                    onCheckedChange={(value) =>
-                      column.toggleVisibility(!!value)
-                    }
-                  >
-                    {column.id}
-                  </DropdownMenuCheckboxItem>
-                );
-              })}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={handleSelectAllFiltered}
+            className="font-heading text-xs uppercase tracking-wider"
+          >
+            Selecionar Todos
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            onClick={handleClearFiltered}
+            disabled={table.getFilteredSelectedRowModel().rows.length === 0}
+            className="font-heading text-xs uppercase tracking-wider text-muted-foreground hover:text-foreground"
+          >
+            Limpar
+          </Button>
+        </div>
       </div>
 
-      <div className="overflow-hidden rounded-md border border-border">
-        <Table className="">
+      <div className="overflow-x-auto rounded-md border border-border">
+        <Table>
           <TableHeader>
             {table.getHeaderGroups().map((headerGroup) => (
               <TableRow key={headerGroup.id}>
-                {headerGroup.headers.map((header) => {
-                  return (
-                    <TableHead key={header.id}>
-                      {header.isPlaceholder
-                        ? null
-                        : flexRender(
-                            header.column.columnDef.header,
-                            header.getContext(),
-                          )}
-                    </TableHead>
-                  );
-                })}
+                {headerGroup.headers.map((header) => (
+                  <TableHead key={header.id}>
+                    {header.isPlaceholder
+                      ? null
+                      : flexRender(
+                          header.column.columnDef.header,
+                          header.getContext(),
+                        )}
+                  </TableHead>
+                ))}
               </TableRow>
             ))}
           </TableHeader>
@@ -135,11 +159,13 @@ export function ClubSelectionDataTable<TData, TValue>({
               table.getRowModel().rows.map((row) => (
                 <TableRow
                   key={row.id}
+                  aria-selected={row.getIsSelected()}
                   data-state={row.getIsSelected() && "selected"}
+                  onClick={() => row.toggleSelected()}
                   className={cn(
-                    "data-[state=selected]:bg-[linear-gradient(45deg,#9cff932b,transparent_15%)]",
-                    "data-[state=selected]:hover:bg-[linear-gradient(45deg,#9cff932b,transparent_15%)]",
-                    "data-[state=selected]:bg-accent/80",
+                    "cursor-pointer",
+                    "data-[state=selected]:bg-[linear-gradient(45deg,color-mix(in_srgb,var(--primary)_18%,transparent),transparent_20%)]",
+                    "data-[state=selected]:hover:bg-[linear-gradient(45deg,color-mix(in_srgb,var(--primary)_22%,transparent),transparent_22%)]",
                   )}
                 >
                   {row.getVisibleCells().map((cell) => (
@@ -156,9 +182,9 @@ export function ClubSelectionDataTable<TData, TValue>({
               <TableRow>
                 <TableCell
                   colSpan={columns.length}
-                  className="h-24 text-center"
+                  className="h-24 text-center text-muted-foreground"
                 >
-                  No results.
+                  Nenhum clube encontrado.
                 </TableCell>
               </TableRow>
             )}

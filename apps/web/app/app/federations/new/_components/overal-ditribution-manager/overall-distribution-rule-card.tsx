@@ -1,4 +1,5 @@
 "use client";
+
 import { cn } from "@repo/ui/lib/utils";
 import React, { createContext, useContext } from "react";
 import { getRating } from "../../../../../../lib/utils";
@@ -7,6 +8,7 @@ import { Button } from "@repo/ui/components/ui/button";
 type RatingStyles = {
   text: string;
   bg: string;
+  glowBg: string;
   border: string;
   hoverBorder: string;
 };
@@ -17,24 +19,28 @@ const ratingStylesMap: Record<RatingKey, RatingStyles> = {
   elite: {
     text: "text-rating-elite",
     bg: "bg-rating-elite",
+    glowBg: "bg-rating-elite/5",
     border: "border-l-rating-elite",
     hoverBorder: "hover:border-l-rating-elite",
   },
   great: {
     text: "text-rating-great",
     bg: "bg-rating-great",
+    glowBg: "bg-rating-great/5",
     border: "border-l-rating-great",
     hoverBorder: "hover:border-l-rating-great",
   },
   good: {
     text: "text-rating-good",
     bg: "bg-rating-good",
+    glowBg: "bg-rating-good/5",
     border: "border-l-rating-good",
     hoverBorder: "hover:border-l-rating-good",
   },
   common: {
     text: "text-rating-common",
     bg: "bg-rating-common",
+    glowBg: "bg-rating-common/5",
     border: "border-l-rating-common",
     hoverBorder: "hover:border-l-rating-common",
   },
@@ -67,14 +73,20 @@ const Root = React.forwardRef<HTMLDivElement, RootProps>(
         <div
           ref={ref}
           className={cn(
-            "bg-[#212228] p-4 rounded-r-md flex flex-col gap-3 border border-border border-l-4 group hover:bg-[#161a1c] cursor-pointer hover:border-border/10 hover:shadow-[0_4px_15px_rgba(0,0,0,0.2)] transition-all duration-300 relative overflow-hidden",
+            "bg-bento-card p-4 rounded-r-md flex flex-col gap-3 border border-border border-l-4 group hover:bg-card hover:shadow-md transition-all motion-reduce:transition-none duration-300 relative overflow-hidden",
             styles.border,
             styles.hoverBorder,
             className,
           )}
           {...props}
         >
-          <div className="absolute top-0 right-0 w-24 h-24 bg-[#ffe792]/5 rounded-full blur-2xl -mr-6 -mt-6 pointer-events-none transition-opacity duration-500 group-hover:opacity-100 opacity-60" />
+          <div
+            aria-hidden="true"
+            className={cn(
+              "absolute top-0 right-0 w-24 h-24 rounded-full blur-2xl -mr-6 -mt-6 pointer-events-none transition-opacity motion-reduce:transition-none duration-500 group-hover:opacity-100 opacity-60",
+              styles.glowBg,
+            )}
+          />
           {children}
         </div>
       </CardContext.Provider>
@@ -89,7 +101,10 @@ const Header = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <div
     ref={ref}
-    className={cn("flex justify-between items-start relative z-10", className)}
+    className={cn(
+      "flex justify-between items-start relative z-20 pointer-events-none",
+      className,
+    )}
     {...props}
   />
 ));
@@ -147,21 +162,49 @@ const Description = React.forwardRef<HTMLDivElement, DescriptionProps>(
 );
 Description.displayName = "OverallDistributionRuleCard.Description";
 
-const Action = React.forwardRef<
-  HTMLButtonElement,
-  React.ButtonHTMLAttributes<HTMLButtonElement>
->(({ className, ...props }, ref) => (
-  <Button
-    size={"icon"}
-    variant={"ghost"}
-    ref={ref}
-    className={cn(
-      "text-muted-foreground hover:text-destructive hover:bg-destructive/10 -mr-1.5 size-6 -mt-1.5 rounded-md transition-all duration-200",
-      className,
-    )}
-    {...props}
-  />
-));
+interface EditTriggerProps
+  extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  className?: string;
+  type?: "button" | "submit" | "reset";
+}
+
+const EditTrigger = React.forwardRef<HTMLButtonElement, EditTriggerProps>(
+  ({ className, type = "button", ...rest }, ref) => (
+    <button
+      type={type}
+      ref={ref}
+      className={cn(
+        "absolute inset-0 z-10 rounded-r-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        className,
+      )}
+      {...rest}
+    />
+  ),
+);
+EditTrigger.displayName = "OverallDistributionRuleCard.EditTrigger";
+
+interface ActionProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  className?: string;
+  type?: "button" | "submit" | "reset";
+}
+
+const Action = React.forwardRef<HTMLButtonElement, ActionProps>(
+  ({ className, type = "button", ...rest }, ref) => {
+    return (
+      <Button
+        type={type}
+        size="icon"
+        variant="ghost"
+        ref={ref}
+        className={cn(
+          "relative z-20 pointer-events-auto text-muted-foreground hover:text-destructive hover:bg-destructive/10 -mr-1.5 size-6 -mt-1.5 rounded-md transition-all motion-reduce:transition-none duration-200 cursor-pointer",
+          className,
+        )}
+        {...rest}
+      />
+    );
+  },
+);
 Action.displayName = "OverallDistributionRuleCard.Action";
 
 const Footer = React.forwardRef<
@@ -171,7 +214,7 @@ const Footer = React.forwardRef<
   <div
     ref={ref}
     className={cn(
-      "flex items-center justify-between mt-auto pt-2.5 border-t border-white/5 relative z-10",
+      "flex items-center justify-between mt-auto pt-2.5 border-t border-border/50 relative z-20 pointer-events-none",
       className,
     )}
     {...props}
@@ -186,7 +229,7 @@ const FooterLabel = React.forwardRef<
   <span
     ref={ref}
     className={cn(
-      "text-[9px] font-bold uppercase tracking-widest text-muted-foreground",
+      "text-[10px] font-mono font-bold uppercase tracking-wider text-muted-foreground tabular-nums",
       className,
     )}
     {...props}
@@ -196,22 +239,27 @@ FooterLabel.displayName = "OverallDistributionRuleCard.FooterLabel";
 
 interface FooterBadgeProps extends React.HTMLAttributes<HTMLDivElement> {
   icon: React.ReactNode;
+  variant?: "default" | "error";
 }
 const FooterBadge = React.forwardRef<HTMLDivElement, FooterBadgeProps>(
-  ({ className, children, icon, ...props }, ref) => {
+  ({ className, children, icon, variant = "default", ...props }, ref) => {
     const styles = useCardContext();
+    const isError = variant === "error";
+
     return (
       <div
         ref={ref}
         className={cn(
-          "flex items-center gap-1 px-2 py-0.5 rounded-sm shadow-[0_0_10px_rgba(255,231,146,0.15)]",
-          styles.bg,
+          "flex items-center gap-1 px-2 py-0.5 rounded-sm",
+          isError
+            ? "bg-destructive text-background"
+            : cn(styles.bg, "text-background"),
           className,
         )}
         {...props}
       >
         {icon}
-        <span className="text-[#111415] text-[9px] font-black uppercase tracking-wider mt-px">
+        <span className="text-[9px] font-black uppercase tracking-wider mt-px tabular-nums">
           {children}
         </span>
       </div>
@@ -222,6 +270,7 @@ FooterBadge.displayName = "OverallDistributionRuleCard.FooterBadge";
 
 export const OverallDistributionRuleCard = {
   Root,
+  EditTrigger,
   Header,
   Info,
   Title,

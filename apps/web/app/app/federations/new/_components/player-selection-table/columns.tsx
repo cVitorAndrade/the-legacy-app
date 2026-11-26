@@ -1,11 +1,12 @@
 "use client";
-import { ColumnDef } from "@tanstack/react-table";
+
+import { type ColumnDef } from "@tanstack/react-table";
+import { Checkbox } from "@repo/ui/components/ui/checkbox";
+import { cn } from "@repo/ui/lib/utils";
 import {
   getPlayerPositionStyle,
   getRatingTextColor,
 } from "../../../../../../lib/utils";
-import { Checkbox } from "@repo/ui/components/ui/checkbox";
-import { cn } from "@repo/ui/lib/utils";
 
 export type Player = {
   id: string;
@@ -21,24 +22,30 @@ export const columns: ColumnDef<Player>[] = [
     id: "name",
     accessorKey: "name",
     header: "Jogador",
+    cell: ({ row }) => (
+      <span className="font-heading font-bold text-foreground">
+        {row.original.name}
+      </span>
+    ),
   },
   {
     id: "position",
     accessorKey: "position",
     header: "Posição",
     cell: ({ row }) => {
-      const positionStyle = getPlayerPositionStyle(row.getValue("position"));
+      const position = row.original.position;
+      const positionStyle = getPlayerPositionStyle(position);
       return (
-        <div
+        <span
           className={cn(
-            "border rounded w-fit py-0.5 px-1.5",
+            "inline-block border rounded w-fit py-0.5 px-1.5 font-heading text-xs font-bold",
             positionStyle.bg,
             positionStyle.border,
             positionStyle.text,
           )}
         >
-          {row.getValue("position")}
-        </div>
+          {position}
+        </span>
       );
     },
     meta: {
@@ -50,8 +57,13 @@ export const columns: ColumnDef<Player>[] = [
     accessorKey: "overall",
     header: "Overall",
     cell: ({ row }) => {
-      const ratingStyle = getRatingTextColor(row.getValue("overall"));
-      return <span className={ratingStyle}>{row.getValue("overall")}</span>;
+      const overall = row.original.overall;
+      const ratingStyle = getRatingTextColor(overall);
+      return (
+        <span className={cn("font-heading font-black tabular-nums", ratingStyle)}>
+          {overall}
+        </span>
+      );
     },
     meta: {
       filterVariant: "range",
@@ -82,14 +94,15 @@ export const columns: ColumnDef<Player>[] = [
           (table.getIsSomePageRowsSelected() && "indeterminate")
         }
         onCheckedChange={(value) => table.toggleAllPageRowsSelected(!!value)}
-        aria-label="Select all"
+        aria-label="Selecionar todos os jogadores da página"
       />
     ),
     cell: ({ row }) => (
       <Checkbox
         checked={row.getIsSelected()}
+        onClick={(event) => event.stopPropagation()}
         onCheckedChange={(value) => row.toggleSelected(!!value)}
-        aria-label="Select row"
+        aria-label={`Selecionar ${row.original.name}`}
       />
     ),
     enableSorting: false,

@@ -1,3 +1,5 @@
+"use client";
+
 import { cn } from "@repo/ui/lib/utils";
 import React from "react";
 import {
@@ -12,9 +14,9 @@ const Root = React.forwardRef<
   <div
     ref={ref}
     className={cn(
-      "flex flex-col gap-1 p-4 py-3 bg-[#212228]",
+      "relative flex flex-col gap-2 p-4 py-3 bg-bento-card rounded-r-md border border-border",
       "border-l-2 border-l-primary",
-      "cursor-pointer group transition-all duration-300 hover:bg-[#161a1c]",
+      "group transition-all motion-reduce:transition-none duration-300 hover:bg-card",
       className,
     )}
     {...props}
@@ -22,13 +24,37 @@ const Root = React.forwardRef<
 ));
 Root.displayName = "AllocatedPlayerCard.Root";
 
+interface EditTriggerProps
+  extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  className?: string;
+  type?: "button" | "submit" | "reset";
+}
+
+const EditTrigger = React.forwardRef<HTMLButtonElement, EditTriggerProps>(
+  ({ className, type = "button", ...rest }, ref) => (
+    <button
+      type={type}
+      ref={ref}
+      className={cn(
+        "absolute inset-0 z-10 rounded-r-md cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset",
+        className,
+      )}
+      {...rest}
+    />
+  ),
+);
+EditTrigger.displayName = "AllocatedPlayerCard.EditTrigger";
+
 const Header = React.forwardRef<
   HTMLDivElement,
   React.HTMLAttributes<HTMLDivElement>
 >(({ className, ...props }, ref) => (
   <div
     ref={ref}
-    className={cn("flex justify-between items-start", className)}
+    className={cn(
+      "flex justify-between items-start gap-2 relative z-20 pointer-events-none",
+      className,
+    )}
     {...props}
   />
 ));
@@ -40,7 +66,7 @@ const Info = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <div
     ref={ref}
-    className={cn("flex flex-col gap-1.5", className)}
+    className={cn("flex flex-col gap-1 min-w-0", className)}
     {...props}
   />
 ));
@@ -58,7 +84,7 @@ const Status = React.forwardRef<HTMLDivElement, StatusProps>(
       {...props}
     >
       {icon}
-      <div className="text-[10px] uppercase tracking-widest font-bold">
+      <div className="text-[10px] uppercase tracking-widest font-bold truncate">
         {children}{" "}
         {targetName && (
           <strong className="text-foreground underline">{targetName}</strong>
@@ -76,7 +102,7 @@ const Name = React.forwardRef<
   <div
     ref={ref}
     className={cn(
-      "text-lg font-heading font-black text-foreground/90 group-hover:text-foreground transition-colors uppercase",
+      "text-lg font-heading font-black text-foreground/90 group-hover:text-foreground transition-colors uppercase truncate",
       className,
     )}
     {...props}
@@ -93,7 +119,7 @@ const Overall = React.forwardRef<HTMLDivElement, OverallProps>(
       <div
         ref={ref}
         className={cn(
-          "text-2xl font-heading font-black",
+          "text-2xl font-heading font-black tabular-nums shrink-0",
           getRatingTextColor(value),
           className,
         )}
@@ -112,7 +138,10 @@ const Footer = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <div
     ref={ref}
-    className={cn("flex justify-between items-end", className)}
+    className={cn(
+      "flex justify-between items-end gap-2 mt-auto relative z-20 pointer-events-none",
+      className,
+    )}
     {...props}
   />
 ));
@@ -124,7 +153,7 @@ const Positions = React.forwardRef<
 >(({ className, ...props }, ref) => (
   <div
     ref={ref}
-    className={cn("flex items-center gap-2", className)}
+    className={cn("flex flex-wrap items-center gap-1.5", className)}
     {...props}
   />
 ));
@@ -155,23 +184,31 @@ const PositionBadge = React.forwardRef<HTMLSpanElement, PositionBadgeProps>(
 );
 PositionBadge.displayName = "AllocatedPlayerCard.PositionBadge";
 
-const Action = React.forwardRef<
-  HTMLButtonElement,
-  React.ButtonHTMLAttributes<HTMLButtonElement>
->(({ className, ...props }, ref) => (
-  <button
-    ref={ref}
-    className={cn(
-      "p-1.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-md transition-all duration-200",
-      className,
-    )}
-    {...props}
-  />
-));
+interface ActionProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
+  className?: string;
+  type?: "button" | "submit" | "reset";
+}
+
+const Action = React.forwardRef<HTMLButtonElement, ActionProps>(
+  ({ className, type = "button", ...rest }, ref) => {
+    return (
+      <button
+        type={type}
+        ref={ref}
+        className={cn(
+          "relative z-20 pointer-events-auto p-1.5 text-muted-foreground hover:text-destructive hover:bg-destructive/10 rounded-md transition-all motion-reduce:transition-none duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+          className,
+        )}
+        {...rest}
+      />
+    );
+  },
+);
 Action.displayName = "AllocatedPlayerCard.Action";
 
 export const AllocatedPlayerCard = {
   Root,
+  EditTrigger,
   Header,
   Info,
   Status,
