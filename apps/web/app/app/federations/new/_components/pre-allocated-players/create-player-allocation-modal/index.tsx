@@ -78,6 +78,7 @@ interface CreatePlayerAllocationModalProps {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
   editingAllocation?: PreAllocatedPlayer | null;
+  initialClubId?: string | null;
   selectedClubs: FederationClub[];
   selectedPlayers: TablePlayer[];
   existingAllocations: PreAllocatedPlayer[];
@@ -117,6 +118,7 @@ export function CreatePlayerAllocationModal({
   open: controlledOpen,
   onOpenChange: controlledOnOpenChange,
   editingAllocation = null,
+  initialClubId = null,
   selectedClubs,
   selectedPlayers,
   existingAllocations,
@@ -153,25 +155,12 @@ export function CreatePlayerAllocationModal({
   const selectedPlayerIds = watch("selectedPlayers");
   const selectedClubId = watch("targetClub");
 
-  const otherAllocations = useMemo(
-    () =>
-      editingAllocation
-        ? existingAllocations.filter((item) => item.id !== editingAllocation.id)
-        : existingAllocations,
-    [existingAllocations, editingAllocation],
-  );
-
-  const allocationCountByClub = useMemo(() => {
-    const counts: Record<string, number> = {};
-    for (const item of otherAllocations) {
-      counts[item.allocatedClubId] = (counts[item.allocatedClubId] ?? 0) + 1;
-    }
-    if (selectedClubId && selectedPlayerIds.length > 0) {
-      counts[selectedClubId] =
-        (counts[selectedClubId] ?? 0) + selectedPlayerIds.length;
-    }
-    return counts;
-  }, [otherAllocations, selectedClubId, selectedPlayerIds.length]);
+  const otherAllocations = useMemo(() => {
+    if (!open) return [];
+    return editingAllocation
+      ? existingAllocations.filter((item) => item.id !== editingAllocation.id)
+      : existingAllocations;
+  }, [open, existingAllocations, editingAllocation]);
 
   const alreadyAllocatedPlayerIds = useMemo(
     () => new Set(otherAllocations.map((item) => item.playerId)),
@@ -179,6 +168,7 @@ export function CreatePlayerAllocationModal({
   );
 
   const availablePoolPlayers = useMemo(() => {
+    if (!open) return [];
     const filtered = selectedPlayers.filter(
       (player) => !alreadyAllocatedPlayerIds.has(player.id),
     );
@@ -199,7 +189,7 @@ export function CreatePlayerAllocationModal({
       ];
     }
     return filtered;
-  }, [selectedPlayers, alreadyAllocatedPlayerIds, editingAllocation]);
+  }, [open, selectedPlayers, alreadyAllocatedPlayerIds, editingAllocation]);
 
   const playersMap = useMemo(() => {
     const map: Record<string, TablePlayer> = {};
@@ -216,6 +206,18 @@ export function CreatePlayerAllocationModal({
         .filter((player): player is TablePlayer => Boolean(player)),
     [selectedPlayerIds, playersMap],
   );
+
+  const allocationCountByClub = useMemo(() => {
+    const counts: Record<string, number> = {};
+    for (const item of otherAllocations) {
+      counts[item.allocatedClubId] = (counts[item.allocatedClubId] ?? 0) + 1;
+    }
+    if (selectedClubId && pickedPlayers.length > 0) {
+      counts[selectedClubId] =
+        (counts[selectedClubId] ?? 0) + pickedPlayers.length;
+    }
+    return counts;
+  }, [otherAllocations, selectedClubId, pickedPlayers.length]);
 
   const selectedClub = useMemo(
     () => selectedClubs.find((club) => club.id === selectedClubId) ?? null,
@@ -445,12 +447,17 @@ export function CreatePlayerAllocationModal({
       );
     } else {
       setBlockMessage(null);
+      const preferredClubId =
+        initialClubId &&
+        selectedClubs.some((club) => club.id === initialClubId)
+          ? initialClubId
+          : (selectedClubs[0]?.id ?? "");
       reset({
         selectedPlayers: [],
-        targetClub: selectedClubs[0]?.id ?? "",
+        targetClub: preferredClubId,
       });
     }
-  }, [open, editingAllocation, selectedClubs, reset]);
+  }, [open, editingAllocation, initialClubId, selectedClubs, reset]);
 
   const handleTogglePlayer = (id: string) => {
     setBlockMessage(null);
@@ -568,7 +575,7 @@ export function CreatePlayerAllocationModal({
       <DialogContent className="max-w-5xl w-[calc(100vw-1.5rem)] sm:w-[calc(100vw-2rem)] h-[92dvh] md:h-[86dvh] md:max-h-[820px] border-border p-0 gap-0 shadow-2xl flex flex-col overflow-hidden">
         <form
           onSubmit={handleSubmit(onSubmit)}
-          className="flex flex-col flex-1 min-h-0 md:overflow-hidden overflow-y-auto"
+          className="flex flex-col flex-1 min-h-0 md:overflow-hidden overflow-y-auto scrollbar-thin"
         >
           <DialogHeader className="pl-4 pr-12 py-3.5 sm:pl-5 sm:pr-12 sm:py-4 border-b border-border/60 bg-card/40 shrink-0 text-left space-y-1.5">
             <div className="flex items-center gap-2">
@@ -641,7 +648,7 @@ export function CreatePlayerAllocationModal({
             </div>
 
             {/* Coluna direita: Resumo do Clube + Selecionados + Cotas */}
-            <div className="bg-card/40 border border-border/60 rounded-lg h-full md:overflow-y-auto md:scrollbar-thin flex flex-col">
+            <div className="bg-card/40 border border-border/60 rounded-lg h-full min-h-0 md:overflow-hidden flex flex-col">
               <div className="border-b border-border/40 px-4 py-3 bg-card/30 flex items-center justify-between gap-2 shrink-0">
                 <h3 className="font-heading font-bold tracking-wider text-xs flex items-center gap-2 text-muted-foreground uppercase">
                   <ClipboardList
@@ -657,7 +664,7 @@ export function CreatePlayerAllocationModal({
                 )}
               </div>
 
-              <div className="p-4 flex flex-col gap-5 flex-1">
+              <div className="p-4 flex flex-col gap-5 flex-1 min-h-0 md:overflow-y-auto scrollbar-thin">
                 {/* Resumo visual do clube + barra de ocupação */}
                 {selectedClub ? (
                   <div className="rounded-lg border border-border/70 bg-bento-card p-3 space-y-2.5">

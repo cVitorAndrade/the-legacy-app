@@ -6,16 +6,19 @@ export interface UploadFile {
   id: string;
   file: File;
   name: string;
+  size: number;
   progress: number;
   status: UploadStatus;
   errorMessage?: string;
 }
 
 export interface UploaderOptions {
+  multiple?: boolean;
   validator?: (file: File) => { isValid: boolean; errorMessage?: string };
 }
 
 export function useUploader(options?: UploaderOptions) {
+  const multiple = options?.multiple ?? true;
   const [files, setFiles] = useState<UploadFile[]>([]);
   const [isDragging, setIsDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -40,31 +43,45 @@ export function useUploader(options?: UploaderOptions) {
     };
   }, [clearUploadInterval]);
 
-  const addFiles = useCallback((newFiles: FileList | File[]) => {
-    if (!newFiles || newFiles.length === 0) return;
+  const addFiles = useCallback(
+    (newFiles: FileList | File[]) => {
+      if (!newFiles || newFiles.length === 0) return;
 
-    const newUploads: UploadFile[] = Array.from(newFiles).map((file) => {
-      let isValid = true;
-      let errorMessage: string | undefined = undefined;
+      const sourceFiles = multiple
+        ? Array.from(newFiles)
+        : Array.from(newFiles).slice(0, 1);
 
-      if (validatorRef.current) {
-        const validation = validatorRef.current(file);
-        isValid = validation.isValid;
-        errorMessage = validation.errorMessage;
+      if (!multiple) {
+        clearUploadInterval();
       }
 
-      return {
-        id: `upload-${fileCounterRef.current++}`,
-        file,
-        name: file.name,
-        progress: 0,
-        status: isValid ? "idle" : "error",
-        errorMessage,
-      };
-    });
+      const newUploads: UploadFile[] = sourceFiles.map((file) => {
+        let isValid = true;
+        let errorMessage: string | undefined = undefined;
 
-    setFiles((prevFiles) => [...prevFiles, ...newUploads]);
-  }, []);
+        if (validatorRef.current) {
+          const validation = validatorRef.current(file);
+          isValid = validation.isValid;
+          errorMessage = validation.errorMessage;
+        }
+
+        return {
+          id: `upload-${fileCounterRef.current++}`,
+          file,
+          name: file.name,
+          size: file.size,
+          progress: 0,
+          status: isValid ? "idle" : "error",
+          errorMessage,
+        };
+      });
+
+      setFiles((prevFiles) =>
+        multiple ? [...prevFiles, ...newUploads] : newUploads,
+      );
+    },
+    [clearUploadInterval, multiple],
+  );
 
   const removeFile = useCallback(() => {
     clearUploadInterval();
@@ -75,7 +92,9 @@ export function useUploader(options?: UploaderOptions) {
   }, [clearUploadInterval]);
 
   const onDragOver = useCallback((e: React.DragEvent) => {
+    if (!Array.from(e.dataTransfer.types).includes("Files")) return;
     e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
     setIsDragging(true);
   }, []);
 

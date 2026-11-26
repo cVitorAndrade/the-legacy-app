@@ -53,6 +53,8 @@ export function DraftSetupWizard() {
           <FederationOptUpload
             persistedStatus={state.optStatus}
             persistedFileName={state.optFileName}
+            catalogClubsCount={AVAILABLE_CLUBS.length}
+            catalogPlayersCount={ALL_OPT_PLAYERS.length}
             onStatusChange={setOptStatus}
           />
         </div>
