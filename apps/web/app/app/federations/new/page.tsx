@@ -119,14 +119,20 @@ export default function CreateNewFederationPage() {
       <div className="grid grid-cols-1 lg:grid-cols-6 gap-6 mt-2">
         <div className="lg:col-span-4 flex flex-col gap-6">
           <FederationOptUpload />
-          <SquadStructure />
+          <div id="step1-squad-structure" className="scroll-mt-4">
+            <SquadStructure />
+          </div>
 
           <FederationClubSelector />
 
-          <OverallDistributionManager />
+          <div id="step1-overall-rules" className="scroll-mt-4">
+            <OverallDistributionManager />
+          </div>
           <PreAllocatedPlayers />
 
-          <FederationPlayerSelector />
+          <div id="step1-player-selector" className="scroll-mt-4">
+            <FederationPlayerSelector />
+          </div>
         </div>
 
         <div className="lg:col-span-2">
