@@ -1,0 +1,96 @@
+# THE LEGACY — produto e domínio
+
+Leia este arquivo ao tocar em regra de negócio, nomes de domínio ou fluxo de produto. Tudo marcado `[CONFIRMAR]` é hipótese, não fato.
+
+## Atores
+
+| Ator | Papel |
+| --- | --- |
+| Organizador (cliente B) | Cria e administra ligas; define regras, orçamento e calendário. |
+| Técnico (usuário C) | Participa de uma liga; disputa jogadores no draft e no leilão; gerencia elenco, treinos e finanças. |
+| Admin da plataforma | Opera a plataforma: suporte, cobrança, moderação. [CONFIRMAR] |
+
+## Ciclo de vida de uma liga
+
+1. **Criação** (`identity`, `season`): organização, liga, temporada e convite de técnicos.
+2. **Importação do OPT** (`opt` → `squad`, `skills`): extrai times, jogadores e atributos; gera relatório de divergências.
+3. **Regras do draft** (`draft`): conjunto de regras versionado, validado antes de iniciar.
+4. **Draft e leilão** (`draft`, `auction`, `squad`, `finance`): jogadores mudam de elenco; cada transação gera lançamentos.
+5. **Temporada** (`season`, `training`, `finance`, `gamification`): treinos, salários e prêmios, conquistas e ranking.
+6. **Fechamento** (`season`): resultados finais. [CONFIRMAR] exportação de OPT atualizado.
+
+## Glossário (linguagem ubíqua)
+
+| pt-BR | Código | Definição |
+| --- | --- | --- |
+| Organização | `Organization` | Cliente B2B dona de uma ou mais ligas. [CONFIRMAR] |
+| Liga | `League` | Competição administrada por uma organização, com regras próprias. |
+| Temporada | `Season` | Ciclo da liga, com calendário e fases. |
+| Técnico | `Manager` | Participante que comanda um elenco na liga. |
+| Elenco | `Squad` | Conjunto de jogadores de um técnico, com vagas e limites. |
+| Jogador | `Player` | Atleta do PES 6 (vindo do OPT) com atributos e habilidades. |
+| Draft | `Draft` | Distribuição de jogadores por escolhas, sob regras configuráveis. |
+| Leilão | `Auction` | Disputa de um jogador por lances em tempo real. |
+| Lance | `Bid` | Oferta de um técnico num leilão. |
+| Habilidade | `Skill` | Atributo ou habilidade especial de um jogador. [CONFIRMAR escopo] |
+| Treino | `Training` | Sessão que evolui atributos ou habilidades. |
+| Lançamento | `LedgerEntry` | Registro imutável de movimentação financeira. |
+| Conquista | `Achievement` | Marco desbloqueado por eventos de domínio. |
+| OPT | `OptSnapshot` | Retrato tipado de um arquivo OPT já interpretado. |
+
+## Contextos e responsabilidades
+
+| Contexto | Responsável por | Eventos (sugestões de nome) |
+| --- | --- | --- |
+| `identity` | Usuários, organizações, papéis, convites | `ManagerJoinedLeague` |
+| `season` | Temporadas, calendário, fases | `SeasonStarted`, `SeasonClosed` |
+| `squad` | Elencos, vagas, posse de jogadores | `PlayerAcquired`, `PlayerReleased` |
+| `skills` | Catálogo de atributos e habilidades | `SkillChanged` |
+| `training` | Sessões de treino e evolução | `TrainingCompleted` |
+| `finance` | Ledger imutável, contas, saldos | `LedgerEntryPosted` |
+| `gamification` | Conquistas, XP, rankings | `AchievementUnlocked` |
+| `draft` (motor) | Configuração e validação de regras; execução do draft | `DraftPickMade` |
+| `auction` (motor) | Leilão em tempo real, lances, liquidação | `BidPlaced`, `AuctionSettled` |
+| `opt` (adaptador) | Leitura (e talvez escrita) de arquivos OPT | — |
+
+## Regras de negócio por área
+
+### Draft
+- A organização configura um **conjunto de regras** por liga. Exemplos de tipo de regra: limite de jogadores por posição, teto de orçamento ou salário, tamanho mínimo e máximo de elenco, quotas por nacionalidade ou clube. [CONFIRMAR as regras reais]
+- Cada escolha é validada pelo motor antes de ser confirmada. O motor devolve **todas** as violações, não só a primeira.
+- A configuração é **versionada** e vira imutável quando o draft começa.
+
+### Leilão
+- Leilão por jogador, com lances em tempo real e incremento mínimo; encerra no `endsAt` definido pelo servidor. [CONFIRMAR variante: inglês, selado ou holandês]
+- Anti-sniping (extensão do prazo por lance tardio). [CONFIRMAR]
+- O lance só é aceito se o técnico tem saldo disponível e, se a regra existir, vaga no elenco.
+- Ao encerrar: transferência do jogador + lançamentos no ledger + eventos, de forma atômica.
+
+### Financeiro
+- Toda movimentação (lance vencedor, salário, prêmio, multa, custo de treino) é um lançamento imutável.
+- Saldo = soma dos lançamentos. Correção = estorno.
+- Moeda do jogo, unidade mínima e partidas dobradas: [CONFIRMAR]
+
+### Treino e habilidades
+- Treinos consomem recursos [CONFIRMAR: moeda, tempo ou ambos] e alteram atributos dentro de limites.
+- Alterações de habilidade geram eventos. [CONFIRMAR] se elas se refletem no OPT exportado.
+
+### Gamificação
+- Conquistas, XP e rankings derivam de eventos de domínio.
+- Diretriz: gamificação nunca altera saldo diretamente. Recompensa em moeda entra como lançamento via `finance`.
+
+## Modelo de negócio
+
+B2B2C: a organização (B) contrata a plataforma; seus técnicos (C) a usam. [CONFIRMAR modelo de cobrança: por liga, por técnico, recursos premium]
+
+## Decisões em aberto
+
+Se a tarefa depender de um item abaixo, pergunte ao desenvolvedor. Quando ele responder, mova a resposta para a seção certa e apague o item.
+
+- [ ] Direção do OPT: só importar ou também exportar? Quem é a fonte da verdade em caso de conflito?
+- [ ] Moeda do jogo: nome, unidade mínima, ledger de partidas dobradas?
+- [ ] Variante do leilão, incremento mínimo e anti-sniping.
+- [ ] Reserva de saldo (escrow) ao dar um lance?
+- [ ] Lista real de regras do draft.
+- [ ] Escopo do multi-tenant: organização, liga ou ambos?
+- [ ] Modelo de cobrança do B2B2C.

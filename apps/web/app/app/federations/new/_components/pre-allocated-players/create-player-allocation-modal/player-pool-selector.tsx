@@ -42,7 +42,6 @@ export function PlayerPoolSelector({
         </span>
       </div>
 
-      {/* Input de Busca (shrink-0 para proteger a altura em telas pequenas) */}
       <div className="p-3 border-b border-border/40 shrink-0 bg-background/50">
         <div className="relative group">
           <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground group-focus-within:text-primary transition-colors" />
@@ -142,7 +141,7 @@ export function PlayerPoolSelector({
                       className={cn(
                         "text-2xl font-heading font-black leading-none tabular-nums tracking-tighter",
                         player.overall >= 85
-                          ? "text-rating-great"
+                          ? "text-rating-elite"
                           : "text-foreground/80",
                       )}
                     >

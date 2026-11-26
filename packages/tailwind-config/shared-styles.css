@@ -76,6 +76,12 @@
   --shadow-lg: 0 0 50px 0 rgba(0, 255, 65, 0.05);
   --shadow-xl: 0 0 60px 0 rgba(0, 255, 65, 0.06);
   --shadow-2xl: 0 0 80px 0 rgba(0, 255, 65, 0.08);
+
+  --serie-1: #bf5af2; 
+  --serie-2: #00e5ff; 
+  --serie-3: #ffc800; 
+  --serie-4: #cbd5e1;
+  --serie-5: #ff6b00;
 }
 
 @theme inline {
@@ -135,14 +141,20 @@
   --radius-lg: calc(var(--radius) + 4px);
   --radius-xl: calc(var(--radius) + 8px);
 
-  --shadow-2xs: var(--shadow-2xs);
-  --shadow-xs: var(--shadow-xs);
-  --shadow-sm: var(--shadow-sm);
-  --shadow: var(--shadow);
-  --shadow-md: var(--shadow-md);
-  --shadow-lg: var(--shadow-lg);
-  --shadow-xl: var(--shadow-xl);
-  --shadow-2xl: var(--shadow-2xl);
+  --color-serie-1: var(--serie-1);
+  --color-serie-2: var(--serie-2);
+  --color-serie-3: var(--serie-3);
+  --color-serie-4: var(--serie-4);
+  --color-serie-5: var(--serie-5);
+
+  --shadow-2xs: 0 0 10px 0 var(--tw-shadow-color, rgba(0, 255, 65, 0.01));
+  --shadow-xs: 0 0 15px 0 var(--tw-shadow-color, rgba(0, 255, 65, 0.02));
+  --shadow-sm: 0 0 20px 0 var(--tw-shadow-color, rgba(0, 255, 65, 0.03));
+  --shadow: 0 0 30px 0 var(--tw-shadow-color, rgba(0, 255, 65, 0.04));
+  --shadow-md: 0 0 40px 0 var(--tw-shadow-color, rgba(0, 255, 65, 0.04));
+  --shadow-lg: 0 0 50px 0 var(--tw-shadow-color, rgba(0, 255, 65, 0.05));
+  --shadow-xl: 0 0 60px 0 var(--tw-shadow-color, rgba(0, 255, 65, 0.06));
+  --shadow-2xl: 0 0 80px 0 var(--tw-shadow-color, rgba(0, 255, 65, 0.08));
 
   --font-sans: var(--font-manrope), ui-sans-serif, system-ui, sans-serif;
   --font-heading: var(--font-space), ui-sans-serif, system-ui;
