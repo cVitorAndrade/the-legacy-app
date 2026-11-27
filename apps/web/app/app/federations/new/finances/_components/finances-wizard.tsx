@@ -1,0 +1,147 @@
+"use client";
+
+import { BudgetSection } from "./budget-section";
+import { ControlSection } from "./control-section";
+import { ExtraEconomySection } from "./extra-economy-section";
+import { FinancesContextBar } from "./finances-context-bar";
+import { FinancesSummarySidebar } from "./finances-summary-sidebar";
+import { MatchBonusesSection } from "./match-bonuses-section";
+import { SalariesSection } from "./salaries-section";
+import { SeasonPrizesSection } from "./season-prizes-section";
+import { SpendingBalanceSection } from "./spending-balance-section";
+import {
+  scrollToFinanceSection,
+  useFinancesWizard,
+} from "./use-finances-wizard";
+
+export function FinancesWizard() {
+  const {
+    loansEnabled,
+    divisions,
+    cups,
+    clubs,
+    poolCount,
+    config,
+    draftSaved,
+    submitError,
+    validation,
+    setLoansEnabled,
+    updateConfig,
+    selectCurrencyPreset,
+    setCurrencySymbol,
+    setDivisionBudget,
+    setClubBudget,
+    applyBudgetToAllClubs,
+    addOvrTier,
+    updateOvrTier,
+    removeOvrTier,
+    resetOvrTiers,
+    setCompetitionMatchBonusMode,
+    updateCompetitionMatchBonus,
+    copyGlobalToCompetitionMatchBonus,
+    addPositionPrizeRow,
+    updatePositionPrizeRow,
+    removePositionPrizeRow,
+    resetDivisionPositionPrizes,
+    updateCupPrize,
+    resetCupPrize,
+    addOvrReferenceTier,
+    updateOvrReferenceTier,
+    removeOvrReferenceTier,
+    resetOvrReferenceTiers,
+    saveDraft,
+  } = useFinancesWizard();
+
+  return (
+    <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] 2xl:grid-cols-[minmax(0,1fr)_400px] gap-6 mt-2">
+      <div className="min-w-0 flex flex-col gap-6">
+        <FinancesContextBar
+          loansEnabled={loansEnabled}
+          clubsCount={clubs.length}
+          divisionsCount={divisions.length}
+          cupsCount={cups.length}
+          poolCount={poolCount}
+          onLoansEnabledChange={setLoansEnabled}
+        />
+
+        <BudgetSection
+          config={config}
+          divisions={divisions}
+          clubs={clubs}
+          validation={validation}
+          onUpdateConfig={updateConfig}
+          onSelectCurrencyPreset={selectCurrencyPreset}
+          onCurrencySymbolChange={setCurrencySymbol}
+          onDivisionBudgetChange={setDivisionBudget}
+          onClubBudgetChange={setClubBudget}
+          onApplyBudgetToAllClubs={applyBudgetToAllClubs}
+        />
+
+        <SpendingBalanceSection
+          config={config}
+          onUpdateConfig={updateConfig}
+        />
+
+        <SalariesSection
+          config={config}
+          loansEnabled={loansEnabled}
+          validation={validation}
+          onUpdateConfig={updateConfig}
+          onAddOvrTier={addOvrTier}
+          onUpdateOvrTier={updateOvrTier}
+          onRemoveOvrTier={removeOvrTier}
+          onResetOvrTiers={resetOvrTiers}
+        />
+
+        <MatchBonusesSection
+          config={config}
+          divisions={divisions}
+          cups={cups}
+          validation={validation}
+          onUpdateConfig={updateConfig}
+          onSetCompetitionMode={setCompetitionMatchBonusMode}
+          onUpdateCompetitionValues={updateCompetitionMatchBonus}
+          onCopyGlobalToCompetition={copyGlobalToCompetitionMatchBonus}
+        />
+
+        <SeasonPrizesSection
+          config={config}
+          divisions={divisions}
+          cups={cups}
+          validation={validation}
+          onUpdateConfig={updateConfig}
+          onAddPositionPrizeRow={addPositionPrizeRow}
+          onUpdatePositionPrizeRow={updatePositionPrizeRow}
+          onRemovePositionPrizeRow={removePositionPrizeRow}
+          onResetDivisionPositionPrizes={resetDivisionPositionPrizes}
+          onUpdateCupPrize={updateCupPrize}
+          onResetCupPrize={resetCupPrize}
+        />
+
+        <ControlSection config={config} onUpdateConfig={updateConfig} />
+
+        <ExtraEconomySection
+          config={config}
+          validation={validation}
+          onUpdateConfig={updateConfig}
+          onAddOvrReferenceTier={addOvrReferenceTier}
+          onUpdateOvrReferenceTier={updateOvrReferenceTier}
+          onRemoveOvrReferenceTier={removeOvrReferenceTier}
+          onResetOvrReferenceTiers={resetOvrReferenceTiers}
+        />
+      </div>
+
+      <div className="min-w-0">
+        <FinancesSummarySidebar
+          config={config}
+          loansEnabled={loansEnabled}
+          validation={validation}
+          draftSaved={draftSaved}
+          submitError={submitError}
+          onJumpToSection={scrollToFinanceSection}
+          onSave={saveDraft}
+        />
+      </div>
+    </div>
+  );
+}

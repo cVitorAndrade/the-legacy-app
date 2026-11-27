@@ -1,11 +1,6 @@
-import { Step1Header } from "./_components/step1-header";
-import { DraftSetupWizard } from "./_components/draft-setup-wizard";
+import { redirect } from "next/navigation";
+import { WIZARD_ROUTES } from "./_shared/wizard-steps";
 
-export default function CreateNewFederationPage() {
-  return (
-    <div className="py-4 flex flex-col gap-4">
-      <Step1Header currentStep={1} />
-      <DraftSetupWizard />
-    </div>
-  );
+export default function CreateNewFederationIndexPage() {
+  redirect(WIZARD_ROUTES.setup);
 }
