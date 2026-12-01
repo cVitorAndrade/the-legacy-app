@@ -108,9 +108,7 @@ export function CompetitionsWizard() {
             {leagues.map((league) => {
               const rawTab = activeTabs[league.id];
               const leagueTab: LeagueTabValue =
-                rawTab === "zones" ||
-                rawTab === "schedule" ||
-                rawTab === "registration"
+                rawTab === "zones" || rawTab === "schedule"
                   ? rawTab
                   : "general";
 
@@ -207,9 +205,7 @@ export function CompetitionsWizard() {
               {cups.map((cup) => {
                 const rawTab = activeTabs[cup.id];
                 const cupTab: CupTabValue =
-                  rawTab === "qualification" ||
-                  rawTab === "schedule" ||
-                  rawTab === "registration"
+                  rawTab === "qualification" || rawTab === "schedule"
                     ? rawTab
                     : "general";
 

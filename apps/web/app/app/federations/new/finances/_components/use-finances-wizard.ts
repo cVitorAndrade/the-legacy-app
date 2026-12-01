@@ -1,8 +1,12 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
+import { useRouter } from "next/navigation";
 import z from "zod";
-import { WIZARD_STORAGE_KEYS } from "../../_shared/wizard-steps";
+import {
+  WIZARD_ROUTES,
+  WIZARD_STORAGE_KEYS,
+} from "../../_shared/wizard-steps";
 import {
   AVAILABLE_CLUBS,
   INITIAL_POSITION_COUNTS,
@@ -935,6 +939,7 @@ function extractMaxIdSuffix(ids: string[], fallback: number): number {
 }
 
 export function useFinancesWizard() {
+  const router = useRouter();
   const [state, dispatch] = useReducer(
     financesWizardReducer,
     undefined,
@@ -1120,9 +1125,19 @@ export function useFinancesWizard() {
   const setLoansEnabled = useCallback((loansEnabled: boolean) => {
     dispatch({ type: "SET_LOANS_ENABLED", loansEnabled });
     try {
+      const rawExisting = window.sessionStorage.getItem(
+        WIZARD_STORAGE_KEYS.step4Market,
+      );
+      let existingRecord: Record<string, unknown> = {};
+      if (rawExisting) {
+        const parsed: unknown = JSON.parse(rawExisting);
+        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+          existingRecord = parsed as Record<string, unknown>;
+        }
+      }
       window.sessionStorage.setItem(
         WIZARD_STORAGE_KEYS.step4Market,
-        JSON.stringify({ loansEnabled }),
+        JSON.stringify({ ...existingRecord, loansEnabled }),
       );
     } catch {
       // Ignora indisponibilidade de sessionStorage
@@ -1326,6 +1341,7 @@ export function useFinancesWizard() {
         }),
       );
       dispatch({ type: "MARK_SAVED" });
+      router.push(WIZARD_ROUTES.market);
     } catch {
       dispatch({
         type: "SET_SUBMIT_ERROR",
@@ -1333,7 +1349,7 @@ export function useFinancesWizard() {
           "Não foi possível salvar o rascunho financeiro neste navegador.",
       });
     }
-  }, [state.config, validation.isValid]);
+  }, [router, state.config, validation.isValid]);
 
   return {
     loansEnabled: state.loansEnabled,

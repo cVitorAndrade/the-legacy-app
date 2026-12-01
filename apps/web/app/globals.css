@@ -2,3 +2,12 @@
 @import "@repo/tailwind-config";
 
 @source "../../../packages/ui/src/**/*.{ts,tsx}";
+
+@keyframes carousel-progress {
+  from {
+    transform: scaleX(0);
+  }
+  to {
+    transform: scaleX(1);
+  }
+}

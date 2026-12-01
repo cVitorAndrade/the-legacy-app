@@ -100,8 +100,7 @@ export type CompetitionTabKey =
   | "general"
   | "zones"
   | "qualification"
-  | "schedule"
-  | "registration";
+  | "schedule";
 
 export type ValidationTarget = {
   competitionId: string;

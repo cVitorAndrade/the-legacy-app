@@ -94,6 +94,7 @@ interface SelectableOptionCardProps {
   footerBadge?: string;
   compact?: boolean;
   disabled?: boolean;
+  focusable?: boolean;
   lockedHint?: string;
   accent?: AccentTone;
   className?: string;
@@ -110,6 +111,7 @@ export function SelectableOptionCard({
   footerBadge,
   compact = false,
   disabled = false,
+  focusable = false,
   lockedHint,
   accent = "primary",
   className,
@@ -123,7 +125,7 @@ export function SelectableOptionCard({
       aria-checked={selected}
       aria-disabled={disabled || undefined}
       disabled={disabled}
-      tabIndex={disabled ? -1 : selected ? 0 : -1}
+      tabIndex={disabled ? -1 : selected || focusable ? 0 : -1}
       onClick={() => {
         if (disabled) return;
         onSelect();

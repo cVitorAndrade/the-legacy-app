@@ -1,0 +1,581 @@
+import {
+  DEFAULT_CLUB_DRAW_SEED,
+  createDefaultClubAssignmentPolicy,
+  type ClubAssignmentPolicy,
+  type ClubBindingAuditEntry,
+  type ClubDrawParticipant,
+  type ClubPreferenceRequest,
+  type ClubRosterStar,
+  type OnboardingClub,
+  type OnboardingDivision,
+  type WaitlistEntry,
+} from "../../../_shared/club-assignment";
+import { FEDERATIONS_MOCK_DATA } from "../../../_components/federation-mock-data";
+import {
+  getEffectiveFederationStatus,
+  type Federation,
+  type FederationEffectiveStatus,
+} from "../../../_components/federation-types";
+import { AVAILABLE_CLUBS } from "../../../new/setup/_components/draft-setup-types";
+import type { FederationDeployManifest } from "../../../new/review/_components/review-types";
+
+export interface CurrentOnboardingUser {
+  id: string;
+  name: string;
+  username: string;
+  isNewcomer: boolean;
+}
+
+export interface FederationOnboardingScenario {
+  federationId: string;
+  federationName: string;
+  slug: string;
+  logo?: string;
+  coverImage?: string;
+  seasonLabel: string;
+  patchLabel: string;
+  organizerName: string;
+  admissionStatus: FederationEffectiveStatus;
+  isMidSeason: boolean;
+  isPreDrawnRoster: boolean;
+  isLiveDraftPending: boolean;
+  currencySymbol: string;
+  policy: ClubAssignmentPolicy;
+  divisions: OnboardingDivision[];
+  clubs: OnboardingClub[];
+  drawSeed: string;
+  drawParticipants: ClubDrawParticipant[];
+  preferenceRequests: ClubPreferenceRequest[];
+  waitlist: WaitlistEntry[];
+  auditLog: ClubBindingAuditEntry[];
+  currentUser: CurrentOnboardingUser;
+  initialMemberClubId: string | null;
+  initialEnteredWithoutClub: boolean;
+}
+
+const DIVISION_COLOR_PALETTE = [
+  "#9cff93",
+  "#00e3fd",
+  "#ffe333",
+  "#ff6e81",
+] as const;
+
+const MOCK_MANAGERS: ReadonlyArray<{
+  id: string;
+  name: string;
+  username: string;
+}> = [
+  { id: "mgr-01", name: "Lucas Ferreira", username: "lucas_pes6" },
+  { id: "mgr-02", name: "Mateus Rocha", username: "mrocha_ml" },
+  { id: "mgr-03", name: "Thiago Mendes", username: "tmendes99" },
+  { id: "mgr-04", name: "Gabriel Alves", username: "galves_x1" },
+  { id: "mgr-05", name: "Bruno Oliveira", username: "brunooliv" },
+  { id: "mgr-06", name: "Felipe Cardoso", username: "fcardoso" },
+  { id: "mgr-07", name: "Diego Santos", username: "diegosfc" },
+  { id: "mgr-08", name: "Rodrigo Lima", username: "rlima_pro" },
+  { id: "mgr-09", name: "André Martins", username: "amartins" },
+  { id: "mgr-10", name: "Caio Ribeiro", username: "caiorib" },
+  { id: "mgr-11", name: "Vinícius Prado", username: "vprado" },
+  { id: "mgr-12", name: "Rafael Nogueira", username: "rnogueira" },
+];
+
+const CLUB_STARS_BY_ID: Record<string, ClubRosterStar[]> = {
+  rma: [
+    { id: "s-rma-1", name: "Zidane", position: "AMF", overall: 95, isPreAllocated: true },
+    { id: "s-rma-2", name: "Casillas", position: "GK", overall: 92 },
+    { id: "s-rma-3", name: "Sergio Ramos", position: "RB", overall: 86 },
+  ],
+  bar: [
+    { id: "s-bar-1", name: "Ronaldinho", position: "SS", overall: 98, isPreAllocated: true },
+    { id: "s-bar-2", name: "Eto'o", position: "CF", overall: 93 },
+    { id: "s-bar-3", name: "Puyol", position: "CB", overall: 91 },
+  ],
+  mil: [
+    { id: "s-mil-1", name: "Nesta", position: "CB", overall: 94, isPreAllocated: true },
+    { id: "s-mil-2", name: "Kaká", position: "AMF", overall: 93 },
+    { id: "s-mil-3", name: "Pirlo", position: "DMF", overall: 90 },
+  ],
+  juv: [
+    { id: "s-juv-1", name: "Buffon", position: "GK", overall: 96, isPreAllocated: true },
+    { id: "s-juv-2", name: "Del Piero", position: "SS", overall: 91 },
+    { id: "s-juv-3", name: "Zambrotta", position: "RB", overall: 89 },
+  ],
+  int: [
+    { id: "s-int-1", name: "Adriano", position: "CF", overall: 96 },
+    { id: "s-int-2", name: "Zanetti", position: "RB", overall: 90 },
+    { id: "s-int-3", name: "Samuel", position: "CB", overall: 89 },
+  ],
+  mun: [
+    { id: "s-mun-1", name: "Rooney", position: "CF", overall: 91 },
+    { id: "s-mun-2", name: "Van der Sar", position: "GK", overall: 90 },
+    { id: "s-mun-3", name: "Ferdinand", position: "CB", overall: 89 },
+  ],
+  che: [
+    { id: "s-che-1", name: "Lampard", position: "CMF", overall: 92 },
+    { id: "s-che-2", name: "Drogba", position: "CF", overall: 91 },
+    { id: "s-che-3", name: "Carvalho", position: "CB", overall: 88 },
+  ],
+  ars: [
+    { id: "s-ars-1", name: "Henry", position: "CF", overall: 97 },
+    { id: "s-ars-2", name: "Fàbregas", position: "CMF", overall: 87 },
+    { id: "s-ars-3", name: "Kolo Touré", position: "CB", overall: 86 },
+  ],
+  liv: [
+    { id: "s-liv-1", name: "Gerrard", position: "CMF", overall: 92 },
+    { id: "s-liv-2", name: "Xabi Alonso", position: "DMF", overall: 88 },
+    { id: "s-liv-3", name: "Hyypiä", position: "CB", overall: 84 },
+  ],
+  bay: [
+    { id: "s-bay-1", name: "Oliver Kahn", position: "GK", overall: 91 },
+    { id: "s-bay-2", name: "Ballack", position: "AMF", overall: 90 },
+    { id: "s-bay-3", name: "Makaay", position: "CF", overall: 88 },
+  ],
+  pal: [
+    { id: "s-pal-1", name: "Marcos", position: "GK", overall: 84 },
+    { id: "s-pal-2", name: "Edmundo", position: "CF", overall: 85 },
+    { id: "s-pal-3", name: "Juninho Paulista", position: "AMF", overall: 83 },
+  ],
+  atm: [
+    { id: "s-atm-1", name: "Fernando Torres", position: "CF", overall: 89 },
+    { id: "s-atm-2", name: "Maxi Rodríguez", position: "RMF", overall: 85 },
+    { id: "s-atm-3", name: "Perea", position: "CB", overall: 83 },
+  ],
+};
+
+const DEFAULT_CURRENT_USER: CurrentOnboardingUser = {
+  id: "current-user",
+  name: "Você (Técnico)",
+  username: "tecnico_legacy",
+  isNewcomer: true,
+};
+
+function buildDivisionsFromFederation(
+  federation: Federation,
+): OnboardingDivision[] {
+  const leagues = (federation.details?.competitions ?? []).filter(
+    (comp) => comp.type === "league",
+  );
+
+  if (leagues.length === 0) {
+    return [
+      {
+        id: "div-main",
+        name: "Divisão Única",
+        acronym: "DIV",
+        divisionLevel: 1,
+        color: DIVISION_COLOR_PALETTE[0],
+        clubsCount: Math.min(AVAILABLE_CLUBS.length, 12),
+      },
+    ];
+  }
+
+  return leagues.slice(0, 3).map((league, index) => ({
+    id: `div-${index + 1}`,
+    name: league.name,
+    acronym: `D${index + 1}`,
+    divisionLevel: index + 1,
+    color:
+      DIVISION_COLOR_PALETTE[index % DIVISION_COLOR_PALETTE.length] ?? "#9cff93",
+    clubsCount: league.clubsCount ?? 12,
+  }));
+}
+
+function getDefaultStarsForClub(clubId: string, baseOvr: number): ClubRosterStar[] {
+  const mapped = CLUB_STARS_BY_ID[clubId];
+  if (mapped) {
+    return mapped;
+  }
+  return [
+    { id: `s-${clubId}-1`, name: "Capitão Titular", position: "CMF", overall: Math.min(95, Math.round(baseOvr + 4)) },
+    { id: `s-${clubId}-2`, name: "Camisa 9", position: "CF", overall: Math.min(94, Math.round(baseOvr + 3)) },
+    { id: `s-${clubId}-3`, name: "Zagueiro Central", position: "CB", overall: Math.min(91, Math.round(baseOvr + 1)) },
+  ];
+}
+
+export function buildOnboardingScenarioFromCatalogFederation(
+  federation: Federation,
+): FederationOnboardingScenario {
+  const effectiveStatus = getEffectiveFederationStatus(federation);
+  const policy =
+    federation.clubAssignment ?? createDefaultClubAssignmentPolicy();
+  const divisions = buildDivisionsFromFederation(federation);
+  const isFull = effectiveStatus === "full";
+  const isMidSeason =
+    federation.id === "1" ||
+    federation.id === "6" ||
+    federation.id === "9" ||
+    federation.id === "12";
+  const isPreDrawnRoster =
+    policy.hidePreDrawnRoster || federation.id === "5" || federation.id === "1";
+  const isLiveDraftPending =
+    policy.mode === "club_draw" && !isMidSeason && !isFull;
+
+  const clubsSlice = AVAILABLE_CLUBS.slice(0, 12);
+  const occupiedTargetCount = isFull
+    ? clubsSlice.length
+    : policy.mode === "club_draw"
+      ? 4
+      : 6;
+
+  const clubs: OnboardingClub[] = clubsSlice.map((club, index) => {
+    const divisionIndex = Math.min(
+      divisions.length - 1,
+      Math.floor((index * divisions.length) / clubsSlice.length),
+    );
+    const division = divisions[divisionIndex]!;
+    const isOccupied = index < occupiedTargetCount;
+    const manager = isOccupied
+      ? MOCK_MANAGERS[index % MOCK_MANAGERS.length]!
+      : null;
+
+    const baseOvr = Number((84.8 - index * 0.35).toFixed(1));
+    const baseBudget =
+      division.divisionLevel === 1
+        ? 145_000_000 - index * 3_500_000
+        : 105_000_000 - (index % 6) * 2_500_000;
+
+    return {
+      id: club.id,
+      name: club.name,
+      abbreviation: club.abbreviation,
+      logoUrl: club.logoUrl,
+      divisionId: division.id,
+      divisionName: division.name,
+      divisionLevel: division.divisionLevel,
+      budget: Math.max(40_000_000, baseBudget),
+      currencySymbol: "€",
+      averageOvr: baseOvr,
+      squadCount: 20,
+      highlightPlayers: getDefaultStarsForClub(club.id, baseOvr),
+      standing: isMidSeason
+        ? {
+            position: (index % 6) + 1,
+            played: 10,
+            points: Math.max(6, 25 - (index % 6) * 3),
+            wins: Math.max(1, 8 - (index % 6)),
+            draws: 1,
+            losses: Math.min(8, 1 + (index % 6)),
+          }
+        : null,
+      isEconomyFrozen: isMidSeason && !isOccupied,
+      managerId: manager?.id ?? null,
+      managerName: manager?.name ?? null,
+      managerUsername: manager?.username ?? null,
+      version: isOccupied ? 2 : 1,
+    };
+  });
+
+  const vacantClubs = clubs.filter((club) => club.managerId === null);
+
+  const preferenceRequests: ClubPreferenceRequest[] = [];
+  if (policy.mode === "admin_assign" && vacantClubs.length >= 2) {
+    preferenceRequests.push(
+      {
+        id: "req-mock-1",
+        memberId: "cand-01",
+        memberName: "Henrique Duarte",
+        memberUsername: "hduarte_pes",
+        isNewcomer: true,
+        preferredClubIds: vacantClubs.slice(0, 2).map((c) => c.id),
+        anyAvailableClub: false,
+        note: "Jogo todos os dias após 20h no PES6J, conexão cabeada 30ms.",
+        status: "pending",
+        assignedClubId: null,
+        submittedAtIso: "2026-11-28T13:15:00.000Z",
+        resolvedAtIso: null,
+        resolvedBy: null,
+      },
+      {
+        id: "req-mock-2",
+        memberId: "cand-02",
+        memberName: "Pedro Vasconcelos",
+        memberUsername: "pvasco_ml",
+        isNewcomer: false,
+        preferredClubIds: [],
+        anyAvailableClub: true,
+        note: "Veterano de Master Liga, aceito qualquer clube disponível.",
+        status: "pending",
+        assignedClubId: null,
+        submittedAtIso: "2026-11-28T14:05:00.000Z",
+        resolvedAtIso: null,
+        resolvedBy: null,
+      },
+    );
+  }
+
+  // Se o status no catálogo é "pending", pré-registra a solicitação do usuário atual
+  if (effectiveStatus === "pending" && vacantClubs.length > 0) {
+    preferenceRequests.unshift({
+      id: "req-current-user",
+      memberId: DEFAULT_CURRENT_USER.id,
+      memberName: DEFAULT_CURRENT_USER.name,
+      memberUsername: DEFAULT_CURRENT_USER.username,
+      isNewcomer: DEFAULT_CURRENT_USER.isNewcomer,
+      preferredClubIds: vacantClubs.slice(0, 2).map((c) => c.id),
+      anyAvailableClub: false,
+      note: "Solicitação enviada pelo catálogo de federações aguardando avaliação da diretoria.",
+      status: "pending",
+      assignedClubId: null,
+      submittedAtIso: "2026-11-28T14:40:00.000Z",
+      resolvedAtIso: null,
+      resolvedBy: null,
+    });
+  }
+
+  const drawParticipants: ClubDrawParticipant[] = [
+    {
+      memberId: DEFAULT_CURRENT_USER.id,
+      memberName: DEFAULT_CURRENT_USER.name,
+      memberUsername: DEFAULT_CURRENT_USER.username,
+      isNewcomer: DEFAULT_CURRENT_USER.isNewcomer,
+      checkedIn: false,
+      checkedInAtIso: null,
+    },
+    {
+      memberId: "lobby-01",
+      memberName: "Henrique Duarte",
+      memberUsername: "hduarte_pes",
+      isNewcomer: true,
+      checkedIn: true,
+      checkedInAtIso: "2026-11-28T12:10:00.000Z",
+    },
+    {
+      memberId: "lobby-02",
+      memberName: "Pedro Vasconcelos",
+      memberUsername: "pvasco_ml",
+      isNewcomer: false,
+      checkedIn: true,
+      checkedInAtIso: "2026-11-28T12:18:00.000Z",
+    },
+    {
+      memberId: "lobby-03",
+      memberName: "Gustavo Nery",
+      memberUsername: "gnery_06",
+      isNewcomer: false,
+      checkedIn: true,
+      checkedInAtIso: "2026-11-28T12:25:00.000Z",
+    },
+    {
+      memberId: "lobby-04",
+      memberName: "Igor Teixeira",
+      memberUsername: "igorteixeira",
+      isNewcomer: true,
+      checkedIn: true,
+      checkedInAtIso: "2026-11-28T12:42:00.000Z",
+    },
+    {
+      memberId: "lobby-05",
+      memberName: "Danilo Braga",
+      memberUsername: "dbraga_br",
+      isNewcomer: true,
+      checkedIn: true,
+      checkedInAtIso: "2026-11-28T13:02:00.000Z",
+    },
+  ];
+
+  const waitlist: WaitlistEntry[] = isFull
+    ? [
+        {
+          memberId: "wl-01",
+          memberName: "Eduardo Queiroz",
+          memberUsername: "equeiroz",
+          joinedAtIso: "2026-11-27T19:00:00.000Z",
+          position: 1,
+        },
+        {
+          memberId: "wl-02",
+          memberName: "Marcelo Lins",
+          memberUsername: "mlins_pes",
+          joinedAtIso: "2026-11-28T09:30:00.000Z",
+          position: 2,
+        },
+      ]
+    : [];
+
+  return {
+    federationId: federation.id,
+    federationName: federation.name,
+    slug: federation.name
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/^-+|-+$/g, ""),
+    logo: federation.logo,
+    coverImage: federation.coverImage,
+    seasonLabel: federation.details?.seasonLabel ?? "Temporada 01",
+    patchLabel: federation.patch ?? "PES 6 Vanilla",
+    organizerName: federation.details?.organizer ?? "Comissão Organizadora",
+    admissionStatus: effectiveStatus,
+    isMidSeason,
+    isPreDrawnRoster,
+    isLiveDraftPending,
+    currencySymbol: "€",
+    policy,
+    divisions,
+    clubs,
+    drawSeed: DEFAULT_CLUB_DRAW_SEED,
+    drawParticipants,
+    preferenceRequests,
+    waitlist,
+    auditLog: [
+      {
+        id: `audit-init-${federation.id}`,
+        action: "entered_without_club",
+        actorName: federation.details?.organizer ?? "Sistema",
+        summary: `Lobby de vínculo aberto para ${federation.details?.seasonLabel ?? "Temporada 01"} (${clubs.length - vacantClubs.length}/${clubs.length} clubes ocupados).`,
+        timestampIso: "2026-11-28T11:00:00.000Z",
+      },
+    ],
+    currentUser: DEFAULT_CURRENT_USER,
+    initialMemberClubId: null,
+    initialEnteredWithoutClub: false,
+  };
+}
+
+export function getCatalogOnboardingScenarioById(
+  federationId: string,
+): FederationOnboardingScenario | null {
+  const federation = FEDERATIONS_MOCK_DATA.find(
+    (item) => item.id === federationId,
+  );
+  if (!federation) {
+    return null;
+  }
+  return buildOnboardingScenarioFromCatalogFederation(federation);
+}
+
+export function buildOnboardingScenarioFromDeployManifest(
+  federationId: string,
+  manifest: FederationDeployManifest,
+): FederationOnboardingScenario {
+  const divisions: OnboardingDivision[] =
+    manifest.competitions.leagues.length > 0
+      ? manifest.competitions.leagues.map((league, index) => ({
+          id: league.id,
+          name: league.name || `${league.divisionLevel}ª Divisão`,
+          acronym: league.acronym || `D${league.divisionLevel}`,
+          divisionLevel: league.divisionLevel,
+          color:
+            DIVISION_COLOR_PALETTE[index % DIVISION_COLOR_PALETTE.length] ??
+            "#9cff93",
+          clubsCount: league.clubsCount,
+        }))
+      : [
+          {
+            id: "div-1",
+            name: "Divisão Principal",
+            acronym: "DIV",
+            divisionLevel: 1,
+            color: "#9cff93",
+            clubsCount: manifest.baseSetup.selectedClubIds.length,
+          },
+        ];
+
+  const clubLookup = new Map(AVAILABLE_CLUBS.map((club) => [club.id, club]));
+  const rosterByClubId = new Map(
+    (manifest.draft.rosterSnapshot?.clubs ?? []).map((entry) => [
+      entry.clubId,
+      entry,
+    ]),
+  );
+
+  const selectedIds = manifest.baseSetup.selectedClubIds;
+  const clubs: OnboardingClub[] = selectedIds.map((clubId, index) => {
+    const baseClub = clubLookup.get(clubId);
+    const divisionIndex = Math.min(
+      divisions.length - 1,
+      Math.floor((index * divisions.length) / Math.max(1, selectedIds.length)),
+    );
+    const division = divisions[divisionIndex]!;
+    const rosterEntry = rosterByClubId.get(clubId);
+    const avgOvr =
+      rosterEntry?.averageOvr ?? Number((84.2 - index * 0.2).toFixed(1));
+
+    return {
+      id: clubId,
+      name: baseClub?.name ?? clubId.toUpperCase(),
+      abbreviation: baseClub?.abbreviation ?? clubId.slice(0, 3).toUpperCase(),
+      logoUrl: baseClub?.logoUrl ?? "",
+      divisionId: division.id,
+      divisionName: division.name,
+      divisionLevel: division.divisionLevel,
+      budget: division.divisionLevel === 1 ? 120_000_000 : 90_000_000,
+      currencySymbol: manifest.finances.currencySymbol || "€",
+      averageOvr: avgOvr,
+      squadCount:
+        rosterEntry?.playerIds.length ??
+        manifest.baseSetup.positionCounts.goalkeepers +
+          manifest.baseSetup.positionCounts.defenders +
+          manifest.baseSetup.positionCounts.midfielders +
+          manifest.baseSetup.positionCounts.forwards,
+      highlightPlayers: getDefaultStarsForClub(clubId, avgOvr),
+      standing: null,
+      isEconomyFrozen: false,
+      managerId: null,
+      managerName: null,
+      managerUsername: null,
+      version: 1,
+    };
+  });
+
+  const isPreDrawnRoster = manifest.draft.rosterSnapshot !== null;
+  const isLiveDraftPending =
+    manifest.draft.draftMode !== "balanced_auto" ||
+    manifest.draft.executionTiming === "post_deploy";
+
+  const drawParticipants: ClubDrawParticipant[] = [
+    {
+      memberId: DEFAULT_CURRENT_USER.id,
+      memberName: DEFAULT_CURRENT_USER.name,
+      memberUsername: DEFAULT_CURRENT_USER.username,
+      isNewcomer: DEFAULT_CURRENT_USER.isNewcomer,
+      checkedIn: false,
+      checkedInAtIso: null,
+    },
+    ...MOCK_MANAGERS.slice(0, Math.max(0, clubs.length - 1)).map(
+      (mgr, idx) => ({
+        memberId: mgr.id,
+        memberName: mgr.name,
+        memberUsername: mgr.username,
+        isNewcomer: idx % 2 === 0,
+        checkedIn: true,
+        checkedInAtIso: "2026-11-28T14:00:00.000Z",
+      }),
+    ),
+  ];
+
+  return {
+    federationId,
+    federationName: manifest.identity.name,
+    slug: manifest.identity.slug,
+    seasonLabel: manifest.identity.seasonName,
+    patchLabel: manifest.identity.patchLabel,
+    organizerName: "Você (Organizador)",
+    admissionStatus:
+      manifest.identity.visibility === "public" ? "open" : "request",
+    isMidSeason: false,
+    isPreDrawnRoster,
+    isLiveDraftPending,
+    currencySymbol: manifest.finances.currencySymbol || "€",
+    policy: manifest.clubAssignment,
+    divisions,
+    clubs,
+    drawSeed: manifest.draft.seed || DEFAULT_CLUB_DRAW_SEED,
+    drawParticipants,
+    preferenceRequests: [],
+    waitlist: [],
+    auditLog: [
+      {
+        id: `audit-deploy-${federationId}`,
+        action: "entered_without_club",
+        actorName: "Deploy Passo 06",
+        summary: `Federação provisionada localmente (${clubs.length} clubes prontos para vínculo).`,
+        timestampIso: "2026-11-28T15:00:00.000Z",
+      },
+    ],
+    currentUser: DEFAULT_CURRENT_USER,
+    initialMemberClubId: null,
+    initialEnteredWithoutClub: false,
+  };
+}

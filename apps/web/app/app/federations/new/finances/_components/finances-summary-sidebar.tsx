@@ -3,12 +3,11 @@
 import Link from "next/link";
 import {
   ArrowLeft,
+  ArrowRight,
   Banknote,
   Calculator,
-  CheckCircle2,
   Coins,
   Lock,
-  Save,
   ShieldCheck,
   Trophy,
 } from "lucide-react";
@@ -496,7 +495,8 @@ export function FinancesSummarySidebar({
                 )}
                 {validation.warningCount > 0 && (
                   <span className="px-1.5 py-0.5 rounded-sm bg-quaternary/15 text-quaternary">
-                    {validation.warningCount} avisos
+                    {validation.warningCount}{" "}
+                    {validation.warningCount === 1 ? "aviso" : "avisos"}
                   </span>
                 )}
               </div>
@@ -551,12 +551,8 @@ export function FinancesSummarySidebar({
             >
               {validation.isValid ? (
                 <>
-                  {draftSaved ? "Finanças Salvas" : "Salvar Rascunho"}
-                  {draftSaved ? (
-                    <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
-                  ) : (
-                    <Save className="w-4 h-4" aria-hidden="true" />
-                  )}
+                  Avançar para Operação
+                  <ArrowRight className="w-4 h-4" aria-hidden="true" />
                 </>
               ) : (
                 <>
@@ -595,7 +591,7 @@ export function FinancesSummarySidebar({
                 : draftSaved
                   ? "Rascunho financeiro salvo • Próximo: Operação & Mercado"
                   : validation.isValid
-                    ? "Passo 03 validado e pronto para salvar"
+                    ? "Passo 03 validado • Próximo: Operação & Mercado"
                     : "Resolva os itens bloqueantes para liberar"}
             </p>
           </CardFooter>

@@ -55,6 +55,15 @@ Leia este arquivo ao tocar em regra de negócio, nomes de domínio ou fluxo de p
 
 ## Regras de negócio por área
 
+### Filiação e Vínculo a Clubes
+- **Dois momentos distintos:** entrar na federação (`community_members` com papel `owner | admin | commissioner | member` e `clubId` opcional) é separado de assumir um clube (`clubId` vinculado na temporada). Isso permite organizadores que só administram, espectadores em modo leitura, fila de espera e troca de técnico no meio da temporada (com economia congelada enquanto o clube está vago).
+- **Três modos configuráveis por federação (`clubAssignmentMode`):**
+  1. `self_pick` (**Escolha Livre**): o técnico assume um clube vago na tela intermediária de vínculo, com validação atômica/concorrência otimista no servidor. Suporta **Escolha às cegas** (`hidePreDrawnRoster`, ocultando elenco/OVR pré-sorteado até confirmar) e restrição de novatos à última divisão (`restrictNewcomersToLowestDivision`).
+  2. `admin_assign` (**Admin Atribui**): o técnico envia até 3 clubes em ordem de preferência (ou marca *"Qualquer clube disponível"*), e a comissão aprova vinculando o clube; ou o admin atribui diretamente no painel.
+  3. `club_draw` (**Sorteio de Clubes**): os técnicos confirmam presença no Lobby de Pré-Temporada e o organizador executa sorteio determinístico por seed auditável (com opção de potes por divisão).
+- **Fila de espera e acesso sem clube:** quando todos os clubes estiverem ocupados, membros podem entrar em fila FIFO (`allowWaitlistWhenFull`); organizadores ou espectadores podem continuar sem ocupar vaga de clube (`allowSpectatorOrAdminWithoutClub`).
+- **Sinergia com o Draft:** quando o draft de jogadores ocorre pós-deploy/ao vivo, o vínculo de clube acontece obrigatoriamente antes da abertura da sala de draft.
+
 ### Draft
 - A organização configura um **conjunto de regras** por liga. Exemplos de tipo de regra: limite de jogadores por posição, teto de orçamento ou salário, tamanho mínimo e máximo de elenco, quotas por nacionalidade ou clube. [CONFIRMAR as regras reais]
 - Cada escolha é validada pelo motor antes de ser confirmada. O motor devolve **todas** as violações, não só a primeira.

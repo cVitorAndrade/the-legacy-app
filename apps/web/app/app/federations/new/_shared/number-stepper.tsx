@@ -5,7 +5,12 @@ import { Input } from "@repo/ui/components/ui/input";
 import { cn } from "@repo/ui/lib/utils";
 import { Minus, Plus } from "lucide-react";
 
-type StepperTone = "primary" | "secondary" | "tertiary" | "neutral";
+type StepperTone =
+  | "primary"
+  | "secondary"
+  | "tertiary"
+  | "quaternary"
+  | "neutral";
 
 const TONE_STYLES: Record<
   StepperTone,
@@ -29,6 +34,11 @@ const TONE_STYLES: Record<
       "border-tertiary/40 text-tertiary focus-within:ring-tertiary/40 shadow-tertiary/5",
     button: "hover:bg-tertiary/10 text-tertiary",
   },
+  quaternary: {
+    wrapper:
+      "border-quaternary/50 text-quaternary focus-within:ring-quaternary/40 shadow-quaternary/5",
+    button: "hover:bg-quaternary/10 text-quaternary",
+  },
   neutral: {
     wrapper: "border-border/60 text-foreground focus-within:ring-ring/40",
     button: "hover:bg-muted/40 text-muted-foreground hover:text-foreground",
@@ -46,6 +56,7 @@ interface NumberStepperProps {
   tone?: StepperTone;
   disabled?: boolean;
   label?: string;
+  describedBy?: string;
   className?: string;
 }
 
@@ -60,6 +71,7 @@ export function NumberStepper({
   tone = "primary",
   disabled = false,
   label = "Valor",
+  describedBy,
   className,
 }: NumberStepperProps) {
   const styles = TONE_STYLES[tone];
@@ -169,6 +181,7 @@ export function NumberStepper({
           aria-valuenow={value}
           aria-valuetext={suffix ? `${value} ${suffix}` : String(value)}
           aria-label={id ? undefined : label}
+          aria-describedby={describedBy}
           value={isEditing ? draft : String(value)}
           disabled={disabled}
           onFocus={handleFocus}

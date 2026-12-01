@@ -27,7 +27,6 @@ import {
   type CupQualificationSourceType,
   type LeagueConfig,
 } from "./types";
-import { CompetitionRegistrationTab } from "./tabs/competition-registration-tab";
 import { CompetitionScheduleTab } from "./tabs/competition-schedule-tab";
 import { CupGeneralTab } from "./tabs/cup-general-tab";
 import { CupQualificationTab } from "./tabs/cup-qualification-tab";
@@ -54,8 +53,7 @@ interface CupAccordionItemProps {
 const CUP_TAB_ITEMS = [
   { value: "general", label: "Geral & Formato" },
   { value: "qualification", label: "Classificação & Vagas" },
-  { value: "schedule", label: "Calendário & Prazos" },
-  { value: "registration", label: "Registro & Aprovação" },
+  { value: "schedule", label: "Calendário" },
 ] as const;
 
 export type CupTabValue = (typeof CUP_TAB_ITEMS)[number]["value"];
@@ -275,18 +273,6 @@ export function CupAccordionItem({
                 otherCompetitions={otherCompetitions}
                 accent="secondary"
                 unitLabel="fase"
-                onUpdate={onUpdate}
-              />
-            </TabsContent>
-
-            <TabsContent
-              value="registration"
-              className="mt-0 ring-offset-background focus-visible:outline-none"
-            >
-              <CompetitionRegistrationTab
-                competitionId={cup.id}
-                settings={cup}
-                accent="secondary"
                 onUpdate={onUpdate}
               />
             </TabsContent>

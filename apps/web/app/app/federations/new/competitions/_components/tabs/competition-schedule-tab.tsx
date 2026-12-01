@@ -1,13 +1,6 @@
 "use client";
 
-import {
-  AlertCircle,
-  Bell,
-  CalendarClock,
-  Clock,
-  RefreshCcw,
-} from "lucide-react";
-import { FieldGroup } from "@repo/ui/components/ui/field";
+import { CalendarClock, Info, RefreshCcw } from "lucide-react";
 import { Input } from "@repo/ui/components/ui/input";
 import { Label } from "@repo/ui/components/ui/label";
 import {
@@ -21,7 +14,6 @@ import { cn } from "@repo/ui/lib/utils";
 import {
   WEEKDAYS,
   type CompetitionReference,
-  type ExpireAction,
   type RoundDateModel,
   type ScheduleSettings,
   type StartTrigger,
@@ -94,33 +86,6 @@ const ROUND_MODEL_OPTIONS: {
     value: "none",
     label: "Sem Datas",
     description: "A competição opera sem calendário fixo de datas.",
-  },
-];
-
-const EXPIRE_ACTION_OPTIONS: {
-  value: ExpireAction;
-  label: string;
-  description: string;
-}[] = [
-  {
-    value: "notify",
-    label: "Notificar Admin",
-    description: "O admin recebe alerta e decide o encaminhamento.",
-  },
-  {
-    value: "wo",
-    label: "W.O. Automático",
-    description: "Partida encerrada por W.O. conforme regulamento.",
-  },
-  {
-    value: "extend",
-    label: "Extensão Automática",
-    description: "Prazo prorrogado automaticamente por horas extras.",
-  },
-  {
-    value: "not_played",
-    label: "Não Realizada",
-    description: "Confronto marcado como não realizado no ciclo.",
   },
 ];
 
@@ -345,108 +310,9 @@ export function CompetitionScheduleTab({
             </div>
           )}
         </div>
-      </SectionCard>
 
-      <SectionCard
-        title="Prazos e Expiração"
-        description={`Determine o tempo máximo para registro das partidas e as automações de virada de ${unitLabel}.`}
-        icon={<Clock className="w-4 h-4" />}
-        accent={accent}
-      >
-        <div className="flex flex-col gap-2">
-          <Label
-            htmlFor={`${competitionId}-result-deadline`}
-            className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest flex items-center gap-1.5"
-          >
-            <Clock className={cn("w-3.5 h-3.5", iconAccent)} aria-hidden="true" />
-            Prazo para Registrar Resultado
-          </Label>
-          <NumberStepper
-            id={`${competitionId}-result-deadline`}
-            label="Prazo para registrar resultado em horas"
-            value={settings.resultDeadlineHours}
-            onChange={(resultDeadlineHours) =>
-              onUpdate({ resultDeadlineHours })
-            }
-            min={1}
-            max={336}
-            suffix="h"
-            tone={accent}
-            className="max-w-xs"
-          />
-          <p className="text-[11px] text-muted-foreground">
-            Após a abertura da {unitLabel}, os técnicos têm essa janela para
-            registrar o placar da partida.
-          </p>
-        </div>
-
-        <div className="flex flex-col gap-3">
-          <SelectableOptionGroup
-            id={`${competitionId}-expire-action-label`}
-            label="Ação ao Expirar o Prazo"
-            labelIcon={<AlertCircle className="w-3.5 h-3.5" />}
-            accent={accent}
-            gridClassName="grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5"
-          >
-            {EXPIRE_ACTION_OPTIONS.map((opt) => (
-              <SelectableOptionCard
-                key={opt.value}
-                compact
-                accent={accent}
-                selected={settings.expireAction === opt.value}
-                onSelect={() => onUpdate({ expireAction: opt.value })}
-                title={opt.label}
-                description={opt.description}
-              />
-            ))}
-          </SelectableOptionGroup>
-
-          {settings.expireAction === "extend" && (
-            <div
-              className={cn(
-                "pl-4 border-l-2 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-1 duration-150",
-                borderAccent,
-              )}
-            >
-              <div className="flex flex-col gap-2">
-                <Label
-                  htmlFor={`${competitionId}-extend-hours`}
-                  className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
-                >
-                  Prorrogação automática
-                </Label>
-                <NumberStepper
-                  id={`${competitionId}-extend-hours`}
-                  label="Horas de extensão automática"
-                  value={settings.expireExtendHours}
-                  onChange={(expireExtendHours) =>
-                    onUpdate({ expireExtendHours })
-                  }
-                  min={1}
-                  max={168}
-                  suffix="h"
-                  tone={accent}
-                  className="max-w-xs"
-                />
-              </div>
-            </div>
-          )}
-        </div>
-
-        <FieldGroup className="w-full gap-3 pt-2 border-t border-border/40">
-          <ToggleSettingRow
-            id={`${competitionId}-early-warning`}
-            title="Aviso Antecipado de Prazo"
-            description={`Notifica ambos os técnicos antes do encerramento do prazo da ${unitLabel}.`}
-            icon={<Bell className="size-5" />}
-            accent={accent}
-            checked={settings.earlyDeadlineWarning}
-            onCheckedChange={(earlyDeadlineWarning) =>
-              onUpdate({ earlyDeadlineWarning })
-            }
-          />
-
-          {usesRoundDates && (
+        {usesRoundDates && (
+          <div className="pt-3 border-t border-border/40">
             <ToggleSettingRow
               id={`${competitionId}-auto-open-next`}
               title={`Abrir Próxima ${unitLabel === "fase" ? "Fase" : "Rodada"} Automaticamente`}
@@ -458,8 +324,45 @@ export function CompetitionScheduleTab({
                 onUpdate({ autoOpenNextRound })
               }
             />
+          </div>
+        )}
+
+        <div
+          className={cn(
+            "flex items-start gap-3 rounded-lg border p-3.5 bg-card/40",
+            borderAccent,
           )}
-        </FieldGroup>
+        >
+          <Info
+            aria-hidden="true"
+            className={cn("size-4 shrink-0 mt-0.5", iconAccent)}
+          />
+          <p className="text-xs text-muted-foreground leading-relaxed">
+            {usesRoundDates ? (
+              <>
+                O prazo para os técnicos registrarem resultados acompanha o
+                encerramento de cada {unitLabel} definido acima. Políticas de
+                homologação, tolerância, expiração, W.O. e disciplina são
+                configuradas de forma unificada no{" "}
+                <strong className="text-foreground">
+                  Passo 04 (Operação &amp; Mercado)
+                </strong>
+                .
+              </>
+            ) : (
+              <>
+                No modo <strong className="text-foreground">Sem Datas</strong>,
+                esta competição não sofre expiração automática de prazo.
+                Políticas de registro, homologação, W.O. manual e disciplina são
+                configuradas de forma unificada no{" "}
+                <strong className="text-foreground">
+                  Passo 04 (Operação &amp; Mercado)
+                </strong>
+                .
+              </>
+            )}
+          </p>
+        </div>
       </SectionCard>
     </div>
   );

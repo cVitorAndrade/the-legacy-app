@@ -7,9 +7,6 @@ export type StartTrigger =
   | "after_competition"
   | "manual";
 export type RoundDateModel = "manual" | "fixed" | "recurrent" | "none";
-export type ExpireAction = "notify" | "wo" | "extend" | "not_played";
-export type RegisterMode = "any" | "winner" | "admin";
-export type ApprovalMode = "manual" | "auto_timed" | "auto_immediate";
 
 export type CupCategory = "main" | "secondary" | "supercup" | "special";
 export type CupFormat = "knockout" | "groups_knockout" | "league_knockout";
@@ -41,13 +38,6 @@ export type TiebreakerCriterion = {
   description: string;
 };
 
-export type RegistrationSettings = {
-  registerMode: RegisterMode;
-  autoConfirmMatchingScore: boolean;
-  approvalMode: ApprovalMode;
-  autoApprovalHours: number;
-};
-
 export type ScheduleSettings = {
   startTrigger: StartTrigger;
   startDateTime: string;
@@ -56,10 +46,6 @@ export type ScheduleSettings = {
   roundDateModel: RoundDateModel;
   roundDurationDays: number;
   roundOpeningWeekday: string;
-  resultDeadlineHours: number;
-  expireAction: ExpireAction;
-  expireExtendHours: number;
-  earlyDeadlineWarning: boolean;
   autoOpenNextRound: boolean;
 };
 
@@ -72,59 +58,57 @@ export type CompetitionReference = {
   badgeLabel: string;
 };
 
-export type LeagueConfig = ScheduleSettings &
-  RegistrationSettings & {
-    id: string;
-    name: string;
-    acronym: string;
-    divisionLevel: number;
-    clubsCount: number;
-    color: string;
-    leagueFormat: LeagueFormat;
-    format: MatchFormat;
-    playoffQualifiers: number;
-    playoffLegs: KnockoutLegs;
-    playoffFinalLegs: KnockoutLegs;
-    pointsWin: number;
-    pointsDraw: number;
-    pointsLoss: number;
-    calendarMode: CalendarGenerationMode;
-    alternateHomeAway: boolean;
-    tiebreakers: TiebreakerCriterion[];
-    promotionSlots: number;
-    promotionDestinationId: string;
-    relegationSlots: number;
-    relegationDestinationId: string;
-    promotionPlayoffSlots: number;
-    promotionPlayoffTarget: string;
-    relegationPlayoffSlots: number;
-  };
+export type LeagueConfig = ScheduleSettings & {
+  id: string;
+  name: string;
+  acronym: string;
+  divisionLevel: number;
+  clubsCount: number;
+  color: string;
+  leagueFormat: LeagueFormat;
+  format: MatchFormat;
+  playoffQualifiers: number;
+  playoffLegs: KnockoutLegs;
+  playoffFinalLegs: KnockoutLegs;
+  pointsWin: number;
+  pointsDraw: number;
+  pointsLoss: number;
+  calendarMode: CalendarGenerationMode;
+  alternateHomeAway: boolean;
+  tiebreakers: TiebreakerCriterion[];
+  promotionSlots: number;
+  promotionDestinationId: string;
+  relegationSlots: number;
+  relegationDestinationId: string;
+  promotionPlayoffSlots: number;
+  promotionPlayoffTarget: string;
+  relegationPlayoffSlots: number;
+};
 
-export type CupConfig = ScheduleSettings &
-  RegistrationSettings & {
-    id: string;
-    name: string;
-    acronym: string;
-    category: CupCategory;
-    color: string;
-    totalSlots: number;
-    cupFormat: CupFormat;
-    groupsCount: number;
-    advancePerGroup: number;
-    groupStageMatchFormat: MatchFormat;
-    leagueStageQualifiers: number;
-    pointsWin: number;
-    pointsDraw: number;
-    pointsLoss: number;
-    knockoutLegs: KnockoutLegs;
-    finalLegs: KnockoutLegs;
-    knockoutTiebreak: KnockoutTiebreak;
-    awayGoalsRule: boolean;
-    seedingMode: BracketSeedingMode;
-    thirdPlaceMatch: boolean;
-    tiebreakers: TiebreakerCriterion[];
-    qualificationRules: CupQualificationRule[];
-  };
+export type CupConfig = ScheduleSettings & {
+  id: string;
+  name: string;
+  acronym: string;
+  category: CupCategory;
+  color: string;
+  totalSlots: number;
+  cupFormat: CupFormat;
+  groupsCount: number;
+  advancePerGroup: number;
+  groupStageMatchFormat: MatchFormat;
+  leagueStageQualifiers: number;
+  pointsWin: number;
+  pointsDraw: number;
+  pointsLoss: number;
+  knockoutLegs: KnockoutLegs;
+  finalLegs: KnockoutLegs;
+  knockoutTiebreak: KnockoutTiebreak;
+  awayGoalsRule: boolean;
+  seedingMode: BracketSeedingMode;
+  thirdPlaceMatch: boolean;
+  tiebreakers: TiebreakerCriterion[];
+  qualificationRules: CupQualificationRule[];
+};
 
 export const INITIAL_TIEBREAKERS: TiebreakerCriterion[] = [
   {
@@ -333,15 +317,7 @@ export function createDefaultLeague(
     roundDateModel: "recurrent",
     roundDurationDays: 7,
     roundOpeningWeekday: "Segunda-feira",
-    resultDeadlineHours: 72,
-    expireAction: "notify",
-    expireExtendHours: 24,
-    earlyDeadlineWarning: true,
     autoOpenNextRound: false,
-    registerMode: "any",
-    autoConfirmMatchingScore: true,
-    approvalMode: "auto_timed",
-    autoApprovalHours: 24,
   };
 }
 
@@ -397,15 +373,7 @@ export function createDefaultCup(options: {
     roundDateModel: "recurrent",
     roundDurationDays: 7,
     roundOpeningWeekday: "Quarta-feira",
-    resultDeadlineHours: 72,
-    expireAction: "notify",
-    expireExtendHours: 24,
-    earlyDeadlineWarning: true,
     autoOpenNextRound: false,
-    registerMode: "any",
-    autoConfirmMatchingScore: true,
-    approvalMode: "auto_timed",
-    autoApprovalHours: 24,
   };
 }
 

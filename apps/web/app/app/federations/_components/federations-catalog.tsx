@@ -1,0 +1,222 @@
+"use client";
+
+import { useCallback, useRef } from "react";
+import Link from "next/link";
+import { Globe, Plus, RotateCcw, SearchX } from "lucide-react";
+import { Button } from "@repo/ui/components/ui/button";
+import type { FederationBanner } from "./federation-banners-data";
+import { FederationCard } from "./federation-card";
+import type { FederationFilterState } from "./federation-catalog-utils";
+import { FederationDetailsModal } from "./federation-details-modal";
+import { FederationFiltersBar } from "./federation-filters-bar";
+import { FederationHighlightsCarousel } from "./federation-highlights-carousel";
+import { FederationPagination } from "./federation-pagination";
+import {
+  getEffectiveFederationStatus,
+  type Federation,
+} from "./federation-types";
+import { useFederationsCatalog } from "./use-federations-catalog";
+
+function resolveOnboardingHref(federation: Federation): string | undefined {
+  const effectiveStatus = getEffectiveFederationStatus(federation);
+  if (effectiveStatus === "closed") {
+    return undefined;
+  }
+  if (
+    effectiveStatus === "full" &&
+    !federation.clubAssignment?.allowWaitlistWhenFull
+  ) {
+    return undefined;
+  }
+  return `/app/federations/${federation.id}/onboarding`;
+}
+
+interface FederationsCatalogProps {
+  federations: Federation[];
+  banners?: FederationBanner[];
+}
+
+function scrollElementIntoViewSafely(element: HTMLElement | null) {
+  if (!element || typeof window === "undefined") {
+    return;
+  }
+
+  const prefersReducedMotion = window.matchMedia(
+    "(prefers-reduced-motion: reduce)",
+  ).matches;
+
+  element.scrollIntoView({
+    behavior: prefersReducedMotion ? "auto" : "smooth",
+    block: "start",
+  });
+}
+
+export function FederationsCatalog({
+  federations,
+  banners = [],
+}: FederationsCatalogProps) {
+  const catalogSectionRef = useRef<HTMLElement | null>(null);
+
+  const {
+    filters,
+    filterOptions,
+    filteredFederations,
+    activeFilterCount,
+    pagination,
+    selectedFederation,
+    isModalOpen,
+    setIsModalOpen,
+    updateFilter,
+    applyFilterPreset,
+    resetFilters,
+    setPage,
+    setPageSize,
+    openFederationDetails,
+    openFederationById,
+  } = useFederationsCatalog(federations);
+
+  const handleBannerApplyFilter = useCallback(
+    (preset: Partial<FederationFilterState>) => {
+      applyFilterPreset(preset);
+      scrollElementIntoViewSafely(catalogSectionRef.current);
+    },
+    [applyFilterPreset],
+  );
+
+  const handlePageChange = useCallback(
+    (nextPage: number) => {
+      setPage(nextPage);
+      scrollElementIntoViewSafely(catalogSectionRef.current);
+    },
+    [setPage],
+  );
+
+  const hasActiveFilters = activeFilterCount > 0;
+
+  return (
+    <div className="flex flex-col gap-6">
+      {banners.length > 0 && (
+        <FederationHighlightsCarousel
+          banners={banners}
+          onSelectFederation={openFederationById}
+          onApplyFilter={handleBannerApplyFilter}
+        />
+      )}
+
+      <section
+        ref={catalogSectionRef}
+        aria-label="Catálogo de federações"
+        className="flex scroll-mt-6 flex-col gap-5"
+      >
+        <div className="flex flex-col justify-between gap-4 lg:flex-row lg:items-center lg:group-data-[state=expanded]/sidebar-wrapper:flex-col lg:group-data-[state=expanded]/sidebar-wrapper:items-start xl:group-data-[state=expanded]/sidebar-wrapper:flex-row xl:group-data-[state=expanded]/sidebar-wrapper:items-center">
+          <h2 className="flex items-baseline gap-2 font-heading text-xl font-bold uppercase tracking-tight text-foreground">
+            <span>Federações Disponíveis</span>
+            <span className="font-normal text-muted-foreground tabular-nums">
+              {hasActiveFilters
+                ? `(${filteredFederations.length} de ${federations.length})`
+                : `(${federations.length})`}
+            </span>
+          </h2>
+
+          <Button
+            asChild
+            className="h-9 w-full gap-2 bg-primary font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_22%,transparent)] hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:w-fit"
+          >
+            <Link href="/app/federations/new">
+              <Plus className="size-4" aria-hidden="true" />
+              <span>Nova Federação</span>
+            </Link>
+          </Button>
+        </div>
+
+        {federations.length === 0 ? (
+          <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border bg-bento-card/60 px-6 py-14 text-center">
+            <div className="mb-3 flex size-12 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground">
+              <Globe className="size-5" aria-hidden="true" />
+            </div>
+            <h3 className="font-heading text-base font-black uppercase tracking-tight text-foreground">
+              Nenhuma federação encontrada
+            </h3>
+            <p className="mt-1 max-w-md font-sans text-xs text-muted-foreground">
+              Ainda não há federações disponíveis no catálogo. Crie a sua
+              primeira comunidade de PES 6 e convide os técnicos da liga.
+            </p>
+          </div>
+        ) : (
+          <>
+            <FederationFiltersBar
+              filters={filters}
+              options={filterOptions}
+              totalCount={federations.length}
+              filteredCount={filteredFederations.length}
+              activeFilterCount={activeFilterCount}
+              onFilterChange={updateFilter}
+              onResetFilters={resetFilters}
+            />
+
+            {pagination.items.length === 0 ? (
+              <div className="flex flex-col items-center justify-center rounded-lg border border-dashed border-border bg-bento-card/60 px-6 py-14 text-center">
+                <div className="mb-3 flex size-12 items-center justify-center rounded-lg border border-border bg-card text-muted-foreground">
+                  <SearchX className="size-5" aria-hidden="true" />
+                </div>
+                <h3 className="font-heading text-base font-black uppercase tracking-tight text-foreground">
+                  Nenhuma liga encontrada com esses filtros
+                </h3>
+                <p className="mt-1 max-w-md font-sans text-xs text-muted-foreground">
+                  Tente ajustar o termo de busca, o patch ou o status
+                  selecionado para descobrir outras federações ativas.
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={resetFilters}
+                  className="mt-4 h-9 cursor-pointer gap-2 border-border/80 bg-card font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:text-primary"
+                >
+                  <RotateCcw className="size-3.5" aria-hidden="true" />
+                  <span>Limpar filtros</span>
+                </Button>
+              </div>
+            ) : (
+              <>
+                <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 md:group-data-[state=expanded]/sidebar-wrapper:grid-cols-1 lg:group-data-[state=expanded]/sidebar-wrapper:grid-cols-2 xl:group-data-[state=expanded]/sidebar-wrapper:grid-cols-3">
+                  {pagination.items.map((federation) => (
+                    <FederationCard
+                      key={federation.id}
+                      federation={federation}
+                      primaryHref={resolveOnboardingHref(federation)}
+                      onViewDetails={openFederationDetails}
+                    />
+                  ))}
+                </div>
+
+                <FederationPagination
+                  currentPage={pagination.currentPage}
+                  totalPages={pagination.totalPages}
+                  pageSize={pagination.pageSize}
+                  totalItems={pagination.totalItems}
+                  startItem={pagination.startItem}
+                  endItem={pagination.endItem}
+                  hasPreviousPage={pagination.hasPreviousPage}
+                  hasNextPage={pagination.hasNextPage}
+                  onPageChange={handlePageChange}
+                  onPageSizeChange={setPageSize}
+                />
+              </>
+            )}
+          </>
+        )}
+      </section>
+
+      <FederationDetailsModal
+        federation={selectedFederation}
+        open={isModalOpen}
+        onOpenChange={setIsModalOpen}
+        primaryHref={
+          selectedFederation
+            ? resolveOnboardingHref(selectedFederation)
+            : undefined
+        }
+      />
+    </div>
+  );
+}

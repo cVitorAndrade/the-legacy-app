@@ -33,21 +33,21 @@ export const WIZARD_STEPS: readonly WizardStep[] = [
     slug: "market",
     href: "/app/federations/new/market",
     label: "OPERAÇÃO & MERCADO",
-    implemented: false,
+    implemented: true,
   },
   {
     id: 5,
     slug: "draft",
     href: "/app/federations/new/draft",
     label: "SORTEIO DO DRAFT",
-    implemented: false,
+    implemented: true,
   },
   {
     id: 6,
     slug: "review",
     href: "/app/federations/new/review",
     label: "REVISÃO & DEPLOY",
-    implemented: false,
+    implemented: true,
   },
 ] as const;
 
@@ -66,4 +66,7 @@ export const WIZARD_STORAGE_KEYS = {
   step2Competitions: "the-legacy:federation-wizard:step-2-competitions:v2",
   step3Finances: "the-legacy:federation-wizard:step-3-finances:v1",
   step4Market: "the-legacy:federation-wizard:step-4-market:v1",
+  step5Draft: "the-legacy:federation-wizard:step-5-draft:v1",
+  step6Review: "the-legacy:federation-wizard:step-6-review:v1",
+  deployedFederation: "the-legacy:federation-wizard:deployed:v1",
 } as const;

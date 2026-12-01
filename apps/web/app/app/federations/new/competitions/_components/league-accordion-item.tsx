@@ -28,7 +28,6 @@ import {
   type CupConfig,
   type LeagueConfig,
 } from "./types";
-import { CompetitionRegistrationTab } from "./tabs/competition-registration-tab";
 import { CompetitionScheduleTab } from "./tabs/competition-schedule-tab";
 import { LeagueGeneralTab } from "./tabs/league-general-tab";
 import { LeagueZonesTab } from "./tabs/league-zones-tab";
@@ -52,8 +51,7 @@ interface LeagueAccordionItemProps {
 const LEAGUE_TAB_ITEMS = [
   { value: "general", label: "Geral & Formato" },
   { value: "zones", label: "Desempate & Zonas" },
-  { value: "schedule", label: "Calendário & Prazos" },
-  { value: "registration", label: "Registro & Aprovação" },
+  { value: "schedule", label: "Calendário" },
 ] as const;
 
 export type LeagueTabValue = (typeof LEAGUE_TAB_ITEMS)[number]["value"];
@@ -249,18 +247,6 @@ export function LeagueAccordionItem({
                 otherCompetitions={otherCompetitions}
                 accent="primary"
                 unitLabel="rodada"
-                onUpdate={onUpdate}
-              />
-            </TabsContent>
-
-            <TabsContent
-              value="registration"
-              className="mt-0 ring-offset-background focus-visible:outline-none"
-            >
-              <CompetitionRegistrationTab
-                competitionId={league.id}
-                settings={league}
-                accent="primary"
                 onUpdate={onUpdate}
               />
             </TabsContent>

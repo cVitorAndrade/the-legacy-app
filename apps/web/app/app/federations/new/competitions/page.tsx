@@ -9,7 +9,7 @@ export default function FederationCompetitionsStepPage() {
         badgeLabel="Configuração das Competições"
         title="Competições &"
         highlight="Formatos"
-        description="Crie e estruture todas as ligas e copas oficiais da temporada. Defina divisões, formatos de pontos corridos e mata-mata, critérios de desempate, zonas de acesso e rebaixamento, regras de classificação para copas, calendário e homologação de partidas."
+        description="Crie e estruture todas as ligas e copas oficiais da temporada. Defina divisões, formatos de pontos corridos e mata-mata, critérios de desempate, zonas de acesso e rebaixamento, regras de classificação para copas e calendário."
       />
       <CompetitionsWizard />
     </div>
