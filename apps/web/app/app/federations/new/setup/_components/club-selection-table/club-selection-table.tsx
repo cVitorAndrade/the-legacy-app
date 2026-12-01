@@ -1,0 +1,27 @@
+"use client";
+
+import type { FederationClub } from "../draft-setup-types";
+import { columns } from "./column";
+import { ClubSelectionDataTable } from "./data-table";
+
+interface ClubSelectionTableProps {
+  clubs: FederationClub[];
+  selectedClubIds: string[];
+  onSelectedClubIdsChange: (clubIds: string[]) => void;
+}
+
+export function ClubSelectionTable({
+  clubs,
+  selectedClubIds,
+  onSelectedClubIdsChange,
+}: ClubSelectionTableProps) {
+  return (
+    <ClubSelectionDataTable
+      columns={columns}
+      data={clubs}
+      selectedRowIds={selectedClubIds}
+      onSelectedRowIdsChange={onSelectedClubIdsChange}
+      getRowId={(row) => row.id}
+    />
+  );
+}
