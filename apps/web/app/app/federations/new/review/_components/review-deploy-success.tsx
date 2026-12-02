@@ -9,17 +9,20 @@ import {
   Copy,
   Dices,
   Download,
+  ExternalLink,
   Fingerprint,
   Globe,
   Plus,
   RotateCcw,
   Shield,
+  Ticket,
   Trophy,
   UserCheck,
   Users,
 } from "lucide-react";
 import { Button } from "@repo/ui/components/ui/button";
 import { CLUB_ASSIGNMENT_MODE_SHORT_LABELS } from "../../../_shared/club-assignment";
+import { buildInviteSharePath } from "../../../_shared/federation-invites";
 import { DRAFT_MODE_LABELS } from "../../draft/_components/draft-types";
 import {
   FEDERATION_LAUNCH_MODE_LABELS,
@@ -42,10 +45,21 @@ function formatDeployedTimestamp(iso: string): string {
   if (Number.isNaN(date.getTime())) {
     return iso;
   }
-  return new Intl.DateTimeFormat("pt-BR", {
-    dateStyle: "short",
-    timeStyle: "short",
-  }).format(date);
+  const parts = new Intl.DateTimeFormat("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone: "America/Sao_Paulo",
+  }).formatToParts(date);
+  const day = parts.find((part) => part.type === "day")?.value ?? "00";
+  const month = parts.find((part) => part.type === "month")?.value ?? "00";
+  const year = parts.find((part) => part.type === "year")?.value ?? "0000";
+  const hour = parts.find((part) => part.type === "hour")?.value ?? "00";
+  const minute = parts.find((part) => part.type === "minute")?.value ?? "00";
+  return `${day}/${month}/${year} ${hour}:${minute}`;
 }
 
 export function ReviewDeploySuccess({
@@ -158,6 +172,18 @@ export function ReviewDeploySuccess({
                   </>
                 )}
               </Button>
+            </div>
+            <div className="flex items-center justify-between gap-2 text-[10px]">
+              <span className="truncate font-mono text-muted-foreground tabular-nums">
+                {buildInviteSharePath(receipt.inviteCode)}
+              </span>
+              <Link
+                href={buildInviteSharePath(receipt.inviteCode)}
+                className="inline-flex shrink-0 items-center gap-1 font-heading font-bold uppercase tracking-wider text-secondary transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <span>Resgatar</span>
+                <ExternalLink className="size-3" aria-hidden="true" />
+              </Link>
             </div>
             <span className="break-all font-mono text-[10px] text-muted-foreground tabular-nums">
               ID: {receipt.federationId}
@@ -330,7 +356,7 @@ export function ReviewDeploySuccess({
             <span>Voltar à Revisão</span>
           </Button>
 
-          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
             <Button
               type="button"
               variant="outline"
@@ -339,6 +365,19 @@ export function ReviewDeploySuccess({
             >
               <Plus className="size-4" aria-hidden="true" />
               <span>Criar Outra Federação</span>
+            </Button>
+
+            <Button
+              asChild
+              variant="outline"
+              className="h-10 cursor-pointer gap-2 border-border/80 bg-card font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:text-secondary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
+            >
+              <Link
+                href={`/app/federations/${receipt.federationId}/invites`}
+              >
+                <Ticket className="size-4 text-secondary" aria-hidden="true" />
+                <span>Gerenciar Convites</span>
+              </Link>
             </Button>
 
             <Button

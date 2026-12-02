@@ -31,7 +31,14 @@ import {
 
 export type OnboardingPerspective = "member" | "admin";
 
-type BindingOrigin = "self_pick" | "admin_assign" | "club_draw" | null;
+export type BindingOrigin =
+  | "self_pick"
+  | "admin_assign"
+  | "club_draw"
+  | "club_invite"
+  | null;
+
+export type GrantedStaffRole = "admin" | "commissioner" | null;
 
 interface ClubOnboardingState {
   isHydrated: boolean;
@@ -43,6 +50,7 @@ interface ClubOnboardingState {
   currentMemberClubId: string | null;
   bindingOrigin: BindingOrigin;
   enteredWithoutClub: boolean;
+  grantedStaffRole: GrantedStaffRole;
   preferenceRequests: ClubPreferenceRequest[];
   waitlist: WaitlistEntry[];
   drawSeed: string;
@@ -141,6 +149,7 @@ interface PersistedOnboardingPatch {
   currentMemberClubId: string | null;
   bindingOrigin: BindingOrigin;
   enteredWithoutClub: boolean;
+  grantedStaffRole: GrantedStaffRole;
   isDrawLocked: boolean;
   drawSeed: string;
   clubs: OnboardingClub[];
@@ -153,10 +162,11 @@ interface PersistedOnboardingPatch {
 const persistedOnboardingSchema = z.object({
   currentMemberClubId: z.string().nullable(),
   bindingOrigin: z
-    .enum(["self_pick", "admin_assign", "club_draw"])
+    .enum(["self_pick", "admin_assign", "club_draw", "club_invite"])
     .nullable()
     .optional(),
   enteredWithoutClub: z.boolean(),
+  grantedStaffRole: z.enum(["admin", "commissioner"]).nullable().optional(),
   isDrawLocked: z.boolean(),
   drawSeed: z.string(),
   clubs: z.array(z.custom<OnboardingClub>()),
@@ -195,6 +205,7 @@ function createInitialState(
       currentMemberClubId: null,
       bindingOrigin: null,
       enteredWithoutClub: false,
+      grantedStaffRole: null,
       preferenceRequests: [],
       waitlist: [],
       drawSeed: DEFAULT_CLUB_DRAW_SEED,
@@ -218,6 +229,7 @@ function createInitialState(
     currentMemberClubId: initialScenario.initialMemberClubId,
     bindingOrigin: null,
     enteredWithoutClub: initialScenario.initialEnteredWithoutClub,
+    grantedStaffRole: null,
     preferenceRequests: initialScenario.preferenceRequests,
     waitlist: initialScenario.waitlist,
     drawSeed: initialScenario.drawSeed,
@@ -255,6 +267,7 @@ function clubOnboardingReducer(
               currentMemberClubId: persisted.currentMemberClubId,
               bindingOrigin: persisted.bindingOrigin,
               enteredWithoutClub: persisted.enteredWithoutClub,
+              grantedStaffRole: persisted.grantedStaffRole,
               isDrawLocked: persisted.isDrawLocked,
               drawSeed: persisted.drawSeed,
               clubs: persisted.clubs,
@@ -536,11 +549,11 @@ export function useClubOnboarding(
     initialScenario,
     createInitialState,
   );
-  const hasHydratedRef = useRef(false);
+  const hydratedFederationIdRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (hasHydratedRef.current) return;
-    hasHydratedRef.current = true;
+    if (hydratedFederationIdRef.current === federationId) return;
+    hydratedFederationIdRef.current = federationId;
 
     let resolvedScenario = initialScenario;
 
@@ -586,6 +599,7 @@ export function useClubOnboarding(
               currentMemberClubId: parsed.data.currentMemberClubId,
               bindingOrigin: parsed.data.bindingOrigin ?? null,
               enteredWithoutClub: parsed.data.enteredWithoutClub,
+              grantedStaffRole: parsed.data.grantedStaffRole ?? null,
               isDrawLocked: parsed.data.isDrawLocked,
               drawSeed: parsed.data.drawSeed,
               clubs: parsed.data.clubs,
@@ -610,12 +624,19 @@ export function useClubOnboarding(
 
   // Persiste interações no sessionStorage escopado por federationId
   useEffect(() => {
-    if (!state.isHydrated || !state.scenario) return;
+    if (
+      !state.isHydrated ||
+      !state.scenario ||
+      state.scenario.federationId !== federationId
+    ) {
+      return;
+    }
     try {
       const payload: PersistedOnboardingPatch = {
         currentMemberClubId: state.currentMemberClubId,
         bindingOrigin: state.bindingOrigin,
         enteredWithoutClub: state.enteredWithoutClub,
+        grantedStaffRole: state.grantedStaffRole,
         isDrawLocked: state.isDrawLocked,
         drawSeed: state.drawSeed,
         clubs: state.clubs,
@@ -638,6 +659,7 @@ export function useClubOnboarding(
     state.currentMemberClubId,
     state.bindingOrigin,
     state.enteredWithoutClub,
+    state.grantedStaffRole,
     state.isDrawLocked,
     state.drawSeed,
     state.clubs,
@@ -1135,6 +1157,7 @@ export function useClubOnboarding(
     currentMemberClub,
     bindingOrigin: state.bindingOrigin,
     enteredWithoutClub: state.enteredWithoutClub,
+    grantedStaffRole: state.grantedStaffRole,
     preferenceRequests: state.preferenceRequests,
     currentUserPendingRequest,
     waitlist: state.waitlist,

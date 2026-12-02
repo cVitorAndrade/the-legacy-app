@@ -24,16 +24,17 @@ import { cn } from "@repo/ui/lib/utils";
 import {
   getPlayerPositionStyle,
   getRatingTextColor,
-} from "../../../../../lib/utils";
+} from "../../../../../../lib/utils";
 import { formatCompactCurrencyAmount } from "../../../new/finances/_components/finances-types";
 import type { OnboardingClub } from "../../../_shared/club-assignment";
+import type { BindingOrigin } from "./use-club-onboarding";
 
 interface ClubBoundSuccessViewProps {
   federationId: string;
   federationName: string;
   seasonLabel: string;
   club: OnboardingClub;
-  bindingOrigin: "self_pick" | "admin_assign" | "club_draw" | null;
+  bindingOrigin: BindingOrigin;
   wasBlindPick: boolean;
   isLiveDraftPending: boolean;
   drawSeed: string;
@@ -47,6 +48,7 @@ const ORIGIN_LABELS: Record<
   self_pick: "Escolha Livre Confirmada",
   admin_assign: "Vinculado pela Comissão",
   club_draw: "Definido no Sorteio Oficial",
+  club_invite: "Vinculado por Convite Direto",
 };
 
 export function ClubBoundSuccessView({
@@ -183,41 +185,46 @@ export function ClubBoundSuccessView({
               <span>Principais Destaques do Seu Elenco</span>
             </h3>
             <ul className="grid grid-cols-1 gap-2 sm:grid-cols-3">
-              {club.highlightPlayers.map((player) => (
-                <li
-                  key={player.id}
-                  className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-background/70 px-3 py-2"
-                >
-                  <div className="min-w-0">
-                    <p className="truncate font-heading text-xs font-bold text-foreground">
-                      {player.name}
-                    </p>
-                    <div className="mt-0.5 flex items-center gap-1.5">
-                      <span
-                        className={cn(
-                          "rounded-sm border px-1.5 py-0.25 font-heading text-[9px] font-bold uppercase",
-                          getPlayerPositionStyle(player.position),
-                        )}
-                      >
-                        {player.position}
-                      </span>
-                      {player.isPreAllocated && (
-                        <span className="font-heading text-[9px] font-bold uppercase tracking-wider text-quaternary">
-                          Pré-alocado
-                        </span>
-                      )}
-                    </div>
-                  </div>
-                  <span
-                    className={cn(
-                      "font-heading text-lg font-black tabular-nums",
-                      getRatingTextColor(player.overall),
-                    )}
+              {club.highlightPlayers.map((player) => {
+                const posStyle = getPlayerPositionStyle(player.position);
+                return (
+                  <li
+                    key={player.id}
+                    className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-background/70 px-3 py-2"
                   >
-                    {player.overall}
-                  </span>
-                </li>
-              ))}
+                    <div className="min-w-0">
+                      <p className="truncate font-heading text-xs font-bold text-foreground">
+                        {player.name}
+                      </p>
+                      <div className="mt-0.5 flex items-center gap-1.5">
+                        <span
+                          className={cn(
+                            "rounded-sm border px-1.5 py-0.25 font-heading text-[9px] font-bold uppercase",
+                            posStyle.bg,
+                            posStyle.border,
+                            posStyle.text,
+                          )}
+                        >
+                          {player.position}
+                        </span>
+                        {player.isPreAllocated && (
+                          <span className="font-heading text-[9px] font-bold uppercase tracking-wider text-quaternary">
+                            Pré-alocado
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                    <span
+                      className={cn(
+                        "font-heading text-lg font-black tabular-nums",
+                        getRatingTextColor(player.overall),
+                      )}
+                    >
+                      {player.overall}
+                    </span>
+                  </li>
+                );
+              })}
             </ul>
           </div>
         )}

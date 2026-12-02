@@ -26,7 +26,7 @@ import { cn } from "@repo/ui/lib/utils";
 import {
   getPlayerPositionStyle,
   getRatingTextColor,
-} from "../../../../../lib/utils";
+} from "../../../../../../lib/utils";
 import { formatCompactCurrencyAmount } from "../../../new/finances/_components/finances-types";
 import {
   evaluateClubEligibility,
@@ -413,9 +413,7 @@ export function SelfPickClubGrid({
                           <span
                             className={cn(
                               "font-heading font-bold uppercase",
-                              getPlayerPositionStyle(player.position).split(
-                                " ",
-                              )[0],
+                              getPlayerPositionStyle(player.position).text,
                             )}
                           >
                             {player.position}
