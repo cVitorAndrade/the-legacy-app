@@ -184,7 +184,7 @@ export function ClubBoundSuccessView({
               <Star className="size-3.5 text-quaternary" aria-hidden="true" />
               <span>Principais Destaques do Seu Elenco</span>
             </h3>
-            <ul className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <ul className="grid grid-cols-1 gap-2 md:grid-cols-3 md:group-data-[state=expanded]/sidebar-wrapper:grid-cols-1 lg:group-data-[state=expanded]/sidebar-wrapper:grid-cols-3">
               {club.highlightPlayers.map((player) => {
                 const posStyle = getPlayerPositionStyle(player.position);
                 return (
@@ -262,7 +262,7 @@ export function ClubBoundSuccessView({
               variant="outline"
               className="h-10 cursor-pointer gap-2 border-border/80 bg-card font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:text-secondary focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <Link href="/app">Minhas Federações</Link>
+              <Link href="/app/my-federations">Minhas Federações</Link>
             </Button>
 
             <Button

@@ -199,7 +199,7 @@ export function ClubOnboardingShell({
               aria-pressed={perspective === "member"}
               onClick={() => setPerspective("member")}
               className={cn(
-                "cursor-pointer rounded-sm px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider transition-colors",
+                "cursor-pointer rounded-sm px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 perspective === "member"
                   ? "bg-primary text-primary-foreground"
                   : "text-muted-foreground hover:text-foreground",
@@ -212,7 +212,7 @@ export function ClubOnboardingShell({
               aria-pressed={perspective === "admin"}
               onClick={() => setPerspective("admin")}
               className={cn(
-                "cursor-pointer rounded-sm px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider transition-colors",
+                "cursor-pointer rounded-sm px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 perspective === "admin"
                   ? "bg-secondary text-secondary-foreground"
                   : "text-muted-foreground hover:text-foreground",
@@ -227,7 +227,7 @@ export function ClubOnboardingShell({
               type="button"
               aria-pressed={!isNewcomerPreview}
               onClick={() => setNewcomerPreview(!isNewcomerPreview)}
-              className="cursor-pointer rounded-sm border border-border/70 bg-background/70 px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider text-foreground hover:border-secondary/50"
+              className="cursor-pointer rounded-sm border border-border/70 bg-background/70 px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider text-foreground hover:border-secondary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               Perfil: {isNewcomerPreview ? "Novato" : "Veterano"}
             </button>
@@ -245,7 +245,7 @@ export function ClubOnboardingShell({
                 aria-pressed={policy.mode === item.mode}
                 onClick={() => setPreviewMode(item.mode)}
                 className={cn(
-                  "cursor-pointer rounded-sm px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider transition-colors",
+                  "cursor-pointer rounded-sm px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   policy.mode === item.mode
                     ? "bg-card text-primary shadow-sm"
                     : "text-muted-foreground hover:text-foreground",
@@ -490,14 +490,25 @@ export function ClubOnboardingShell({
             type="button"
             role="tab"
             aria-selected={adminWorkspaceTab === "clubs"}
-            aria-controls="organizer-panel-clubs"
+            aria-controls={
+              adminWorkspaceTab === "clubs"
+                ? "organizer-panel-clubs"
+                : undefined
+            }
             tabIndex={adminWorkspaceTab === "clubs" ? 0 : -1}
             onClick={() => setAdminWorkspaceTab("clubs")}
             onKeyDown={(event) => {
-              if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+              if (
+                event.key === "ArrowRight" ||
+                event.key === "ArrowLeft" ||
+                event.key === "End"
+              ) {
                 event.preventDefault();
                 setAdminWorkspaceTab("invites");
                 document.getElementById("organizer-tab-invites")?.focus();
+              } else if (event.key === "Home") {
+                event.preventDefault();
+                setAdminWorkspaceTab("clubs");
               }
             }}
             className={cn(
@@ -516,14 +527,25 @@ export function ClubOnboardingShell({
             type="button"
             role="tab"
             aria-selected={adminWorkspaceTab === "invites"}
-            aria-controls="organizer-panel-invites"
+            aria-controls={
+              adminWorkspaceTab === "invites"
+                ? "organizer-panel-invites"
+                : undefined
+            }
             tabIndex={adminWorkspaceTab === "invites" ? 0 : -1}
             onClick={() => setAdminWorkspaceTab("invites")}
             onKeyDown={(event) => {
-              if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+              if (
+                event.key === "ArrowRight" ||
+                event.key === "ArrowLeft" ||
+                event.key === "Home"
+              ) {
                 event.preventDefault();
                 setAdminWorkspaceTab("clubs");
                 document.getElementById("organizer-tab-clubs")?.focus();
+              } else if (event.key === "End") {
+                event.preventDefault();
+                setAdminWorkspaceTab("invites");
               }
             }}
             className={cn(

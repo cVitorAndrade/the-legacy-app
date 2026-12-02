@@ -8,6 +8,7 @@ import {
   extractFederationIdFromPathname,
   filterUserMemberships,
   resolveActiveMembership,
+  resolveTargetHrefForSwitch,
   type UserFederationMembership,
 } from "./user-memberships";
 
@@ -131,6 +132,55 @@ describe("extractFederationIdFromPathname", () => {
       null,
     );
     assert.equal(extractFederationIdFromPathname("/app"), null);
+    assert.equal(extractFederationIdFromPathname("/app/my-federations"), null);
+  });
+});
+
+describe("resolveTargetHrefForSwitch", () => {
+  it("keeps /app in-place, routes portfolio/explore to /app, and preserves federation subroutes", () => {
+    assert.equal(resolveTargetHrefForSwitch("5", "/app", "preserve_subroute"), null);
+    assert.equal(
+      resolveTargetHrefForSwitch("5", "/app/my-federations", "preserve_subroute"),
+      "/app",
+    );
+    assert.equal(
+      resolveTargetHrefForSwitch("5", "/app/federations", "preserve_subroute"),
+      "/app",
+    );
+    assert.equal(
+      resolveTargetHrefForSwitch("5", "/app/federations/3", "preserve_subroute"),
+      "/app/federations/5",
+    );
+    assert.equal(
+      resolveTargetHrefForSwitch(
+        "5",
+        "/app/federations/3/onboarding",
+        "preserve_subroute",
+      ),
+      "/app/federations/5/onboarding",
+    );
+    assert.equal(
+      resolveTargetHrefForSwitch(
+        "5",
+        "/app/federations/3/invites",
+        "preserve_subroute",
+      ),
+      "/app/federations/5/invites",
+    );
+    assert.equal(
+      resolveTargetHrefForSwitch(
+        "5",
+        "/app/league/3/market",
+        "preserve_subroute",
+      ),
+      "/app/league/5/market",
+    );
+    assert.equal(resolveTargetHrefForSwitch("5", "/app/my-federations", "dashboard"), "/app");
+    assert.equal(
+      resolveTargetHrefForSwitch("5", "/app", "hub"),
+      "/app/federations/5",
+    );
+    assert.equal(resolveTargetHrefForSwitch("5", "/app", "none"), null);
   });
 });
 
@@ -291,7 +341,34 @@ describe("buildMembershipFromScenarioAndPatch & portfolio summary", () => {
     assert.equal(summary.staffOrOrganizerCount, 1);
     assert.equal(summary.pendingCount, 1);
     assert.equal(summary.combinedBudget, 200_000_000);
+    assert.equal(summary.budgetsByCurrency.length, 1);
+    assert.equal(summary.budgetsByCurrency[0]?.currencySymbol, "€");
+    assert.equal(summary.budgetsByCurrency[0]?.totalBudget, 200_000_000);
     assert.equal(summary.averageOverall, 83.1);
+
+    // Multi-moeda: mantém totais separados por moeda
+    const mBrl = buildMembershipFromScenarioAndPatch({
+      scenario: createSampleScenario({
+        federationId: "99",
+        federationName: "Liga BRL",
+        clubs: [
+          {
+            ...createSampleScenario().clubs[0]!,
+            id: "fla",
+            name: "Flamengo",
+            abbreviation: "FLA",
+            budget: 50_000_000,
+            currencySymbol: "R$",
+          },
+        ],
+        initialMemberClubId: "fla",
+      }),
+      patch: null,
+    })!;
+    const multiCurrencySummary = computePortfolioSummary([...all, mBrl]);
+    assert.equal(multiCurrencySummary.budgetsByCurrency.length, 2);
+    assert.equal(multiCurrencySummary.budgetsByCurrency[1]?.currencySymbol, "R$");
+    assert.equal(multiCurrencySummary.budgetsByCurrency[1]?.totalBudget, 50_000_000);
 
     assert.equal(filterUserMemberships(all, "bound", "").length, 2);
     assert.equal(filterUserMemberships(all, "staff_or_admin", "").length, 1);

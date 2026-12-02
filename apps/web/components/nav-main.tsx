@@ -52,7 +52,10 @@ export function NavMain({
                   tooltip={item.title}
                   isActive={item.isActive}
                 >
-                  <Link href={item.url}>
+                  <Link
+                    href={item.url}
+                    aria-current={item.isActive ? "page" : undefined}
+                  >
                     {item.icon && <item.icon />}
                     <span>{item.title}</span>
                   </Link>

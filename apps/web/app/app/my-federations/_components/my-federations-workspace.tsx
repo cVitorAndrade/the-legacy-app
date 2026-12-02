@@ -3,11 +3,13 @@
 import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
+  ArrowLeft,
   ArrowRight,
   Coins,
   Crown,
-  Globe,
   Gavel,
+  Globe,
+  LayoutDashboard,
   LayoutGrid,
   List,
   Plus,
@@ -24,8 +26,8 @@ import {
 import { Button } from "@repo/ui/components/ui/button";
 import { Input } from "@repo/ui/components/ui/input";
 import { cn } from "@repo/ui/lib/utils";
-import { useActiveFederation } from "../../../components/active-federation-provider";
-import { getSafeImageUrl } from "../federations/_components/federation-types";
+import { useActiveFederation } from "../../../../components/active-federation-provider";
+import { getSafeImageUrl } from "../../federations/_components/federation-types";
 import {
   MARKET_STATUS_LABELS,
   MEMBERSHIP_ROLE_LABELS,
@@ -33,8 +35,8 @@ import {
   computePortfolioSummary,
   filterUserMemberships,
   type MembershipFilterKey,
-} from "../federations/_shared/user-memberships";
-import { formatCompactCurrencyAmount } from "../federations/new/finances/_components/finances-types";
+} from "../../federations/_shared/user-memberships";
+import { formatCompactCurrencyAmount } from "../../federations/new/finances/_components/finances-types";
 import { MembershipClubCard } from "./membership-club-card";
 
 const FILTER_OPTIONS: ReadonlyArray<{
@@ -70,6 +72,10 @@ export function MyFederationsWorkspace() {
     [memberships, filter, searchQuery],
   );
 
+  const handleFocusInDashboard = (federationId: string) => {
+    selectFederation(federationId, { navigateTo: "dashboard" });
+  };
+
   const handleActivateContextOnly = (federationId: string) => {
     selectFederation(federationId, { navigateTo: "none" });
   };
@@ -88,7 +94,29 @@ export function MyFederationsWorkspace() {
 
   return (
     <div className="flex flex-col gap-6 pb-10 pt-5">
-      {/* Cabeçalho / Centro de Comando Multi-Federação */}
+      {/* Atalho de retorno para o painel focado da federação ativa */}
+      {activeMembership && (
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <Link
+            href="/app"
+            className="inline-flex items-center gap-1.5 font-heading font-bold uppercase tracking-wider text-muted-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ArrowLeft className="size-3.5" aria-hidden="true" />
+            <span>
+              Voltar ao Painel de{" "}
+              <span className="text-foreground">
+                {activeMembership.federationName}
+              </span>
+            </span>
+          </Link>
+
+          <span className="rounded-sm border border-border/70 bg-bento-card px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+            Atalho global: ⌘1–⌘9 na Sidebar
+          </span>
+        </div>
+      )}
+
+      {/* Cabeçalho / Visão Consolidada Multi-Federação */}
       <header className="relative overflow-hidden rounded-xl border border-border/80 bg-bento-card p-5 shadow-xl sm:p-6">
         <div
           aria-hidden="true"
@@ -104,21 +132,17 @@ export function MyFederationsWorkspace() {
             <div className="flex flex-wrap items-center gap-2">
               <span className="inline-flex items-center gap-1.5 rounded-sm border border-primary/40 bg-primary/12 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-primary">
                 <Trophy className="size-3" aria-hidden="true" />
-                <span>Carreira Multi-Federação</span>
-              </span>
-              <span className="rounded-sm border border-border/70 bg-background/60 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
-                Atalho: ⌘1–⌘9 na Sidebar
+                <span>Visão Consolidada • Carreira Global</span>
               </span>
             </div>
 
             <h1 className="font-heading text-2xl font-black uppercase tracking-tight text-foreground sm:text-3xl">
-              Minhas Federações &amp; Clubes
+              Todas as Minhas Federações
             </h1>
             <p className="max-w-2xl font-sans text-xs leading-relaxed text-muted-foreground sm:text-sm">
-              Gerencie todos os times que você comanda em federações diferentes
-              em um só lugar. Cada federação mantém elenco, caixa, calendário e
-              patch PES 6 isolados — escolha qualquer clube para entrar no
-              painel ou alternar o HUD superior.
+              Compare todos os clubes que você comanda e acompanhe pendências de
+              vínculo em um só panorama. Escolha qualquer federação para abrir a
+              visualização completa em foco no seu painel principal.
             </p>
           </div>
 
@@ -188,15 +212,21 @@ export function MyFederationsWorkspace() {
         <div className="rounded-xl border border-border/70 bg-bento-card p-4">
           <dt className="flex items-center gap-1.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
             <Coins className="size-3.5 text-primary" aria-hidden="true" />
-            <span>Caixa Somado</span>
+            <span>Caixa por Moeda</span>
           </dt>
-          <dd className="mt-1 font-heading text-2xl font-black text-foreground">
-            {summary.boundClubsCount > 0
-              ? formatCompactCurrencyAmount(
-                  summary.combinedBudget,
-                  summary.primaryCurrencySymbol,
-                )
-              : "—"}
+          <dd className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 font-heading text-2xl font-black text-foreground">
+            {summary.budgetsByCurrency.length > 0 ? (
+              summary.budgetsByCurrency.map((item) => (
+                <span key={item.currencySymbol}>
+                  {formatCompactCurrencyAmount(
+                    item.totalBudget,
+                    item.currencySymbol,
+                  )}
+                </span>
+              ))
+            ) : (
+              <span>—</span>
+            )}
           </dd>
         </div>
 
@@ -352,8 +382,8 @@ export function MyFederationsWorkspace() {
                   isActiveContext={
                     activeMembership?.federationId === membership.federationId
                   }
-                  onActivateContext={handleActivateContextOnly}
-                  onEnterFederation={handleActivateContextOnly}
+                  onFocusInDashboard={handleFocusInDashboard}
+                  onActivateContextOnly={handleActivateContextOnly}
                 />
               ))}
             </div>
@@ -517,25 +547,25 @@ export function MyFederationsWorkspace() {
                                 </Button>
                               )}
                               <Button
-                                asChild
+                                type="button"
                                 variant="default"
                                 size="sm"
-                                className="h-8 gap-1 bg-primary px-3 font-heading text-[10px] font-bold uppercase tracking-wider text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+                                onClick={() =>
+                                  handleFocusInDashboard(
+                                    membership.federationId,
+                                  )
+                                }
+                                className="h-8 cursor-pointer gap-1 bg-primary px-3 font-heading text-[10px] font-bold uppercase tracking-wider text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
                               >
-                                <Link
-                                  href={`/app/federations/${membership.federationId}`}
-                                  onClick={() =>
-                                    handleActivateContextOnly(
-                                      membership.federationId,
-                                    )
-                                  }
-                                >
-                                  <span>Entrar</span>
-                                  <ArrowRight
-                                    className="size-3"
-                                    aria-hidden="true"
-                                  />
-                                </Link>
+                                <LayoutDashboard
+                                  className="size-3"
+                                  aria-hidden="true"
+                                />
+                                <span>Painel</span>
+                                <ArrowRight
+                                  className="size-3"
+                                  aria-hidden="true"
+                                />
                               </Button>
                             </div>
                           </td>

@@ -647,9 +647,15 @@ export function applyInviteRedemptionToOnboardingStorage(params: {
     ? [clubAuditEntry, ...baseAuditLog].slice(0, 50)
     : baseAuditLog;
 
-  let nextMemberClubId = existing?.currentMemberClubId ?? null;
-  let nextBindingOrigin = existing?.bindingOrigin ?? null;
-  let nextEnteredWithoutClub = existing?.enteredWithoutClub ?? false;
+  let nextMemberClubId = existing
+    ? existing.currentMemberClubId
+    : scenario.initialMemberClubId;
+  let nextBindingOrigin = existing
+    ? (existing.bindingOrigin ?? null)
+    : (scenario.initialBindingOrigin ?? null);
+  let nextEnteredWithoutClub = existing
+    ? existing.enteredWithoutClub
+    : scenario.initialEnteredWithoutClub;
   let nextGrantedStaffRole = existing?.grantedStaffRole ?? null;
 
   if (inviteKind === "club_locked" && assignedClubId) {
@@ -662,6 +668,8 @@ export function applyInviteRedemptionToOnboardingStorage(params: {
       assignedRole === "admin" || assignedRole === "commissioner"
         ? assignedRole
         : null;
+  } else if (inviteKind === "general") {
+    nextEnteredWithoutClub = nextMemberClubId === null;
   }
 
   const nextPatch: StoredOnboardingPatch = {

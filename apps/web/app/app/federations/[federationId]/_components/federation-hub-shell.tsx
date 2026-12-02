@@ -200,7 +200,7 @@ export function FederationHubShell({
             variant="default"
             className="h-10 bg-primary font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
           >
-            <Link href="/app">
+            <Link href="/app/my-federations">
               <ArrowLeft className="size-4" aria-hidden="true" />
               <span>Minhas Federações</span>
             </Link>
@@ -236,7 +236,14 @@ export function FederationHubShell({
             className="inline-flex items-center gap-1.5 font-heading font-bold uppercase tracking-wider text-muted-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <ArrowLeft className="size-3.5" aria-hidden="true" />
-            <span>Minhas Federações</span>
+            <span>Painel da Federação</span>
+          </Link>
+          <span aria-hidden="true">/</span>
+          <Link
+            href="/app/my-federations"
+            className="font-heading font-bold uppercase tracking-wider text-muted-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            Minhas Federações
           </Link>
           <span aria-hidden="true">/</span>
           <span className="font-heading font-bold uppercase tracking-wider text-foreground">
@@ -376,17 +383,24 @@ export function FederationHubShell({
               type="button"
               role="tab"
               aria-selected={isSelected}
-              aria-controls={`federation-hub-panel-${tab.key}`}
+              aria-controls={
+                isSelected ? `federation-hub-panel-${tab.key}` : undefined
+              }
               tabIndex={isSelected ? 0 : -1}
               onClick={() => handleSelectTab(tab.key)}
               onKeyDown={(event) => {
-                if (event.key !== "ArrowRight" && event.key !== "ArrowLeft") {
-                  return;
+                let nextIndex: number | null = null;
+                if (event.key === "ArrowRight") {
+                  nextIndex = (index + 1) % HUB_TABS.length;
+                } else if (event.key === "ArrowLeft") {
+                  nextIndex = (index - 1 + HUB_TABS.length) % HUB_TABS.length;
+                } else if (event.key === "Home") {
+                  nextIndex = 0;
+                } else if (event.key === "End") {
+                  nextIndex = HUB_TABS.length - 1;
                 }
+                if (nextIndex === null) return;
                 event.preventDefault();
-                const delta = event.key === "ArrowRight" ? 1 : -1;
-                const nextIndex =
-                  (index + delta + HUB_TABS.length) % HUB_TABS.length;
                 const nextTab = HUB_TABS[nextIndex];
                 if (!nextTab) return;
                 handleSelectTab(nextTab.key);

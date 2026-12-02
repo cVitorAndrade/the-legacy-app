@@ -9,6 +9,7 @@ import {
   Crown,
   Gamepad2,
   Gavel,
+  LayoutDashboard,
   Shield,
   Ticket,
   Timer,
@@ -25,27 +26,27 @@ import { cn } from "@repo/ui/lib/utils";
 import {
   getFederationInitials,
   getSafeImageUrl,
-} from "../federations/_components/federation-types";
+} from "../../federations/_components/federation-types";
 import {
   MARKET_STATUS_LABELS,
   MEMBERSHIP_ROLE_LABELS,
   MEMBERSHIP_STATUS_LABELS,
   type UserFederationMembership,
-} from "../federations/_shared/user-memberships";
-import { formatCompactCurrencyAmount } from "../federations/new/finances/_components/finances-types";
+} from "../../federations/_shared/user-memberships";
+import { formatCompactCurrencyAmount } from "../../federations/new/finances/_components/finances-types";
 
 interface MembershipClubCardProps {
   membership: UserFederationMembership;
   isActiveContext: boolean;
-  onActivateContext: (federationId: string) => void;
-  onEnterFederation: (federationId: string) => void;
+  onFocusInDashboard: (federationId: string) => void;
+  onActivateContextOnly: (federationId: string) => void;
 }
 
 export function MembershipClubCard({
   membership,
   isActiveContext,
-  onActivateContext,
-  onEnterFederation,
+  onFocusInDashboard,
+  onActivateContextOnly,
 }: MembershipClubCardProps) {
   const club = membership.club;
   const safeClubLogo = club ? getSafeImageUrl(club.logoUrl) : null;
@@ -134,7 +135,7 @@ export function MembershipClubCard({
             {isActiveContext && (
               <span className="inline-flex items-center gap-1 rounded-sm border border-primary/45 bg-primary/15 px-1.5 py-0.5 font-heading text-[9px] font-bold uppercase tracking-widest text-primary">
                 <CheckCircle2 className="size-2.5" aria-hidden="true" />
-                <span>Ativa</span>
+                <span>Em Foco</span>
               </span>
             )}
             <span
@@ -292,32 +293,30 @@ export function MembershipClubCard({
         <div className="mt-auto flex flex-col gap-2 border-t border-border/60 pt-3">
           <div className="flex flex-wrap items-center gap-2">
             <Button
-              asChild
+              type="button"
               variant="default"
               size="sm"
+              onClick={() => onFocusInDashboard(membership.federationId)}
               className="h-9 flex-1 cursor-pointer gap-1.5 bg-primary font-heading text-[11px] font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_14px_color-mix(in_srgb,var(--primary)_25%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
+            >
+              <LayoutDashboard className="size-3.5" aria-hidden="true" />
+              <span>Abrir Painel</span>
+              <ArrowRight className="size-3.5" aria-hidden="true" />
+            </Button>
+
+            <Button
+              asChild
+              variant="outline"
+              size="sm"
+              className="h-9 cursor-pointer border-border/80 bg-background/70 px-3 font-heading text-[10px] font-bold uppercase tracking-wider text-foreground hover:border-primary/45 hover:bg-card hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Link
                 href={hubHref}
-                onClick={() => onEnterFederation(membership.federationId)}
+                onClick={() => onActivateContextOnly(membership.federationId)}
               >
-                <span>Entrar na Federação</span>
-                <ArrowRight className="size-3.5" aria-hidden="true" />
+                Hub
               </Link>
             </Button>
-
-            {!isActiveContext && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => onActivateContext(membership.federationId)}
-                className="h-9 cursor-pointer border-border/80 bg-background/70 px-3 font-heading text-[10px] font-bold uppercase tracking-wider text-foreground hover:border-primary/45 hover:bg-card hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                title="Fixar este clube e federação no cabeçalho e na barra lateral"
-              >
-                Ativar HUD
-              </Button>
-            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -330,7 +329,7 @@ export function MembershipClubCard({
               >
                 <Link
                   href={marketHref}
-                  onClick={() => onEnterFederation(membership.federationId)}
+                  onClick={() => onActivateContextOnly(membership.federationId)}
                 >
                   <Gavel className="size-3" aria-hidden="true" />
                   <span>Mercado</span>
@@ -346,7 +345,7 @@ export function MembershipClubCard({
             >
               <Link
                 href={onboardingHref}
-                onClick={() => onEnterFederation(membership.federationId)}
+                onClick={() => onActivateContextOnly(membership.federationId)}
               >
                 <UserCheck className="size-3" aria-hidden="true" />
                 <span>{club ? "Meu Vínculo" : "Escolher Clube"}</span>
@@ -362,7 +361,7 @@ export function MembershipClubCard({
               >
                 <Link
                   href={invitesHref}
-                  onClick={() => onEnterFederation(membership.federationId)}
+                  onClick={() => onActivateContextOnly(membership.federationId)}
                 >
                   <Ticket className="size-3" aria-hidden="true" />
                   <span>Convites</span>

@@ -215,8 +215,6 @@ export function buildOnboardingScenarioFromCatalogFederation(
     federation.id === "12";
   const isPreDrawnRoster =
     policy.hidePreDrawnRoster || federation.id === "5" || federation.id === "1";
-  const isLiveDraftPending =
-    policy.mode === "club_draw" && !isMidSeason && !isFull;
 
   const clubsSlice = AVAILABLE_CLUBS.slice(0, 12);
   const occupiedTargetCount = isFull
@@ -229,7 +227,7 @@ export function buildOnboardingScenarioFromCatalogFederation(
     string,
     {
       clubId: string;
-      origin: "self_pick" | "admin_assign";
+      origin: "self_pick" | "admin_assign" | "club_draw";
       role: "owner" | "member";
       standing: {
         position: number;
@@ -243,7 +241,7 @@ export function buildOnboardingScenarioFromCatalogFederation(
   > = {
     "3": {
       clubId: "ars",
-      origin: "self_pick",
+      origin: "club_draw",
       role: "member",
       standing: {
         position: 4,
@@ -270,6 +268,11 @@ export function buildOnboardingScenarioFromCatalogFederation(
   };
 
   const starterBinding = starterBindingByFederationId[federation.id] ?? null;
+  const isLiveDraftPending =
+    policy.mode === "club_draw" &&
+    !isMidSeason &&
+    !isFull &&
+    starterBinding === null;
 
   const clubs: OnboardingClub[] = clubsSlice.map((club, index) => {
     const divisionIndex = Math.min(

@@ -15,6 +15,8 @@ import {
   USER_MEMBERSHIPS_UPDATED_EVENT,
   extractFederationIdFromPathname,
   resolveActiveMembership,
+  resolveTargetHrefForSwitch,
+  type FederationSwitchNavigationMode,
   type UserFederationMembership,
 } from "../app/app/federations/_shared/user-memberships";
 import {
@@ -23,10 +25,7 @@ import {
   saveActiveFederationId,
 } from "../app/app/federations/_shared/user-memberships-store";
 
-export type FederationSwitchNavigationMode =
-  | "hub"
-  | "preserve_subroute"
-  | "none";
+export type { FederationSwitchNavigationMode };
 
 interface ActiveFederationContextValue {
   isHydrated: boolean;
@@ -42,28 +41,6 @@ interface ActiveFederationContextValue {
 
 const ActiveFederationContext =
   createContext<ActiveFederationContextValue | null>(null);
-
-function resolveTargetHrefForSwitch(
-  federationId: string,
-  currentPathname: string,
-  mode: FederationSwitchNavigationMode,
-): string | null {
-  if (mode === "none") return null;
-  if (mode === "hub") {
-    return `/app/federations/${federationId}`;
-  }
-
-  if (/^\/app\/league\/[^/]+\/market(?:\/|$)/.test(currentPathname)) {
-    return `/app/league/${federationId}/market`;
-  }
-  if (/^\/app\/federations\/[^/]+\/onboarding(?:\/|$)/.test(currentPathname)) {
-    return `/app/federations/${federationId}/onboarding`;
-  }
-  if (/^\/app\/federations\/[^/]+\/invites(?:\/|$)/.test(currentPathname)) {
-    return `/app/federations/${federationId}/invites`;
-  }
-  return `/app/federations/${federationId}`;
-}
 
 export function ActiveFederationProvider({
   children,
@@ -84,9 +61,23 @@ export function ActiveFederationProvider({
 
   const refreshMemberships = useCallback(() => {
     const nextMemberships = loadAllUserMembershipsClient();
+    const validIds = new Set(nextMemberships.map((item) => item.federationId));
     const storedActiveId = loadActiveFederationId();
+
+    if (storedActiveId && !validIds.has(storedActiveId)) {
+      saveActiveFederationId(null);
+    }
+
     setMemberships(nextMemberships);
-    setSelectedFederationId((prev) => storedActiveId ?? prev);
+    setSelectedFederationId((prev) => {
+      if (storedActiveId && validIds.has(storedActiveId)) {
+        return storedActiveId;
+      }
+      if (prev && validIds.has(prev)) {
+        return prev;
+      }
+      return null;
+    });
     setIsHydrated(true);
   }, []);
 

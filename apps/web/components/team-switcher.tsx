@@ -122,17 +122,17 @@ export function TeamSwitcher() {
     openJoinInviteModal,
   } = useActiveFederation();
 
-  // Atalho Cmd/Ctrl + 1..9 para alternar rapidamente entre clubes/federações
+  // Atalho Alt + 1..9 para alternar rapidamente entre clubes/federações sem conflitar com abas do navegador
   useEffect(() => {
     if (!isHydrated || memberships.length <= 1) return;
 
     const handleKeyDown = (event: KeyboardEvent) => {
-      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey) {
+      if (!event.altKey || event.metaKey || event.ctrlKey || event.shiftKey) {
         return;
       }
-      const target = event.target as HTMLElement | null;
+      const target = event.target;
       if (
-        target &&
+        target instanceof HTMLElement &&
         (target.tagName === "INPUT" ||
           target.tagName === "TEXTAREA" ||
           target.tagName === "SELECT" ||
@@ -180,7 +180,7 @@ export function TeamSwitcher() {
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton
               size="lg"
-              aria-label="Alternar clube e federação ativa"
+              aria-label={`Alternar clube e federação ativa (atual: ${primaryLabel})`}
               className="border-transparent data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground group-data-[collapsible=icon]:ml-0.5 group-data-[collapsible=icon]:hover:bg-transparent data-[state=open]:group-data-[collapsible=icon]:bg-transparent"
             >
               {isHydrated && activeMembership ? (
@@ -207,7 +207,7 @@ export function TeamSwitcher() {
           </DropdownMenuTrigger>
 
           <DropdownMenuContent
-            className="w-[--radix-dropdown-menu-trigger-width] min-w-72 rounded-lg border border-border bg-bento-card p-1.5 shadow-2xl"
+            className="w-[var(--radix-dropdown-menu-trigger-width)] max-w-[calc(100vw-1rem)] min-w-72 rounded-lg border border-border bg-bento-card p-1.5 shadow-2xl"
             align="start"
             side={isMobile ? "bottom" : "right"}
             sideOffset={6}
@@ -253,10 +253,13 @@ export function TeamSwitcher() {
                               : membership.federationName}
                           </span>
                           {isActive && (
-                            <Check
-                              className="size-3.5 shrink-0 text-primary"
-                              aria-hidden="true"
-                            />
+                            <>
+                              <Check
+                                className="size-3.5 shrink-0 text-primary"
+                                aria-hidden="true"
+                              />
+                              <span className="sr-only">(Ativo)</span>
+                            </>
                           )}
                         </div>
                         <p className="truncate font-sans text-[11px] text-muted-foreground">
@@ -268,7 +271,7 @@ export function TeamSwitcher() {
 
                       {index < 9 && (
                         <DropdownMenuShortcut className="font-mono text-[10px]">
-                          ⌘{index + 1}
+                          Alt+{index + 1}
                         </DropdownMenuShortcut>
                       )}
                     </DropdownMenuItem>
@@ -283,7 +286,7 @@ export function TeamSwitcher() {
               asChild
               className="cursor-pointer gap-2 rounded-md p-2 focus:bg-card focus:text-foreground"
             >
-              <Link href="/app">
+              <Link href="/app/my-federations">
                 <div className="flex size-6 shrink-0 items-center justify-center rounded-md border border-border bg-background">
                   <LayoutGrid
                     className="size-3.5 text-primary"

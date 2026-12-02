@@ -168,7 +168,9 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
       isHydrated: true,
       lookup,
       liveClubs,
-      currentMemberClubId: storedPatch?.currentMemberClubId ?? null,
+      currentMemberClubId: storedPatch
+        ? storedPatch.currentMemberClubId
+        : lookup.scenario.initialMemberClubId,
       nowIso,
     });
     setRedeemError(null);
@@ -326,7 +328,7 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
                   variant="outline"
                   className="h-11 border-border/80 bg-background/70 px-5 font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:bg-card hover:text-foreground"
                 >
-                  <Link href="/app">
+                  <Link href="/app/my-federations">
                     <span>Ver Minhas Federações</span>
                   </Link>
                 </Button>

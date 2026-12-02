@@ -33,6 +33,7 @@ import {
   getPlayerPositionStyle,
   getRatingTextColor,
 } from "../../../../../lib/utils";
+import { getSafeImageUrl } from "../../_components/federation-types";
 import type {
   ClubBindingAuditEntry,
   OnboardingClub,
@@ -189,10 +190,17 @@ function renderDivisionOccupancyCard(
           {occupied}/{total} ocupados
         </span>
       </div>
-      <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-background/80">
+      <div
+        role="progressbar"
+        aria-label={`Ocupação de ${division.name}`}
+        aria-valuenow={occupied}
+        aria-valuemin={0}
+        aria-valuemax={total}
+        className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-background/80"
+      >
         <div
-          className="h-full rounded-full bg-primary transition-all"
-          style={{ width: `${pct}%` }}
+          className="h-full w-full origin-left rounded-full bg-primary transition-transform motion-reduce:transition-none"
+          style={{ transform: `scaleX(${pct / 100})` }}
         />
       </div>
     </div>
@@ -209,6 +217,7 @@ export function FederationHubTabsContent({
   onSwitchTab,
 }: FederationHubTabContentProps) {
   const club = membership?.club ?? null;
+  const safeClubLogoUrl = club ? getSafeImageUrl(club.logoUrl) : null;
   const marketHref = `/app/league/${federationId}/market`;
   const onboardingHref = `/app/federations/${federationId}/onboarding`;
   const invitesHref = `/app/federations/${federationId}/invites`;
@@ -230,9 +239,9 @@ export function FederationHubTabsContent({
               <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
                 <div className="flex items-center gap-4">
                   <Avatar className="size-16 shrink-0 rounded-xl border-2 border-primary/45 bg-card shadow-lg">
-                    {club.logoUrl && (
+                    {safeClubLogoUrl && (
                       <AvatarImage
-                        src={club.logoUrl}
+                        src={safeClubLogoUrl}
                         alt={`Escudo de ${club.name}`}
                         className="object-contain p-1.5"
                       />
@@ -380,7 +389,7 @@ export function FederationHubTabsContent({
             </div>
 
             <div className="flex shrink-0 flex-wrap items-center gap-2">
-              {membership?.role !== "member" && (
+              {membership && membership.role !== "member" && (
                 <Button
                   asChild
                   variant="outline"
@@ -432,7 +441,7 @@ export function FederationHubTabsContent({
                   </button>
                 </div>
 
-                <ul className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
+                <ul className="grid grid-cols-1 gap-2.5 md:grid-cols-3 md:group-data-[state=expanded]/sidebar-wrapper:grid-cols-1 lg:group-data-[state=expanded]/sidebar-wrapper:grid-cols-3">
                   {club.highlightPlayers.map((player) => {
                     const posStyle = getPlayerPositionStyle(player.position);
                     return (
@@ -717,7 +726,7 @@ export function FederationHubTabsContent({
                 </div>
               </div>
 
-              <div className="flex items-center gap-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs sm:justify-end sm:gap-3">
                 <span className="font-mono font-semibold text-muted-foreground">
                   {fixture.opponent.managerName
                     ? `Téc.: ${fixture.opponent.managerName}`
@@ -762,6 +771,9 @@ export function FederationHubTabsContent({
 
         <div className="overflow-x-auto rounded-lg border border-border/70">
           <table className="w-full min-w-[680px] text-left text-xs">
+            <caption className="sr-only">
+              Clubes e classificação da federação
+            </caption>
             <thead>
               <tr className="border-b border-border/70 bg-card/60 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
                 <th scope="col" className="px-4 py-3">
@@ -787,6 +799,7 @@ export function FederationHubTabsContent({
             <tbody className="divide-y divide-border/60 tabular-nums">
               {liveClubs.map((item) => {
                 const isUserClub = club?.id === item.id;
+                const safeItemLogo = getSafeImageUrl(item.logoUrl);
                 return (
                   <tr
                     key={item.id}
@@ -798,9 +811,9 @@ export function FederationHubTabsContent({
                     <td className="px-4 py-3">
                       <div className="flex items-center gap-2.5">
                         <Avatar className="size-7 shrink-0 rounded-md border border-border/80 bg-background">
-                          {item.logoUrl && (
+                          {safeItemLogo && (
                             <AvatarImage
-                              src={item.logoUrl}
+                              src={safeItemLogo}
                               alt={`Escudo de ${item.name}`}
                               className="object-contain p-0.5"
                             />
@@ -906,7 +919,7 @@ export function FederationHubTabsContent({
         </Button>
       </div>
 
-      <dl className="grid grid-cols-1 gap-3 sm:grid-cols-3 tabular-nums">
+      <dl className="grid grid-cols-1 gap-3 md:grid-cols-3 md:group-data-[state=expanded]/sidebar-wrapper:grid-cols-1 lg:group-data-[state=expanded]/sidebar-wrapper:grid-cols-3 tabular-nums">
         <div className="rounded-lg border border-border/70 bg-card/55 p-4">
           <dt className="flex items-center gap-1.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
             <Coins className="size-3.5 text-primary" aria-hidden="true" />
@@ -945,7 +958,7 @@ export function FederationHubTabsContent({
         />
         <p className="font-sans leading-relaxed">
           <strong className="font-heading uppercase text-foreground">
-            Ledger financeiro imutável (append-only):
+            Livro financeiro imutável (somente registros e estornos):
           </strong>{" "}
           assim que o backend financeiro for conectado, cada lance vencedor,
           salário, premiação e multa deste clube será exibido aqui em extrato

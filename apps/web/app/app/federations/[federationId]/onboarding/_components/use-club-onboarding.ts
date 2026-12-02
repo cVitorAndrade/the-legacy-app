@@ -551,6 +551,7 @@ export function useClubOnboarding(
     createInitialState,
   );
   const hydratedFederationIdRef = useRef<string | null>(null);
+  const lastNotifiedMembershipKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (hydratedFederationIdRef.current === federationId) return;
@@ -650,7 +651,22 @@ export function useClubOnboarding(
         `${CLUB_ONBOARDING_STORAGE_PREFIX}${federationId}`,
         JSON.stringify(payload),
       );
-      notifyUserMembershipsChanged();
+      const membershipKey = [
+        federationId,
+        state.currentMemberClubId ?? "",
+        state.bindingOrigin ?? "",
+        state.enteredWithoutClub ? "1" : "0",
+        state.grantedStaffRole ?? "",
+        state.preferenceRequests.filter((r) => r.status === "pending").length,
+        state.waitlist.length,
+      ].join("|");
+      if (
+        lastNotifiedMembershipKeyRef.current !== null &&
+        lastNotifiedMembershipKeyRef.current !== membershipKey
+      ) {
+        notifyUserMembershipsChanged();
+      }
+      lastNotifiedMembershipKeyRef.current = membershipKey;
     } catch {
       // Ignora erro de quota
     }

@@ -56,9 +56,9 @@ export function AppHeaderHud() {
 
   const marketDotClass =
     activeMembership.marketStatus === "open"
-      ? "bg-primary animate-pulse"
+      ? "bg-primary motion-safe:animate-pulse"
       : activeMembership.marketStatus === "closing_soon"
-        ? "bg-quaternary animate-pulse"
+        ? "bg-quaternary motion-safe:animate-pulse"
         : "bg-tertiary";
 
   const marketTextClass =
@@ -70,10 +70,28 @@ export function AppHeaderHud() {
 
   return (
     <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
-      {/* Pílula compacta do contexto ativo (sempre visível em md+) */}
+      {/* Pílula compacta no mobile (<640px) */}
       <Link
-        href={hubHref}
-        className="hidden min-w-0 items-center gap-2.5 rounded-md border border-border/70 bg-card/60 px-2.5 py-1.5 transition-colors hover:border-primary/45 hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex"
+        href="/app"
+        aria-label={`Abrir painel de ${club ? club.name : activeMembership.federationName}`}
+        className="inline-flex min-w-0 items-center gap-1.5 rounded-md border border-border/70 bg-card/60 px-2 py-1 text-xs transition-colors hover:border-primary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:hidden"
+      >
+        {club ? (
+          <span className="font-heading text-[11px] font-black uppercase text-primary">
+            {club.abbreviation}
+          </span>
+        ) : (
+          <Crown className="size-3.5 text-quaternary" aria-hidden="true" />
+        )}
+        <span className="max-w-24 truncate font-sans text-[11px] text-muted-foreground">
+          {activeMembership.federationName}
+        </span>
+      </Link>
+
+      {/* Pílula completa do contexto ativo (sm+) */}
+      <Link
+        href="/app"
+        className="hidden min-w-0 items-center gap-2.5 rounded-md border border-border/70 bg-card/60 px-2.5 py-1.5 transition-colors hover:border-primary/45 hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex sm:max-w-52 xl:max-w-56"
       >
         {club ? (
           <Avatar className="size-6 shrink-0 rounded-sm border border-primary/40 bg-background">
@@ -108,8 +126,8 @@ export function AppHeaderHud() {
 
       {/* Telemetria central do clube ativo */}
       {club ? (
-        <div className="hidden items-center gap-2.5 xl:flex">
-          <div className="flex flex-col items-end">
+        <div className="hidden shrink-0 items-center gap-2.5 xl:group-data-[state=collapsed]/sidebar-wrapper:flex 2xl:flex">
+          <div className="flex shrink-0 flex-col items-end whitespace-nowrap">
             <span className="mb-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
               Posição Atual
             </span>
@@ -123,7 +141,8 @@ export function AppHeaderHud() {
               <Separator orientation="vertical" className="h-6" />
               <Link
                 href={`${hubHref}?tab=matches`}
-                className="flex items-center gap-2.5 rounded-md border border-border bg-muted/50 px-3 py-1.5 transition-colors hover:border-secondary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                aria-label={`Próxima partida contra ${activeMembership.nextMatch.opponentName} — ${activeMembership.nextMatch.kickoffLabel}`}
+                className="flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-md border border-border bg-muted/50 px-3 py-1.5 transition-colors hover:border-secondary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Timer
                   className="size-4 shrink-0 text-secondary"
@@ -145,7 +164,7 @@ export function AppHeaderHud() {
 
           <Link
             href={marketHref}
-            className="flex items-center gap-2 rounded-md border border-border/70 bg-background/60 px-3 py-1.5 transition-colors hover:border-primary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-md border border-border/70 bg-background/60 px-3 py-1.5 transition-colors hover:border-primary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <span
               className={cn("size-2 rounded-full", marketDotClass)}
@@ -165,7 +184,7 @@ export function AppHeaderHud() {
         <div className="hidden items-center gap-2 lg:flex">
           <Link
             href={`${hubHref}/onboarding`}
-            className="inline-flex items-center gap-1.5 rounded-md border border-secondary/40 bg-secondary/10 px-3 py-1.5 font-heading text-[10px] font-bold uppercase tracking-widest text-secondary transition-colors hover:bg-secondary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-secondary/40 bg-secondary/10 px-3 py-1.5 font-heading text-[10px] font-bold uppercase tracking-widest text-secondary transition-colors hover:bg-secondary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <UserCheck className="size-3.5" aria-hidden="true" />
             <span>
@@ -178,11 +197,12 @@ export function AppHeaderHud() {
       )}
 
       {/* Caixa + Notificações */}
-      <div className="ml-auto flex shrink-0 items-center gap-2 xl:ml-0">
+      <div className="ml-auto flex shrink-0 items-center gap-2 2xl:ml-0">
         {club && (
           <Link
             href={`${hubHref}?tab=finances`}
-            className="flex w-fit items-center gap-2 rounded-md border border-border/70 bg-background/60 px-3 py-1.5 transition-colors hover:border-primary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            aria-label={`Caixa disponível de ${club.name}: ${formatCompactCurrencyAmount(club.budget, club.currencySymbol)}`}
+            className="flex w-fit items-center gap-2 whitespace-nowrap rounded-md border border-border/70 bg-background/60 px-3 py-1.5 transition-colors hover:border-primary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             title={`Caixa disponível de ${club.name}`}
           >
             <Coins className="size-4 text-primary" aria-hidden="true" />

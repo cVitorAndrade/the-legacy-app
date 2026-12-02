@@ -34,9 +34,9 @@ export function getMenuList(
   const navGlobal: SidebarNavItem[] = [
     {
       title: "Minhas Federações",
-      url: "/app",
+      url: "/app/my-federations",
       icon: LayoutGrid,
-      isActive: pathname === "/app",
+      isActive: pathname === "/app/my-federations",
       badge: membershipsCount > 0 ? String(membershipsCount) : undefined,
     },
     {
@@ -60,14 +60,21 @@ export function getMenuList(
   const fedId = activeMembership.federationId;
   const hubPath = `/app/federations/${fedId}`;
   const isAtHub = pathname === hubPath;
-  const normalizedTab = activeHubTab ?? "overview";
+  const normalizedTab =
+    activeHubTab === "squad" ||
+    activeHubTab === "matches" ||
+    activeHubTab === "competitions" ||
+    activeHubTab === "finances"
+      ? activeHubTab
+      : "overview";
 
   const navClub: SidebarNavItem[] = [
     {
       title: "Painel da Federação",
-      url: hubPath,
+      url: "/app",
       icon: LayoutDashboard,
-      isActive: isAtHub && normalizedTab === "overview",
+      isActive:
+        pathname === "/app" || (isAtHub && normalizedTab === "overview"),
     },
     {
       title: "Meu Elenco",

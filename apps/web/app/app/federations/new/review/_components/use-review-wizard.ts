@@ -1169,6 +1169,7 @@ export function useReviewWizard(allPlayers: TablePlayer[]) {
             window.sessionStorage.removeItem(
               WIZARD_STORAGE_KEYS.deployedFederation,
             );
+            notifyUserMembershipsChanged();
           }
         }
       }
@@ -1435,6 +1436,7 @@ export function useReviewWizard(allPlayers: TablePlayer[]) {
       window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.step5Draft);
       window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.step6Review);
       window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.deployedFederation);
+      notifyUserMembershipsChanged();
     } catch {
       // Continua mesmo sem acesso ao storage
     }
@@ -1450,6 +1452,7 @@ export function useReviewWizard(allPlayers: TablePlayer[]) {
     clearPendingTimers();
     try {
       window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.deployedFederation);
+      notifyUserMembershipsChanged();
     } catch {
       // Ignora erro de storage
     }

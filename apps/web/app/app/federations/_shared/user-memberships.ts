@@ -116,6 +116,50 @@ export function extractFederationIdFromPathname(
   return null;
 }
 
+export type FederationSwitchNavigationMode =
+  | "dashboard"
+  | "hub"
+  | "preserve_subroute"
+  | "none";
+
+export function resolveTargetHrefForSwitch(
+  federationId: string,
+  currentPathname: string,
+  mode: FederationSwitchNavigationMode,
+): string | null {
+  if (mode === "none") return null;
+  if (mode === "dashboard") {
+    return "/app";
+  }
+  if (mode === "hub") {
+    return `/app/federations/${federationId}`;
+  }
+
+  const cleanPath = currentPathname.split(/[?#]/)[0] ?? "";
+  if (cleanPath === "/app") {
+    return null;
+  }
+  if (/^\/app\/league\/[^/]+\/market(?:\/|$)/.test(cleanPath)) {
+    return `/app/league/${federationId}/market`;
+  }
+  if (/^\/app\/federations\/[^/]+\/onboarding(?:\/|$)/.test(cleanPath)) {
+    return `/app/federations/${federationId}/onboarding`;
+  }
+  if (/^\/app\/federations\/[^/]+\/invites(?:\/|$)/.test(cleanPath)) {
+    return `/app/federations/${federationId}/invites`;
+  }
+
+  const currentFedId = extractFederationIdFromPathname(cleanPath);
+  if (
+    currentFedId &&
+    /^\/app\/federations\/[^/]+\/?$/.test(cleanPath)
+  ) {
+    return `/app/federations/${federationId}`;
+  }
+
+  return "/app";
+}
+
 export function resolveActiveMembership(params: {
   memberships: readonly UserFederationMembership[];
   selectedFederationId: string | null;
@@ -187,6 +231,11 @@ export function filterUserMemberships(
   });
 }
 
+export interface CurrencyBudgetTotal {
+  currencySymbol: string;
+  totalBudget: number;
+}
+
 export interface PortfolioSummary {
   totalFederations: number;
   boundClubsCount: number;
@@ -194,6 +243,7 @@ export interface PortfolioSummary {
   pendingCount: number;
   combinedBudget: number;
   primaryCurrencySymbol: string;
+  budgetsByCurrency: CurrencyBudgetTotal[];
   averageOverall: number | null;
 }
 
@@ -207,12 +257,20 @@ export function computePortfolioSummary(
   let primaryCurrencySymbol = "€";
   let ovrSum = 0;
   let ovrCount = 0;
+  const totalsByCurrency = new Map<string, number>();
 
   for (const membership of memberships) {
     if (membership.status === "bound" && membership.club) {
       boundClubsCount += 1;
+      const currency = membership.club.currencySymbol || "€";
+      if (boundClubsCount === 1) {
+        primaryCurrencySymbol = currency;
+      }
       combinedBudget += membership.club.budget;
-      primaryCurrencySymbol = membership.club.currencySymbol || "€";
+      totalsByCurrency.set(
+        currency,
+        (totalsByCurrency.get(currency) ?? 0) + membership.club.budget,
+      );
       if (membership.club.averageOvr !== null) {
         ovrSum += membership.club.averageOvr;
         ovrCount += 1;
@@ -232,6 +290,13 @@ export function computePortfolioSummary(
     }
   }
 
+  const budgetsByCurrency: CurrencyBudgetTotal[] = Array.from(
+    totalsByCurrency.entries(),
+  ).map(([currencySymbol, totalBudget]) => ({
+    currencySymbol,
+    totalBudget,
+  }));
+
   return {
     totalFederations: memberships.length,
     boundClubsCount,
@@ -239,6 +304,7 @@ export function computePortfolioSummary(
     pendingCount,
     combinedBudget,
     primaryCurrencySymbol,
+    budgetsByCurrency,
     averageOverall:
       ovrCount > 0 ? Number((ovrSum / ovrCount).toFixed(1)) : null,
   };
