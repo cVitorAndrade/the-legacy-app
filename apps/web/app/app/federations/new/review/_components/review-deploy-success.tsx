@@ -395,11 +395,12 @@ export function ReviewDeploySuccess({
 
             <Button
               asChild
+              variant="default"
               className="h-10 cursor-pointer gap-2 bg-primary px-5 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_18px_color-mix(in_srgb,var(--primary)_35%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
             >
-              <Link href="/app/federations">
+              <Link href={`/app/federations/${receipt.federationId}`}>
                 <Globe className="size-4" aria-hidden="true" />
-                <span>Explorar Federações</span>
+                <span>Entrar na Federação</span>
                 <ArrowRight className="size-4" aria-hidden="true" />
               </Link>
             </Button>

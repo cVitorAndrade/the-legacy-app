@@ -24,6 +24,7 @@ import {
 } from "../../../_shared/club-assignment";
 import { WIZARD_STORAGE_KEYS } from "../../../new/_shared/wizard-steps";
 import type { FederationDeployManifest } from "../../../new/review/_components/review-types";
+import { notifyUserMembershipsChanged } from "../../../_shared/user-memberships-store";
 import {
   buildOnboardingScenarioFromDeployManifest,
   type FederationOnboardingScenario,
@@ -227,7 +228,7 @@ function createInitialState(
     policy: initialScenario.policy,
     clubs: initialScenario.clubs,
     currentMemberClubId: initialScenario.initialMemberClubId,
-    bindingOrigin: null,
+    bindingOrigin: initialScenario.initialBindingOrigin ?? null,
     enteredWithoutClub: initialScenario.initialEnteredWithoutClub,
     grantedStaffRole: null,
     preferenceRequests: initialScenario.preferenceRequests,
@@ -649,6 +650,7 @@ export function useClubOnboarding(
         `${CLUB_ONBOARDING_STORAGE_PREFIX}${federationId}`,
         JSON.stringify(payload),
       );
+      notifyUserMembershipsChanged();
     } catch {
       // Ignora erro de quota
     }

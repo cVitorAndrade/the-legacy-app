@@ -1,0 +1,199 @@
+"use client";
+
+import Link from "next/link";
+import { Coins, Crown, Shield, Timer, UserCheck } from "lucide-react";
+import {
+  Avatar,
+  AvatarFallback,
+  AvatarImage,
+} from "@repo/ui/components/ui/avatar";
+import { Separator } from "@repo/ui/components/ui/separator";
+import { cn } from "@repo/ui/lib/utils";
+import { getSafeImageUrl } from "../app/app/federations/_components/federation-types";
+import {
+  MARKET_STATUS_LABELS,
+  MEMBERSHIP_ROLE_LABELS,
+  MEMBERSHIP_STATUS_LABELS,
+} from "../app/app/federations/_shared/user-memberships";
+import { formatCompactCurrencyAmount } from "../app/app/federations/new/finances/_components/finances-types";
+import { useActiveFederation } from "./active-federation-provider";
+import { UserNotifications } from "./user-notifications";
+
+export function AppHeaderHud() {
+  const { isHydrated, activeMembership } = useActiveFederation();
+
+  if (!isHydrated) {
+    return (
+      <div className="flex flex-1 items-center justify-end gap-2">
+        <UserNotifications />
+      </div>
+    );
+  }
+
+  if (!activeMembership) {
+    return (
+      <div className="flex flex-1 items-center justify-between gap-2">
+        <Link
+          href="/app/federations"
+          className="hidden items-center gap-2 rounded-md border border-border/70 bg-card/60 px-3 py-1.5 text-xs text-muted-foreground transition-colors hover:border-primary/40 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:inline-flex"
+        >
+          <Shield className="size-3.5 text-primary" aria-hidden="true" />
+          <span className="font-heading text-[11px] font-bold uppercase tracking-wider">
+            Nenhuma federação ativa — Explorar catálogo
+          </span>
+        </Link>
+        <div className="ml-auto flex items-center gap-2">
+          <UserNotifications />
+        </div>
+      </div>
+    );
+  }
+
+  const club = activeMembership.club;
+  const safeClubLogo = club ? getSafeImageUrl(club.logoUrl) : null;
+  const hubHref = `/app/federations/${activeMembership.federationId}`;
+  const marketHref = `/app/league/${activeMembership.federationId}/market`;
+
+  const marketDotClass =
+    activeMembership.marketStatus === "open"
+      ? "bg-primary animate-pulse"
+      : activeMembership.marketStatus === "closing_soon"
+        ? "bg-quaternary animate-pulse"
+        : "bg-tertiary";
+
+  const marketTextClass =
+    activeMembership.marketStatus === "open"
+      ? "text-primary"
+      : activeMembership.marketStatus === "closing_soon"
+        ? "text-quaternary"
+        : "text-tertiary";
+
+  return (
+    <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
+      {/* Pílula compacta do contexto ativo (sempre visível em md+) */}
+      <Link
+        href={hubHref}
+        className="hidden min-w-0 items-center gap-2.5 rounded-md border border-border/70 bg-card/60 px-2.5 py-1.5 transition-colors hover:border-primary/45 hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:flex"
+      >
+        {club ? (
+          <Avatar className="size-6 shrink-0 rounded-sm border border-primary/40 bg-background">
+            {safeClubLogo && (
+              <AvatarImage
+                src={safeClubLogo}
+                alt={`Escudo de ${club.name}`}
+                className="object-contain p-0.5"
+              />
+            )}
+            <AvatarFallback className="rounded-sm bg-primary/15 font-heading text-[9px] font-black text-primary">
+              {club.abbreviation}
+            </AvatarFallback>
+          </Avatar>
+        ) : (
+          <Crown
+            className="size-4 shrink-0 text-quaternary"
+            aria-hidden="true"
+          />
+        )}
+        <div className="min-w-0">
+          <p className="truncate font-heading text-[11px] font-bold uppercase leading-none tracking-wider text-foreground">
+            {club ? club.name : activeMembership.federationName}
+          </p>
+          <p className="mt-0.5 truncate font-sans text-[10px] leading-none text-muted-foreground">
+            {club
+              ? activeMembership.federationName
+              : `${MEMBERSHIP_ROLE_LABELS[activeMembership.role]} • ${MEMBERSHIP_STATUS_LABELS[activeMembership.status]}`}
+          </p>
+        </div>
+      </Link>
+
+      {/* Telemetria central do clube ativo */}
+      {club ? (
+        <div className="hidden items-center gap-2.5 xl:flex">
+          <div className="flex flex-col items-end">
+            <span className="mb-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+              Posição Atual
+            </span>
+            <span className="font-heading text-sm font-bold leading-none text-primary tabular-nums">
+              {club.standing ? `${club.standing.position}º LUGAR` : "PRÉ-TEMP."}
+            </span>
+          </div>
+
+          {activeMembership.nextMatch && (
+            <>
+              <Separator orientation="vertical" className="h-6" />
+              <Link
+                href={`${hubHref}?tab=matches`}
+                className="flex items-center gap-2.5 rounded-md border border-border bg-muted/50 px-3 py-1.5 transition-colors hover:border-secondary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Timer
+                  className="size-4 shrink-0 text-secondary"
+                  aria-hidden="true"
+                />
+                <div className="flex flex-col">
+                  <span className="mb-0.5 font-heading text-[10px] font-medium uppercase leading-none tracking-widest text-muted-foreground">
+                    VS {activeMembership.nextMatch.opponentAbbreviation}
+                  </span>
+                  <span className="font-heading text-xs font-bold leading-none tabular-nums text-foreground">
+                    {activeMembership.nextMatch.kickoffLabel}
+                  </span>
+                </div>
+              </Link>
+            </>
+          )}
+
+          <Separator orientation="vertical" className="h-6" />
+
+          <Link
+            href={marketHref}
+            className="flex items-center gap-2 rounded-md border border-border/70 bg-background/60 px-3 py-1.5 transition-colors hover:border-primary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span
+              className={cn("size-2 rounded-full", marketDotClass)}
+              aria-hidden="true"
+            />
+            <span
+              className={cn(
+                "font-heading text-[10px] font-bold uppercase tracking-widest",
+                marketTextClass,
+              )}
+            >
+              {MARKET_STATUS_LABELS[activeMembership.marketStatus]}
+            </span>
+          </Link>
+        </div>
+      ) : (
+        <div className="hidden items-center gap-2 lg:flex">
+          <Link
+            href={`${hubHref}/onboarding`}
+            className="inline-flex items-center gap-1.5 rounded-md border border-secondary/40 bg-secondary/10 px-3 py-1.5 font-heading text-[10px] font-bold uppercase tracking-widest text-secondary transition-colors hover:bg-secondary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <UserCheck className="size-3.5" aria-hidden="true" />
+            <span>
+              {activeMembership.status === "staff"
+                ? "Painel sem clube (Staff)"
+                : "Completar Vínculo de Clube"}
+            </span>
+          </Link>
+        </div>
+      )}
+
+      {/* Caixa + Notificações */}
+      <div className="ml-auto flex shrink-0 items-center gap-2 xl:ml-0">
+        {club && (
+          <Link
+            href={`${hubHref}?tab=finances`}
+            className="flex w-fit items-center gap-2 rounded-md border border-border/70 bg-background/60 px-3 py-1.5 transition-colors hover:border-primary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            title={`Caixa disponível de ${club.name}`}
+          >
+            <Coins className="size-4 text-primary" aria-hidden="true" />
+            <span className="font-heading text-base font-bold tracking-wide tabular-nums text-primary">
+              {formatCompactCurrencyAmount(club.budget, club.currencySymbol)}
+            </span>
+          </Link>
+        )}
+
+        <UserNotifications />
+      </div>
+    </div>
+  );
+}

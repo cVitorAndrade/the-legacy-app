@@ -101,7 +101,7 @@ export function FederationInvitesShell({
           </Link>
           <span aria-hidden="true">/</span>
           <Link
-            href={`/app/federations/${scenario.federationId}/onboarding`}
+            href={`/app/federations/${scenario.federationId}`}
             className="font-heading font-bold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             {scenario.federationName}

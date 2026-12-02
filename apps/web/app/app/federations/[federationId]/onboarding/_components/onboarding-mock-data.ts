@@ -32,6 +32,7 @@ export interface FederationOnboardingScenario {
   slug: string;
   logo?: string;
   coverImage?: string;
+  formatLabel?: string;
   seasonLabel: string;
   patchLabel: string;
   organizerName: string;
@@ -50,6 +51,13 @@ export interface FederationOnboardingScenario {
   auditLog: ClubBindingAuditEntry[];
   currentUser: CurrentOnboardingUser;
   initialMemberClubId: string | null;
+  initialBindingOrigin?:
+    | "self_pick"
+    | "admin_assign"
+    | "club_draw"
+    | "club_invite"
+    | null;
+  initialUserRole?: "owner" | "admin" | "commissioner" | "member";
   initialEnteredWithoutClub: boolean;
 }
 
@@ -217,16 +225,69 @@ export function buildOnboardingScenarioFromCatalogFederation(
       ? 4
       : 6;
 
+  const starterBindingByFederationId: Record<
+    string,
+    {
+      clubId: string;
+      origin: "self_pick" | "admin_assign";
+      role: "owner" | "member";
+      standing: {
+        position: number;
+        played: number;
+        points: number;
+        wins: number;
+        draws: number;
+        losses: number;
+      };
+    }
+  > = {
+    "3": {
+      clubId: "ars",
+      origin: "self_pick",
+      role: "member",
+      standing: {
+        position: 4,
+        played: 10,
+        points: 21,
+        wins: 6,
+        draws: 3,
+        losses: 1,
+      },
+    },
+    "5": {
+      clubId: "juv",
+      origin: "admin_assign",
+      role: "owner",
+      standing: {
+        position: 2,
+        played: 10,
+        points: 24,
+        wins: 7,
+        draws: 3,
+        losses: 0,
+      },
+    },
+  };
+
+  const starterBinding = starterBindingByFederationId[federation.id] ?? null;
+
   const clubs: OnboardingClub[] = clubsSlice.map((club, index) => {
     const divisionIndex = Math.min(
       divisions.length - 1,
       Math.floor((index * divisions.length) / clubsSlice.length),
     );
     const division = divisions[divisionIndex]!;
-    const isOccupied = index < occupiedTargetCount;
-    const manager = isOccupied
-      ? MOCK_MANAGERS[index % MOCK_MANAGERS.length]!
-      : null;
+    const isStarterUserClub = starterBinding?.clubId === club.id;
+    const isOccupied = isStarterUserClub || index < occupiedTargetCount;
+    const manager = isStarterUserClub
+      ? {
+          id: DEFAULT_CURRENT_USER.id,
+          name: DEFAULT_CURRENT_USER.name,
+          username: DEFAULT_CURRENT_USER.username,
+        }
+      : isOccupied
+        ? MOCK_MANAGERS[index % MOCK_MANAGERS.length]!
+        : null;
 
     const baseOvr = Number((84.8 - index * 0.35).toFixed(1));
     const baseBudget =
@@ -247,16 +308,18 @@ export function buildOnboardingScenarioFromCatalogFederation(
       averageOvr: baseOvr,
       squadCount: 20,
       highlightPlayers: getDefaultStarsForClub(club.id, baseOvr),
-      standing: isMidSeason
-        ? {
-            position: (index % 6) + 1,
-            played: 10,
-            points: Math.max(6, 25 - (index % 6) * 3),
-            wins: Math.max(1, 8 - (index % 6)),
-            draws: 1,
-            losses: Math.min(8, 1 + (index % 6)),
-          }
-        : null,
+      standing: isStarterUserClub
+        ? starterBinding.standing
+        : isMidSeason || starterBinding !== null
+          ? {
+              position: (index % 6) + 1,
+              played: 10,
+              points: Math.max(6, 25 - (index % 6) * 3),
+              wins: Math.max(1, 8 - (index % 6)),
+              draws: 1,
+              losses: Math.min(8, 1 + (index % 6)),
+            }
+          : null,
       isEconomyFrozen: isMidSeason && !isOccupied,
       managerId: manager?.id ?? null,
       managerName: manager?.name ?? null,
@@ -403,6 +466,7 @@ export function buildOnboardingScenarioFromCatalogFederation(
       .replace(/^-+|-+$/g, ""),
     logo: federation.logo,
     coverImage: federation.coverImage,
+    formatLabel: federation.format,
     seasonLabel: federation.details?.seasonLabel ?? "Temporada 01",
     patchLabel: federation.patch ?? "PES 6 Vanilla",
     organizerName: federation.details?.organizer ?? "Comissão Organizadora",
@@ -428,7 +492,9 @@ export function buildOnboardingScenarioFromCatalogFederation(
       },
     ],
     currentUser: DEFAULT_CURRENT_USER,
-    initialMemberClubId: null,
+    initialMemberClubId: starterBinding?.clubId ?? null,
+    initialBindingOrigin: starterBinding?.origin ?? null,
+    initialUserRole: starterBinding?.role ?? "member",
     initialEnteredWithoutClub: false,
   };
 }
@@ -576,6 +642,8 @@ export function buildOnboardingScenarioFromDeployManifest(
     ],
     currentUser: DEFAULT_CURRENT_USER,
     initialMemberClubId: null,
-    initialEnteredWithoutClub: false,
+    initialBindingOrigin: null,
+    initialUserRole: "owner",
+    initialEnteredWithoutClub: true,
   };
 }

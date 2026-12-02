@@ -256,22 +256,34 @@ export function ClubBoundSuccessView({
             <span>Liberar Clube (Testar Outro Fluxo)</span>
           </Button>
 
-          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
             <Button
               asChild
               variant="outline"
               className="h-10 cursor-pointer gap-2 border-border/80 bg-card font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:text-secondary focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <Link href="/app/federations">Explorar Federações</Link>
+              <Link href="/app">Minhas Federações</Link>
             </Button>
 
             <Button
               asChild
-              className="h-10 cursor-pointer gap-2 bg-primary px-5 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_18px_color-mix(in_srgb,var(--primary)_35%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
+              variant="outline"
+              className="h-10 cursor-pointer gap-2 border-secondary/45 bg-secondary/10 font-heading text-xs font-bold uppercase tracking-widest text-secondary hover:bg-secondary/20 hover:text-secondary focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Link href={`/app/league/${federationId}/market`}>
                 <Gavel className="size-4" aria-hidden="true" />
-                <span>Acessar Painel da Liga</span>
+                <span>Mercado &amp; Leilões</span>
+              </Link>
+            </Button>
+
+            <Button
+              asChild
+              variant="default"
+              className="h-10 cursor-pointer gap-2 bg-primary px-5 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_18px_color-mix(in_srgb,var(--primary)_35%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
+            >
+              <Link href={`/app/federations/${federationId}`}>
+                <Shield className="size-4" aria-hidden="true" />
+                <span>Entrar na Federação</span>
                 <ArrowRight className="size-4" aria-hidden="true" />
               </Link>
             </Button>

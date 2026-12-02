@@ -201,6 +201,8 @@ export function FederationCapacityMeter({
 export interface FederationCardProps {
   federation: Federation;
   primaryHref?: string;
+  primaryLabelOverride?: string;
+  memberBadgeLabel?: string;
   detailsHref?: string;
   onPrimaryAction?: (federation: Federation) => void;
   onViewDetails?: (federation: Federation) => void;
@@ -211,6 +213,8 @@ export interface FederationCardProps {
 export function FederationCard({
   federation,
   primaryHref,
+  primaryLabelOverride,
+  memberBadgeLabel,
   detailsHref,
   onPrimaryAction,
   onViewDetails,
@@ -224,18 +228,25 @@ export function FederationCard({
 
   const hasPrimaryTrigger = Boolean(primaryHref || onPrimaryAction);
   const hasDetailsTrigger = Boolean(detailsHref || onViewDetails);
+  const isAlreadyMember = Boolean(memberBadgeLabel);
   const canJoinWaitlist =
     effectiveStatus === "full" &&
     federation.clubAssignment?.allowWaitlistWhenFull === true &&
     hasPrimaryTrigger;
-  const waitlistVisual = canJoinWaitlist ? getWaitlistActionVisual() : null;
+  const waitlistVisual =
+    !isAlreadyMember && canJoinWaitlist ? getWaitlistActionVisual() : null;
   const isPrimaryDisabled =
-    (config.isUnavailable && !canJoinWaitlist) || !hasPrimaryTrigger;
+    (!isAlreadyMember && config.isUnavailable && !canJoinWaitlist) ||
+    !hasPrimaryTrigger;
 
   const primaryButtonClassName = cn(
     "h-9 flex-1 gap-2 rounded-md font-heading text-xs font-bold uppercase tracking-widest transition-colors motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card disabled:opacity-65",
     !isPrimaryDisabled && "cursor-pointer",
-    waitlistVisual ? waitlistVisual.ctaClass : config.ctaClass,
+    isAlreadyMember
+      ? "bg-primary text-primary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_25%,transparent)] hover:bg-primary/90 hover:text-primary-foreground"
+      : waitlistVisual
+        ? waitlistVisual.ctaClass
+        : config.ctaClass,
   );
 
   const detailsButtonClassName = cn(
@@ -247,9 +258,12 @@ export function FederationCard({
     <>
       {waitlistVisual
         ? waitlistVisual.icon
-        : renderFederationActionIcon(effectiveStatus)}
+        : renderFederationActionIcon(
+            isAlreadyMember ? "open" : effectiveStatus,
+          )}
       <span className="truncate">
-        {waitlistVisual ? waitlistVisual.label : config.actionLabel}
+        {primaryLabelOverride ??
+          (waitlistVisual ? waitlistVisual.label : config.actionLabel)}
       </span>
       <span className="sr-only"> — {federation.name}</span>
     </>
@@ -309,13 +323,18 @@ export function FederationCard({
         />
 
         <div className="relative z-10 flex items-center justify-between gap-2 px-4 pt-3">
-          {federation.format ? (
-            <span className="inline-flex items-center truncate rounded-sm border border-border/70 bg-background/80 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground/85 backdrop-blur-sm">
-              {federation.format}
-            </span>
-          ) : (
-            <span aria-hidden="true" />
-          )}
+          <div className="flex min-w-0 items-center gap-1.5">
+            {federation.format ? (
+              <span className="inline-flex items-center truncate rounded-sm border border-border/70 bg-background/80 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground/85 backdrop-blur-sm">
+                {federation.format}
+              </span>
+            ) : null}
+            {memberBadgeLabel && (
+              <span className="inline-flex shrink-0 items-center rounded-sm border border-primary/50 bg-primary/15 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-primary backdrop-blur-sm">
+                {memberBadgeLabel}
+              </span>
+            )}
+          </div>
 
           <FederationStatusBadge status={effectiveStatus} />
         </div>

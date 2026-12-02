@@ -1,9 +1,10 @@
 "use client";
 
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { Globe, Plus, RotateCcw, SearchX, Ticket } from "lucide-react";
 import { Button } from "@repo/ui/components/ui/button";
+import { useActiveFederation } from "../../../../components/active-federation-provider";
 import type { FederationBanner } from "./federation-banners-data";
 import { FederationCard } from "./federation-card";
 import type { FederationFilterState } from "./federation-catalog-utils";
@@ -58,6 +59,14 @@ export function FederationsCatalog({
 }: FederationsCatalogProps) {
   const catalogSectionRef = useRef<HTMLElement | null>(null);
   const [isJoinInviteOpen, setIsJoinInviteOpen] = useState(false);
+  const { isHydrated, memberships } = useActiveFederation();
+
+  const membershipByFederationId = useMemo(() => {
+    if (!isHydrated) return new Map();
+    return new Map(
+      memberships.map((item) => [item.federationId, item] as const),
+    );
+  }, [isHydrated, memberships]);
 
   const {
     filters,
@@ -194,14 +203,38 @@ export function FederationsCatalog({
             ) : (
               <>
                 <div className="grid grid-cols-1 gap-5 md:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4 md:group-data-[state=expanded]/sidebar-wrapper:grid-cols-1 lg:group-data-[state=expanded]/sidebar-wrapper:grid-cols-2 xl:group-data-[state=expanded]/sidebar-wrapper:grid-cols-3">
-                  {pagination.items.map((federation) => (
-                    <FederationCard
-                      key={federation.id}
-                      federation={federation}
-                      primaryHref={resolveOnboardingHref(federation)}
-                      onViewDetails={openFederationDetails}
-                    />
-                  ))}
+                  {pagination.items.map((federation) => {
+                    const userMembership = membershipByFederationId.get(
+                      federation.id,
+                    );
+                    const isActiveMember =
+                      userMembership &&
+                      (userMembership.status === "bound" ||
+                        userMembership.status === "staff");
+                    const memberBadgeLabel =
+                      userMembership?.status === "bound" && userMembership.club
+                        ? `Seu Clube: ${userMembership.club.abbreviation}`
+                        : userMembership?.status === "staff"
+                          ? "Staff Ativo"
+                          : undefined;
+
+                    return (
+                      <FederationCard
+                        key={federation.id}
+                        federation={federation}
+                        primaryHref={
+                          isActiveMember
+                            ? `/app/federations/${federation.id}`
+                            : resolveOnboardingHref(federation)
+                        }
+                        primaryLabelOverride={
+                          isActiveMember ? "Entrar na Federação" : undefined
+                        }
+                        memberBadgeLabel={memberBadgeLabel}
+                        onViewDetails={openFederationDetails}
+                      />
+                    );
+                  })}
                 </div>
 
                 <FederationPagination
@@ -228,7 +261,12 @@ export function FederationsCatalog({
         onOpenChange={setIsModalOpen}
         primaryHref={
           selectedFederation
-            ? resolveOnboardingHref(selectedFederation)
+            ? membershipByFederationId.get(selectedFederation.id)?.status ===
+                "bound" ||
+              membershipByFederationId.get(selectedFederation.id)?.status ===
+                "staff"
+              ? `/app/federations/${selectedFederation.id}`
+              : resolveOnboardingHref(selectedFederation)
             : undefined
         }
       />

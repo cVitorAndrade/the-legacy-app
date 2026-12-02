@@ -64,6 +64,7 @@ import {
   savePersistedFederationInvites,
   type ResolvedInviteLookup,
 } from "../../../_shared/federation-invites-store";
+import { notifyUserMembershipsChanged } from "../../../_shared/user-memberships-store";
 import { formatCompactCurrencyAmount } from "../../../new/finances/_components/finances-types";
 
 interface InviteRedemptionShellProps {
@@ -204,9 +205,11 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
     const isClubBound =
       completed.redirectTarget === "club_bound" && completed.assignedClub;
 
-    const primaryHref = isStaff
-      ? `/app/federations/${completed.federationId}/invites`
-      : `/app/federations/${completed.federationId}/onboarding`;
+    const primaryHref = isClubBound
+      ? `/app/federations/${completed.federationId}`
+      : isStaff
+        ? `/app/federations/${completed.federationId}`
+        : `/app/federations/${completed.federationId}/onboarding`;
 
     return (
       <div className="mx-auto flex max-w-2xl flex-col gap-5 pb-12 pt-6">
@@ -294,9 +297,9 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
                 <Link href={primaryHref}>
                   <span>
                     {isClubBound
-                      ? "Abrir Painel do Meu Clube"
+                      ? "Entrar na Federação"
                       : isStaff
-                        ? "Abrir Central de Convites"
+                        ? "Entrar na Federação (Staff)"
                         : "Avançar para Escolha de Clube"}
                   </span>
                   <ArrowRight className="size-4" aria-hidden="true" />
@@ -310,9 +313,21 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
                   className="h-11 border-border/80 bg-background/70 px-5 font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:bg-card hover:text-foreground"
                 >
                   <Link
-                    href={`/app/federations/${completed.federationId}/onboarding`}
+                    href={`/app/federations/${completed.federationId}/invites`}
                   >
-                    <span>Ir para Vínculos da Federação</span>
+                    <span>Central de Convites</span>
+                  </Link>
+                </Button>
+              )}
+
+              {isClubBound && (
+                <Button
+                  asChild
+                  variant="outline"
+                  className="h-11 border-border/80 bg-background/70 px-5 font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:bg-card hover:text-foreground"
+                >
+                  <Link href="/app">
+                    <span>Ver Minhas Federações</span>
                   </Link>
                 </Button>
               )}
@@ -497,6 +512,7 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
       inviteKind: invite.kind,
       clubAuditEntry: result.clubAuditEntry,
     });
+    notifyUserMembershipsChanged();
 
     setRedeemError(null);
     setCompleted({

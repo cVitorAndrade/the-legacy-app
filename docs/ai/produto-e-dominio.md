@@ -72,6 +72,11 @@ Leia este arquivo ao tocar em regra de negócio, nomes de domínio ou fluxo de p
   3. `staff` (**Convite de Staff / Comissão**): concede papel `commissioner` ou `admin` sem ocupar vaga de clube.
 - **Ciclo de vida e auditoria:** convites suportam revogação irreversível, rotação (revoga o código anterior e emite um novo mantendo as regras), validação de status efetivo (`active | revoked | expired | exhausted | club_occupied`), controle de concorrência por versão e registro auditável de emissões, revogações, rotações e resgates.
 
+### Carreira Multi-Federação & Hub Interno
+- **Um técnico, múltiplos clubes em federações diferentes:** um usuário pode participar simultaneamente de várias federações (comandando um clube diferente em cada uma, ou atuando como `owner`/`admin`/`commissioner` sem clube em uma federação enquanto joga em outra). Cada federação mantém orçamento, elenco, patch PES 6, calendário e ledger completamente isolados (`communityId`).
+- **Central de Portfólio (`/app`) e Seletor Global (`TeamSwitcher` + `AppHeaderHud`):** a tela inicial autenticada exibe todas as federações e clubes do usuário em modo **Grade** ou **Tabela Comparativa**; o seletor na Sidebar (`⌘1`–`⌘9`) alterna instantaneamente o contexto ativo do HUD superior e dos links de clube.
+- **Hub Interno da Federação (`/app/federations/[federationId]`):** porta de entrada única para operar dentro da federação com abas de **Visão Geral**, **Meu Elenco**, **Central de Jogos**, **Competições & Clubes** e **Financeiro**, além de atalhos diretos para **Mercado & Leilões**, **Vínculo de Clube** e **Central de Convites**.
+
 ### Draft
 - A organização configura um **conjunto de regras** por liga. Exemplos de tipo de regra: limite de jogadores por posição, teto de orçamento ou salário, tamanho mínimo e máximo de elenco, quotas por nacionalidade ou clube. [CONFIRMAR as regras reais]
 - Cada escolha é validada pelo motor antes de ser confirmada. O motor devolve **todas** as violações, não só a primeira.

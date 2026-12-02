@@ -312,6 +312,18 @@ export function ClubOnboardingShell({
                 asChild
                 variant="outline"
                 size="sm"
+                className="h-9 gap-1.5 border-border/80 bg-background/70 font-heading text-[11px] font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:bg-card hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Link href={`/app/federations/${federationId}`}>
+                  <Shield className="size-3.5" aria-hidden="true" />
+                  <span>Painel da Federação</span>
+                </Link>
+              </Button>
+
+              <Button
+                asChild
+                variant="outline"
+                size="sm"
                 className="h-9 gap-1.5 border-secondary/45 bg-secondary/10 font-heading text-[11px] font-bold uppercase tracking-widest text-secondary hover:bg-secondary/20 hover:text-secondary focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Link href={`/app/federations/${federationId}/invites`}>

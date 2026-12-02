@@ -2,80 +2,116 @@ import {
   CalendarDays,
   Gavel,
   Globe,
-  Handshake,
-  Home,
   Landmark,
   LayoutDashboard,
-  Settings,
+  LayoutGrid,
+  PlusCircle,
   Shirt,
+  Ticket,
   Trophy,
+  UserCheck,
+  type LucideIcon,
 } from "lucide-react";
+import type { UserFederationMembership } from "../app/app/federations/_shared/user-memberships";
 
-export function getMenuList(pathname: string) {
-  return {
-    navGlobal: [
-      {
-        title: "Visão Geral",
-        url: "/app",
-        icon: Home,
-        isActive: pathname === "/app",
-      },
-      {
-        title: "Explorar Federações",
-        url: "/app/federations",
-        icon: Globe,
-        isActive: pathname === "/app/federations",
-      },
-      {
-        title: "Minha Conta",
-        url: "#",
-        icon: Settings,
-        isActive: pathname === "#",
-      },
-    ],
-    navClub: [
-      {
-        title: "Dashboard",
-        url: "#",
-        icon: LayoutDashboard,
-        isActive: pathname === "#",
-      },
-      {
-        title: "Meu Elenco",
-        url: "#",
-        icon: Shirt,
-        isActive: pathname === "#",
-      },
-      {
-        title: "Central de Jogos",
-        url: "#",
-        icon: CalendarDays,
-        isActive: pathname === "#",
-      },
-      {
-        title: "Competições",
-        url: "#",
-        icon: Trophy,
-        isActive: pathname === "#",
-      },
-      {
-        title: "Mercado",
-        url: "/app/league/uuid/market",
-        icon: Gavel,
-        isActive: pathname === "/app/league/uuid/market",
-      },
-      {
-        title: "Negociações",
-        url: "#",
-        icon: Handshake,
-        isActive: pathname === "#",
-      },
-      {
-        title: "Financeiro",
-        url: "#",
-        icon: Landmark,
-        isActive: pathname === "#",
-      },
-    ],
-  };
+export interface SidebarNavItem {
+  title: string;
+  url: string;
+  icon: LucideIcon;
+  isActive: boolean;
+  badge?: string;
+}
+
+export function getMenuList(
+  pathname: string,
+  activeMembership: UserFederationMembership | null = null,
+  membershipsCount = 0,
+  activeHubTab: string | null = null,
+): {
+  navGlobal: SidebarNavItem[];
+  navClub: SidebarNavItem[];
+} {
+  const navGlobal: SidebarNavItem[] = [
+    {
+      title: "Minhas Federações",
+      url: "/app",
+      icon: LayoutGrid,
+      isActive: pathname === "/app",
+      badge: membershipsCount > 0 ? String(membershipsCount) : undefined,
+    },
+    {
+      title: "Explorar Federações",
+      url: "/app/federations",
+      icon: Globe,
+      isActive: pathname === "/app/federations",
+    },
+    {
+      title: "Nova Federação",
+      url: "/app/federations/new",
+      icon: PlusCircle,
+      isActive: pathname.startsWith("/app/federations/new"),
+    },
+  ];
+
+  if (!activeMembership) {
+    return { navGlobal, navClub: [] };
+  }
+
+  const fedId = activeMembership.federationId;
+  const hubPath = `/app/federations/${fedId}`;
+  const isAtHub = pathname === hubPath;
+  const normalizedTab = activeHubTab ?? "overview";
+
+  const navClub: SidebarNavItem[] = [
+    {
+      title: "Painel da Federação",
+      url: hubPath,
+      icon: LayoutDashboard,
+      isActive: isAtHub && normalizedTab === "overview",
+    },
+    {
+      title: "Meu Elenco",
+      url: `${hubPath}?tab=squad`,
+      icon: Shirt,
+      isActive: isAtHub && normalizedTab === "squad",
+    },
+    {
+      title: "Central de Jogos",
+      url: `${hubPath}?tab=matches`,
+      icon: CalendarDays,
+      isActive: isAtHub && normalizedTab === "matches",
+    },
+    {
+      title: "Competições & Clubes",
+      url: `${hubPath}?tab=competitions`,
+      icon: Trophy,
+      isActive: isAtHub && normalizedTab === "competitions",
+    },
+    {
+      title: "Mercado & Leilões",
+      url: `/app/league/${fedId}/market`,
+      icon: Gavel,
+      isActive: pathname === `/app/league/${fedId}/market`,
+    },
+    {
+      title: "Financeiro",
+      url: `${hubPath}?tab=finances`,
+      icon: Landmark,
+      isActive: isAtHub && normalizedTab === "finances",
+    },
+    {
+      title: "Vínculo & Clube",
+      url: `${hubPath}/onboarding`,
+      icon: UserCheck,
+      isActive: pathname === `${hubPath}/onboarding`,
+    },
+    {
+      title: "Convites",
+      url: `${hubPath}/invites`,
+      icon: Ticket,
+      isActive: pathname === `${hubPath}/invites`,
+    },
+  ];
+
+  return { navGlobal, navClub };
 }

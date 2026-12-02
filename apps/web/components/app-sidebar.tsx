@@ -1,12 +1,8 @@
 "use client";
 
-import * as React from "react";
-import {
-  AudioWaveform,
-  Command,
-  GalleryVerticalEnd,
-} from "lucide-react";
-
+import { Suspense, type ComponentProps } from "react";
+import { usePathname, useSearchParams } from "next/navigation";
+import { Separator } from "@repo/ui/components/ui/separator";
 import {
   Sidebar,
   SidebarContent,
@@ -14,59 +10,65 @@ import {
   SidebarHeader,
   SidebarRail,
 } from "@repo/ui/components/ui/sidebar";
-
-import { TeamSwitcher } from "./team-switcher";
-import { NavMain } from "./nav-main";
-import { NavClub } from "./nav-club";
-import { NavUser } from "./nav-user";
-
-import { Separator } from "@repo/ui/components/ui/separator";
 import { getMenuList } from "../lib/menu-list";
-import { usePathname } from "next/navigation";
+import { useActiveFederation } from "./active-federation-provider";
+import { NavClub } from "./nav-club";
+import { NavMain } from "./nav-main";
+import { NavUser } from "./nav-user";
+import { TeamSwitcher } from "./team-switcher";
 
-const data = {
-  user: {
-    name: "shadcn",
-    email: "m@example.com",
-    avatar: "/avatars/shadcn.jpg",
-  },
-  teams: [
-    {
-      name: "Acme Inc",
-      logo: GalleryVerticalEnd,
-      plan: "Enterprise",
-    },
-    {
-      name: "Acme Corp.",
-      logo: AudioWaveform,
-      plan: "Startup",
-    },
-    {
-      name: "Evil Corp.",
-      logo: Command,
-      plan: "Free",
-    },
-  ],
+const DEFAULT_USER = {
+  name: "Você (Técnico)",
+  email: "voce_pes6@thelegacy.gg",
+  avatar: "",
 };
 
-export function AppSidebar({ ...props }: React.ComponentProps<typeof Sidebar>) {
+function AppSidebarNavigation() {
   const pathname = usePathname();
-  const { navClub, navGlobal } = getMenuList(pathname);
+  const searchParams = useSearchParams();
+  const activeHubTab = searchParams.get("tab");
+  const { isHydrated, memberships, activeMembership } = useActiveFederation();
 
+  const effectiveMembership = isHydrated ? activeMembership : null;
+  const effectiveCount = isHydrated ? memberships.length : 0;
+
+  const { navClub, navGlobal } = getMenuList(
+    pathname,
+    effectiveMembership,
+    effectiveCount,
+    activeHubTab,
+  );
+
+  const clubGroupLabel = effectiveMembership?.club
+    ? `Clube • ${effectiveMembership.club.abbreviation}`
+    : effectiveMembership
+      ? `Federação • ${effectiveMembership.federationName}`
+      : "Federação Ativa";
+
+  return (
+    <>
+      <NavMain items={navGlobal} />
+      <div className="px-4">
+        <Separator />
+      </div>
+      <NavClub items={navClub} groupLabel={clubGroupLabel} />
+    </>
+  );
+}
+
+export function AppSidebar({ ...props }: ComponentProps<typeof Sidebar>) {
   return (
     <Sidebar collapsible="icon" {...props}>
       <SidebarHeader>
-        <TeamSwitcher teams={data.teams} />
+        <TeamSwitcher />
       </SidebarHeader>
       <SidebarContent>
-        <NavMain items={navGlobal} />
-        <div className="px-4">
-          <Separator />
-        </div>
-        <NavClub items={navClub} />
+        <Suspense fallback={null}>
+          <AppSidebarNavigation />
+        </Suspense>
       </SidebarContent>
       <SidebarFooter>
-        <NavUser user={data.user} />
+        <NavUser user={DEFAULT_USER} />
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>

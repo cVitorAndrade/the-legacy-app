@@ -1,32 +1,18 @@
 "use client";
 
-import {
-  Folder,
-  Forward,
-  MoreHorizontal,
-  Trash2,
-  type LucideIcon,
-} from "lucide-react";
-
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuSeparator,
-  DropdownMenuTrigger,
-} from "@repo/ui/components/ui/dropdown-menu";
+import Link from "next/link";
+import { Compass, type LucideIcon } from "lucide-react";
 import {
   SidebarGroup,
   SidebarGroupLabel,
   SidebarMenu,
-  SidebarMenuAction,
   SidebarMenuButton,
   SidebarMenuItem,
-  useSidebar,
 } from "@repo/ui/components/ui/sidebar";
 
 export function NavClub({
   items,
+  groupLabel = "Federação Ativa",
 }: {
   items: {
     title: string;
@@ -34,68 +20,44 @@ export function NavClub({
     icon: LucideIcon;
     isActive?: boolean;
   }[];
+  groupLabel?: string;
 }) {
-  const { isMobile } = useSidebar();
-
   return (
     <SidebarGroup>
-      <SidebarGroupLabel className="font-semibold tracking-widest">
-        Clube
+      <SidebarGroupLabel className="truncate font-semibold tracking-widest">
+        {groupLabel}
       </SidebarGroupLabel>
 
       <SidebarMenu>
-        {items.map((item) => (
-          <SidebarMenuItem key={item.title}>
+        {items.length === 0 ? (
+          <SidebarMenuItem>
             <SidebarMenuButton
               asChild
-              tooltip={item.title}
-              isActive={item.isActive}
+              tooltip="Explorar Federações"
+              className="text-muted-foreground hover:text-foreground"
             >
-              <a href={item.url}>
-                <item.icon />
-                <span>{item.title}</span>
-              </a>
+              <Link href="/app/federations">
+                <Compass />
+                <span>Escolher uma Federação</span>
+              </Link>
             </SidebarMenuButton>
-
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <SidebarMenuAction showOnHover>
-                  <MoreHorizontal />
-                  <span className="sr-only">More</span>
-                </SidebarMenuAction>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent
-                className="w-48 rounded-lg"
-                side={isMobile ? "bottom" : "right"}
-                align={isMobile ? "end" : "start"}
-              >
-                <DropdownMenuItem>
-                  <Folder className="text-muted-foreground" />
-                  <span>View Project</span>
-                </DropdownMenuItem>
-                <DropdownMenuItem>
-                  <Forward className="text-muted-foreground" />
-                  <span>Share Project</span>
-                </DropdownMenuItem>
-                <DropdownMenuSeparator />
-                <DropdownMenuItem>
-                  <Trash2 className="text-muted-foreground" />
-                  <span>Delete Project</span>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
           </SidebarMenuItem>
-        ))}
-
-        <SidebarMenuItem>
-          <SidebarMenuButton
-            className="text-sidebar-foreground/70"
-            tooltip="More"
-          >
-            <MoreHorizontal className="text-sidebar-foreground/70" />
-            <span>More</span>
-          </SidebarMenuButton>
-        </SidebarMenuItem>
+        ) : (
+          items.map((item) => (
+            <SidebarMenuItem key={item.title}>
+              <SidebarMenuButton
+                asChild
+                tooltip={item.title}
+                isActive={item.isActive}
+              >
+                <Link href={item.url}>
+                  <item.icon />
+                  <span>{item.title}</span>
+                </Link>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          ))
+        )}
       </SidebarMenu>
     </SidebarGroup>
   );
