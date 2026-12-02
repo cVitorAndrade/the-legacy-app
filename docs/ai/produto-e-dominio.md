@@ -64,6 +64,14 @@ Leia este arquivo ao tocar em regra de negócio, nomes de domínio ou fluxo de p
 - **Fila de espera e acesso sem clube:** quando todos os clubes estiverem ocupados, membros podem entrar em fila FIFO (`allowWaitlistWhenFull`); organizadores ou espectadores podem continuar sem ocupar vaga de clube (`allowSpectatorOrAdminWithoutClub`).
 - **Sinergia com o Draft:** quando o draft de jogadores ocorre pós-deploy/ao vivo, o vínculo de clube acontece obrigatoriamente antes da abertura da sala de draft.
 
+### Sistema de Convites
+- **Separação entre Wizard e Operação:** o Wizard de criação define apenas a política inicial (visibilidade da federação e regra de vínculo a clubes) e gera o primeiro código geral. A gestão contínua de convites acontece **dentro da federação** (`/app/federations/[federationId]/invites` e na aba de convites do Organizador) com resgate em `/app/federations/join/[code]`.
+- **Três tipos de convite (`FederationInviteKind`):**
+  1. `general` (**Convite Geral**): filia o técnico à federação (limite configurável ou ilimitado, com ou sem expiração) e o encaminha à etapa de vínculo seguindo a regra configurada (`self_pick`, `admin_assign` ou `club_draw`).
+  2. `club_locked` (**Convite Direto de Clube**): reservado para um clube vago específico — sempre **uso único** (`maxUses = 1`), no máximo um convite ativo por clube vago. Ao resgatar, vincula o clube atomicamente, descongelando a economia imediatamente e encerrando o convite.
+  3. `staff` (**Convite de Staff / Comissão**): concede papel `commissioner` ou `admin` sem ocupar vaga de clube.
+- **Ciclo de vida e auditoria:** convites suportam revogação irreversível, rotação (revoga o código anterior e emite um novo mantendo as regras), validação de status efetivo (`active | revoked | expired | exhausted | club_occupied`), controle de concorrência por versão e registro auditável de emissões, revogações, rotações e resgates.
+
 ### Draft
 - A organização configura um **conjunto de regras** por liga. Exemplos de tipo de regra: limite de jogadores por posição, teto de orçamento ou salário, tamanho mínimo e máximo de elenco, quotas por nacionalidade ou clube. [CONFIRMAR as regras reais]
 - Cada escolha é validada pelo motor antes de ser confirmada. O motor devolve **todas** as violações, não só a primeira.

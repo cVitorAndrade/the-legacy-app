@@ -1,8 +1,8 @@
 "use client";
 
-import { useCallback, useRef } from "react";
+import { useCallback, useRef, useState } from "react";
 import Link from "next/link";
-import { Globe, Plus, RotateCcw, SearchX } from "lucide-react";
+import { Globe, Plus, RotateCcw, SearchX, Ticket } from "lucide-react";
 import { Button } from "@repo/ui/components/ui/button";
 import type { FederationBanner } from "./federation-banners-data";
 import { FederationCard } from "./federation-card";
@@ -15,6 +15,7 @@ import {
   getEffectiveFederationStatus,
   type Federation,
 } from "./federation-types";
+import { JoinByInviteDialog } from "./join-by-invite-dialog";
 import { useFederationsCatalog } from "./use-federations-catalog";
 
 function resolveOnboardingHref(federation: Federation): string | undefined {
@@ -56,6 +57,7 @@ export function FederationsCatalog({
   banners = [],
 }: FederationsCatalogProps) {
   const catalogSectionRef = useRef<HTMLElement | null>(null);
+  const [isJoinInviteOpen, setIsJoinInviteOpen] = useState(false);
 
   const {
     filters,
@@ -118,15 +120,28 @@ export function FederationsCatalog({
             </span>
           </h2>
 
-          <Button
-            asChild
-            className="h-9 w-full gap-2 bg-primary font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_22%,transparent)] hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:w-fit"
-          >
-            <Link href="/app/federations/new">
-              <Plus className="size-4" aria-hidden="true" />
-              <span>Nova Federação</span>
-            </Link>
-          </Button>
+          <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:items-center">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setIsJoinInviteOpen(true)}
+              className="h-9 w-full cursor-pointer gap-2 border-secondary/45 bg-secondary/10 font-heading text-xs font-bold uppercase tracking-widest text-secondary hover:bg-secondary/20 hover:text-secondary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:w-fit"
+            >
+              <Ticket className="size-4" aria-hidden="true" />
+              <span>Entrar com Convite</span>
+            </Button>
+
+            <Button
+              asChild
+              variant="default"
+              className="h-9 w-full gap-2 bg-primary font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_22%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background sm:w-fit"
+            >
+              <Link href="/app/federations/new">
+                <Plus className="size-4" aria-hidden="true" />
+                <span>Nova Federação</span>
+              </Link>
+            </Button>
+          </div>
         </div>
 
         {federations.length === 0 ? (
@@ -216,6 +231,11 @@ export function FederationsCatalog({
             ? resolveOnboardingHref(selectedFederation)
             : undefined
         }
+      />
+
+      <JoinByInviteDialog
+        open={isJoinInviteOpen}
+        onOpenChange={setIsJoinInviteOpen}
       />
     </div>
   );

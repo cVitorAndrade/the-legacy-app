@@ -1,15 +1,18 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
+  Crown,
   Dices,
   Gamepad2,
   ListOrdered,
   Shield,
   SlidersHorizontal,
+  Ticket,
   UserCheck,
   UserPlus,
   X,
@@ -26,7 +29,9 @@ import {
   shouldMaskClubRoster,
   type ClubAssignmentMode,
 } from "../../../_shared/club-assignment";
+import { INVITE_ROLE_LABELS } from "../../../_shared/federation-invites";
 import { getFederationInitials, getSafeImageUrl } from "../../../_components/federation-types";
+import { FederationInvitesManager } from "../../invites/_components/federation-invites-manager";
 import { AdminAssignmentBoard } from "./admin-assignment-board";
 import { ClubBoundSuccessView } from "./club-bound-success-view";
 import { ClubClaimConfirmDialog } from "./club-claim-confirm-dialog";
@@ -55,6 +60,10 @@ export function ClubOnboardingShell({
   federationId,
   initialScenario,
 }: ClubOnboardingShellProps) {
+  const [adminWorkspaceTab, setAdminWorkspaceTab] = useState<
+    "clubs" | "invites"
+  >("clubs");
+
   const {
     isHydrated,
     scenario,
@@ -65,6 +74,7 @@ export function ClubOnboardingShell({
     currentMemberClub,
     bindingOrigin,
     enteredWithoutClub,
+    grantedStaffRole,
     preferenceRequests,
     currentUserPendingRequest,
     waitlist,
@@ -146,13 +156,15 @@ export function ClubOnboardingShell({
 
   const step2StatusLabel = currentMemberClub
     ? `Vinculado: ${currentMemberClub.name}`
-    : currentUserWaitlistEntry
-      ? `Fila de Espera (#${currentUserWaitlistEntry.position})`
-      : enteredWithoutClub
-        ? "Acesso sem clube (Leitura)"
-        : currentUserPendingRequest
-          ? "Aguardando aprovação"
-          : CLUB_ASSIGNMENT_MODE_SHORT_LABELS[policy.mode];
+    : grantedStaffRole
+      ? `Staff ativo: ${INVITE_ROLE_LABELS[grantedStaffRole]} (Sem clube)`
+      : currentUserWaitlistEntry
+        ? `Fila de Espera (#${currentUserWaitlistEntry.position})`
+        : enteredWithoutClub
+          ? "Acesso sem clube (Leitura)"
+          : currentUserPendingRequest
+            ? "Aguardando aprovação"
+            : CLUB_ASSIGNMENT_MODE_SHORT_LABELS[policy.mode];
 
   return (
     <div className="flex flex-col gap-5 pb-8 pt-4">
@@ -294,6 +306,20 @@ export function ClubOnboardingShell({
                 </h1>
               </div>
             </div>
+
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <Button
+                asChild
+                variant="outline"
+                size="sm"
+                className="h-9 gap-1.5 border-secondary/45 bg-secondary/10 font-heading text-[11px] font-bold uppercase tracking-widest text-secondary hover:bg-secondary/20 hover:text-secondary focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Link href={`/app/federations/${federationId}/invites`}>
+                  <Ticket className="size-3.5" aria-hidden="true" />
+                  <span>Convites</span>
+                </Link>
+              </Button>
+            </div>
           </div>
 
           {/* 2 Momentos Distintos: Filiação vs Vínculo de Clube */}
@@ -370,7 +396,8 @@ export function ClubOnboardingShell({
       {feedbackMessage && (
         <div
           role={feedbackMessage.tone === "error" ? "alert" : "status"}
-          aria-live="polite"
+          aria-live={feedbackMessage.tone === "error" ? undefined : "polite"}
+          aria-atomic="true"
           className={cn(
             "flex items-center justify-between gap-3 rounded-lg border px-4 py-3 text-xs",
             feedbackMessage.tone === "error"
@@ -399,8 +426,128 @@ export function ClubOnboardingShell({
         </div>
       )}
 
+      {/* Banner de Staff ativo (quando usuário entrou via convite de Staff) */}
+      {grantedStaffRole && !isAdminViewer && (
+        <div
+          role="region"
+          aria-label="Acesso de staff ativo"
+          className="flex flex-col gap-3 rounded-xl border border-quaternary/45 bg-quaternary/10 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between"
+        >
+          <div className="flex items-start gap-2.5 text-xs">
+            <Crown
+              className="mt-0.5 size-4 shrink-0 text-quaternary"
+              aria-hidden="true"
+            />
+            <div className="space-y-0.5">
+              <p className="font-heading font-bold uppercase tracking-wider text-quaternary">
+                Acesso de {INVITE_ROLE_LABELS[grantedStaffRole]} Ativo (Sem
+                Clube)
+              </p>
+              <p className="font-sans text-muted-foreground">
+                Você ingressou pela equipe da federação via convite de staff e
+                pode operar convites e vínculos sem ocupar nenhuma vaga de
+                clube.
+              </p>
+            </div>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setPerspective("admin");
+              setAdminWorkspaceTab("invites");
+            }}
+            className="h-9 shrink-0 cursor-pointer gap-1.5 border-quaternary/50 bg-background/70 font-heading text-[11px] font-bold uppercase tracking-widest text-quaternary hover:bg-quaternary/15 hover:text-quaternary"
+          >
+            <Ticket className="size-3.5" aria-hidden="true" />
+            <span>Abrir Gestão de Convites</span>
+          </Button>
+        </div>
+      )}
+
+      {/* Abas da visão Organizador: Vínculos & Clubes vs Gestão de Convites */}
+      {isAdminViewer && (
+        <div
+          role="tablist"
+          aria-label="Áreas do organizador"
+          className="flex flex-wrap items-center gap-2 rounded-xl border border-border/70 bg-bento-card p-2"
+        >
+          <button
+            id="organizer-tab-clubs"
+            type="button"
+            role="tab"
+            aria-selected={adminWorkspaceTab === "clubs"}
+            aria-controls="organizer-panel-clubs"
+            tabIndex={adminWorkspaceTab === "clubs" ? 0 : -1}
+            onClick={() => setAdminWorkspaceTab("clubs")}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+                event.preventDefault();
+                setAdminWorkspaceTab("invites");
+                document.getElementById("organizer-tab-invites")?.focus();
+              }
+            }}
+            className={cn(
+              "inline-flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-2 font-heading text-xs font-bold uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              adminWorkspaceTab === "clubs"
+                ? "bg-primary/15 text-primary ring-1 ring-primary/40"
+                : "text-muted-foreground hover:bg-card hover:text-foreground",
+            )}
+          >
+            <UserCheck className="size-3.5" aria-hidden="true" />
+            <span>Vínculos &amp; Clubes</span>
+          </button>
+
+          <button
+            id="organizer-tab-invites"
+            type="button"
+            role="tab"
+            aria-selected={adminWorkspaceTab === "invites"}
+            aria-controls="organizer-panel-invites"
+            tabIndex={adminWorkspaceTab === "invites" ? 0 : -1}
+            onClick={() => setAdminWorkspaceTab("invites")}
+            onKeyDown={(event) => {
+              if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+                event.preventDefault();
+                setAdminWorkspaceTab("clubs");
+                document.getElementById("organizer-tab-clubs")?.focus();
+              }
+            }}
+            className={cn(
+              "inline-flex cursor-pointer items-center gap-2 rounded-lg px-3.5 py-2 font-heading text-xs font-bold uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              adminWorkspaceTab === "invites"
+                ? "bg-secondary/15 text-secondary ring-1 ring-secondary/40"
+                : "text-muted-foreground hover:bg-card hover:text-foreground",
+            )}
+          >
+            <Ticket className="size-3.5" aria-hidden="true" />
+            <span>Gestão de Convites</span>
+          </button>
+        </div>
+      )}
+
       {/* Layout Principal + Sidebar */}
-      <div className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_340px]">
+      {isAdminViewer && adminWorkspaceTab === "invites" ? (
+        <div
+          id="organizer-panel-invites"
+          role="tabpanel"
+          aria-labelledby="organizer-tab-invites"
+        >
+          <FederationInvitesManager
+            federationId={federationId}
+            initialScenario={scenario}
+            externalClubs={clubs}
+            variant="embedded"
+          />
+        </div>
+      ) : (
+        <div
+          id={isAdminViewer ? "organizer-panel-clubs" : undefined}
+          role={isAdminViewer ? "tabpanel" : undefined}
+          aria-labelledby={isAdminViewer ? "organizer-tab-clubs" : undefined}
+          className="grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_340px]"
+        >
         <div className="min-w-0">
           {currentMemberClub && !isAdminViewer ? (
             <ClubBoundSuccessView
@@ -484,7 +631,8 @@ export function ClubOnboardingShell({
           onEnterWithoutClub={enterWithoutClub}
           onExitWithoutClub={exitWithoutClub}
         />
-      </div>
+        </div>
+      )}
 
       <ClubClaimConfirmDialog
         club={pendingClaimClub}

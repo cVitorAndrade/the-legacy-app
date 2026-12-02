@@ -180,6 +180,8 @@ export type ClubBindingAuditAction =
   | "preference_submitted"
   | "preference_cancelled"
   | "admin_assigned"
+  | "club_invite_claimed"
+  | "staff_invite_joined"
   | "club_draw_locked"
   | "waitlist_joined"
   | "waitlist_left"
