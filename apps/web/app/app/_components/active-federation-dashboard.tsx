@@ -244,6 +244,7 @@ export function ActiveFederationDashboard() {
 
           {activeMembership.club && (
             <FederationSquadCard
+              federationId={scenario.federationId}
               club={activeMembership.club}
               patchLabel={scenario.patchLabel}
               isLiveDraftPending={scenario.isLiveDraftPending}

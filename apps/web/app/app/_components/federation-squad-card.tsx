@@ -1,4 +1,6 @@
-import { Dices, Shirt, Star } from "lucide-react";
+import Link from "next/link";
+import { ArrowRight, Dices, Shirt, Star } from "lucide-react";
+import { Button } from "@repo/ui/components/ui/button";
 import { cn } from "@repo/ui/lib/utils";
 import {
   getPlayerPositionStyle,
@@ -8,12 +10,14 @@ import {
 import type { OnboardingClub } from "../federations/_shared/club-assignment";
 
 interface FederationSquadCardProps {
+  federationId: string;
   club: OnboardingClub;
   patchLabel: string;
   isLiveDraftPending: boolean;
 }
 
 export function FederationSquadCard({
+  federationId,
   club,
   patchLabel,
   isLiveDraftPending,
@@ -37,6 +41,18 @@ export function FederationSquadCard({
               : `${club.squadCount} atletas • Média OVR ${club.averageOvr?.toFixed(1) ?? "—"} • ${patchLabel}`}
           </p>
         </div>
+
+        <Button
+          asChild
+          variant="outline"
+          size="sm"
+          className="h-8 gap-1.5 border-border/80 bg-background/70 px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:text-primary"
+        >
+          <Link href={`/app/federations/${federationId}/squad`}>
+            <span>Central de Elenco</span>
+            <ArrowRight className="size-3" aria-hidden="true" />
+          </Link>
+        </Button>
       </div>
 
       <div className="p-5">
