@@ -1,5 +1,6 @@
 "use client";
 
+import { memo } from "react";
 import {
   Clock,
   RotateCcw,
@@ -88,9 +89,10 @@ interface MarketToolbarProps {
   onSortChange: (sortKey: MarketSortKey) => void;
   onApplyAdvancedFilters: (patch: Partial<MarketFilterState>) => void;
   onResetAllFilters: () => void;
+  onFiltersOpenChange?: (open: boolean) => void;
 }
 
-export function MarketToolbar({
+export const MarketToolbar = memo(function MarketToolbar({
   filters,
   sortKey,
   currencySymbol,
@@ -104,6 +106,7 @@ export function MarketToolbar({
   onSortChange,
   onApplyAdvancedFilters,
   onResetAllFilters,
+  onFiltersOpenChange,
 }: MarketToolbarProps) {
   return (
     <section
@@ -180,6 +183,7 @@ export function MarketToolbar({
             activeCount={activeAdvancedFilterCount}
             onApply={onApplyAdvancedFilters}
             onReset={onResetAllFilters}
+            onOpenChange={onFiltersOpenChange}
           />
         </div>
       </div>
@@ -275,4 +279,4 @@ export function MarketToolbar({
       </div>
     </section>
   );
-}
+});

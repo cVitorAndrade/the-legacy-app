@@ -73,26 +73,25 @@ export function AuctionLotDrawer({
   onSubmitBid,
   onLotExpired,
 }: AuctionLotDrawerProps) {
-  const [cachedLot, setCachedLot] = useState<MarketAuctionLot | null>(null);
+  const [cachedLot, setCachedLot] = useState<MarketAuctionLot | null>(lot);
 
-  useEffect(() => {
-    if (lot) {
-      setCachedLot(lot);
-    }
-  }, [lot]);
+  if (lot && lot !== cachedLot) {
+    setCachedLot(lot);
+  }
 
   const displayedLot = lot ?? cachedLot;
 
   return (
     <Drawer
       open={Boolean(lot)}
+      shouldScaleBackground={false}
       onOpenChange={(open) => {
         if (!open) onClose();
       }}
       position="right"
     >
       <DrawerContent
-        className="flex h-full w-full flex-col border-l border-border bg-popover py-0 pr-0 pl-5 md:w-xl"
+        className="market-drawer-fast flex h-full w-full flex-col border-l border-border bg-popover py-0 pr-0 pl-5 md:w-xl"
         aria-describedby="auction-drawer-description"
       >
         {displayedLot && (
@@ -442,6 +441,7 @@ function AuctionLotDrawerBody({
 
             <Button
               type="submit"
+              aria-busy={isPendingBid || undefined}
               disabled={
                 isPendingBid ||
                 isConnectionBlocked ||

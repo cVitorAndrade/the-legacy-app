@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useRef, useState } from "react";
 import {
   AlertTriangle,
   Bookmark,
@@ -32,7 +33,7 @@ interface MarketPageShellProps {
 }
 
 const MARKET_GRID_CLASSES =
-  "grid w-full grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 md:group-data-[state=expanded]/sidebar-wrapper:grid-cols-1 lg:group-data-[state=expanded]/sidebar-wrapper:grid-cols-2 xl:group-data-[state=expanded]/sidebar-wrapper:grid-cols-3 2xl:group-data-[state=expanded]/sidebar-wrapper:grid-cols-4";
+  "grid w-full grid-cols-1 gap-x-5 gap-y-6 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 md:group-data-[state=expanded]/sidebar-wrapper:grid-cols-1 lg:group-data-[state=expanded]/sidebar-wrapper:grid-cols-2 xl:group-data-[state=expanded]/sidebar-wrapper:grid-cols-3 2xl:group-data-[state=expanded]/sidebar-wrapper:grid-cols-4";
 
 function MarketLoadingSkeleton() {
   return (
@@ -61,6 +62,8 @@ export function MarketPageShell({
   initialTab = null,
 }: MarketPageShellProps) {
   const shouldReduceMotion = useReducedMotion();
+  const gridRef = useRef<HTMLDivElement | null>(null);
+  const [isFiltersOpen, setIsFiltersOpen] = useState(false);
   const {
     isHydrated,
     federationId,
@@ -106,6 +109,34 @@ export function MarketPageShell({
     initialScenario,
     initialTab,
   });
+
+  // Pausa rotação GPU dos cards fora da viewport sem provocar re-renders no scroll
+  useEffect(() => {
+    const gridEl = gridRef.current;
+    if (!isHydrated || !gridEl || typeof IntersectionObserver === "undefined") {
+      return;
+    }
+
+    const cards = gridEl.querySelectorAll<HTMLElement>("[data-shield-card]");
+    if (cards.length === 0) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          entry.target.setAttribute(
+            "data-in-view",
+            entry.isIntersecting ? "true" : "false",
+          );
+        }
+      },
+      { rootMargin: "80px 0px", threshold: 0.01 },
+    );
+
+    cards.forEach((card) => observer.observe(card));
+    return () => observer.disconnect();
+  }, [isHydrated, activeTab, filteredLots]);
+
+  const isAnyModalOpen = Boolean(selectedLot) || isFiltersOpen;
 
   if (!isHydrated) {
     return <MarketLoadingSkeleton />;
@@ -258,7 +289,7 @@ export function MarketPageShell({
         id={`market-panel-${activeTab}`}
         role="tabpanel"
         aria-labelledby={`market-tab-${activeTab}`}
-        className="flex flex-col gap-5"
+        className="flex flex-col gap-5 overflow-x-clip px-1 py-1"
       >
         <h2 className="sr-only">Lotes em leilão</h2>
         <MarketToolbar
@@ -275,6 +306,7 @@ export function MarketPageShell({
           onSortChange={setSortKey}
           onApplyAdvancedFilters={applyAdvancedFilters}
           onResetAllFilters={resetAllFilters}
+          onFiltersOpenChange={setIsFiltersOpen}
         />
 
         {filteredLots.length === 0 ? (
@@ -309,7 +341,12 @@ export function MarketPageShell({
             )}
           </motion.div>
         ) : (
-          <div key={activeTab} className={MARKET_GRID_CLASSES}>
+          <div
+            ref={gridRef}
+            key={activeTab}
+            data-market-paused={isAnyModalOpen ? "true" : undefined}
+            className={MARKET_GRID_CLASSES}
+          >
             {filteredLots.map((lot, idx) => (
               <PlayerAuctionCard
                 key={lot.id}

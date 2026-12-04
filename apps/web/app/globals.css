@@ -29,20 +29,88 @@
   }
 }
 
-@keyframes auction-elite-glint {
-  0%,
-  72% {
-    transform: translateX(-160%) skewX(-22deg);
+@keyframes shield-energy-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+@keyframes market-card-in {
+  from {
     opacity: 0;
+    transform: translate3d(0, 8px, 0);
   }
-  78% {
-    opacity: 0.65;
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
   }
-  92% {
-    opacity: 0.3;
+}
+
+@keyframes market-pop-scale {
+  0% {
+    transform: scale(1);
+  }
+  45% {
+    transform: scale(1.28);
+  }
+  75% {
+    transform: scale(0.92);
   }
   100% {
-    transform: translateX(420%) skewX(-22deg);
-    opacity: 0;
+    transform: scale(1);
+  }
+}
+
+@keyframes market-price-tick {
+  from {
+    opacity: 0.4;
+    transform: translate3d(0, -4px, 0);
+  }
+  to {
+    opacity: 1;
+    transform: translate3d(0, 0, 0);
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .market-card-enter {
+    animation: market-card-in 180ms cubic-bezier(0.22, 1, 0.36, 1) backwards;
+  }
+
+  .market-pop-scale {
+    animation: market-pop-scale 220ms cubic-bezier(0.22, 1, 0.36, 1) 1;
+  }
+
+  .market-price-tick {
+    animation: market-price-tick 180ms ease-out 1;
+  }
+}
+
+/* Pausa instantânea dos raios GPU fora da viewport ou com modal aberto */
+[data-market-paused="true"] .shield-energy-rotator,
+[data-in-view="false"] .shield-energy-rotator {
+  animation-play-state: paused !important;
+}
+
+/* Aceleração dos drawers do mercado (substitui os 500ms padrão do Vaul por ~190ms) */
+[data-vaul-drawer].market-drawer-fast {
+  transition-duration: 190ms !important;
+  animation-duration: 190ms !important;
+  animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1) !important;
+}
+
+body:has([data-vaul-drawer].market-drawer-fast) [data-vaul-overlay] {
+  transition-duration: 160ms !important;
+  animation-duration: 160ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-vaul-drawer].market-drawer-fast,
+  body:has([data-vaul-drawer].market-drawer-fast) [data-vaul-overlay] {
+    transition-duration: 0ms !important;
+    animation-duration: 0.01ms !important;
   }
 }

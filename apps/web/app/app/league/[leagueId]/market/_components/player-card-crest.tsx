@@ -52,11 +52,11 @@ export function PlayerCardCrest({
         className,
       )}
     >
-      {/* Halo suave atrás da camisa exclusivamente na cor da posição */}
+      {/* Halo suave sem filtro CSS blur (gradiente radial puro = zero custo de rasterização) */}
       <div
-        className="pointer-events-none absolute inset-1 rounded-full opacity-45 blur-xl transition-opacity duration-300 group-hover:opacity-80"
+        className="pointer-events-none absolute -inset-2 rounded-full opacity-55 transition-opacity duration-200 group-hover:opacity-85"
         style={{
-          background: `radial-gradient(circle, color-mix(in srgb, ${posVisuals.cssVar} 55%, transparent) 0%, transparent 72%)`,
+          background: `radial-gradient(circle, color-mix(in srgb, ${posVisuals.cssVar} 32%, transparent) 0%, color-mix(in srgb, ${posVisuals.cssVar} 10%, transparent) 42%, transparent 72%)`,
         }}
       />
 
@@ -64,7 +64,7 @@ export function PlayerCardCrest({
         viewBox="0 0 120 120"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
-        className="relative z-10 h-full w-full drop-shadow-[0_8px_16px_rgba(0,0,0,0.65)]"
+        className="relative z-10 h-full w-full"
       >
         <defs>
           <linearGradient

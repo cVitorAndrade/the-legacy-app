@@ -5,14 +5,12 @@ export interface PositionVisualTokens {
   category: PositionCategory;
   sectorLabel: string;
   sectorShortLabel: string;
-  /** CSS var bruta usada em gradientes radiais/spotlight sem hex solto */
+  /** CSS var bruta usada em gradientes radiais/spotlight e moldura SVG sem hex solto */
   cssVar: string;
   /** Feixe especular superior na cor única da posição */
   topBeamClass: string;
-  /** Borda do card no hover na própria cor da posição (nunca mistura com outra posição) */
-  cardHoverBorderClass: string;
-  /** Sombra/halo sutil no hover na própria cor da posição */
-  cardHoverGlowClass: string;
+  /** Borda sutil do botão Dar Lance no hover na própria cor da posição (sem inverter para branco) */
+  ctaHoverBorderClass: string;
   /** Pílula de alto contraste (>= 5.75:1 WCAG AA em todos os 4 setores sobre #0d0e12) */
   badgeClass: string;
   /** Ponto indicador compacto para chips de filtro e legendas */
@@ -35,9 +33,7 @@ export const POSITION_VISUALS: Readonly<
     cssVar: "var(--pos-goalkeeper)",
     topBeamClass:
       "bg-linear-to-r from-transparent via-pos-goalkeeper to-transparent",
-    cardHoverBorderClass: "hover:border-pos-goalkeeper/60",
-    cardHoverGlowClass:
-      "hover:shadow-[0_14px_34px_-12px_color-mix(in_srgb,var(--pos-goalkeeper)_32%,transparent)]",
+    ctaHoverBorderClass: "hover:border-pos-goalkeeper/80",
     badgeClass:
       "border-pos-goalkeeper/65 bg-background/95 text-pos-goalkeeper",
     dotClass: "bg-pos-goalkeeper",
@@ -53,9 +49,7 @@ export const POSITION_VISUALS: Readonly<
     cssVar: "var(--pos-defender)",
     topBeamClass:
       "bg-linear-to-r from-transparent via-pos-defender to-transparent",
-    cardHoverBorderClass: "hover:border-pos-defender/60",
-    cardHoverGlowClass:
-      "hover:shadow-[0_14px_34px_-12px_color-mix(in_srgb,var(--pos-defender)_32%,transparent)]",
+    ctaHoverBorderClass: "hover:border-pos-defender/80",
     badgeClass: "border-pos-defender/65 bg-background/95 text-pos-defender",
     dotClass: "bg-pos-defender",
     statBarClass: "bg-pos-defender",
@@ -69,9 +63,7 @@ export const POSITION_VISUALS: Readonly<
     cssVar: "var(--pos-midfielder)",
     topBeamClass:
       "bg-linear-to-r from-transparent via-pos-midfielder to-transparent",
-    cardHoverBorderClass: "hover:border-pos-midfielder/60",
-    cardHoverGlowClass:
-      "hover:shadow-[0_14px_34px_-12px_color-mix(in_srgb,var(--pos-midfielder)_30%,transparent)]",
+    ctaHoverBorderClass: "hover:border-pos-midfielder/80",
     badgeClass:
       "border-pos-midfielder/65 bg-background/95 text-pos-midfielder",
     dotClass: "bg-pos-midfielder",
@@ -87,9 +79,7 @@ export const POSITION_VISUALS: Readonly<
     cssVar: "var(--pos-forward)",
     topBeamClass:
       "bg-linear-to-r from-transparent via-pos-forward to-transparent",
-    cardHoverBorderClass: "hover:border-pos-forward/60",
-    cardHoverGlowClass:
-      "hover:shadow-[0_14px_34px_-12px_color-mix(in_srgb,var(--pos-forward)_34%,transparent)]",
+    ctaHoverBorderClass: "hover:border-pos-forward/80",
     badgeClass: "border-pos-forward/65 bg-background/95 text-pos-forward",
     dotClass: "bg-pos-forward",
     statBarClass: "bg-pos-forward",

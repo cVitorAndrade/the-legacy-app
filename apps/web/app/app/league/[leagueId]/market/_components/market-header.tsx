@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, type KeyboardEvent } from "react";
+import { memo, useRef, type KeyboardEvent } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -92,7 +92,7 @@ interface MarketHeaderProps {
   onWindowExpired: () => void;
 }
 
-export function MarketHeader({
+export const MarketHeader = memo(function MarketHeader({
   federationId,
   federationName,
   seasonLabel,
@@ -552,4 +552,4 @@ export function MarketHeader({
       </header>
     </div>
   );
-}
+});

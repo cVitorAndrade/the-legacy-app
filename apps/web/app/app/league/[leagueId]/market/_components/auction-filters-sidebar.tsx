@@ -89,6 +89,7 @@ interface AuctionFiltersSidebarProps {
   activeCount: number;
   onApply: (patch: Partial<MarketFilterState>) => void;
   onReset: () => void;
+  onOpenChange?: (open: boolean) => void;
 }
 
 export function AuctionFiltersSidebar({
@@ -97,8 +98,14 @@ export function AuctionFiltersSidebar({
   activeCount,
   onApply,
   onReset,
+  onOpenChange,
 }: AuctionFiltersSidebarProps) {
   const [isOpen, setIsOpen] = useState(false);
+
+  const handleOpenChange = (nextOpen: boolean) => {
+    setIsOpen(nextOpen);
+    onOpenChange?.(nextOpen);
+  };
 
   const form = useForm<AuctionFilterFormValues>({
     resolver: zodResolver(auctionFilterSchema),
@@ -147,18 +154,18 @@ export function AuctionFiltersSidebar({
       timeRemaining: values.timeRemaining as MarketTimeFilter,
       specialSkills: values.playerSkillStars as Pes6SpecialSkillId[],
     });
-    setIsOpen(false);
+    handleOpenChange(false);
   };
 
   const handleReset = () => {
     const defaults = createDefaultMarketFilters();
     form.reset(toFormValues(defaults));
     onReset();
-    setIsOpen(false);
+    handleOpenChange(false);
   };
 
   return (
-    <Sheet open={isOpen} onOpenChange={setIsOpen}>
+    <Sheet open={isOpen} onOpenChange={handleOpenChange}>
       <SheetTrigger asChild>
         <Button
           type="button"
@@ -182,7 +189,7 @@ export function AuctionFiltersSidebar({
 
       <SheetContent
         side="right"
-        className="flex w-full flex-col border-l border-border bg-bento-card p-0 text-foreground sm:max-w-md"
+        className="flex w-full flex-col border-l border-border bg-bento-card p-0 text-foreground data-[state=closed]:duration-150 data-[state=open]:duration-200 motion-reduce:data-[state=closed]:duration-0 motion-reduce:data-[state=open]:duration-0 sm:max-w-md"
       >
         <ScrollArea className="min-h-0 flex-1 p-6">
           <SheetHeader className="mb-6 text-left">

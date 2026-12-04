@@ -104,7 +104,7 @@ export function PlayerAttributes({
                       value={groupAverage}
                       aria-label={`Média de ${group.label}: ${groupAverage}`}
                       className={cn(
-                        "mt-1.5 h-1 w-14 bg-muted [&>div]:transition-all [&>div]:duration-300",
+                        "mt-1.5 h-1 w-14 bg-muted [&>div]:transition-transform [&>div]:duration-200",
                         getProgressColorClass(groupAverage),
                       )}
                     />
@@ -135,7 +135,7 @@ export function PlayerAttributes({
                           value={value}
                           aria-label={`${attr.label}: ${value}`}
                           className={cn(
-                            "h-1 w-full bg-muted/80 [&>div]:transition-all [&>div]:duration-300",
+                            "h-1 w-full bg-muted/80 [&>div]:transition-transform [&>div]:duration-200",
                             getProgressColorClass(value),
                           )}
                         />
