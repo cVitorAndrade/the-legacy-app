@@ -4,7 +4,6 @@ import Link from "next/link";
 import {
   ArrowLeft,
   CalendarDays,
-  Dumbbell,
   Gavel,
   Landmark,
   LayoutDashboard,
@@ -15,10 +14,7 @@ import { Button } from "@repo/ui/components/ui/button";
 import { useActiveFederation } from "../../../../../components/active-federation-provider";
 import type { FederationOnboardingScenario } from "../onboarding/_components/onboarding-mock-data";
 
-export type FederationPlaceholderSectionKey =
-  | "squad"
-  | "training"
-  | "finances";
+export type FederationPlaceholderSectionKey = "squad" | "finances";
 
 interface FederationSectionPlaceholderProps {
   federationId: string;
@@ -47,18 +43,6 @@ const SECTION_META: Record<
       "Sincronização de atributos via Option File (.opt) oficial da temporada",
     ],
     icon: Shirt,
-  },
-  training: {
-    title: "Centro de",
-    highlight: "Treinos",
-    description:
-      "Página própria em construção para evolução de atributos numéricos e desbloqueio de habilidades especiais (estrelas) do PES 6 durante a temporada.",
-    plannedItems: [
-      "Fila de treinos simultâneos por clube respeitando o limite configurado pela federação",
-      "Evolução de atributos PES 6 e desbloqueio de estrelas especiais (Artilheiro, Driblador, Armador)",
-      "Acompanhamento de progresso por rodada fechada ou semana de calendário com histórico auditável",
-    ],
-    icon: Dumbbell,
   },
   finances: {
     title: "Gestão",
