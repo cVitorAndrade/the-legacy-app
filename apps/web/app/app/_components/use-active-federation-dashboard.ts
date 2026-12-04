@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useActiveFederation } from "../../../components/active-federation-provider";
 import type {
   ClubBindingAuditEntry,
@@ -15,6 +15,10 @@ import {
   getCatalogOnboardingScenarioById,
   type FederationOnboardingScenario,
 } from "../federations/[federationId]/onboarding/_components/onboarding-mock-data";
+import {
+  CLUB_FINANCES_UPDATED_EVENT,
+  loadLiveClubFinanceSnapshot,
+} from "../federations/[federationId]/finances/_components/finance-store";
 import {
   buildDivisionStandings,
   buildUpcomingFixtures,
@@ -147,10 +151,29 @@ export function useActiveFederationDashboard(): ActiveFederationDashboardState {
     [activeClub, liveClubs, scenario?.isLiveDraftPending],
   );
 
-  const finance = useMemo(
-    () => (activeClub ? computeClubFinanceBreakdown(activeClub.budget) : null),
-    [activeClub],
-  );
+  const [financeRevision, setFinanceRevision] = useState(0);
+
+  useEffect(() => {
+    const onFinanceUpdated = () => {
+      setFinanceRevision((prev) => prev + 1);
+    };
+    window.addEventListener(CLUB_FINANCES_UPDATED_EVENT, onFinanceUpdated);
+    return () => {
+      window.removeEventListener(CLUB_FINANCES_UPDATED_EVENT, onFinanceUpdated);
+    };
+  }, []);
+
+  const finance = useMemo(() => {
+    void financeRevision;
+    if (!activeClub || !activeFederationId) return null;
+    const liveSnapshot = loadLiveClubFinanceSnapshot(
+      activeFederationId,
+      activeClub.id,
+    );
+    return computeClubFinanceBreakdown(
+      liveSnapshot ? liveSnapshot.accountingBalance : activeClub.budget,
+    );
+  }, [activeClub, activeFederationId, financeRevision]);
 
   const winRate = useMemo(
     () => (activeClub ? computeClubWinRate(activeClub.standing) : null),

@@ -1,5 +1,6 @@
 "use client";
 
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { Coins, Crown, Shield, Timer, UserCheck } from "lucide-react";
 import {
@@ -16,11 +17,26 @@ import {
   MEMBERSHIP_STATUS_LABELS,
 } from "../app/app/federations/_shared/user-memberships";
 import { formatCompactCurrencyAmount } from "../app/app/federations/new/finances/_components/finances-types";
+import {
+  CLUB_FINANCES_UPDATED_EVENT,
+  loadLiveClubFinanceSnapshot,
+} from "../app/app/federations/[federationId]/finances/_components/finance-store";
 import { useActiveFederation } from "./active-federation-provider";
 import { UserNotifications } from "./user-notifications";
 
 export function AppHeaderHud() {
   const { isHydrated, activeMembership } = useActiveFederation();
+  const [financeRevision, setFinanceRevision] = useState(0);
+
+  useEffect(() => {
+    const onFinanceUpdated = () => {
+      setFinanceRevision((prev) => prev + 1);
+    };
+    window.addEventListener(CLUB_FINANCES_UPDATED_EVENT, onFinanceUpdated);
+    return () => {
+      window.removeEventListener(CLUB_FINANCES_UPDATED_EVENT, onFinanceUpdated);
+    };
+  }, []);
 
   if (!isHydrated) {
     return (
@@ -54,7 +70,17 @@ export function AppHeaderHud() {
   const onboardingHref = `/app/federations/${activeMembership.federationId}/onboarding`;
   const standingsHref = `/app/federations/${activeMembership.federationId}/standings`;
   const matchesHref = `/app/federations/${activeMembership.federationId}/matches`;
+  const financesHref = `/app/federations/${activeMembership.federationId}/finances`;
   const marketHref = `/app/league/${activeMembership.federationId}/market`;
+
+  // Re-lê saldo atualizado do ledger quando houver alteração na sessão
+  void financeRevision;
+  const liveFinanceSnapshot = club
+    ? loadLiveClubFinanceSnapshot(activeMembership.federationId, club.id)
+    : null;
+  const displayedBudget = liveFinanceSnapshot
+    ? liveFinanceSnapshot.accountingBalance
+    : (club?.budget ?? 0);
 
   const marketDotClass =
     activeMembership.marketStatus === "open"
@@ -208,13 +234,14 @@ export function AppHeaderHud() {
       {/* Caixa + Notificações */}
       <div className="ml-auto flex shrink-0 items-center gap-2 xl:group-data-[state=collapsed]/sidebar-wrapper:ml-0 2xl:ml-0">
         {club && (
-          <div
-            className="flex w-fit items-center gap-1.5 whitespace-nowrap rounded-md border border-border/70 bg-background/60 px-2 py-1 sm:gap-2 sm:px-3 sm:py-1.5"
-            title={`Caixa disponível de ${club.name}`}
+          <Link
+            href={financesHref}
+            className="flex w-fit items-center gap-1.5 whitespace-nowrap rounded-md border border-border/70 bg-background/60 px-2 py-1 transition-colors hover:border-primary/50 hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:gap-2 sm:px-3 sm:py-1.5"
+            title={`Abrir Gestão Financeira — Caixa de ${club.name}`}
           >
             <span className="sr-only">
-              Caixa disponível de {club.name}:{" "}
-              {formatCompactCurrencyAmount(club.budget, club.currencySymbol)}
+              Abrir Gestão Financeira — Caixa disponível de {club.name}:{" "}
+              {formatCompactCurrencyAmount(displayedBudget, club.currencySymbol)}
             </span>
             <Coins
               className="size-3.5 text-primary sm:size-4"
@@ -224,9 +251,9 @@ export function AppHeaderHud() {
               aria-hidden="true"
               className="font-heading text-xs font-bold tracking-wide tabular-nums text-primary sm:text-base"
             >
-              {formatCompactCurrencyAmount(club.budget, club.currencySymbol)}
+              {formatCompactCurrencyAmount(displayedBudget, club.currencySymbol)}
             </span>
-          </div>
+          </Link>
         )}
 
         <UserNotifications />

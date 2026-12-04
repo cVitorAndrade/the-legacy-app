@@ -4,6 +4,7 @@ import {
   Coins,
   Gavel,
   History,
+  Landmark,
   Layers,
   Server,
   ShieldCheck,
@@ -48,6 +49,7 @@ export function FederationSidebarPanels({
   const club = membership.club;
   const fedId = scenario.federationId;
   const marketHref = `/app/league/${fedId}/market`;
+  const financesHref = `/app/federations/${fedId}/finances`;
 
   const marketDotClass =
     membership.marketStatus === "open"
@@ -161,7 +163,7 @@ export function FederationSidebarPanels({
                 </dl>
               </div>
 
-              <div className="pt-1">
+              <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
                 <Button
                   asChild
                   variant="default"
@@ -170,7 +172,18 @@ export function FederationSidebarPanels({
                 >
                   <Link href={marketHref}>
                     <Gavel className="size-3.5" aria-hidden="true" />
-                    <span>Abrir Mercado &amp; Leilões</span>
+                    <span>Mercado</span>
+                  </Link>
+                </Button>
+                <Button
+                  asChild
+                  variant="outline"
+                  size="sm"
+                  className="h-9 w-full gap-1.5 border-border/80 bg-background/75 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:bg-card hover:text-secondary"
+                >
+                  <Link href={financesHref}>
+                    <Landmark className="size-3.5 text-secondary" aria-hidden="true" />
+                    <span>Financeiro</span>
                   </Link>
                 </Button>
               </div>

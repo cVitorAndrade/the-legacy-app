@@ -431,7 +431,7 @@ export function FederationHeroBanner({
                 <dd className="mt-1.5 space-y-1">
                   <span className="block font-heading text-2xl font-black text-primary">
                     {formatCompactCurrencyAmount(
-                      club.budget,
+                      finance ? finance.totalBudget : club.budget,
                       club.currencySymbol,
                     )}
                   </span>
