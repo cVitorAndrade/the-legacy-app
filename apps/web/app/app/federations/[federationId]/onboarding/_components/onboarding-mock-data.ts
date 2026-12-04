@@ -17,6 +17,12 @@ import {
   type FederationEffectiveStatus,
 } from "../../../_components/federation-types";
 import { AVAILABLE_CLUBS } from "../../../new/setup/_components/draft-setup-types";
+import type {
+  CupCategory,
+  CupFormat,
+  KnockoutLegs,
+  KnockoutTiebreak,
+} from "../../../new/competitions/_components/types";
 import type { FederationDeployManifest } from "../../../new/review/_components/review-types";
 
 export interface CurrentOnboardingUser {
@@ -24,6 +30,23 @@ export interface CurrentOnboardingUser {
   name: string;
   username: string;
   isNewcomer: boolean;
+}
+
+export interface OnboardingCup {
+  id: string;
+  name: string;
+  acronym: string;
+  category: CupCategory;
+  cupFormat: CupFormat;
+  totalSlots: number;
+  groupsCount: number;
+  advancePerGroup: number;
+  knockoutLegs: KnockoutLegs;
+  finalLegs: KnockoutLegs;
+  knockoutTiebreak: KnockoutTiebreak;
+  awayGoalsRule: boolean;
+  thirdPlaceMatch: boolean;
+  qualificationSummary: string;
 }
 
 export interface FederationOnboardingScenario {
@@ -43,6 +66,7 @@ export interface FederationOnboardingScenario {
   currencySymbol: string;
   policy: ClubAssignmentPolicy;
   divisions: OnboardingDivision[];
+  cups?: OnboardingCup[];
   clubs: OnboardingClub[];
   drawSeed: string;
   drawParticipants: ClubDrawParticipant[];
@@ -188,6 +212,91 @@ function buildDivisionsFromFederation(
   }));
 }
 
+function deriveCupAcronym(name: string, index: number): string {
+  const words = name
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z0-9\s]/g, " ")
+    .split(/\s+/)
+    .filter(
+      (word) =>
+        word.length > 1 &&
+        !["de", "da", "do", "das", "dos"].includes(word.toLowerCase()),
+    );
+
+  if (words.length === 0) return `CP${index + 1}`;
+  if (words.length === 1) return words[0]!.slice(0, 3).toUpperCase();
+  return words
+    .slice(0, 3)
+    .map((word) => word[0]!.toUpperCase())
+    .join("");
+}
+
+function inferCatalogCupFormat(cupName: string, index: number): CupFormat {
+  const normalized = cupName.toLowerCase();
+  if (
+    normalized.includes("champions") ||
+    normalized.includes("libertadores") ||
+    normalized.includes("world") ||
+    normalized.includes("mundial") ||
+    normalized.includes("inverno")
+  ) {
+    return "groups_knockout";
+  }
+  if (normalized.includes("supercopa")) {
+    return "knockout";
+  }
+  return index === 0 && normalized.includes("continental")
+    ? "groups_knockout"
+    : "knockout";
+}
+
+function buildCupsFromFederation(
+  federation: Federation,
+  divisions: readonly OnboardingDivision[],
+): OnboardingCup[] {
+  const rawCups = (federation.details?.competitions ?? []).filter(
+    (comp) => comp.type === "cup",
+  );
+
+  const primaryDivName = divisions[0]?.name ?? "Divisão Principal";
+
+  return rawCups.map((cup, index) => {
+    const cupFormat = inferCatalogCupFormat(cup.name, index);
+    const totalSlots = cup.clubsCount ?? 16;
+    const isSecondary =
+      index > 0 || cup.name.toLowerCase().includes("sul-americana");
+
+    return {
+      id: `cup-${index + 1}`,
+      name: cup.name,
+      acronym: deriveCupAcronym(cup.name, index),
+      category:
+        cup.name.toLowerCase().includes("supercopa")
+          ? "supercup"
+          : isSecondary
+            ? "secondary"
+            : "main",
+      cupFormat,
+      totalSlots,
+      groupsCount: cupFormat === "groups_knockout" ? 4 : 0,
+      advancePerGroup: 2,
+      knockoutLegs:
+        cup.name.toLowerCase().includes("relâmpago") ? "single_leg" : "two_legs",
+      finalLegs: "single_leg",
+      knockoutTiebreak: "extra_time_penalties",
+      awayGoalsRule: false,
+      thirdPlaceMatch: cupFormat === "groups_knockout",
+      qualificationSummary:
+        divisions.length > 1
+          ? isSecondary
+            ? `Clubes de todas as divisões da federação em chave eliminatória oficial.`
+            : `Melhores colocados da ${primaryDivName} e classificados das divisões de acesso.`
+          : `Disputada pelos clubes da ${primaryDivName} conforme a colocação na liga.`,
+    };
+  });
+}
+
 function getDefaultStarsForClub(clubId: string, baseOvr: number): ClubRosterStar[] {
   const mapped = CLUB_STARS_BY_ID[clubId];
   if (mapped) {
@@ -207,6 +316,7 @@ export function buildOnboardingScenarioFromCatalogFederation(
   const policy =
     federation.clubAssignment ?? createDefaultClubAssignmentPolicy();
   const divisions = buildDivisionsFromFederation(federation);
+  const cups = buildCupsFromFederation(federation, divisions);
   const isFull = effectiveStatus === "full";
   const isMidSeason =
     federation.id === "1" ||
@@ -216,12 +326,12 @@ export function buildOnboardingScenarioFromCatalogFederation(
   const isPreDrawnRoster =
     policy.hidePreDrawnRoster || federation.id === "5" || federation.id === "1";
 
-  const clubsSlice = AVAILABLE_CLUBS.slice(0, 12);
+  const clubsSlice = AVAILABLE_CLUBS;
   const occupiedTargetCount = isFull
     ? clubsSlice.length
     : policy.mode === "club_draw"
-      ? 4
-      : 6;
+      ? 6
+      : 10;
 
   const starterBindingByFederationId: Record<
     string,
@@ -275,10 +385,13 @@ export function buildOnboardingScenarioFromCatalogFederation(
     starterBinding === null;
 
   const clubsWithDivision = clubsSlice.map((club, index) => {
-    const divisionIndex = Math.min(
-      divisions.length - 1,
-      Math.floor((index * divisions.length) / clubsSlice.length),
-    );
+    const isStarterUserClub = starterBinding?.clubId === club.id;
+    const divisionIndex = isStarterUserClub
+      ? 0
+      : Math.min(
+          divisions.length - 1,
+          Math.floor((index * divisions.length) / clubsSlice.length),
+        );
     return {
       club,
       index,
@@ -538,6 +651,7 @@ export function buildOnboardingScenarioFromCatalogFederation(
     currencySymbol: "€",
     policy,
     divisions,
+    cups,
     clubs,
     drawSeed: DEFAULT_CLUB_DRAW_SEED,
     drawParticipants,
@@ -598,6 +712,29 @@ export function buildOnboardingScenarioFromDeployManifest(
             clubsCount: manifest.baseSetup.selectedClubIds.length,
           },
         ];
+
+  const cups: OnboardingCup[] = manifest.competitions.cups.map((cup, index) => ({
+    id: cup.id || `cup-${index + 1}`,
+    name: cup.name || `Copa ${index + 1}`,
+    acronym: cup.acronym || deriveCupAcronym(cup.name || `Copa ${index + 1}`, index),
+    category: cup.category,
+    cupFormat: cup.cupFormat,
+    totalSlots: cup.totalSlots,
+    groupsCount:
+      cup.cupFormat === "groups_knockout"
+        ? Math.min(4, Math.max(2, Math.floor(cup.totalSlots / 4)))
+        : 0,
+    advancePerGroup: 2,
+    knockoutLegs: "two_legs",
+    finalLegs: "single_leg",
+    knockoutTiebreak: "extra_time_penalties",
+    awayGoalsRule: false,
+    thirdPlaceMatch: cup.cupFormat === "groups_knockout",
+    qualificationSummary:
+      divisions.length > 1
+        ? `Disputada pelos clubes qualificados entre as ${divisions.length} divisões da federação.`
+        : "Clubes participantes definidos pela comissão organizadora.",
+  }));
 
   const clubLookup = new Map(AVAILABLE_CLUBS.map((club) => [club.id, club]));
   const rosterByClubId = new Map(
@@ -687,6 +824,7 @@ export function buildOnboardingScenarioFromDeployManifest(
     currencySymbol: manifest.finances.currencySymbol || "€",
     policy: manifest.clubAssignment,
     divisions,
+    cups,
     clubs,
     drawSeed: manifest.draft.seed || DEFAULT_CLUB_DRAW_SEED,
     drawParticipants,

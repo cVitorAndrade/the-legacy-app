@@ -1,10 +1,14 @@
 import {
+  CalendarDays,
   Gavel,
   Globe,
+  Landmark,
   LayoutDashboard,
   LayoutGrid,
   PlusCircle,
+  Shirt,
   Ticket,
+  Trophy,
   UserCheck,
   type LucideIcon,
 } from "lucide-react";
@@ -53,6 +57,7 @@ export function getMenuList(
   }
 
   const fedId = activeMembership.federationId;
+  const fedBasePath = `/app/federations/${fedId}`;
 
   const navClub: SidebarNavItem[] = [
     {
@@ -62,25 +67,57 @@ export function getMenuList(
       isActive: pathname === "/app",
     },
     {
+      title: "Classificação",
+      url: `${fedBasePath}/standings`,
+      icon: Trophy,
+      isActive:
+        pathname === `${fedBasePath}/standings` ||
+        pathname.startsWith(`${fedBasePath}/standings/`),
+    },
+    {
+      title: "Meu Elenco",
+      url: `${fedBasePath}/squad`,
+      icon: Shirt,
+      isActive:
+        pathname === `${fedBasePath}/squad` ||
+        pathname.startsWith(`${fedBasePath}/squad/`),
+    },
+    {
+      title: "Central de Jogos",
+      url: `${fedBasePath}/matches`,
+      icon: CalendarDays,
+      isActive:
+        pathname === `${fedBasePath}/matches` ||
+        pathname.startsWith(`${fedBasePath}/matches/`),
+    },
+    {
       title: "Mercado & Leilões",
       url: `/app/league/${fedId}/market`,
       icon: Gavel,
       isActive: pathname === `/app/league/${fedId}/market`,
     },
     {
+      title: "Financeiro",
+      url: `${fedBasePath}/finances`,
+      icon: Landmark,
+      isActive:
+        pathname === `${fedBasePath}/finances` ||
+        pathname.startsWith(`${fedBasePath}/finances/`),
+    },
+    {
       title: "Vínculo & Clube",
-      url: `/app/federations/${fedId}/onboarding`,
+      url: `${fedBasePath}/onboarding`,
       icon: UserCheck,
-      isActive: pathname === `/app/federations/${fedId}/onboarding`,
+      isActive: pathname === `${fedBasePath}/onboarding`,
     },
   ];
 
   if (activeMembership.role !== "member") {
     navClub.push({
       title: "Convites",
-      url: `/app/federations/${fedId}/invites`,
+      url: `${fedBasePath}/invites`,
       icon: Ticket,
-      isActive: pathname === `/app/federations/${fedId}/invites`,
+      isActive: pathname === `${fedBasePath}/invites`,
     });
   }
 

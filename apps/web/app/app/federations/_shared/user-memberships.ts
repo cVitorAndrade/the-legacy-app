@@ -148,6 +148,31 @@ export function resolveTargetHrefForSwitch(
   if (/^\/app\/league\/[^/]+\/market(?:\/|$)/.test(cleanPath)) {
     return `/app/league/${federationId}/market`;
   }
+
+  const fedSegment = /^\/app\/federations\/([^/]+)(?:\/|$)/.exec(cleanPath)?.[1];
+  if (fedSegment && RESERVED_FEDERATION_SEGMENTS.has(fedSegment)) {
+    return "/app";
+  }
+
+  const standingsMatch =
+    /^\/app\/federations\/[^/]+\/standings(?:\/([^/]+))?(?:\/|$)/.exec(
+      cleanPath,
+    );
+  if (standingsMatch) {
+    const subRanking = standingsMatch[1];
+    return subRanking
+      ? `/app/federations/${federationId}/standings/${subRanking}`
+      : `/app/federations/${federationId}/standings`;
+  }
+  if (/^\/app\/federations\/[^/]+\/squad(?:\/|$)/.test(cleanPath)) {
+    return `/app/federations/${federationId}/squad`;
+  }
+  if (/^\/app\/federations\/[^/]+\/matches(?:\/|$)/.test(cleanPath)) {
+    return `/app/federations/${federationId}/matches`;
+  }
+  if (/^\/app\/federations\/[^/]+\/finances(?:\/|$)/.test(cleanPath)) {
+    return `/app/federations/${federationId}/finances`;
+  }
   if (/^\/app\/federations\/[^/]+\/onboarding(?:\/|$)/.test(cleanPath)) {
     return `/app/federations/${federationId}/onboarding`;
   }

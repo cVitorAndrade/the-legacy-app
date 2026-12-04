@@ -103,8 +103,9 @@ export const FEDERATIONS_MOCK_DATA: Federation[] = [
       economyModel: "Transferências Livres",
       scheduleCadence: "2 jogos / semana",
       competitions: [
-        { name: "Brasileirão Série A", type: "league", clubsCount: 20 },
-        { name: "Copa Nacional BP", type: "cup", clubsCount: 20 },
+        { name: "Brasileirão Série A", type: "league", clubsCount: 16 },
+        { name: "Brasileirão Série B", type: "league", clubsCount: 16 },
+        { name: "Copa Nacional BP", type: "cup", clubsCount: 16 },
       ],
       rules: [
         "Patch atualizado disponibilizado no servidor do Discord.",
@@ -172,8 +173,10 @@ export const FEDERATIONS_MOCK_DATA: Federation[] = [
       economyModel: "Orçamento Fixo",
       scheduleCadence: "2 jogos / semana",
       competitions: [
-        { name: "Superliga Europeia", type: "league", clubsCount: 24 },
+        { name: "Superliga Europeia", type: "league", clubsCount: 16 },
+        { name: "Série B Europeia", type: "league", clubsCount: 16 },
         { name: "Champions Firebird", type: "cup", clubsCount: 16 },
+        { name: "Copa da Liga Firebird", type: "cup", clubsCount: 16 },
       ],
       rules: [
         "Top 16 da liga se classificam para o mata-mata continental.",

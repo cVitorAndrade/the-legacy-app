@@ -232,6 +232,7 @@ export function ActiveFederationDashboard() {
           />
 
           <FederationStandingsCard
+            federationId={scenario.federationId}
             seasonLabel={scenario.seasonLabel}
             divisions={scenario.divisions}
             selectedDivisionId={selectedDivisionId}

@@ -1,6 +1,7 @@
 "use client";
 
-import { Snowflake, Trophy } from "lucide-react";
+import Link from "next/link";
+import { ArrowRight, Snowflake, Trophy } from "lucide-react";
 import {
   Avatar,
   AvatarFallback,
@@ -14,6 +15,7 @@ import type {
 } from "../federations/_shared/club-assignment";
 
 interface FederationStandingsCardProps {
+  federationId: string;
   seasonLabel: string;
   divisions: readonly OnboardingDivision[];
   selectedDivisionId: string | null;
@@ -24,6 +26,7 @@ interface FederationStandingsCardProps {
 }
 
 export function FederationStandingsCard({
+  federationId,
   seasonLabel,
   divisions,
   selectedDivisionId,
@@ -69,9 +72,22 @@ export function FederationStandingsCard({
           </p>
         </div>
 
-        <span className="w-fit rounded-sm border border-border/70 bg-background/60 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tabular-nums text-muted-foreground">
-          {standings.length} clubes
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="w-fit rounded-sm border border-border/70 bg-background/60 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tabular-nums text-muted-foreground">
+            {standings.length} clubes
+          </span>
+          <Link
+            href={
+              activeDivision
+                ? `/app/federations/${federationId}/standings?competition=${encodeURIComponent(activeDivision.id)}`
+                : `/app/federations/${federationId}/standings`
+            }
+            className="inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1 font-heading text-[10px] font-bold uppercase tracking-widest text-primary transition-colors hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span>Classificação Completa</span>
+            <ArrowRight className="size-3" aria-hidden="true" />
+          </Link>
+        </div>
       </div>
 
       {/* Seletor de divisões quando a federação tem múltiplas divisões */}
@@ -82,7 +98,7 @@ export function FederationStandingsCard({
           className="flex flex-wrap items-center gap-1.5 border-b border-border/60 bg-background/45 px-5 py-2.5"
         >
           {divisions.map((division) => {
-            const isSelected = division.id === selectedDivisionId;
+            const isSelected = division.id === activeDivision?.id;
             return (
               <button
                 key={division.id}

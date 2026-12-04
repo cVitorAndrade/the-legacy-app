@@ -150,6 +150,62 @@ describe("resolveTargetHrefForSwitch", () => {
     assert.equal(
       resolveTargetHrefForSwitch(
         "5",
+        "/app/federations/3/standings",
+        "preserve_subroute",
+      ),
+      "/app/federations/5/standings",
+    );
+    assert.equal(
+      resolveTargetHrefForSwitch(
+        "5",
+        "/app/federations/3/standings/scorers",
+        "preserve_subroute",
+      ),
+      "/app/federations/5/standings/scorers",
+    );
+    assert.equal(
+      resolveTargetHrefForSwitch(
+        "5",
+        "/app/federations/3/squad",
+        "preserve_subroute",
+      ),
+      "/app/federations/5/squad",
+    );
+    assert.equal(
+      resolveTargetHrefForSwitch(
+        "5",
+        "/app/federations/3/matches",
+        "preserve_subroute",
+      ),
+      "/app/federations/5/matches",
+    );
+    assert.equal(
+      resolveTargetHrefForSwitch(
+        "5",
+        "/app/federations/3/finances",
+        "preserve_subroute",
+      ),
+      "/app/federations/5/finances",
+    );
+    assert.equal(
+      resolveTargetHrefForSwitch(
+        "5",
+        "/app/federations/new/finances",
+        "preserve_subroute",
+      ),
+      "/app",
+    );
+    assert.equal(
+      resolveTargetHrefForSwitch(
+        "5",
+        "/app/federations/join/LGCY-MLB1-G202",
+        "preserve_subroute",
+      ),
+      "/app",
+    );
+    assert.equal(
+      resolveTargetHrefForSwitch(
+        "5",
         "/app/federations/3/onboarding",
         "preserve_subroute",
       ),

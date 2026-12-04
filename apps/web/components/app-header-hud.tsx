@@ -52,6 +52,7 @@ export function AppHeaderHud() {
   const club = activeMembership.club;
   const safeClubLogo = club ? getSafeImageUrl(club.logoUrl) : null;
   const onboardingHref = `/app/federations/${activeMembership.federationId}/onboarding`;
+  const standingsHref = `/app/federations/${activeMembership.federationId}/standings`;
   const marketHref = `/app/league/${activeMembership.federationId}/market`;
 
   const marketDotClass =
@@ -127,14 +128,17 @@ export function AppHeaderHud() {
       {/* Telemetria central do clube ativo */}
       {club ? (
         <div className="hidden shrink-0 items-center gap-2.5 xl:group-data-[state=collapsed]/sidebar-wrapper:flex 2xl:flex">
-          <div className="flex shrink-0 flex-col items-end whitespace-nowrap">
+          <Link
+            href={standingsHref}
+            className="flex shrink-0 flex-col items-end whitespace-nowrap rounded-md px-1.5 py-0.5 transition-colors hover:bg-card/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
             <span className="mb-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
               Posição Atual
             </span>
             <span className="font-heading text-sm font-bold leading-none text-primary tabular-nums">
               {club.standing ? `${club.standing.position}º LUGAR` : "PRÉ-TEMP."}
             </span>
-          </div>
+          </Link>
 
           {activeMembership.nextMatch && (
             <>
@@ -197,7 +201,7 @@ export function AppHeaderHud() {
       )}
 
       {/* Caixa + Notificações */}
-      <div className="ml-auto flex shrink-0 items-center gap-2 2xl:ml-0">
+      <div className="ml-auto flex shrink-0 items-center gap-2 xl:group-data-[state=collapsed]/sidebar-wrapper:ml-0 2xl:ml-0">
         {club && (
           <div
             className="flex w-fit items-center gap-1.5 whitespace-nowrap rounded-md border border-border/70 bg-background/60 px-2 py-1 sm:gap-2 sm:px-3 sm:py-1.5"

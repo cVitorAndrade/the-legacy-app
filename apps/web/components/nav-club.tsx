@@ -6,6 +6,7 @@ import {
   SidebarGroup,
   SidebarGroupLabel,
   SidebarMenu,
+  SidebarMenuBadge,
   SidebarMenuButton,
   SidebarMenuItem,
 } from "@repo/ui/components/ui/sidebar";
@@ -19,6 +20,7 @@ export function NavClub({
     url: string;
     icon: LucideIcon;
     isActive?: boolean;
+    badge?: string;
   }[];
   groupLabel?: string;
 }) {
@@ -37,7 +39,7 @@ export function NavClub({
               className="text-muted-foreground hover:text-foreground"
             >
               <Link href="/app/federations">
-                <Compass />
+                <Compass aria-hidden="true" />
                 <span>Escolher uma Federação</span>
               </Link>
             </SidebarMenuButton>
@@ -54,10 +56,15 @@ export function NavClub({
                   href={item.url}
                   aria-current={item.isActive ? "page" : undefined}
                 >
-                  <item.icon />
+                  <item.icon aria-hidden="true" />
                   <span>{item.title}</span>
                 </Link>
               </SidebarMenuButton>
+              {item.badge && (
+                <SidebarMenuBadge className="font-mono text-[10px] font-bold text-primary">
+                  {item.badge}
+                </SidebarMenuBadge>
+              )}
             </SidebarMenuItem>
           ))
         )}
