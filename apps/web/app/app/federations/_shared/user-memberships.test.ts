@@ -174,6 +174,14 @@ describe("resolveTargetHrefForSwitch", () => {
     assert.equal(
       resolveTargetHrefForSwitch(
         "5",
+        "/app/federations/3/training",
+        "preserve_subroute",
+      ),
+      "/app/federations/5/training",
+    );
+    assert.equal(
+      resolveTargetHrefForSwitch(
+        "5",
         "/app/federations/3/matches",
         "preserve_subroute",
       ),

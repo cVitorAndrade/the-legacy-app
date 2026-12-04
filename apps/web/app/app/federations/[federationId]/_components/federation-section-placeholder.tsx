@@ -4,6 +4,7 @@ import Link from "next/link";
 import {
   ArrowLeft,
   CalendarDays,
+  Dumbbell,
   Gavel,
   Landmark,
   LayoutDashboard,
@@ -14,7 +15,10 @@ import { Button } from "@repo/ui/components/ui/button";
 import { useActiveFederation } from "../../../../../components/active-federation-provider";
 import type { FederationOnboardingScenario } from "../onboarding/_components/onboarding-mock-data";
 
-export type FederationPlaceholderSectionKey = "squad" | "matches" | "finances";
+export type FederationPlaceholderSectionKey =
+  | "squad"
+  | "training"
+  | "finances";
 
 interface FederationSectionPlaceholderProps {
   federationId: string;
@@ -36,25 +40,25 @@ const SECTION_META: Record<
     title: "Meu",
     highlight: "Elenco",
     description:
-      "Página própria em construção para gestão completa do elenco PES 6, formação tática, contratos, treinos e evolução de habilidades.",
+      "Página própria em construção para gestão completa do elenco PES 6, formação tática, contratos, salários e sincronização de Option File.",
     plannedItems: [
       "Prancheta tática titular e reservas com posições e estrelas de habilidade PES 6",
-      "Acompanhamento de treinos semanais, contratos e multas rescisórias",
+      "Gestão de contratos, empréstimos, salários e multas rescisórias",
       "Sincronização de atributos via Option File (.opt) oficial da temporada",
     ],
     icon: Shirt,
   },
-  matches: {
-    title: "Central de",
-    highlight: "Jogos",
+  training: {
+    title: "Centro de",
+    highlight: "Treinos",
     description:
-      "Página própria em construção para calendário de rodadas, agendamento entre técnicos, reporte de súmulas e resolução de conflitos.",
+      "Página própria em construção para evolução de atributos numéricos e desbloqueio de habilidades especiais (estrelas) do PES 6 durante a temporada.",
     plannedItems: [
-      "Tabela de jogos por rodada da liga e chaveamento das copas",
-      "Registro de placar com gols, assistências, cartões e evidências",
-      "Fluxo de aprovação de resultados e painel de mediação para a comissão",
+      "Fila de treinos simultâneos por clube respeitando o limite configurado pela federação",
+      "Evolução de atributos PES 6 e desbloqueio de estrelas especiais (Artilheiro, Driblador, Armador)",
+      "Acompanhamento de progresso por rodada fechada ou semana de calendário com histórico auditável",
     ],
-    icon: CalendarDays,
+    icon: Dumbbell,
   },
   finances: {
     title: "Gestão",
@@ -192,6 +196,17 @@ export function FederationSectionPlaceholder({
               <Link href="/app">
                 <LayoutDashboard className="size-4" aria-hidden="true" />
                 <span>Painel da Federação</span>
+              </Link>
+            </Button>
+
+            <Button
+              asChild
+              variant="outline"
+              className="h-10 gap-2 border-border/80 bg-card px-4 font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:border-secondary/45 hover:text-secondary"
+            >
+              <Link href={`/app/federations/${federationId}/matches`}>
+                <CalendarDays className="size-4" aria-hidden="true" />
+                <span>Central de Jogos</span>
               </Link>
             </Button>
 

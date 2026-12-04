@@ -53,6 +53,7 @@ export function AppHeaderHud() {
   const safeClubLogo = club ? getSafeImageUrl(club.logoUrl) : null;
   const onboardingHref = `/app/federations/${activeMembership.federationId}/onboarding`;
   const standingsHref = `/app/federations/${activeMembership.federationId}/standings`;
+  const matchesHref = `/app/federations/${activeMembership.federationId}/matches`;
   const marketHref = `/app/league/${activeMembership.federationId}/market`;
 
   const marketDotClass =
@@ -143,10 +144,14 @@ export function AppHeaderHud() {
           {activeMembership.nextMatch && (
             <>
               <Separator orientation="vertical" className="h-6" />
-              <div className="flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-md border border-border bg-muted/50 px-3 py-1.5">
+              <Link
+                href={matchesHref}
+                className="flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-md border border-border bg-muted/50 px-3 py-1.5 transition-colors hover:border-secondary/50 hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
                 <span className="sr-only">
-                  Próxima partida contra {activeMembership.nextMatch.opponentName}{" "}
-                  — {activeMembership.nextMatch.kickoffLabel}
+                  Abrir Central de Jogos — próxima partida contra{" "}
+                  {activeMembership.nextMatch.opponentName} —{" "}
+                  {activeMembership.nextMatch.kickoffLabel}
                 </span>
                 <Timer
                   className="size-4 shrink-0 text-secondary"
@@ -160,7 +165,7 @@ export function AppHeaderHud() {
                     {activeMembership.nextMatch.kickoffLabel}
                   </span>
                 </div>
-              </div>
+              </Link>
             </>
           )}
 

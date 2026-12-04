@@ -1,5 +1,6 @@
 import Link from "next/link";
 import {
+  ArrowRight,
   CalendarDays,
   Crown,
   Dices,
@@ -106,6 +107,7 @@ export function FederationMatchdayCard({
   const club = membership.club;
   const onboardingHref = `/app/federations/${federationId}/onboarding`;
   const invitesHref = `/app/federations/${federationId}/invites`;
+  const matchesHref = `/app/federations/${federationId}/matches`;
 
   if (!club) {
     return (
@@ -140,17 +142,30 @@ export function FederationMatchdayCard({
 
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             {membership.role !== "member" && (
-              <Button
-                asChild
-                variant="outline"
-                size="sm"
-                className="h-9 gap-1.5 border-quaternary/45 bg-quaternary/10 font-heading text-[11px] font-bold uppercase tracking-widest text-quaternary hover:bg-quaternary/20 hover:text-quaternary"
-              >
-                <Link href={invitesHref}>
-                  <Ticket className="size-3.5" aria-hidden="true" />
-                  <span>Convites</span>
-                </Link>
-              </Button>
+              <>
+                <Button
+                  asChild
+                  variant="outline"
+                  size="sm"
+                  className="h-9 gap-1.5 border-primary/45 bg-primary/10 font-heading text-[11px] font-bold uppercase tracking-widest text-primary hover:bg-primary/20 hover:text-primary"
+                >
+                  <Link href={matchesHref}>
+                    <CalendarDays className="size-3.5" aria-hidden="true" />
+                    <span>Central de Jogos</span>
+                  </Link>
+                </Button>
+                <Button
+                  asChild
+                  variant="outline"
+                  size="sm"
+                  className="h-9 gap-1.5 border-quaternary/45 bg-quaternary/10 font-heading text-[11px] font-bold uppercase tracking-widest text-quaternary hover:bg-quaternary/20 hover:text-quaternary"
+                >
+                  <Link href={invitesHref}>
+                    <Ticket className="size-3.5" aria-hidden="true" />
+                    <span>Convites</span>
+                  </Link>
+                </Button>
+              </>
             )}
             <Button
               asChild
@@ -209,6 +224,13 @@ export function FederationMatchdayCard({
             />
             <span>Próximo Confronto</span>
           </h2>
+          <Link
+            href={matchesHref}
+            className="inline-flex items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-primary transition-colors hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span>Central de Jogos</span>
+            <ArrowRight className="size-3" aria-hidden="true" />
+          </Link>
         </div>
         <p className="mt-3 font-sans text-xs text-muted-foreground">
           Nenhum confronto agendado para {club.name} no momento.
@@ -242,9 +264,18 @@ export function FederationMatchdayCard({
           </span>
         </div>
 
-        <span className="rounded-sm border border-border/70 bg-background/60 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-          {nextFixture.isHome ? "Mandante" : "Visitante"}
-        </span>
+        <div className="flex items-center gap-2">
+          <span className="rounded-sm border border-border/70 bg-background/60 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+            {nextFixture.isHome ? "Mandante" : "Visitante"}
+          </span>
+          <Link
+            href={matchesHref}
+            className="inline-flex items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-primary transition-colors hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span>Central de Jogos</span>
+            <ArrowRight className="size-3" aria-hidden="true" />
+          </Link>
+        </div>
       </div>
 
       {/* Placar / Matchup Principal */}

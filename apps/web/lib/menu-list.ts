@@ -1,5 +1,6 @@
 import {
   CalendarDays,
+  Dumbbell,
   Gavel,
   Globe,
   Landmark,
@@ -81,6 +82,14 @@ export function getMenuList(
       isActive:
         pathname === `${fedBasePath}/squad` ||
         pathname.startsWith(`${fedBasePath}/squad/`),
+    },
+    {
+      title: "Treinos",
+      url: `${fedBasePath}/training`,
+      icon: Dumbbell,
+      isActive:
+        pathname === `${fedBasePath}/training` ||
+        pathname.startsWith(`${fedBasePath}/training/`),
     },
     {
       title: "Central de Jogos",

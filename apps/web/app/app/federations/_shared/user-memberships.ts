@@ -167,6 +167,9 @@ export function resolveTargetHrefForSwitch(
   if (/^\/app\/federations\/[^/]+\/squad(?:\/|$)/.test(cleanPath)) {
     return `/app/federations/${federationId}/squad`;
   }
+  if (/^\/app\/federations\/[^/]+\/training(?:\/|$)/.test(cleanPath)) {
+    return `/app/federations/${federationId}/training`;
+  }
   if (/^\/app\/federations\/[^/]+\/matches(?:\/|$)/.test(cleanPath)) {
     return `/app/federations/${federationId}/matches`;
   }

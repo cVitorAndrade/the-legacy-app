@@ -43,6 +43,7 @@ describe("getMenuList", () => {
       "/app",
       "/app/federations/5/standings",
       "/app/federations/5/squad",
+      "/app/federations/5/training",
       "/app/federations/5/matches",
       "/app/league/5/market",
       "/app/federations/5/finances",
@@ -54,6 +55,15 @@ describe("getMenuList", () => {
     );
     assert.ok(standingsItem);
     assert.equal(standingsItem.isActive, true);
+
+    const trainingActive = getMenuList(
+      "/app/federations/5/training/skills",
+      member,
+      2,
+    ).navClub.find((item) => item.url === "/app/federations/5/training");
+    assert.ok(trainingActive);
+    assert.equal(trainingActive.title, "Treinos");
+    assert.equal(trainingActive.isActive, true);
   });
 
   it("includes Invites entry for organizer/staff roles and omits club nav without active membership", () => {
