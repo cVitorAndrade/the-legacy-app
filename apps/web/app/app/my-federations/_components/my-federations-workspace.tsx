@@ -29,7 +29,7 @@ import { cn } from "@repo/ui/lib/utils";
 import { useActiveFederation } from "../../../../components/active-federation-provider";
 import { getSafeImageUrl } from "../../federations/_components/federation-types";
 import {
-  MARKET_STATUS_LABELS,
+  MARKET_STATUS_SHORT_LABELS,
   MEMBERSHIP_ROLE_LABELS,
   MEMBERSHIP_STATUS_LABELS,
   computePortfolioSummary,
@@ -82,7 +82,11 @@ export function MyFederationsWorkspace() {
 
   if (!isHydrated) {
     return (
-      <div className="flex flex-col gap-5 py-6">
+      <div
+        role="status"
+        aria-busy="true"
+        className="flex flex-col gap-5 py-6"
+      >
         <div className="flex flex-col items-center justify-center rounded-xl border border-border/70 bg-bento-card px-6 py-16 text-center">
           <p className="font-heading text-xs font-bold uppercase tracking-widest text-muted-foreground">
             Carregando suas federações e clubes...
@@ -110,9 +114,11 @@ export function MyFederationsWorkspace() {
             </span>
           </Link>
 
-          <span className="rounded-sm border border-border/70 bg-bento-card px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
-            Atalho global: ⌘1–⌘9 na Sidebar
-          </span>
+          {memberships.length > 1 && (
+            <span className="rounded-sm border border-border/70 bg-bento-card px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+              Atalho global: Alt+1–9 na Sidebar
+            </span>
+          )}
         </div>
       )}
 
@@ -323,7 +329,7 @@ export function MyFederationsWorkspace() {
                   onChange={(event) => setSearchQuery(event.target.value)}
                   placeholder="Buscar clube, federação ou patch..."
                   aria-label="Buscar clube, federação ou patch"
-                  className="h-9 border-border/80 bg-background/80 pl-8 text-base text-foreground placeholder:text-muted-foreground/70 md:text-sm"
+                  className="h-9 border-border/80 bg-background/80 pl-8 text-base text-foreground placeholder:text-muted-foreground/85 md:text-sm"
                 />
               </div>
 
@@ -389,7 +395,12 @@ export function MyFederationsWorkspace() {
             </div>
           ) : (
             <div className="overflow-hidden rounded-xl border border-border/80 bg-bento-card">
-              <div className="overflow-x-auto">
+              <div
+                role="region"
+                tabIndex={0}
+                aria-label="Tabela comparativa das minhas federações"
+                className="overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              >
                 <table className="w-full min-w-[760px] text-left text-xs">
                   <thead>
                     <tr className="border-b border-border/70 bg-card/60 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
@@ -502,7 +513,9 @@ export function MyFederationsWorkspace() {
                           </td>
 
                           <td className="px-4 py-3 font-heading font-bold text-foreground">
-                            {club?.averageOvr?.toFixed(1) ?? "—"}
+                            {membership.isLiveDraftPending
+                              ? "Draft"
+                              : (club?.averageOvr?.toFixed(1) ?? "—")}
                           </td>
 
                           <td className="px-4 py-3 font-heading text-[10px] font-bold uppercase tracking-wider">
@@ -515,9 +528,7 @@ export function MyFederationsWorkspace() {
                                     : "text-tertiary",
                               )}
                             >
-                              {MARKET_STATUS_LABELS[
-                                membership.marketStatus
-                              ].replace("Mercado: ", "")}
+                              {MARKET_STATUS_SHORT_LABELS[membership.marketStatus]}
                             </span>
                           </td>
 

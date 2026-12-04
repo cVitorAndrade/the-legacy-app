@@ -274,62 +274,120 @@ export function buildOnboardingScenarioFromCatalogFederation(
     !isFull &&
     starterBinding === null;
 
-  const clubs: OnboardingClub[] = clubsSlice.map((club, index) => {
+  const clubsWithDivision = clubsSlice.map((club, index) => {
     const divisionIndex = Math.min(
       divisions.length - 1,
       Math.floor((index * divisions.length) / clubsSlice.length),
     );
-    const division = divisions[divisionIndex]!;
-    const isStarterUserClub = starterBinding?.clubId === club.id;
-    const isOccupied = isStarterUserClub || index < occupiedTargetCount;
-    const manager = isStarterUserClub
-      ? {
-          id: DEFAULT_CURRENT_USER.id,
-          name: DEFAULT_CURRENT_USER.name,
-          username: DEFAULT_CURRENT_USER.username,
-        }
-      : isOccupied
-        ? MOCK_MANAGERS[index % MOCK_MANAGERS.length]!
-        : null;
-
-    const baseOvr = Number((84.8 - index * 0.35).toFixed(1));
-    const baseBudget =
-      division.divisionLevel === 1
-        ? 145_000_000 - index * 3_500_000
-        : 105_000_000 - (index % 6) * 2_500_000;
-
     return {
-      id: club.id,
-      name: club.name,
-      abbreviation: club.abbreviation,
-      logoUrl: club.logoUrl,
-      divisionId: division.id,
-      divisionName: division.name,
-      divisionLevel: division.divisionLevel,
-      budget: Math.max(40_000_000, baseBudget),
-      currencySymbol: "€",
-      averageOvr: baseOvr,
-      squadCount: 20,
-      highlightPlayers: getDefaultStarsForClub(club.id, baseOvr),
-      standing: isStarterUserClub
-        ? starterBinding.standing
-        : isMidSeason || starterBinding !== null
-          ? {
-              position: (index % 6) + 1,
-              played: 10,
-              points: Math.max(6, 25 - (index % 6) * 3),
-              wins: Math.max(1, 8 - (index % 6)),
-              draws: 1,
-              losses: Math.min(8, 1 + (index % 6)),
-            }
-          : null,
-      isEconomyFrozen: isMidSeason && !isOccupied,
-      managerId: manager?.id ?? null,
-      managerName: manager?.name ?? null,
-      managerUsername: manager?.username ?? null,
-      version: isOccupied ? 2 : 1,
+      club,
+      index,
+      division: divisions[divisionIndex]!,
     };
   });
+
+  // Distribui posições únicas 1..N dentro de cada divisão, preservando a posição do clube inicial do usuário
+  const standingByClubId = new Map<
+    string,
+    {
+      position: number;
+      played: number;
+      points: number;
+      wins: number;
+      draws: number;
+      losses: number;
+    }
+  >();
+
+  if (isMidSeason || starterBinding !== null) {
+    for (const division of divisions) {
+      const divItems = clubsWithDivision.filter(
+        (item) => item.division.id === division.id,
+      );
+      const userItem = divItems.find(
+        (item) => starterBinding?.clubId === item.club.id,
+      );
+      const reservedPos =
+        userItem && starterBinding
+          ? Math.min(divItems.length, Math.max(1, starterBinding.standing.position))
+          : null;
+
+      if (userItem && starterBinding && reservedPos !== null) {
+        standingByClubId.set(userItem.club.id, {
+          ...starterBinding.standing,
+          position: reservedPos,
+        });
+      }
+
+      let nextPos = 1;
+      for (const item of divItems) {
+        if (standingByClubId.has(item.club.id)) continue;
+        if (nextPos === reservedPos) {
+          nextPos += 1;
+        }
+        const position = nextPos;
+        nextPos += 1;
+
+        const maxPos = Math.max(divItems.length, 1);
+        const points = Math.max(4, 28 - (position - 1) * 2 - (maxPos > 8 ? 0 : 1));
+        const wins = Math.min(9, Math.max(1, Math.floor(points / 3)));
+        const draws = Math.max(0, Math.min(10 - wins, points - wins * 3));
+        const losses = Math.max(0, 10 - wins - draws);
+
+        standingByClubId.set(item.club.id, {
+          position,
+          played: 10,
+          points: wins * 3 + draws,
+          wins,
+          draws,
+          losses,
+        });
+      }
+    }
+  }
+
+  const clubs: OnboardingClub[] = clubsWithDivision.map(
+    ({ club, index, division }) => {
+      const isStarterUserClub = starterBinding?.clubId === club.id;
+      const isOccupied = isStarterUserClub || index < occupiedTargetCount;
+      const manager = isStarterUserClub
+        ? {
+            id: DEFAULT_CURRENT_USER.id,
+            name: DEFAULT_CURRENT_USER.name,
+            username: DEFAULT_CURRENT_USER.username,
+          }
+        : isOccupied
+          ? MOCK_MANAGERS[index % MOCK_MANAGERS.length]!
+          : null;
+
+      const baseOvr = Number((84.8 - index * 0.35).toFixed(1));
+      const baseBudget =
+        division.divisionLevel === 1
+          ? 145_000_000 - index * 3_500_000
+          : 105_000_000 - (index % 6) * 2_500_000;
+
+      return {
+        id: club.id,
+        name: club.name,
+        abbreviation: club.abbreviation,
+        logoUrl: club.logoUrl,
+        divisionId: division.id,
+        divisionName: division.name,
+        divisionLevel: division.divisionLevel,
+        budget: Math.max(40_000_000, baseBudget),
+        currencySymbol: "€",
+        averageOvr: baseOvr,
+        squadCount: 20,
+        highlightPlayers: getDefaultStarsForClub(club.id, baseOvr),
+        standing: standingByClubId.get(club.id) ?? null,
+        isEconomyFrozen: isMidSeason && !isOccupied,
+        managerId: manager?.id ?? null,
+        managerName: manager?.name ?? null,
+        managerUsername: manager?.username ?? null,
+        version: isOccupied ? 2 : 1,
+      };
+    },
+  );
 
   const vacantClubs = clubs.filter((club) => club.managerId === null);
 

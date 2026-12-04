@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useActiveFederation } from "../../../components/active-federation-provider";
 import type {
   ClubBindingAuditEntry,
@@ -95,28 +95,36 @@ export function useActiveFederationDashboard(): ActiveFederationDashboardState {
 
   const { scenario, liveClubs, auditLog } = resolvedData;
   const activeClub = activeMembership?.club ?? null;
+  const activeFederationId = activeMembership?.federationId ?? null;
 
   const defaultDivisionId =
     activeClub?.divisionId ?? scenario?.divisions[0]?.id ?? null;
 
-  const [selectedDivisionId, setSelectedDivisionId] = useState<string | null>(
-    defaultDivisionId,
+  // Vincula a divisão escolhida ao federationId ativo para evitar flash de divisão antiga ao alternar federações
+  const [divisionSelection, setDivisionSelection] = useState<{
+    federationId: string;
+    divisionId: string;
+  } | null>(null);
+
+  const setSelectedDivisionId = useCallback(
+    (divisionId: string) => {
+      if (!activeFederationId) return;
+      setDivisionSelection({ federationId: activeFederationId, divisionId });
+    },
+    [activeFederationId],
   );
 
-  useEffect(() => {
-    setSelectedDivisionId(defaultDivisionId);
-  }, [activeMembership?.federationId, defaultDivisionId]);
-
   const effectiveDivisionId = useMemo(() => {
-    if (!scenario) return null;
+    if (!scenario || !activeFederationId) return null;
     if (
-      selectedDivisionId &&
-      scenario.divisions.some((div) => div.id === selectedDivisionId)
+      divisionSelection &&
+      divisionSelection.federationId === activeFederationId &&
+      scenario.divisions.some((div) => div.id === divisionSelection.divisionId)
     ) {
-      return selectedDivisionId;
+      return divisionSelection.divisionId;
     }
     return defaultDivisionId;
-  }, [scenario, selectedDivisionId, defaultDivisionId]);
+  }, [scenario, activeFederationId, divisionSelection, defaultDivisionId]);
 
   const metadata = useMemo(
     () =>
@@ -132,8 +140,11 @@ export function useActiveFederationDashboard(): ActiveFederationDashboardState {
   );
 
   const upcomingFixtures = useMemo(
-    () => (activeClub ? buildUpcomingFixtures(activeClub, liveClubs, 4) : []),
-    [activeClub, liveClubs],
+    () =>
+      activeClub && !scenario?.isLiveDraftPending
+        ? buildUpcomingFixtures(activeClub, liveClubs, 4)
+        : [],
+    [activeClub, liveClubs, scenario?.isLiveDraftPending],
   );
 
   const finance = useMemo(
@@ -151,9 +162,12 @@ export function useActiveFederationDashboard(): ActiveFederationDashboardState {
     [liveClubs, effectiveDivisionId],
   );
 
-  const switchFederationInPlace = (federationId: string) => {
-    selectFederation(federationId, { navigateTo: "none" });
-  };
+  const switchFederationInPlace = useCallback(
+    (federationId: string) => {
+      selectFederation(federationId, { navigateTo: "none" });
+    },
+    [selectFederation],
+  );
 
   return {
     isHydrated,

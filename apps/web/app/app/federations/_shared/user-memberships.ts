@@ -52,6 +52,7 @@ export interface UserFederationMembership {
   pendingPreferencesCount: number;
   marketStatus: FederationMarketWindowStatus;
   nextMatch: ClubNextMatchPreview | null;
+  isLiveDraftPending: boolean;
   isDeployedFromWizard: boolean;
 }
 
@@ -88,6 +89,15 @@ export const MARKET_STATUS_LABELS: Record<
   closed: "Mercado: Fechado",
 };
 
+export const MARKET_STATUS_SHORT_LABELS: Record<
+  FederationMarketWindowStatus,
+  string
+> = {
+  open: "Aberto",
+  closing_soon: "Encerrando",
+  closed: "Fechado",
+};
+
 export const ACTIVE_FEDERATION_STORAGE_KEY = "the-legacy:active-federation:v1";
 export const USER_MEMBERSHIPS_UPDATED_EVENT =
   "the-legacy:user-memberships-updated";
@@ -118,7 +128,6 @@ export function extractFederationIdFromPathname(
 
 export type FederationSwitchNavigationMode =
   | "dashboard"
-  | "hub"
   | "preserve_subroute"
   | "none";
 
@@ -130,9 +139,6 @@ export function resolveTargetHrefForSwitch(
   if (mode === "none") return null;
   if (mode === "dashboard") {
     return "/app";
-  }
-  if (mode === "hub") {
-    return `/app/federations/${federationId}`;
   }
 
   const cleanPath = currentPathname.split(/[?#]/)[0] ?? "";
@@ -147,14 +153,6 @@ export function resolveTargetHrefForSwitch(
   }
   if (/^\/app\/federations\/[^/]+\/invites(?:\/|$)/.test(cleanPath)) {
     return `/app/federations/${federationId}/invites`;
-  }
-
-  const currentFedId = extractFederationIdFromPathname(cleanPath);
-  if (
-    currentFedId &&
-    /^\/app\/federations\/[^/]+\/?$/.test(cleanPath)
-  ) {
-    return `/app/federations/${federationId}`;
   }
 
   return "/app";
@@ -310,6 +308,25 @@ export function computePortfolioSummary(
   };
 }
 
+export const NEXT_MATCH_KICKOFF_SLOTS = [
+  "Hoje • 21:00",
+  "Amanhã • 20:30",
+  "Sáb • 19:00",
+  "Dom • 21:30",
+] as const;
+
+export function deriveKickoffLabelForMatch(
+  clubName: string,
+  opponentName: string,
+  roundOffset = 0,
+): string {
+  const seedNum = clubName.length + opponentName.length + roundOffset;
+  return (
+    NEXT_MATCH_KICKOFF_SLOTS[seedNum % NEXT_MATCH_KICKOFF_SLOTS.length] ??
+    "Hoje • 21:00"
+  );
+}
+
 function deriveNextMatchForClub(
   club: OnboardingClub,
   allClubs: readonly OnboardingClub[],
@@ -324,18 +341,12 @@ function deriveNextMatchForClub(
   if (!opponent) return null;
 
   const seedNum = club.name.length + opponent.name.length;
-  const kickoffLabels = [
-    "Hoje • 21:00",
-    "Amanhã • 20:30",
-    "Sáb • 19:00",
-    "Dom • 21:30",
-  ] as const;
 
   return {
     opponentName: opponent.name,
     opponentAbbreviation: opponent.abbreviation,
     competitionName: club.divisionName,
-    kickoffLabel: kickoffLabels[seedNum % kickoffLabels.length] ?? "Hoje • 21:00",
+    kickoffLabel: deriveKickoffLabelForMatch(club.name, opponent.name, 0),
     isHome: seedNum % 2 === 0,
   };
 }
@@ -433,7 +444,11 @@ export function buildMembershipFromScenarioAndPatch(params: {
         : pendingRequest.preferredClubIds.length
       : 0,
     marketStatus: deriveMarketStatus(scenario, boundClub),
-    nextMatch: boundClub ? deriveNextMatchForClub(boundClub, liveClubs) : null,
+    nextMatch:
+      boundClub && !scenario.isLiveDraftPending
+        ? deriveNextMatchForClub(boundClub, liveClubs)
+        : null,
+    isLiveDraftPending: scenario.isLiveDraftPending,
     isDeployedFromWizard,
   };
 }

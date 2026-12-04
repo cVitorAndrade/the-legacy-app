@@ -1,7 +1,7 @@
 "use client";
 
-import { Suspense, type ComponentProps } from "react";
-import { usePathname, useSearchParams } from "next/navigation";
+import type { ComponentProps } from "react";
+import { usePathname } from "next/navigation";
 import { Separator } from "@repo/ui/components/ui/separator";
 import {
   Sidebar,
@@ -25,8 +25,6 @@ const DEFAULT_USER = {
 
 function AppSidebarNavigation() {
   const pathname = usePathname();
-  const searchParams = useSearchParams();
-  const activeHubTab = searchParams.get("tab");
   const { isHydrated, memberships, activeMembership } = useActiveFederation();
 
   const effectiveMembership = isHydrated ? activeMembership : null;
@@ -36,7 +34,6 @@ function AppSidebarNavigation() {
     pathname,
     effectiveMembership,
     effectiveCount,
-    activeHubTab,
   );
 
   const clubGroupLabel = effectiveMembership?.club
@@ -63,9 +60,7 @@ export function AppSidebar({ ...props }: ComponentProps<typeof Sidebar>) {
         <TeamSwitcher />
       </SidebarHeader>
       <SidebarContent>
-        <Suspense fallback={null}>
-          <AppSidebarNavigation />
-        </Suspense>
+        <AppSidebarNavigation />
       </SidebarContent>
       <SidebarFooter>
         <NavUser user={DEFAULT_USER} />

@@ -1,7 +1,6 @@
 "use client";
 
-import Link from "next/link";
-import { ArrowRight, Snowflake, Trophy } from "lucide-react";
+import { Snowflake, Trophy } from "lucide-react";
 import {
   Avatar,
   AvatarFallback,
@@ -15,29 +14,41 @@ import type {
 } from "../federations/_shared/club-assignment";
 
 interface FederationStandingsCardProps {
-  federationId: string;
   seasonLabel: string;
   divisions: readonly OnboardingDivision[];
   selectedDivisionId: string | null;
   onSelectDivision: (divisionId: string) => void;
   standings: readonly OnboardingClub[];
   userClubId: string | null;
+  isLiveDraftPending: boolean;
 }
 
 export function FederationStandingsCard({
-  federationId,
   seasonLabel,
   divisions,
   selectedDivisionId,
   onSelectDivision,
   standings,
   userClubId,
+  isLiveDraftPending,
 }: FederationStandingsCardProps) {
-  const hubHref = `/app/federations/${federationId}`;
   const activeDivision =
     divisions.find((div) => div.id === selectedDivisionId) ??
     divisions[0] ??
     null;
+
+  // Fallback defensivo: caso os dados tragam posições repetidas na mesma divisão, exibe o índice ordenado 1..N
+  const positionsSeen = new Set<number>();
+  let hasDuplicateStandingPositions = false;
+  for (const club of standings) {
+    if (club.standing) {
+      if (positionsSeen.has(club.standing.position)) {
+        hasDuplicateStandingPositions = true;
+        break;
+      }
+      positionsSeen.add(club.standing.position);
+    }
+  }
 
   return (
     <section
@@ -58,13 +69,9 @@ export function FederationStandingsCard({
           </p>
         </div>
 
-        <Link
-          href={`${hubHref}?tab=competitions`}
-          className="inline-flex items-center gap-1 font-heading text-[11px] font-bold uppercase tracking-wider text-secondary transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <span>Ver todos os clubes</span>
-          <ArrowRight className="size-3" aria-hidden="true" />
-        </Link>
+        <span className="w-fit rounded-sm border border-border/70 bg-background/60 px-2 py-0.5 font-mono text-[10px] font-semibold uppercase tabular-nums text-muted-foreground">
+          {standings.length} clubes
+        </span>
       </div>
 
       {/* Seletor de divisões quando a federação tem múltiplas divisões */}
@@ -103,7 +110,12 @@ export function FederationStandingsCard({
           </p>
         </div>
       ) : (
-        <div className="overflow-x-auto">
+        <div
+          role="region"
+          tabIndex={0}
+          aria-label={`Tabela de classificação de ${activeDivision?.name ?? "classificação geral"}`}
+          className="overflow-x-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
           <table className="w-full min-w-[540px] text-left text-xs">
             <thead>
               <tr className="border-b border-border/70 bg-background/55 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
@@ -134,7 +146,10 @@ export function FederationStandingsCard({
               {standings.map((item, index) => {
                 const isUserClub = userClubId === item.id;
                 const safeLogo = getSafeImageUrl(item.logoUrl);
-                const rankNumber = item.standing?.position ?? index + 1;
+                const rankNumber =
+                  !hasDuplicateStandingPositions && item.standing
+                    ? item.standing.position
+                    : index + 1;
 
                 return (
                   <tr
@@ -215,7 +230,9 @@ export function FederationStandingsCard({
                     </td>
 
                     <td className="px-3 py-2.5 text-center font-heading font-bold text-foreground">
-                      {item.averageOvr?.toFixed(1) ?? "—"}
+                      {isLiveDraftPending
+                        ? "—"
+                        : (item.averageOvr?.toFixed(1) ?? "—")}
                     </td>
 
                     <td className="px-4 py-2.5 text-right font-heading text-sm font-black text-primary">

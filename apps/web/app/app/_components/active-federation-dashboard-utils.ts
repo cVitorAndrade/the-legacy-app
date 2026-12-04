@@ -3,6 +3,7 @@ import type {
   OnboardingClub,
   OnboardingDivision,
 } from "../federations/_shared/club-assignment";
+import { deriveKickoffLabelForMatch } from "../federations/_shared/user-memberships";
 import { FEDERATIONS_MOCK_DATA } from "../federations/_components/federation-mock-data";
 import type { FederationCompetitionPreview } from "../federations/_components/federation-types";
 
@@ -43,14 +44,6 @@ export interface FederationCatalogMetadata {
 }
 
 const DEFAULT_PAYROLL_RATIO = 0.18;
-
-const FIXTURE_KICKOFF_SLOTS = [
-  "Hoje • 21:00",
-  "Qui • 20:30",
-  "Sáb • 19:00",
-  "Dom • 21:30",
-  "Ter • 22:00",
-] as const;
 
 export function buildDivisionStandings(
   clubs: readonly OnboardingClub[],
@@ -107,7 +100,7 @@ export function buildUpcomingFixtures(
       competitionName: club.divisionName,
       opponent,
       isHome: index === 0 ? (club.name.length + opponent.name.length) % 2 === 0 : seedNum % 2 === 0,
-      kickoffLabel: FIXTURE_KICKOFF_SLOTS[index % FIXTURE_KICKOFF_SLOTS.length] ?? "Em breve",
+      kickoffLabel: deriveKickoffLabelForMatch(club.name, opponent.name, index),
       isNext: index === 0,
     };
   });

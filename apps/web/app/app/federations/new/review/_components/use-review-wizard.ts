@@ -7,7 +7,10 @@ import {
   createDefaultClubAssignmentPolicy,
   type ClubAssignmentPolicy,
 } from "../../../_shared/club-assignment";
-import { notifyUserMembershipsChanged } from "../../../_shared/user-memberships-store";
+import {
+  notifyUserMembershipsChanged,
+  saveActiveFederationId,
+} from "../../../_shared/user-memberships-store";
 import {
   WIZARD_ROUTES,
   WIZARD_STORAGE_KEYS,
@@ -1343,6 +1346,7 @@ export function useReviewWizard(allPlayers: TablePlayer[]) {
             manifestSnapshot: manifest,
           }),
         );
+        saveActiveFederationId(receipt.federationId);
         notifyUserMembershipsChanged();
         dispatch({ type: "COMPLETE_DEPLOY", receipt, manifest });
       } catch {

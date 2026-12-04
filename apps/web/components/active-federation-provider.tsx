@@ -6,6 +6,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from "react";
@@ -58,6 +59,7 @@ export function ActiveFederationProvider({
     string | null
   >(null);
   const [isJoinInviteOpen, setIsJoinInviteOpen] = useState(false);
+  const lastSyncedPathnameRef = useRef<string | null>(null);
 
   const refreshMemberships = useCallback(() => {
     const nextMemberships = loadAllUserMembershipsClient();
@@ -97,20 +99,26 @@ export function ActiveFederationProvider({
     };
   }, [refreshMemberships]);
 
-  // Quando o usuário navega para dentro de uma federação específica, sincroniza a seleção ativa
+  // Quando o usuário navega para dentro de uma rota escopada de federação, sincroniza a seleção ativa apenas na mudança de pathname
   useEffect(() => {
     if (!isHydrated) return;
+    if (lastSyncedPathnameRef.current === pathname) return;
+    lastSyncedPathnameRef.current = pathname;
+
     const routeFederationId = extractFederationIdFromPathname(pathname);
     if (!routeFederationId) return;
 
     const matchesMembership = memberships.some(
       (item) => item.federationId === routeFederationId,
     );
-    if (matchesMembership && routeFederationId !== selectedFederationId) {
-      setSelectedFederationId(routeFederationId);
+    if (!matchesMembership) return;
+
+    setSelectedFederationId((prev) => {
+      if (prev === routeFederationId) return prev;
       saveActiveFederationId(routeFederationId);
-    }
-  }, [isHydrated, pathname, memberships, selectedFederationId]);
+      return routeFederationId;
+    });
+  }, [isHydrated, pathname, memberships]);
 
   const activeMembership = useMemo(
     () =>
@@ -130,7 +138,7 @@ export function ActiveFederationProvider({
       setSelectedFederationId(federationId);
       saveActiveFederationId(federationId);
 
-      const mode = options?.navigateTo ?? "hub";
+      const mode = options?.navigateTo ?? "dashboard";
       const targetHref = resolveTargetHrefForSwitch(
         federationId,
         pathname,

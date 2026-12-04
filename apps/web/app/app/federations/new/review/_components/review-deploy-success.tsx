@@ -21,6 +21,10 @@ import {
   Users,
 } from "lucide-react";
 import { Button } from "@repo/ui/components/ui/button";
+import {
+  notifyUserMembershipsChanged,
+  saveActiveFederationId,
+} from "../../../_shared/user-memberships-store";
 import { CLUB_ASSIGNMENT_MODE_SHORT_LABELS } from "../../../_shared/club-assignment";
 import { buildInviteSharePath } from "../../../_shared/federation-invites";
 import { DRAFT_MODE_LABELS } from "../../draft/_components/draft-types";
@@ -398,9 +402,15 @@ export function ReviewDeploySuccess({
               variant="default"
               className="h-10 cursor-pointer gap-2 bg-primary px-5 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_18px_color-mix(in_srgb,var(--primary)_35%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
             >
-              <Link href={`/app/federations/${receipt.federationId}`}>
+              <Link
+                href="/app"
+                onClick={() => {
+                  saveActiveFederationId(receipt.federationId);
+                  notifyUserMembershipsChanged();
+                }}
+              >
                 <Globe className="size-4" aria-hidden="true" />
-                <span>Entrar na Federação</span>
+                <span>Abrir Painel da Federação</span>
                 <ArrowRight className="size-4" aria-hidden="true" />
               </Link>
             </Button>

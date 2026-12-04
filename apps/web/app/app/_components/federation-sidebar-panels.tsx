@@ -1,13 +1,9 @@
-"use client";
-
 import Link from "next/link";
 import {
-  ArrowRight,
   CalendarClock,
   Coins,
   Gavel,
   History,
-  Landmark,
   Layers,
   Server,
   ShieldCheck,
@@ -20,7 +16,7 @@ import type {
   OnboardingClub,
 } from "../federations/_shared/club-assignment";
 import {
-  MARKET_STATUS_LABELS,
+  MARKET_STATUS_SHORT_LABELS,
   type UserFederationMembership,
 } from "../federations/_shared/user-memberships";
 import type { FederationOnboardingScenario } from "../federations/[federationId]/onboarding/_components/onboarding-mock-data";
@@ -51,7 +47,6 @@ export function FederationSidebarPanels({
 }: FederationSidebarPanelsProps) {
   const club = membership.club;
   const fedId = scenario.federationId;
-  const hubHref = `/app/federations/${fedId}`;
   const marketHref = `/app/league/${fedId}/market`;
 
   const marketDotClass =
@@ -89,10 +84,7 @@ export function FederationSidebarPanels({
               className={cn("size-2 rounded-full", marketDotClass)}
             />
             <span className={marketTextClass}>
-              {MARKET_STATUS_LABELS[membership.marketStatus].replace(
-                "Mercado: ",
-                "",
-              )}
+              {MARKET_STATUS_SHORT_LABELS[membership.marketStatus]}
             </span>
           </span>
         </div>
@@ -124,15 +116,13 @@ export function FederationSidebarPanels({
                 <div
                   role="img"
                   aria-label={`Margem livre para lances: ${finance.marginPercent}%. Reserva salarial estimada: ${finance.payrollPercent}%.`}
-                  className="flex h-2.5 w-full overflow-hidden rounded-full bg-background/90"
+                  className="relative h-2.5 w-full overflow-hidden rounded-full bg-secondary/75"
                 >
                   <div
-                    className="h-full bg-primary transition-all"
-                    style={{ width: `${finance.marginPercent}%` }}
-                  />
-                  <div
-                    className="h-full bg-secondary/75 transition-all"
-                    style={{ width: `${finance.payrollPercent}%` }}
+                    className="h-full w-full origin-left bg-primary transition-transform motion-reduce:transition-none"
+                    style={{
+                      transform: `scaleX(${finance.marginPercent / 100})`,
+                    }}
                   />
                 </div>
 
@@ -171,28 +161,16 @@ export function FederationSidebarPanels({
                 </dl>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 pt-1">
+              <div className="pt-1">
                 <Button
                   asChild
                   variant="default"
                   size="sm"
-                  className="h-9 gap-1.5 bg-primary font-heading text-[10px] font-bold uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+                  className="h-9 w-full gap-1.5 bg-primary font-heading text-[10px] font-bold uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
                 >
                   <Link href={marketHref}>
                     <Gavel className="size-3.5" aria-hidden="true" />
-                    <span>Ir p/ Mercado</span>
-                  </Link>
-                </Button>
-
-                <Button
-                  asChild
-                  variant="outline"
-                  size="sm"
-                  className="h-9 gap-1.5 border-border/80 bg-background/70 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:text-secondary"
-                >
-                  <Link href={`${hubHref}?tab=finances`}>
-                    <Landmark className="size-3.5" aria-hidden="true" />
-                    <span>Ver Ledger</span>
+                    <span>Abrir Mercado &amp; Leilões</span>
                   </Link>
                 </Button>
               </div>
@@ -226,13 +204,9 @@ export function FederationSidebarPanels({
             </h2>
           </div>
 
-          <Link
-            href={`${hubHref}?tab=competitions`}
-            className="inline-flex items-center gap-1 font-heading text-[10px] font-bold uppercase tracking-wider text-secondary transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <span>Detalhes</span>
-            <ArrowRight className="size-3" aria-hidden="true" />
-          </Link>
+          <span className="font-mono text-[10px] font-semibold uppercase tabular-nums text-muted-foreground">
+            {scenario.divisions.length} div.
+          </span>
         </div>
 
         <div className="space-y-4 p-5">
@@ -256,10 +230,15 @@ export function FederationSidebarPanels({
                       {divOccupancy.occupiedClubs}/{divOccupancy.totalClubs}
                     </span>
                   </div>
-                  <div className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-card">
+                  <div
+                    aria-hidden="true"
+                    className="mt-2 h-1.5 w-full overflow-hidden rounded-full bg-card"
+                  >
                     <div
-                      className="h-full rounded-full bg-primary transition-all"
-                      style={{ width: `${divOccupancy.occupancyPercent}%` }}
+                      className="h-full w-full origin-left rounded-full bg-primary transition-transform motion-reduce:transition-none"
+                      style={{
+                        transform: `scaleX(${divOccupancy.occupancyPercent / 100})`,
+                      }}
                     />
                   </div>
                 </div>

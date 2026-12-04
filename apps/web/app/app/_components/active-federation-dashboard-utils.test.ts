@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import type { OnboardingClub } from "../federations/_shared/club-assignment";
+import { deriveKickoffLabelForMatch } from "../federations/_shared/user-memberships";
+import { getCatalogOnboardingScenarioById } from "../federations/[federationId]/onboarding/_components/onboarding-mock-data";
 import {
   buildDivisionStandings,
   buildUpcomingFixtures,
@@ -91,9 +93,32 @@ describe("active-federation-dashboard-utils", () => {
     assert.equal(fixtures[0]?.opponent.id, "mil");
     assert.equal(fixtures[0]?.roundLabel, "Rodada 11");
     assert.equal(fixtures[0]?.isNext, true);
+    assert.equal(
+      fixtures[0]?.kickoffLabel,
+      deriveKickoffLabelForMatch(myClub.name, rival1.name, 0),
+    );
     assert.equal(fixtures[1]?.opponent.id, "int");
     assert.equal(fixtures[1]?.roundLabel, "Rodada 12");
     assert.equal(fixtures[1]?.isNext, false);
+  });
+
+  it("generates unique 1..N standing positions per division in catalog scenarios", () => {
+    for (const federationId of ["1", "3", "5"]) {
+      const scenario = getCatalogOnboardingScenarioById(federationId);
+      assert.ok(scenario);
+      for (const division of scenario.divisions) {
+        const divClubs = buildDivisionStandings(scenario.clubs, division.id);
+        const positions = divClubs
+          .map((club) => club.standing?.position)
+          .filter((pos): pos is number => pos !== undefined);
+        const uniquePositions = new Set(positions);
+        assert.equal(uniquePositions.size, positions.length);
+        assert.deepEqual(
+          positions,
+          Array.from({ length: positions.length }, (_, i) => i + 1),
+        );
+      }
+    }
   });
 
   it("computes club finance breakdown safely for positive and zero/negative budgets", () => {

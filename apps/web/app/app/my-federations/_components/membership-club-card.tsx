@@ -28,7 +28,7 @@ import {
   getSafeImageUrl,
 } from "../../federations/_components/federation-types";
 import {
-  MARKET_STATUS_LABELS,
+  MARKET_STATUS_SHORT_LABELS,
   MEMBERSHIP_ROLE_LABELS,
   MEMBERSHIP_STATUS_LABELS,
   type UserFederationMembership,
@@ -53,7 +53,6 @@ export function MembershipClubCard({
   const safeFedLogo = getSafeImageUrl(membership.federationLogo);
   const isStaffOrOrganizer = membership.role !== "member";
 
-  const hubHref = `/app/federations/${membership.federationId}`;
   const marketHref = `/app/league/${membership.federationId}/market`;
   const onboardingHref = `/app/federations/${membership.federationId}/onboarding`;
   const invitesHref = `/app/federations/${membership.federationId}/invites`;
@@ -181,9 +180,9 @@ export function MembershipClubCard({
                   {club.divisionName}
                 </span>
               </div>
-              <h3 className="truncate font-heading text-xl font-black uppercase tracking-tight text-foreground">
+              <h2 className="truncate font-heading text-xl font-black uppercase tracking-tight text-foreground">
                 {club.name}
-              </h3>
+              </h2>
             </div>
           </div>
         ) : (
@@ -202,14 +201,14 @@ export function MembershipClubCard({
               )}
             </div>
             <div className="min-w-0 space-y-1">
-              <span
+              <h2
                 className={cn(
                   "inline-block rounded-sm border px-1.5 py-0.5 font-heading text-[9px] font-bold uppercase tracking-widest",
                   statusPillClass,
                 )}
               >
                 {MEMBERSHIP_STATUS_LABELS[membership.status]}
-              </span>
+              </h2>
               <p className="font-sans text-xs leading-relaxed text-muted-foreground">
                 {membership.status === "staff"
                   ? "Atuação administrativa/arbitragem sem ocupar vaga de clube."
@@ -259,7 +258,9 @@ export function MembershipClubCard({
                 Plantel / OVR
               </dt>
               <dd className="mt-0.5 font-heading font-bold text-foreground">
-                {club.squadCount} atl • {club.averageOvr?.toFixed(1) ?? "—"}
+                {membership.isLiveDraftPending
+                  ? "Draft pendente"
+                  : `${club.squadCount} atl • ${club.averageOvr?.toFixed(1) ?? "—"}`}
               </dd>
             </div>
 
@@ -273,10 +274,7 @@ export function MembershipClubCard({
               </dt>
               <dd className="mt-0.5 truncate font-sans text-[11px]">
                 <span className={cn("font-semibold", marketPillClass)}>
-                  {MARKET_STATUS_LABELS[membership.marketStatus].replace(
-                    "Mercado: ",
-                    "",
-                  )}
+                  {MARKET_STATUS_SHORT_LABELS[membership.marketStatus]}
                 </span>
                 {membership.nextMatch && (
                   <span className="text-muted-foreground">
@@ -302,20 +300,6 @@ export function MembershipClubCard({
               <LayoutDashboard className="size-3.5" aria-hidden="true" />
               <span>Abrir Painel</span>
               <ArrowRight className="size-3.5" aria-hidden="true" />
-            </Button>
-
-            <Button
-              asChild
-              variant="outline"
-              size="sm"
-              className="h-9 cursor-pointer border-border/80 bg-background/70 px-3 font-heading text-[10px] font-bold uppercase tracking-wider text-foreground hover:border-primary/45 hover:bg-card hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <Link
-                href={hubHref}
-                onClick={() => onActivateContextOnly(membership.federationId)}
-              >
-                Hub
-              </Link>
             </Button>
           </div>
 

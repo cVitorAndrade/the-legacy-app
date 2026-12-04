@@ -27,7 +27,7 @@ function DashboardLoadingSkeleton() {
     >
       <div className="h-11 rounded-xl border border-border/60 bg-bento-card/80 motion-safe:animate-pulse" />
       <div className="h-72 rounded-2xl border border-border/60 bg-bento-card/80 motion-safe:animate-pulse" />
-      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(340px,0.95fr)]">
+      <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(340px,0.95fr)] xl:group-data-[state=expanded]/sidebar-wrapper:grid-cols-1 2xl:group-data-[state=expanded]/sidebar-wrapper:grid-cols-[minmax(0,1.45fr)_minmax(340px,0.95fr)]">
         <div className="space-y-5">
           <div className="h-56 rounded-2xl border border-border/60 bg-bento-card/80 motion-safe:animate-pulse" />
           <div className="h-80 rounded-2xl border border-border/60 bg-bento-card/80 motion-safe:animate-pulse" />
@@ -189,9 +189,11 @@ export function ActiveFederationDashboard() {
         </div>
 
         <div className="flex shrink-0 items-center justify-between gap-2 lg:justify-end">
-          <span className="hidden rounded-sm border border-border/70 bg-background/60 px-2 py-0.5 font-mono text-[10px] text-muted-foreground xl:inline-block">
-            ⌘1–⌘9
-          </span>
+          {memberships.length > 1 && (
+            <span className="hidden rounded-sm border border-border/70 bg-background/60 px-2 py-0.5 font-mono text-[10px] text-muted-foreground xl:inline-block">
+              Alt+1–9
+            </span>
+          )}
 
           <Button
             asChild
@@ -226,21 +228,21 @@ export function ActiveFederationDashboard() {
             federationId={scenario.federationId}
             membership={activeMembership}
             fixtures={upcomingFixtures}
+            isLiveDraftPending={scenario.isLiveDraftPending}
           />
 
           <FederationStandingsCard
-            federationId={scenario.federationId}
             seasonLabel={scenario.seasonLabel}
             divisions={scenario.divisions}
             selectedDivisionId={selectedDivisionId}
             onSelectDivision={setSelectedDivisionId}
             standings={divisionStandings}
             userClubId={activeMembership.club?.id ?? null}
+            isLiveDraftPending={scenario.isLiveDraftPending}
           />
 
           {activeMembership.club && (
             <FederationSquadCard
-              federationId={scenario.federationId}
               club={activeMembership.club}
               patchLabel={scenario.patchLabel}
               isLiveDraftPending={scenario.isLiveDraftPending}

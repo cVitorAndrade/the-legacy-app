@@ -1,10 +1,8 @@
-"use client";
-
 import Link from "next/link";
 import {
-  ArrowRight,
   CalendarDays,
   Crown,
+  Dices,
   Ticket,
   Timer,
   UserCheck,
@@ -25,6 +23,7 @@ interface FederationMatchdayCardProps {
   federationId: string;
   membership: UserFederationMembership;
   fixtures: readonly UpcomingFixtureItem[];
+  isLiveDraftPending: boolean;
 }
 
 function MatchTeamSide({
@@ -102,9 +101,11 @@ export function FederationMatchdayCard({
   federationId,
   membership,
   fixtures,
+  isLiveDraftPending,
 }: FederationMatchdayCardProps) {
   const club = membership.club;
-  const hubHref = `/app/federations/${federationId}`;
+  const onboardingHref = `/app/federations/${federationId}/onboarding`;
+  const invitesHref = `/app/federations/${federationId}/invites`;
 
   if (!club) {
     return (
@@ -145,7 +146,7 @@ export function FederationMatchdayCard({
                 size="sm"
                 className="h-9 gap-1.5 border-quaternary/45 bg-quaternary/10 font-heading text-[11px] font-bold uppercase tracking-widest text-quaternary hover:bg-quaternary/20 hover:text-quaternary"
               >
-                <Link href={`${hubHref}/invites`}>
+                <Link href={invitesHref}>
                   <Ticket className="size-3.5" aria-hidden="true" />
                   <span>Convites</span>
                 </Link>
@@ -153,15 +154,41 @@ export function FederationMatchdayCard({
             )}
             <Button
               asChild
-              variant="default"
+              variant="outline"
               size="sm"
-              className="h-9 gap-1.5 bg-primary px-4 font-heading text-[11px] font-bold uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+              className="h-9 gap-1.5 border-border/80 bg-background/75 px-4 font-heading text-[11px] font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:text-secondary"
             >
-              <Link href={`${hubHref}/onboarding`}>
+              <Link href={onboardingHref}>
                 <UserCheck className="size-3.5" aria-hidden="true" />
                 <span>Lobby de Vínculos</span>
               </Link>
             </Button>
+          </div>
+        </div>
+      </section>
+    );
+  }
+
+  if (isLiveDraftPending) {
+    return (
+      <section className="rounded-2xl border border-secondary/40 bg-bento-card p-5 sm:p-6">
+        <div className="flex items-start gap-3.5">
+          <div className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-secondary/40 bg-secondary/12 text-secondary">
+            <Dices className="size-5" aria-hidden="true" />
+          </div>
+          <div className="space-y-1">
+            <p className="font-heading text-[10px] font-bold uppercase tracking-widest text-secondary">
+              Pré-Temporada • Draft Pendente
+            </p>
+            <h2 className="font-heading text-lg font-black uppercase tracking-tight text-foreground">
+              Calendário Liberado Após a Sala de Draft
+            </h2>
+            <p className="font-sans text-xs leading-relaxed text-muted-foreground">
+              Os confrontos e o OVR oficial de{" "}
+              <strong className="text-foreground">{club.name}</strong> serão
+              definidos assim que a distribuição de jogadores da temporada for
+              concluída.
+            </p>
           </div>
         </div>
       </section>
@@ -182,13 +209,6 @@ export function FederationMatchdayCard({
             />
             <span>Próximo Confronto</span>
           </h2>
-          <Link
-            href={`${hubHref}?tab=matches`}
-            className="inline-flex items-center gap-1 font-heading text-[11px] font-bold uppercase tracking-wider text-secondary transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <span>Central de Jogos</span>
-            <ArrowRight className="size-3" aria-hidden="true" />
-          </Link>
         </div>
         <p className="mt-3 font-sans text-xs text-muted-foreground">
           Nenhum confronto agendado para {club.name} no momento.
@@ -207,10 +227,10 @@ export function FederationMatchdayCard({
     >
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 bg-card/55 px-5 py-3.5">
         <div className="flex flex-wrap items-center gap-2">
-          <span className="inline-flex items-center gap-1.5 rounded-sm border border-primary/40 bg-primary/12 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-primary">
+          <h2 className="inline-flex items-center gap-1.5 rounded-sm border border-primary/40 bg-primary/12 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-primary">
             <Timer className="size-3" aria-hidden="true" />
             <span>Próximo Confronto</span>
-          </span>
+          </h2>
           <span className="font-mono text-[11px] font-bold uppercase text-secondary">
             {nextFixture.roundLabel}
           </span>
@@ -222,17 +242,13 @@ export function FederationMatchdayCard({
           </span>
         </div>
 
-        <Link
-          href={`${hubHref}?tab=matches`}
-          className="inline-flex items-center gap-1 font-heading text-[11px] font-bold uppercase tracking-wider text-secondary transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <span>Ver agenda completa</span>
-          <ArrowRight className="size-3" aria-hidden="true" />
-        </Link>
+        <span className="rounded-sm border border-border/70 bg-background/60 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+          {nextFixture.isHome ? "Mandante" : "Visitante"}
+        </span>
       </div>
 
       {/* Placar / Matchup Principal */}
-      <div className="grid grid-cols-1 items-center gap-4 p-5 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:p-6">
+      <div className="grid grid-cols-1 items-center gap-4 p-5 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] md:group-data-[state=expanded]/sidebar-wrapper:grid-cols-1 lg:group-data-[state=expanded]/sidebar-wrapper:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] sm:p-6">
         <MatchTeamSide
           club={homeClub}
           isUserClub={homeClub.id === club.id}
@@ -264,7 +280,7 @@ export function FederationMatchdayCard({
           <p className="mb-2.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
             Sequência da Temporada
           </p>
-          <ul className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+          <ul className="grid grid-cols-1 gap-2 sm:grid-cols-3 md:group-data-[state=expanded]/sidebar-wrapper:grid-cols-1 lg:group-data-[state=expanded]/sidebar-wrapper:grid-cols-3">
             {followingFixtures.map((fixture) => (
               <li
                 key={fixture.id}

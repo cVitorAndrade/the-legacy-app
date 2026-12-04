@@ -137,7 +137,7 @@ describe("extractFederationIdFromPathname", () => {
 });
 
 describe("resolveTargetHrefForSwitch", () => {
-  it("keeps /app in-place, routes portfolio/explore to /app, and preserves federation subroutes", () => {
+  it("keeps /app in-place, routes portfolio/explore to /app, and preserves standalone federation pages", () => {
     assert.equal(resolveTargetHrefForSwitch("5", "/app", "preserve_subroute"), null);
     assert.equal(
       resolveTargetHrefForSwitch("5", "/app/my-federations", "preserve_subroute"),
@@ -146,10 +146,6 @@ describe("resolveTargetHrefForSwitch", () => {
     assert.equal(
       resolveTargetHrefForSwitch("5", "/app/federations", "preserve_subroute"),
       "/app",
-    );
-    assert.equal(
-      resolveTargetHrefForSwitch("5", "/app/federations/3", "preserve_subroute"),
-      "/app/federations/5",
     );
     assert.equal(
       resolveTargetHrefForSwitch(
@@ -176,10 +172,6 @@ describe("resolveTargetHrefForSwitch", () => {
       "/app/league/5/market",
     );
     assert.equal(resolveTargetHrefForSwitch("5", "/app/my-federations", "dashboard"), "/app");
-    assert.equal(
-      resolveTargetHrefForSwitch("5", "/app", "hub"),
-      "/app/federations/5",
-    );
     assert.equal(resolveTargetHrefForSwitch("5", "/app", "none"), null);
   });
 });

@@ -64,7 +64,10 @@ import {
   savePersistedFederationInvites,
   type ResolvedInviteLookup,
 } from "../../../_shared/federation-invites-store";
-import { notifyUserMembershipsChanged } from "../../../_shared/user-memberships-store";
+import {
+  notifyUserMembershipsChanged,
+  saveActiveFederationId,
+} from "../../../_shared/user-memberships-store";
 import { formatCompactCurrencyAmount } from "../../../new/finances/_components/finances-types";
 
 interface InviteRedemptionShellProps {
@@ -207,10 +210,9 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
     const isClubBound =
       completed.redirectTarget === "club_bound" && completed.assignedClub;
 
-    const primaryHref = isClubBound
-      ? `/app/federations/${completed.federationId}`
-      : isStaff
-        ? `/app/federations/${completed.federationId}`
+    const primaryHref =
+      isClubBound || isStaff
+        ? "/app"
         : `/app/federations/${completed.federationId}/onboarding`;
 
     return (
@@ -296,12 +298,18 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
                 variant="default"
                 className="h-11 gap-2 bg-primary px-6 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_18px_color-mix(in_srgb,var(--primary)_35%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
               >
-                <Link href={primaryHref}>
+                <Link
+                  href={primaryHref}
+                  onClick={() => {
+                    saveActiveFederationId(completed.federationId);
+                    notifyUserMembershipsChanged();
+                  }}
+                >
                   <span>
                     {isClubBound
-                      ? "Entrar na Federação"
+                      ? "Abrir Painel da Federação"
                       : isStaff
-                        ? "Entrar na Federação (Staff)"
+                        ? "Abrir Painel da Federação (Staff)"
                         : "Avançar para Escolha de Clube"}
                   </span>
                   <ArrowRight className="size-4" aria-hidden="true" />
@@ -514,6 +522,7 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
       inviteKind: invite.kind,
       clubAuditEntry: result.clubAuditEntry,
     });
+    saveActiveFederationId(scenario.federationId);
     notifyUserMembershipsChanged();
 
     setRedeemError(null);

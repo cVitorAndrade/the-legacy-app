@@ -58,7 +58,7 @@ export function FederationsCatalog({
   banners = [],
 }: FederationsCatalogProps) {
   const catalogSectionRef = useRef<HTMLElement | null>(null);
-  const { isHydrated, memberships, openJoinInviteModal } =
+  const { isHydrated, memberships, selectFederation, openJoinInviteModal } =
     useActiveFederation();
 
   const membershipByFederationId = useMemo<
@@ -226,11 +226,19 @@ export function FederationsCatalog({
                         federation={federation}
                         primaryHref={
                           isActiveMember
-                            ? `/app/federations/${federation.id}`
+                            ? undefined
                             : resolveOnboardingHref(federation)
                         }
+                        onPrimaryAction={
+                          isActiveMember
+                            ? (fed) =>
+                                selectFederation(fed.id, {
+                                  navigateTo: "dashboard",
+                                })
+                            : undefined
+                        }
                         primaryLabelOverride={
-                          isActiveMember ? "Entrar na Federação" : undefined
+                          isActiveMember ? "Abrir Painel" : undefined
                         }
                         memberBadgeLabel={memberBadgeLabel}
                         onViewDetails={openFederationDetails}
@@ -273,13 +281,19 @@ export function FederationsCatalog({
             onOpenChange={setIsModalOpen}
             isAlreadyMember={isSelectedActiveMember}
             primaryLabelOverride={
-              isSelectedActiveMember ? "Entrar na Federação" : undefined
+              isSelectedActiveMember ? "Abrir Painel" : undefined
             }
             primaryHref={
-              selectedFederation
-                ? isSelectedActiveMember
-                  ? `/app/federations/${selectedFederation.id}`
-                  : resolveOnboardingHref(selectedFederation)
+              selectedFederation && !isSelectedActiveMember
+                ? resolveOnboardingHref(selectedFederation)
+                : undefined
+            }
+            onPrimaryAction={
+              selectedFederation && isSelectedActiveMember
+                ? (fed) => {
+                    setIsModalOpen(false);
+                    selectFederation(fed.id, { navigateTo: "dashboard" });
+                  }
                 : undefined
             }
           />

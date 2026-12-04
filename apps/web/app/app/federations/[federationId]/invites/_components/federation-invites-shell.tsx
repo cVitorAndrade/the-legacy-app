@@ -9,6 +9,7 @@ import {
   AvatarImage,
 } from "@repo/ui/components/ui/avatar";
 import { Button } from "@repo/ui/components/ui/button";
+import { useActiveFederation } from "../../../../../../components/active-federation-provider";
 import {
   getFederationInitials,
   getSafeImageUrl,
@@ -27,6 +28,10 @@ export function FederationInvitesShell({
   federationId,
   initialScenario,
 }: FederationInvitesShellProps) {
+  const { memberships, selectFederation } = useActiveFederation();
+  const isMemberOfFederation = memberships.some(
+    (item) => item.federationId === federationId,
+  );
   const [resolved, setResolved] = useState<{
     isHydrated: boolean;
     scenario: FederationOnboardingScenario | null;
@@ -100,12 +105,23 @@ export function FederationInvitesShell({
             <span>Federações</span>
           </Link>
           <span aria-hidden="true">/</span>
-          <Link
-            href={`/app/federations/${scenario.federationId}`}
-            className="font-heading font-bold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            {scenario.federationName}
-          </Link>
+          {isMemberOfFederation ? (
+            <button
+              type="button"
+              onClick={() =>
+                selectFederation(scenario.federationId, {
+                  navigateTo: "dashboard",
+                })
+              }
+              className="cursor-pointer font-heading font-bold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {scenario.federationName}
+            </button>
+          ) : (
+            <span className="font-heading font-bold uppercase tracking-wider text-muted-foreground">
+              {scenario.federationName}
+            </span>
+          )}
           <span aria-hidden="true">/</span>
           <span className="font-heading font-bold uppercase tracking-wider text-primary">
             Convites

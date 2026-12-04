@@ -1,7 +1,4 @@
-"use client";
-
-import Link from "next/link";
-import { ArrowRight, Dices, Shirt, Star } from "lucide-react";
+import { Dices, Shirt, Star } from "lucide-react";
 import { cn } from "@repo/ui/lib/utils";
 import {
   getPlayerPositionStyle,
@@ -11,20 +8,16 @@ import {
 import type { OnboardingClub } from "../federations/_shared/club-assignment";
 
 interface FederationSquadCardProps {
-  federationId: string;
   club: OnboardingClub;
   patchLabel: string;
   isLiveDraftPending: boolean;
 }
 
 export function FederationSquadCard({
-  federationId,
   club,
   patchLabel,
   isLiveDraftPending,
 }: FederationSquadCardProps) {
-  const hubHref = `/app/federations/${federationId}`;
-
   return (
     <section
       aria-label="Destaques do seu elenco"
@@ -44,14 +37,6 @@ export function FederationSquadCard({
               : `${club.squadCount} atletas • Média OVR ${club.averageOvr?.toFixed(1) ?? "—"} • ${patchLabel}`}
           </p>
         </div>
-
-        <Link
-          href={`${hubHref}?tab=squad`}
-          className="inline-flex items-center gap-1 font-heading text-[11px] font-bold uppercase tracking-wider text-secondary transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <span>Gerenciar elenco</span>
-          <ArrowRight className="size-3" aria-hidden="true" />
-        </Link>
       </div>
 
       <div className="p-5">
@@ -70,13 +55,13 @@ export function FederationSquadCard({
             Nenhum atleta em destaque sincronizado ainda para este clube.
           </p>
         ) : (
-          <ul className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <ul className="grid grid-cols-1 gap-3 sm:grid-cols-3 md:group-data-[state=expanded]/sidebar-wrapper:grid-cols-1 lg:group-data-[state=expanded]/sidebar-wrapper:grid-cols-3">
             {club.highlightPlayers.map((player) => {
               const posStyle = getPlayerPositionStyle(player.position);
               const ratingStyle = getRatingStyle(player.overall);
-              const barWidth = Math.max(
-                10,
-                Math.min(100, Math.round(((player.overall - 50) / 49) * 100)),
+              const barScale = Math.max(
+                0.1,
+                Math.min(1, (player.overall - 50) / 49),
               );
 
               return (
@@ -119,10 +104,16 @@ export function FederationSquadCard({
                     </span>
                   </div>
 
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-card">
+                  <div
+                    aria-hidden="true"
+                    className="h-1.5 w-full overflow-hidden rounded-full bg-card"
+                  >
                     <div
-                      className={cn("h-full rounded-full", ratingStyle.bg)}
-                      style={{ width: `${barWidth}%` }}
+                      className={cn(
+                        "h-full w-full origin-left rounded-full",
+                        ratingStyle.bg,
+                      )}
+                      style={{ transform: `scaleX(${barScale})` }}
                     />
                   </div>
                 </li>

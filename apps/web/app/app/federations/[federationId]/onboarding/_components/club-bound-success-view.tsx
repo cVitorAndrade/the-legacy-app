@@ -281,9 +281,9 @@ export function ClubBoundSuccessView({
               variant="default"
               className="h-10 cursor-pointer gap-2 bg-primary px-5 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_18px_color-mix(in_srgb,var(--primary)_35%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
             >
-              <Link href={`/app/federations/${federationId}`}>
+              <Link href="/app">
                 <Shield className="size-4" aria-hidden="true" />
-                <span>Entrar na Federação</span>
+                <span>Abrir Painel da Federação</span>
                 <ArrowRight className="size-4" aria-hidden="true" />
               </Link>
             </Button>

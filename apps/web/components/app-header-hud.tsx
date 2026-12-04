@@ -51,7 +51,7 @@ export function AppHeaderHud() {
 
   const club = activeMembership.club;
   const safeClubLogo = club ? getSafeImageUrl(club.logoUrl) : null;
-  const hubHref = `/app/federations/${activeMembership.federationId}`;
+  const onboardingHref = `/app/federations/${activeMembership.federationId}/onboarding`;
   const marketHref = `/app/league/${activeMembership.federationId}/market`;
 
   const marketDotClass =
@@ -83,7 +83,7 @@ export function AppHeaderHud() {
         ) : (
           <Crown className="size-3.5 text-quaternary" aria-hidden="true" />
         )}
-        <span className="max-w-24 truncate font-sans text-[11px] text-muted-foreground">
+        <span className="max-w-20 truncate font-sans text-[11px] text-muted-foreground">
           {activeMembership.federationName}
         </span>
       </Link>
@@ -139,16 +139,16 @@ export function AppHeaderHud() {
           {activeMembership.nextMatch && (
             <>
               <Separator orientation="vertical" className="h-6" />
-              <Link
-                href={`${hubHref}?tab=matches`}
-                aria-label={`Próxima partida contra ${activeMembership.nextMatch.opponentName} — ${activeMembership.nextMatch.kickoffLabel}`}
-                className="flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-md border border-border bg-muted/50 px-3 py-1.5 transition-colors hover:border-secondary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
+              <div className="flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-md border border-border bg-muted/50 px-3 py-1.5">
+                <span className="sr-only">
+                  Próxima partida contra {activeMembership.nextMatch.opponentName}{" "}
+                  — {activeMembership.nextMatch.kickoffLabel}
+                </span>
                 <Timer
                   className="size-4 shrink-0 text-secondary"
                   aria-hidden="true"
                 />
-                <div className="flex flex-col">
+                <div className="flex flex-col" aria-hidden="true">
                   <span className="mb-0.5 font-heading text-[10px] font-medium uppercase leading-none tracking-widest text-muted-foreground">
                     VS {activeMembership.nextMatch.opponentAbbreviation}
                   </span>
@@ -156,7 +156,7 @@ export function AppHeaderHud() {
                     {activeMembership.nextMatch.kickoffLabel}
                   </span>
                 </div>
-              </Link>
+              </div>
             </>
           )}
 
@@ -183,7 +183,7 @@ export function AppHeaderHud() {
       ) : (
         <div className="hidden items-center gap-2 lg:flex">
           <Link
-            href={`${hubHref}/onboarding`}
+            href={onboardingHref}
             className="inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-md border border-secondary/40 bg-secondary/10 px-3 py-1.5 font-heading text-[10px] font-bold uppercase tracking-widest text-secondary transition-colors hover:bg-secondary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <UserCheck className="size-3.5" aria-hidden="true" />
@@ -199,17 +199,25 @@ export function AppHeaderHud() {
       {/* Caixa + Notificações */}
       <div className="ml-auto flex shrink-0 items-center gap-2 2xl:ml-0">
         {club && (
-          <Link
-            href={`${hubHref}?tab=finances`}
-            aria-label={`Caixa disponível de ${club.name}: ${formatCompactCurrencyAmount(club.budget, club.currencySymbol)}`}
-            className="flex w-fit items-center gap-2 whitespace-nowrap rounded-md border border-border/70 bg-background/60 px-3 py-1.5 transition-colors hover:border-primary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          <div
+            className="flex w-fit items-center gap-1.5 whitespace-nowrap rounded-md border border-border/70 bg-background/60 px-2 py-1 sm:gap-2 sm:px-3 sm:py-1.5"
             title={`Caixa disponível de ${club.name}`}
           >
-            <Coins className="size-4 text-primary" aria-hidden="true" />
-            <span className="font-heading text-base font-bold tracking-wide tabular-nums text-primary">
+            <span className="sr-only">
+              Caixa disponível de {club.name}:{" "}
               {formatCompactCurrencyAmount(club.budget, club.currencySymbol)}
             </span>
-          </Link>
+            <Coins
+              className="size-3.5 text-primary sm:size-4"
+              aria-hidden="true"
+            />
+            <span
+              aria-hidden="true"
+              className="font-heading text-xs font-bold tracking-wide tabular-nums text-primary sm:text-base"
+            >
+              {formatCompactCurrencyAmount(club.budget, club.currencySymbol)}
+            </span>
+          </div>
         )}
 
         <UserNotifications />

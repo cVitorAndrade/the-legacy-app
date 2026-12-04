@@ -24,6 +24,7 @@ import {
 } from "@repo/ui/components/ui/avatar";
 import { Button } from "@repo/ui/components/ui/button";
 import { cn } from "@repo/ui/lib/utils";
+import { useActiveFederation } from "../../../../../../components/active-federation-provider";
 import {
   CLUB_ASSIGNMENT_MODE_SHORT_LABELS,
   shouldMaskClubRoster,
@@ -60,6 +61,10 @@ export function ClubOnboardingShell({
   federationId,
   initialScenario,
 }: ClubOnboardingShellProps) {
+  const { memberships, selectFederation } = useActiveFederation();
+  const isMemberOfFederation = memberships.some(
+    (item) => item.federationId === federationId,
+  );
   const [adminWorkspaceTab, setAdminWorkspaceTab] = useState<
     "clubs" | "invites"
   >("clubs");
@@ -308,17 +313,20 @@ export function ClubOnboardingShell({
             </div>
 
             <div className="flex shrink-0 flex-wrap items-center gap-2">
-              <Button
-                asChild
-                variant="outline"
-                size="sm"
-                className="h-9 gap-1.5 border-border/80 bg-background/70 font-heading text-[11px] font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:bg-card hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <Link href={`/app/federations/${federationId}`}>
+              {isMemberOfFederation && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    selectFederation(federationId, { navigateTo: "dashboard" })
+                  }
+                  className="h-9 cursor-pointer gap-1.5 border-border/80 bg-background/70 font-heading text-[11px] font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:bg-card hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
+                >
                   <Shield className="size-3.5" aria-hidden="true" />
                   <span>Painel da Federação</span>
-                </Link>
-              </Button>
+                </Button>
+              )}
 
               <Button
                 asChild
