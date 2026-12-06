@@ -23,12 +23,12 @@ import {
   computeClubDraftSummaries,
   computeDraftRoomKpis,
   finalizeDraftRoom,
-  isDraftRoomViewTab,
   moveShortlistPlayer,
   nominateAuctionPlayer,
   pauseDraftRoom,
   placeOpeningAuctionBid,
   rerollBalancedDraftRoom,
+  resolveDraftRoomActiveTab,
   resolveTurnTimeout,
   resumeDraftRoom,
   settleOpeningAuctionLot,
@@ -44,6 +44,7 @@ import {
   type DraftRoomKpiSummary,
   type DraftRoomState,
   type DraftRoomViewTab,
+  type PendingDraftRoomTabSelection,
 } from "./draft-room-engine";
 import {
   clearPersistedDraftRoomState,
@@ -166,9 +167,11 @@ export function useFederationDraftRoom(params: {
   const [userRole, setUserRole] = useState<UserFederationRole>(
     initialScenario?.initialUserRole ?? "member",
   );
-  const [activeTab, setActiveTabState] = useState<DraftRoomViewTab>(() =>
-    isDraftRoomViewTab(initialTab) ? initialTab : "live",
-  );
+  const liveQueryTab = isHydrated
+    ? searchParams.get("tab")
+    : (searchParams.get("tab") ?? initialTab);
+  const [pendingTab, setPendingTab] =
+    useState<PendingDraftRoomTabSelection | null>(null);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [sectorFilter, setSectorFilter] =
@@ -176,8 +179,9 @@ export function useFederationDraftRoom(params: {
   const [onlyEligible, setOnlyEligible] = useState(false);
   const [sortKey, setSortKey] = useState<DraftPoolSortKey>("overall_desc");
 
-  const [pendingAction, setPendingAction] =
-    useState<PendingDraftAction | null>(null);
+  const [pendingAction, setPendingAction] = useState<PendingDraftAction | null>(
+    null,
+  );
   const pendingActionRef = useRef<PendingDraftAction | null>(null);
   const [candidatePlayerId, setCandidatePlayerId] = useState<string | null>(
     null,
@@ -190,9 +194,15 @@ export function useFederationDraftRoom(params: {
   const feedbackSeqRef = useRef(0);
   const confirmTimerRef = useRef<number | null>(null);
   const rivalTimerRef = useRef<number | null>(null);
-  const initialTabRef = useRef<string | null>(initialTab);
+  const initialScenarioRef = useRef<FederationOnboardingScenario | null>(
+    initialScenario,
+  );
   const lastTimeoutAttemptKeyRef = useRef<string | null>(null);
   const serverOffsetMs = 0;
+
+  useEffect(() => {
+    initialScenarioRef.current = initialScenario;
+  }, [initialScenario]);
 
   useEffect(() => {
     roomStateRef.current = roomState;
@@ -222,10 +232,31 @@ export function useFederationDraftRoom(params: {
   }, []);
 
   // Hidratação multi-tenant segura do cenário + estado persistido da Sala de Draft
+  // Depende apenas de `federationId` para não re-hidratar quando `?tab=` muda e o
+  // Server Component entrega uma nova referência de `initialScenario`.
   useEffect(() => {
+    if (confirmTimerRef.current !== null) {
+      window.clearTimeout(confirmTimerRef.current);
+      confirmTimerRef.current = null;
+    }
+    if (rivalTimerRef.current !== null) {
+      window.clearTimeout(rivalTimerRef.current);
+      rivalTimerRef.current = null;
+    }
+    pendingActionRef.current = null;
+    lastTimeoutAttemptKeyRef.current = null;
+    setPendingAction(null);
+    setCandidatePlayerId(null);
+    setCandidateSubmitError(null);
+    setFeedback(null);
+
+    const matchingInitial =
+      initialScenarioRef.current?.federationId === federationId
+        ? initialScenarioRef.current
+        : null;
     const { scenario: resolved } = resolveFederationScenarioClient(
       federationId,
-      initialScenario,
+      matchingInitial,
     );
     setScenario(resolved);
 
@@ -258,12 +289,6 @@ export function useFederationDraftRoom(params: {
       };
       roomStateRef.current = syncedState;
       setRoomState(syncedState);
-      if (
-        syncedState.status === "completed" &&
-        !isDraftRoomViewTab(initialTabRef.current)
-      ) {
-        setActiveTabState("board");
-      }
       setIsHydrated(true);
       return;
     }
@@ -279,36 +304,64 @@ export function useFederationDraftRoom(params: {
 
     roomStateRef.current = initial;
     setRoomState(initial);
-    if (
-      initial.status === "completed" &&
-      !isDraftRoomViewTab(initialTabRef.current)
-    ) {
-      setActiveTabState("board");
-    }
     setIsHydrated(true);
-  }, [federationId, initialScenario]);
+  }, [federationId]);
+
+  const activeTab = useMemo(
+    () =>
+      resolveDraftRoomActiveTab({
+        federationId,
+        liveQueryTab,
+        pendingTab,
+        roomStatus: roomState?.status ?? null,
+      }),
+    [federationId, liveQueryTab, pendingTab, roomState?.status],
+  );
+
+  useEffect(() => {
+    if (
+      pendingTab &&
+      (pendingTab.federationId !== federationId ||
+        liveQueryTab !== pendingTab.previousQueryTab ||
+        liveQueryTab === pendingTab.tab)
+    ) {
+      setPendingTab(null);
+    }
+  }, [federationId, liveQueryTab, pendingTab]);
 
   const setActiveTab = useCallback(
     (tab: DraftRoomViewTab) => {
-      setActiveTabState(tab);
-      const nextParams = new URLSearchParams(searchParams.toString());
-      if (tab === "live") {
-        nextParams.delete("tab");
-      } else {
-        nextParams.set("tab", tab);
+      if (
+        tab === activeTab &&
+        (liveQueryTab === tab || pendingTab?.tab === tab)
+      ) {
+        return;
       }
-      const queryStr = nextParams.toString();
-      router.replace(queryStr ? `${pathname}?${queryStr}` : pathname, {
+      setPendingTab({
+        federationId,
+        tab,
+        previousQueryTab: liveQueryTab,
+      });
+      const cleanPath = pathname.split(/[?#]/)[0] ?? pathname;
+      const nextParams = new URLSearchParams(searchParams.toString());
+      nextParams.set("tab", tab);
+      router.replace(`${cleanPath}?${nextParams.toString()}`, {
         scroll: false,
       });
     },
-    [pathname, router, searchParams],
+    [
+      activeTab,
+      federationId,
+      liveQueryTab,
+      pathname,
+      pendingTab?.tab,
+      router,
+      searchParams,
+    ],
   );
 
   const isStaffOrAdmin =
-    userRole === "owner" ||
-    userRole === "admin" ||
-    userRole === "commissioner";
+    userRole === "owner" || userRole === "admin" || userRole === "commissioner";
 
   const isMemberOfFederation = useMemo(
     () => memberships.some((item) => item.federationId === federationId),
@@ -379,7 +432,10 @@ export function useFederationDraftRoom(params: {
   const runConfirmedServerAction = useCallback(
     (
       action: PendingDraftAction,
-      executor: (current: DraftRoomState, nowMs: number) => {
+      executor: (
+        current: DraftRoomState,
+        nowMs: number,
+      ) => {
         ok: boolean;
         state: DraftRoomState;
         message: string;
@@ -498,7 +554,10 @@ export function useFederationDraftRoom(params: {
       const latest = roomStateRef.current;
       if (!latest || latest.status !== "live") return;
 
-      const result = simulateOpponentAction(latest, Date.now() + serverOffsetMs);
+      const result = simulateOpponentAction(
+        latest,
+        Date.now() + serverOffsetMs,
+      );
       if (!result.ok) return;
 
       commitState(result.state, latest.status);
@@ -513,17 +572,21 @@ export function useFederationDraftRoom(params: {
         rivalTimerRef.current = null;
       }
     };
-  }, [
-    autoAdvanceRivals,
-    commitState,
-    pendingAction,
-    pushFeedback,
-    roomState,
-  ]);
+  }, [autoAdvanceRivals, commitState, pendingAction, pushFeedback, roomState]);
 
   const poolSnapshotNowMs = roomState?.turnStartedAtMs ?? 0;
+  const shouldEvaluatePoolDryRun =
+    activeTab === "live" &&
+    Boolean(userClubId) &&
+    roomState !== null &&
+    roomState.status !== "completed" &&
+    !(
+      roomState.config.draftMode === "balanced_auto" &&
+      roomState.status === "live"
+    );
 
   // Desacopla validação O(N) da pool do estado da shortlist para não revalidar ao favoritar
+  // e pula pré-validação fora da aba Mesa ao Vivo, em balanced_auto ao vivo ou pós-draft.
   const baseAvailablePool = useMemo<
     Array<{
       player: DraftPlayer;
@@ -531,7 +594,7 @@ export function useFederationDraftRoom(params: {
       dryRun: DraftPickValidationResult | null;
     }>
   >(() => {
-    if (!roomState) return [];
+    if (!roomState || activeTab !== "live") return [];
     const draftedIds = new Set(roomState.picks.map((pick) => pick.playerId));
     const list: Array<{
       player: DraftPlayer;
@@ -544,15 +607,16 @@ export function useFederationDraftRoom(params: {
       const category = resolveDraftPositionCategory(player.position);
       if (!category) continue;
 
-      const dryRun = userClubId
-        ? validateDraftPick(roomState, {
-            clubId: userClubId,
-            playerId: player.id,
-            nowMs: poolSnapshotNowMs,
-            ignoreTurnCheck: true,
-            ignoreRoomStatus: true,
-          })
-        : null;
+      const dryRun =
+        shouldEvaluatePoolDryRun && userClubId
+          ? validateDraftPick(roomState, {
+              clubId: userClubId,
+              playerId: player.id,
+              nowMs: poolSnapshotNowMs,
+              ignoreTurnCheck: true,
+              ignoreRoomStatus: true,
+            })
+          : null;
 
       list.push({ player, category, dryRun });
     }
@@ -560,6 +624,8 @@ export function useFederationDraftRoom(params: {
     // Depende apenas dos campos estruturais de regras (exclui shortlistsByClubId)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
+    activeTab,
+    shouldEvaluatePoolDryRun,
     roomState?.picks,
     roomState?.pool,
     roomState?.schedule,
@@ -588,24 +654,24 @@ export function useFederationDraftRoom(params: {
     }));
   }, [baseAvailablePool, userShortlistIds]);
 
-  const sectorAvailableCounts = useMemo<Record<DraftPoolSectorFilter, number>>(
-    () => {
-      const counts: Record<DraftPoolSectorFilter, number> = {
-        ALL: availablePoolEnriched.length,
-        GK: 0,
-        DEF: 0,
-        MID: 0,
-        FWD: 0,
-      };
-      for (const entry of availablePoolEnriched) {
-        counts[entry.category] += 1;
-      }
-      return counts;
-    },
-    [availablePoolEnriched],
-  );
+  const sectorAvailableCounts = useMemo<
+    Record<DraftPoolSectorFilter, number>
+  >(() => {
+    const counts: Record<DraftPoolSectorFilter, number> = {
+      ALL: availablePoolEnriched.length,
+      GK: 0,
+      DEF: 0,
+      MID: 0,
+      FWD: 0,
+    };
+    for (const entry of availablePoolEnriched) {
+      counts[entry.category] += 1;
+    }
+    return counts;
+  }, [availablePoolEnriched]);
 
   const eligiblePoolCount = useMemo(() => {
+    if (!userClubId || roomState?.status === "completed") return 0;
     let count = 0;
     for (const entry of availablePoolEnriched) {
       if (!entry.dryRun || entry.dryRun.valid) {
@@ -613,7 +679,7 @@ export function useFederationDraftRoom(params: {
       }
     }
     return count;
-  }, [availablePoolEnriched]);
+  }, [availablePoolEnriched, roomState?.status, userClubId]);
 
   const filteredPool = useMemo(() => {
     const normalizedQuery = searchQuery.trim().toLowerCase();

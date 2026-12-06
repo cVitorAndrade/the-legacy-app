@@ -8,9 +8,9 @@ description: "Invariantes globais de arquitetura, segurança, isolamento multi-t
 1. **Exports:**
    - Utilize **exclusivamente named exports** (`export class`, `export function`, `export const`) em todo o código.
    - `export default` é restrito a arquivos de roteamento/configuração do Next.js (`page.tsx`, `layout.tsx`, `next.config.ts`) e configs de ferramentas (`eslint.config.*`).
-2. **Isolamento Multi-Tenant (Federação / Comunidade):**
-   - No domínio do The Legacy, a **Federação / Comunidade** (`communityId`) é a unidade de isolamento (tenant) principal.
-   - Toda entidade, consulta, mutação, fila ou evento de domínio escopado a uma federação (temporadas, competições, clubes, jogadores, leilões, propostas, finanças, auditoria) deve validar e filtrar explicitamente pelo `communityId` e pelo papel do membro (`owner`, `admin`, `commissioner`, `member`).
+2. **Isolamento Multi-Tenant (Federação):**
+   - No domínio do The Legacy, a **Federação** (`federationId`) é a entidade máxima e unidade de isolamento (tenant) raiz (não há `Organization` acima).
+   - Toda entidade, consulta, mutação, fila ou evento de domínio escopado a uma federação (temporadas, competições, clubes, jogadores, convites, leilões, propostas, partidas, treinos, finanças, auditoria) deve validar e filtrar explicitamente pelo `federationId` obtido do contexto autenticado e pelo papel do membro (`owner`, `admin`, `commissioner`, `member`).
 3. **Fronteira Backend vs Banco de Dados:**
    - Apenas `apps/api` (via repositórios em `infrastructure/database/prisma/`) acessa o `@repo/database`.
    - `apps/web` **nunca** importa `@repo/database` nem acessa o banco diretamente; toda comunicação ocorre via HTTP/WebSockets com `apps/api`.

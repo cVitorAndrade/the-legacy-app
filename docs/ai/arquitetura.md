@@ -1,74 +1,91 @@
 # THE LEGACY — arquitetura
 
-Leia este arquivo ao criar módulos, mexer em fronteiras entre contextos ou decidir onde algo deve morar. Estrutura de pastas e tecnologias marcadas `[CONFIRMAR]` devem ser ajustadas ao repositório real.
+Leia este arquivo ao criar módulos, mexer em fronteiras entre contextos ou decidir onde algo deve morar.
 
-## Camadas e regra de dependência
+## Camadas e regra de dependência (padrão oficial do repositório)
 
 ```
-interfaces ──▶ application ──▶ domain
-infrastructure ──▶ implementa as portas definidas em application/domain
+infrastructure/{http,ws,queues} ──▶ application ──▶ domain
+infrastructure/database/prisma  ──▶ implementa as portas definidas em domain/application
 ```
 
-- `domain`: entidades, agregados, value objects, eventos e portas de repositório. Não conhece framework, ORM nem HTTP.
-- `application`: casos de uso (um por intenção). Orquestra agregados e portas; controla a transação.
-- `infrastructure`: repositórios, filas, relógio, adaptadores externos e o parser OPT.
-- `interfaces`: controllers HTTP, gateways WebSocket e presenters. Finos: validam, delegam, traduzem erros.
+- `domain`: entidades, agregados, value objects, enums, eventos e portas de repositório (`abstract class`). Não conhece framework, ORM nem HTTP.
+- `application`: casos de uso (uma pasta por intenção) e erros tipados (`ApplicationError` / `DomainError` com `code` estável). Orquestra agregados e portas; controla a transação via `TransactionManagerService`.
+- `infrastructure`: implementa todas as bordas e adaptadores — `database/prisma/` (mappers + repositórios), `http/` (controllers finos + DTOs `class-validator`), `ws/` (gateways Socket.IO), `queues/` (workers BullMQ) e `binary/` (parser/exporter `.opt` puro).
 
-## Estrutura sugerida [CONFIRMAR — ajuste ao repositório]
+## Estrutura real do monorepo
 
 ```
 apps/
   api/src/
     modules/<contexto>/
       domain/
+        entities/
+        enums/
+        repositories/
       application/
+        errors/
+        use-cases/<acao>/
       infrastructure/
-      interfaces/
+        database/prisma/{mappers,repositories}/
+        http/{controllers,dtos}/
+        ws/               # quando houver tempo real (draft, auction)
+        queues/           # quando houver jobs/workers (draft, auction, option-file)
+        binary/           # adaptador binário puro (option-file)
       <contexto>.module.ts
-    shared-kernel/        # Clock, Random, Result, DomainError, Money, ids
-  web/src/
-    features/<feature>/   # components, hooks, api, types, index.ts
-    components/ui/        # primitivos do design system
-    lib/                  # utilidades (cn, formatadores, clients)
+    shared/               # domain (ApplicationError/DomainError, Clock, Random, Money), application (protocols), infrastructure (database, env, cryptography, http/guards, filters)
+  web/
+    app/                  # Next.js 16 App Router (Server Components por padrão + _components/ colocalizados)
+    components/           # componentes compartilhados do app
+    hooks/                # hooks globais
+    lib/                  # api client, utilidades
+    providers/            # AuthProvider, ActiveFederationProvider
+    store/                # Zustand stores
+packages/
+  database/               # Prisma 7 + PostgreSQL (@repo/database)
+  ui/                     # design system compartilhado (@repo/ui)
 docs/
-  ai/                     # estes documentos
-  adr/                    # decisões arquiteturais
+  ai/                     # documentação de domínio, arquitetura e formato OPT
+  adr/                    # decisões arquiteturais (ADRs)
 ```
 
 ## Comunicação entre contextos
 
-- Um contexto **não importa** `domain` de outro. Leitura cruzada passa por uma porta (interface) implementada por um adaptador, ou por um read model.
-- Efeitos entre contextos usam **eventos de domínio** com contratos tipados. Publicação via **outbox**: o evento é gravado na mesma transação da mudança e despachado depois. [CONFIRMAR monolito modular ou serviços separados]
+- **Monólito modular** em `apps/api` (com workers assíncronos BullMQ rodando sobre Redis a partir da Fase 4).
+- Um contexto **não importa** entidades de `domain` de outro. Leitura cruzada passa por uma porta (`abstract class`) ou Use Case exportado pelo módulo dono.
+- Efeitos assíncronos entre contextos usam **eventos de domínio** com contratos tipados e publicação pós-commit (outbox em PostgreSQL quando necessário).
 - Consumidores de eventos são **idempotentes**.
 
 ## Consistência e transações
 
-- Uma transação por agregado. Fluxos que atravessam agregados ou contextos usam saga/process manager com idempotência.
-- Exemplo canônico, a **liquidação do leilão**: fechar leilão → transferir jogador (`squad`) → lançar débito e crédito (`finance`) → publicar eventos. Se tudo couber numa transação local, use uma; senão, saga com compensação por estorno. [CONFIRMAR]
-- Concorrência: escolha explícita por caso (lock pessimista, versão otimista, fila por agregado) e documentada em ADR.
+- Transações locais no PostgreSQL coordenadas por `TransactionManagerService.execute(...)` (via `nestjs-cls`).
+- Exemplo canônico, a **liquidação do leilão**: fechar leilão → transferir jogador (`squad`) → lançar débito/crédito/liberação de escrow (`finance`) → gravar outbox/eventos, tudo na mesma transação local do PostgreSQL.
+- Concorrência: lock pessimista (`SELECT ... FOR UPDATE`) em lances de leilão/draft e controle de versão otimista (`version`) em convites, onboarding e edições táticas.
 
-## Tempo real
+## Tempo real e Filas (a partir da Fase 4)
 
-- Gateway fino: autentica no handshake, autoriza por liga e delega a um caso de uso.
-- Eventos com `sequence` monotônico por leilão; reconexão por snapshot + eventos desde `lastSequence`.
-- Broadcast só depois do commit. Nada crítico vive só na memória do processo.
+- **Stack confirmada:** **Socket.IO** (`@nestjs/websockets` + `@nestjs/platform-socket.io`) + **Redis** + **BullMQ**. *(Fases 0 a 3 rodam apenas sobre PostgreSQL para reduzir peso de infra inicial.)*
+- Gateway fino em `infrastructure/ws/`: autentica JWT no handshake, autoriza por `federationId` + papel, aplica rate limit e delega ao caso de uso.
+- Eventos com `sequence` monotônico por sala de draft/leilão; reconexão por snapshot + eventos desde `lastSequence`.
+- Broadcast só depois do commit. Timers persistentes (timeout de turno de draft, encerramento/anti-sniping de leilão) rodam via **BullMQ**, nunca `setTimeout` solto em memória.
+- Processamento pesado de `.opt` (PC e PS2, 100% TypeScript puro) roda via worker **BullMQ** (detalhes em `docs/ai/opt-formato.md`).
 
 ## Observabilidade
 
-- Logs estruturados com `organizationId`, `leagueId`, `auctionId` e `correlationId`.
-- Métricas mínimas: lances por segundo, latência de liquidação, falhas de parsing de OPT.
+- Logs estruturados com `federationId`, `seasonId`, `auctionId`/`draftId` e `correlationId`.
+- Métricas mínimas: lances por segundo, latência de liquidação, falhas de parsing/checksum de OPT.
 
 ## Estratégia de testes
 
 | Camada | Tipo | Observações |
 | --- | --- | --- |
 | Domínio e regras do draft | Unitário puro, tabular | Sem Nest, sem banco |
-| Casos de uso | Unitário com fakes das portas | `Clock` falso |
-| Infraestrutura | Integração com banco real [CONFIRMAR] | Migrações aplicadas do zero |
+| Casos de uso | Unitário com fakes das portas | `Clock` e `Random` falsos |
+| Infraestrutura | Integração com PostgreSQL real | Migrações Prisma aplicadas do zero |
 | Ledger | Propriedades e idempotência | Saldo == soma dos lançamentos |
-| Leilão | Concorrência e tempo simulado | Lances simultâneos, reconexão |
-| Parser OPT | Golden files + round-trip | Fixtures sintéticas pequenas |
-| Frontend | Hooks e componentes críticos; E2E dos fluxos de leilão e draft [CONFIRMAR] | |
+| Leilão | Concorrência e tempo simulado | Lances simultâneos, anti-sniping, reconexão |
+| Parser/Exporter OPT | Golden files + round-trip (PC & PS2) | Fixtures sintéticas pequenas + validação de checksum e bits vizinhos |
+| Frontend | Hooks, engines puros e E2E dos fluxos críticos | |
 
 ## ADRs
 

@@ -33,7 +33,7 @@ O objetivo do projeto é substituir planilhas manuais, sorteios informais e cont
 
 Em comunidades competitivas de PES 6, organizadores precisam estruturar temporadas com múltiplas divisões, copas, distribuição equilibrada de jogadores vindos de um **Option File (`.opt`)**, controle de salários e premiações, validação de placares e janelas de transferências.
 
-O **THE LEGACY** organiza essa operação em torno do conceito de **Federação (`Community`)** — a unidade de isolamento (tenant) da plataforma. Cada federação mantém de forma independente:
+O **THE LEGACY** organiza essa operação em torno do conceito de **Federação (`Federation`)** — a entidade máxima e unidade de isolamento (tenant raiz) da plataforma. Cada federação mantém de forma independente:
 
 - Seu próprio patch/base de clubes e jogadores de PES 6;
 - Suas divisões, ligas, copas, critérios de desempate e zonas de classificação;
@@ -136,7 +136,7 @@ Cada área operacional da federação possui sua própria página dedicada:
 | **Classificação & Copas** | `/app/federations/[federationId]/standings`           | Consulta tabelas de liga (geral, casa e fora), zonas de acesso/rebaixamento/copas, forma recente, raio-X de clubes, grupos e chaveamento de mata-mata.                                                                                      |
 | **Rankings Individuais**  | `/app/federations/[federationId]/standings/[ranking]` | Analisa pódio e leaderboard de artilheiros (`scorers`), assistências (`assists`), goleiros (`goalkeepers`), notas (`ratings`) e disciplina (`discipline`).                                                                                  |
 | **Meu Elenco & Tática**   | `/app/federations/[federationId]/squad`               | Monta a prancheta tática em 9 formações (`4-3-3`, `4-4-2`, `4-2-3-1`, `3-5-2`, etc.), configura 3 planos de jogo (A/B/C), mentalidade, estratégias rápidas do PES 6, cobradores de bola parada, contratos e listagem para venda/empréstimo. |
-| **Centro de Treinos**     | `/app/federations/[federationId]/training`            | Distribui jogadores em estações de treino no campo para evoluir os **29 atributos oficiais do PES 6** e desbloquear as **23 habilidades especiais (estrelas)** por rodada ou semana.                                                        |
+| **Centro de Treinos**     | `/app/federations/[federationId]/training`            | Distribui jogadores em estações de treino no campo para evoluir atributos oficiais do PES 6 (**26 atributos `1–99`**, **4 atributos `1–8`** e **23 habilidades especiais/estrelas**) por rodada ou semana. |
 | **Central de Jogos**      | `/app/federations/[federationId]/matches`             | Gerencia agenda, calendário, agendamento com adversários, registro de placares (gols, assistências, cartões e evidência), fila de aprovações, aplicação de W.O. e resolução de conflitos.                                                   |
 | **Mercado & Leilões**     | `/app/league/[leagueId]/market`                       | Explora lotes de jogadores com cards táticos (atributos e estrelas), filtros, watchlist, histórico de lances, incremento mínimo e cronômetro com anti-sniping.                                                                              |
 | **Financeiro & Ledger**   | `/app/federations/[federationId]/finances`            | Audita o **ledger imutável** (lançamentos append-only, escrow, idempotência e estornos), gerencia folha salarial, simula impacto financeiro e acompanha a saúde financeira da liga.                                                         |
@@ -191,7 +191,7 @@ O projeto utiliza **Turborepo** com **pnpm workspaces**, separando aplicações 
 
 As regras abaixo são tratadas como restrições críticas de engenharia em todo o projeto:
 
-1. **Isolamento Multi-Tenant (`communityId`)**: toda entidade, consulta, mutação e evento escopado a uma federação filtra explicitamente por `communityId` e valida o papel do membro.
+1. **Isolamento Multi-Tenant (`federationId`)**: toda entidade, consulta, mutação e evento escopado a uma federação filtra explicitamente por `federationId` e valida o papel do membro.
 2. **Ledger Financeiro Append-Only**: lançamentos financeiros nunca sofrem `UPDATE` ou `DELETE`; valores são inteiros, operações são idempotentes (`idempotencyKey`) e correções ocorrem exclusivamente por **estorno**.
 3. **Autoridade do Servidor no Leilão**: relógio (`endsAt`), incremento mínimo, anti-sniping, validação de lances e liquidação atômica pertencem ao servidor; o cliente apenas exibe e envia comandos idempotentes.
 4. **Motor de Draft Puro e Versionado**: regras do draft são modeladas como dados versionados + funções puras determinísticas; a configuração torna-se imutável no início do draft e o servidor sempre revalida o que a UI simula.
@@ -221,8 +221,8 @@ Para transparência sobre o estágio atual do repositório:
 | -------------------------------------------------------- | ------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Autenticação, Usuários e Sessões**                     | **Integrado ponta a ponta**                                  | Fluxo completo entre `apps/web`, `apps/api` e PostgreSQL/Prisma (`users`, `identities`, `refresh_tokens_sessions`) com Argon2, JWT e rotação de refresh token.                                                                                                                                            |
 | **Experiência de Federações & Motores de Domínio (Web)** | **Implementado no frontend (motores puros + stores locais)** | Catálogo, Minhas Federações, Wizard em 6 passos, Convites, Onboarding/Vínculo, Sala de Draft (com solver Min-Cost Max-Flow), Painel, Classificação/Copas/Rankings, Elenco/Prancheta, Treinos PES 6, Central de Jogos, Mercado/Leilões e Financeiro/Ledger com testes unitários (`apps/web/**/*.test.ts`). |
-| **Persistência & API dos Domínios de Liga**              | **Próximas etapas (Roadmap)**                                | Modelagem Prisma e módulos NestJS para Federações (`communities`), Clubes, Temporadas, Competições, Elencos/Treinos, Partidas, Ledger append-only em PostgreSQL, Gamificação, Notificações e Auditoria.                                                                                                   |
-| **Tempo Real & Option File PES 6**                       | **Próximas etapas (Roadmap)**                                | Gateway WebSocket autoritativo para leilões e draft ao vivo com reconexão por `sequence`, além do parser/exportador binário de Option File (`KONAMI-WIN32PES6OPT`).                                                                                                                                       |
+| **Persistência & API dos Domínios de Liga**              | **Próximas etapas (Roadmap)**                                | Modelagem Prisma e módulos NestJS para Federações (`federations`), Clubes, Temporadas, Competições, Elencos/Treinos, Partidas, Ledger append-only em PostgreSQL, Gamificação, Notificações e Auditoria.                                                                                                   |
+| **Tempo Real & Option File PES 6**                       | **Próximas etapas (Roadmap)**                                | Gateway Socket.IO + Redis/BullMQ autoritativo para leilões e draft ao vivo com reconexão por `sequence`, além do parser/exportador binário em TypeScript puro para Option Files de PC e PS2 (`.psu`, `.xps`, `.max`). |
 
 ---
 
@@ -350,6 +350,9 @@ pnpm dev
 
 - [Produto, Glossário e Regras de Domínio](docs/ai/produto-e-dominio.md)
 - [Arquitetura, Fronteiras e Estratégia de Testes](docs/ai/arquitetura.md)
+- [Especificação Binária do Option File PES 6 — PC e PS2](docs/ai/opt-formato.md)
+- [Chaves Criptográficas e Tabelas de Lookup do OPT](docs/ai/opt-chaves-e-tabelas.md)
+- [ADR 0001 — Tenant `Federation`, Tempo Real e Arquitetura do OPT](docs/adr/0001-arquitetura-opt-e-tenant-federation.md)
 - [Diretrizes Gerais do Repositório (`AGENTS.md`)](AGENTS.md)
 - [Arquitetura do Backend (`apps/api/AGENTS.md`)](apps/api/AGENTS.md)
 - [Arquitetura do Frontend (`apps/web/AGENTS.md`)](apps/web/AGENTS.md)

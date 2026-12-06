@@ -23,7 +23,7 @@ Procedimento para evoluir o schema do banco de dados PostgreSQL no pacote `packa
    - Campos em `camelCase`.
    - `id String @id` (o UUID é gerado pela entidade de domínio no backend via `randomUUID()`).
    - Mapeie o nome físico da tabela no final do model com `@@map("snake_case_plural")`.
-   - Adicione `@@index([...])` para chaves estrangeiras e campos de busca (`communityId`, `seasonId`, `clubId`, `userId`, `tokenHash`).
+   - Adicione `@@index([...])` para chaves estrangeiras e campos de busca (`federationId`, `seasonId`, `clubId`, `userId`, `tokenHash`).
    - Use `onDelete: Cascade` em tabelas filhas dependentes quando apropriado.
 2. **Gere o Prisma Client:**
    - Execute `pnpm --filter @repo/database generate` (o script usa `dotenv -e ../../.env -- prisma generate`).

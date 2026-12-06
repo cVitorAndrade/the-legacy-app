@@ -36,6 +36,9 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 
+# 📚 Referências Externas & Binários Locais de OPT (não versionar)
+references/
+
 # 💻 Sistema Operacional e IDE
 .DS_Store
 Thumbs.db

@@ -399,12 +399,44 @@ export function isDraftRoomViewTab(
   );
 }
 
+export interface PendingDraftRoomTabSelection {
+  federationId: string;
+  tab: DraftRoomViewTab;
+  previousQueryTab: string | null;
+}
+
+/**
+ * Resolve a aba ativa da Sala de Draft a partir da URL e de uma eventual
+ * transição pendente. Quando não há `?tab` explícito na URL, drafts já
+ * concluídos abrem no Quadro de Picks (`board`) e os demais na Mesa ao Vivo (`live`).
+ */
+export function resolveDraftRoomActiveTab(params: {
+  federationId: string;
+  liveQueryTab: string | null | undefined;
+  pendingTab: PendingDraftRoomTabSelection | null;
+  roomStatus: DraftRoomStatus | null;
+}): DraftRoomViewTab {
+  const { federationId, liveQueryTab, pendingTab, roomStatus } = params;
+  const normalizedQueryTab = liveQueryTab ?? null;
+
+  if (
+    pendingTab &&
+    pendingTab.federationId === federationId &&
+    normalizedQueryTab === pendingTab.previousQueryTab
+  ) {
+    return pendingTab.tab;
+  }
+
+  if (isDraftRoomViewTab(normalizedQueryTab)) {
+    return normalizedQueryTab;
+  }
+
+  return roomStatus === "completed" ? "board" : "live";
+}
+
 export function getTotalTargetPlayers(counts: DraftPositionCounts): number {
   return (
-    counts.goalkeepers +
-    counts.defenders +
-    counts.midfielders +
-    counts.forwards
+    counts.goalkeepers + counts.defenders + counts.midfielders + counts.forwards
   );
 }
 
@@ -450,12 +482,7 @@ export function formatDraftCurrency(amount: number, symbol = "€"): string {
 }
 
 function getCategoryLabelSafe(raw: string | number | undefined): string {
-  if (
-    raw === "GK" ||
-    raw === "DEF" ||
-    raw === "MID" ||
-    raw === "FWD"
-  ) {
+  if (raw === "GK" || raw === "DEF" || raw === "MID" || raw === "FWD") {
     return POSITION_CATEGORY_LABELS[raw];
   }
   return String(raw ?? "");
@@ -482,7 +509,8 @@ export function formatDraftRuleViolation(violation: DraftRuleViolation): {
   detail: string;
 } {
   const p = violation.params;
-  const currency = typeof p.currencySymbol === "string" ? p.currencySymbol : "€";
+  const currency =
+    typeof p.currencySymbol === "string" ? p.currencySymbol : "€";
 
   switch (violation.messageKey) {
     case "draft.room.not_live":
@@ -1110,7 +1138,10 @@ function computeClubMaxAllowedBid(
   if (clubPicksCount >= totalTarget) {
     return 0;
   }
-  const remainingAfterThisPick = Math.max(0, totalTarget - (clubPicksCount + 1));
+  const remainingAfterThisPick = Math.max(
+    0,
+    totalTarget - (clubPicksCount + 1),
+  );
   const floorPerSlot = state.config.openingBidByOvrReference
     ? state.config.minReservePerRemainingSlot
     : Math.max(
@@ -1287,7 +1318,9 @@ export function validateDraftPick(
     });
   }
 
-  const category = player ? resolveDraftPositionCategory(player.position) : null;
+  const category = player
+    ? resolveDraftPositionCategory(player.position)
+    : null;
   if (player && category === null) {
     violations.push({
       code: "DRAFT_PLAYER_INVALID_POSITION",
@@ -1357,7 +1390,10 @@ export function validateDraftPick(
 
       // Viabilidade matemática das faixas obrigatórias de Overall (escalar + conjunta Posição × OVR local e global)
       let pushedClubOverallViolation = false;
-      if (state.config.overallRules.length > 0 && clubPicks.length < totalTarget) {
+      if (
+        state.config.overallRules.length > 0 &&
+        clubPicks.length < totalTarget
+      ) {
         const projectedOveralls = [
           ...clubPicks.map((item) => item.overall),
           player.overall,
@@ -1691,7 +1727,10 @@ export function validateOpeningAuctionBid(
       }
 
       let pushedBidOverallViolation = false;
-      if (state.config.overallRules.length > 0 && clubPicks.length < totalTarget) {
+      if (
+        state.config.overallRules.length > 0 &&
+        clubPicks.length < totalTarget
+      ) {
         const projectedOveralls = [
           ...clubPicks.map((item) => item.overall),
           lot.overall,
@@ -1732,7 +1771,10 @@ export function validateOpeningAuctionBid(
       };
 
       const evaluator = getDraftRoomFeasibilityEvaluator(state);
-      if (clubPicks.length < totalTarget && posCounts[lot.category] < posLimit) {
+      if (
+        clubPicks.length < totalTarget &&
+        posCounts[lot.category] < posLimit
+      ) {
         const feasibility = evaluator.checkHypotheticalPick(
           club.id,
           lotFeasibilityPlayer,
@@ -2028,7 +2070,9 @@ export function buildDraftRoomInitialState(params: {
       ? (rawClubs.find((club) => club.id === userClubId) ?? null)
       : null;
     const others = rawClubs.filter((club) => club.id !== userClubId);
-    rawClubs = userClub ? [userClub, ...others.slice(0, 7)] : others.slice(0, 8);
+    rawClubs = userClub
+      ? [userClub, ...others.slice(0, 7)]
+      : others.slice(0, 8);
   }
 
   const feasibleRules = deriveFeasibleCatalogDraftRules(
@@ -2042,9 +2086,7 @@ export function buildDraftRoomInitialState(params: {
 
   const defaultMode: DraftMode =
     draftConfigOverride?.draftMode ??
-    (scenario.isLiveDraftPending || forceLiveLobby
-      ? "snake"
-      : "balanced_auto");
+    (scenario.isLiveDraftPending || forceLiveLobby ? "snake" : "balanced_auto");
 
   const seed =
     draftConfigOverride?.seed ??
@@ -3066,7 +3108,11 @@ export function placeOpeningAuctionBid(
   },
 ): DraftActionResult {
   const { clubId, amount, actor, nowMs } = input;
-  const validation = validateOpeningAuctionBid(state, { clubId, amount, nowMs });
+  const validation = validateOpeningAuctionBid(state, {
+    clubId,
+    amount,
+    nowMs,
+  });
 
   if (!validation.valid) {
     const first = validation.errors[0];
@@ -3157,8 +3203,7 @@ export function settleOpeningAuctionLot(
       code: "DRAFT_AUCTION_UNSUPPORTED_MODE",
       messageKey: "draft.room.auction_unsupported_mode",
       state,
-      message:
-        "Liquidação de lotes só é permitida no modo Leilão de Abertura.",
+      message: "Liquidação de lotes só é permitida no modo Leilão de Abertura.",
     };
   }
 
@@ -4054,7 +4099,9 @@ export function computeClubDraftSummaries(
     const startingElevenAvgOvr =
       topEleven.length > 0
         ? Number(
-            (topEleven.reduce((s, v) => s + v, 0) / topEleven.length).toFixed(2),
+            (topEleven.reduce((s, v) => s + v, 0) / topEleven.length).toFixed(
+              2,
+            ),
           )
         : 0;
 
@@ -4125,7 +4172,9 @@ export function computeDraftRoomKpis(
   );
   const progressPercent =
     totalScheduledSlots > 0
-      ? Math.round(((completedSlots + skippedSlots) / totalScheduledSlots) * 100)
+      ? Math.round(
+          ((completedSlots + skippedSlots) / totalScheduledSlots) * 100,
+        )
       : state.status === "completed"
         ? 100
         : 0;
@@ -4143,8 +4192,7 @@ export function computeDraftRoomKpis(
     0,
   );
   const currentRound =
-    activeSlot?.roundNumber ??
-    (state.status === "completed" ? totalRounds : 1);
+    activeSlot?.roundNumber ?? (state.status === "completed" ? totalRounds : 1);
 
   const draftedIds = new Set(state.picks.map((pick) => pick.playerId));
   const availablePoolCount = state.pool.filter(

@@ -5,41 +5,42 @@ description: "Use quando implementar regras de negócio, modelos, endpoints ou t
 
 # Domínio de Negócio & Modelo de Dados — The Legacy
 
-Consulte este guia sempre que projetar ou implementar funcionalidades dos domínios do **The Legacy**:
+Consulte este guia sempre que projetar ou implementar funcionalidades dos domínios do **The Legacy** (em conjunto com `docs/ai/produto-e-dominio.md` e `docs/ai/opt-formato.md`):
 
 ## 1. Mapa de Domínios e Entidades Planejadas
 
-- **Identidade & Multi-Tenancy (`identity`):**
+- **Identidade & Multi-Tenancy (`user`, `auth`, `identity`, `federation`):**
   - `users`: Usuários globais da plataforma (`id`, `name`, `email`, `username`, `password`, `avatarUrl`, `role`, `status`).
   - `identities`: Vínculos de autenticação (`LOCAL`, `GOOGLE`, `DISCORD`).
   - `refresh_tokens_sessions`: Sessões rotativas com `tokenHash` e `familyId` (revogação em cascata se houver tentativa de reuso de token revogado).
-  - `communities` (Federações/Tenants): `id`, `ownerId`, `name`, `slug` (único), `logoUrl`, `description`, `planTier` (`free | pro | club`), `isPublic`.
-  - `community_members`: Vínculo usuário-federação (`communityId`, `userId`, `clubId?`, `role`: `owner | admin | commissioner | member`).
-  - `clubs`: Clubes dentro de uma federação (`communityId`, `name`, `logoUrl`, `primaryColor`).
+  - `federations` (Entidade máxima / Tenant raiz): `id`, `ownerId`, `name`, `slug` (único), `logoUrl`, `description`, `planTier` (`free | pro | club`), `isPublic`, política de vínculo (`clubAssignmentMode`: `self_pick | admin_assign | club_draw`).
+  - `federation_members`: Vínculo usuário-federação (`federationId`, `userId`, `clubId?`, `role`: `owner | admin | commissioner | member`, `status`: `bound | staff | pending_request | waitlist | unassigned`).
+  - `federation_invites`: Convites (`general | club_locked | staff`, `code`, `targetRole`, `targetClubId?`, `maxUses`, `usedCount`, `expiresAt`, `revokedAt`, `version`).
+  - `clubs`: Clubes dentro de uma federação (`federationId`, `optClubIndex?` `0..139`, `name`, `abbreviation`, `logoUrl`, `primaryColor`, `isEconomyFrozen`, `version`).
 - **Temporada & Competições (`season`):**
-  - `seasons`: Temporadas de uma federação (`communityId`, `name`, `number`, `status`: `draft | active | finished`, `patchUsed`).
-  - `competitions`: Competições da temporada (`seasonId`, `communityId`, `type`: `league | cup | group_stage`, `divisionLevel`, `promotionSlots`, `relegationSlots`, `pointsWin`, `pointsDraw`, `tiebreaker` JSON).
+  - `seasons`: Temporadas de uma federação (`federationId`, `name`, `number`, `status`: `draft | active | finished`, `patchUsed`, `baseOptPlatform`, `baseOptStorageKey`, `baseOptSha256`, `baseOptContainerMeta`).
+  - `competitions`: Competições da temporada (`seasonId`, `federationId`, `type`: `league | cup | group_stage`, `divisionLevel`, `promotionSlots`, `relegationSlots`, `pointsWin`, `pointsDraw`, `tiebreaker` JSON).
   - `standings`: Tabela de classificação de liga (`competitionId`, `clubId`, `position`, `played`, `won`, `drawn`, `lost`, `goalsFor`, `goalsAgainst`, `points`, `form`).
   - `cup_rounds` (`group | round_of_16 | quarter | semi | final`, `legsCount`) e `cup_group_standings`.
-- **Elenco & Evolução (`squad`):**
-  - `players`: Base de atletas da federação (`communityId`, `name`, `position`: `GK | DEF | MID | FWD`, `overall` 60–99, atributos de PES 6, `rarity`: `common | rare | epic | legend`, `isRetired`).
-  - `club_players`: Contrato/vínculo do jogador com um clube na temporada (`playerId`, `clubId`, `seasonId`, `acquiredPrice`, `salary`, `isOnLoan`, `loanFromClubId`, `releaseClause`).
-  - `player_skills`: Estrelas de habilidade do PES 6 (`skillName`, `isUnlocked`, `unlockedAt`).
-  - `player_training`: Treinamento de habilidades durante a temporada (`clubPlayerId`, `seasonId`, `skillName`, `weeksRequired`, `weeksCompleted`, `status`: `in_progress | completed | cancelled`, `accelerated`).
+- **Elenco, Táticas & Evolução (`squad` & `training`):**
+  - `players`: Base de atletas da federação (`federationId`, `optPlayerId?` `1..4999` ou `32768..32951`, `name`, `shirtName`, `registeredPosition` nas 12 posições PES 6, `playablePositions[]`, `overall` calculado nativamente ponderado por posição, **26 atributos `1–99`**, **4 atributos `1–8`** [`condition`, `consistency`, `weakFootFrequency`, `weakFootAccuracy`], `injuryTolerance` `A|B|C`, `preferredFoot` `R|L`, `favouredSide` `S|O|B`, **23 estrelas especiais**, `age`, `heightCm`, `weightKg`, `nationalityCode`, `isRetired`).
+  - `club_players`: Contrato/vínculo do jogador com um clube na temporada (`playerId`, `clubId`, `seasonId`, `optSlotIndex?` `0..31`, `shirtNumber` `1..99`, `acquiredPrice`, `salary`, `isOnLoan`, `loanFromClubId`, `releaseClause`, `transferListing`).
+  - `squad_game_plans`: Planos táticos do clube (`plan_a` → Normal, `plan_b` → Strategy Plan A, `plan_c` → Strategy Plan B), compatíveis com o bloco de 364 bytes da `.opt` (11 slots com `role` `0..40`, `x/y`, setas de ataque, mentalidade defensiva individual, 6 batedores/capitão, 4 Team Settings `A/B/C` e 4 estratégias rápidas + `CB Overlap`).
+  - `player_training_sessions` e `training_completions`: Treinamento de atributos (`1–99` e `1–8`) e desbloqueio das 23 estrelas durante a temporada (`clubPlayerId`, `seasonId`, `stationId`, `drillId`, `cyclesRequired`, `cyclesCompleted`, `status`, `accelerated`), com recálculo automático de `overall` e deltas prontos para exportação `.opt`.
 - **Partidas (`match`):**
-  - `matches`: Confrontos (`competitionId`, `cupRoundId?`, `homeClubId`, `awayClubId`, `homeScore`, `awayScore`, `status`: `scheduled | pending_approval | confirmed | conflict`, `registrationMethod`: `manual | ai_text | ai_image`).
+  - `matches`: Confrontos (`federationId`, `competitionId`, `cupRoundId?`, `homeClubId`, `awayClubId`, `homeScore`, `awayScore`, `outcomeKind`, `status`: `scheduled | pending_approval | confirmed | conflict`, `registrationMethod`: `manual | ai_text | ai_image`, `version`).
   - `match_events`: Eventos da partida (`goal | assist | yellow | red | own_goal`, `minute`).
-  - `match_conflicts`: Disputas/contestação de placar (`reportedBy`, `reportedScore`, `status`: `open | resolved | dismissed`, `resolvedBy`).
-- **Mercado & Finanças (`market` & `finance`):**
-  - `auctions` e `auction_bids`: Leilões em tempo real (`startingBid`, `reservePrice`, `minIncrement`, `currentBid`, `currentBidderId`, `status`: `scheduled | active | finished | cancelled`, `startsAt`, `endsAt`, `winnerClubId`, `finalPrice`).
+  - `match_conflicts`: Disputas/contestação de placar (`reportedBy`, `reportedScore`, `status`: `open | resolved | dismissed`, `resolvedBy`, veredito).
+- **Mercado & Finanças (`market`, `auction` & `finance`):**
+  - `financial_ledger_entries` (**append-only**, sem `UPDATE`/`DELETE` garantido no PostgreSQL): `id`, `federationId`, `clubId`, `sequence` monotônico, `direction` (`credit | debit`), `amount` (`BigInt` positivo), `escrowDelta`, `category`, `causeRef`, `idempotencyKey` (único), `reversedEntryId?`, `actorId`, `metadata`, `createdAt`.
+  - `auctions` e `auction_bids`: Leilões ingleses em tempo real (`startingBid`, `reservePrice`, `minIncrement`, `currentBid`, `currentBidderId`, `antiSnipingWindowSec`, `antiSnipingExtensionSec`, `status`: `scheduled | active | finished | cancelled`, `startsAt`, `endsAt`, `winnerClubId`, `finalPrice`, `sequence`).
   - `transfer_windows` e `transfer_proposals` (`type`: `sale | loan | swap`, `status`: `pending | accepted | rejected | countered`).
-  - `club_finances` (`initialBudget`, `currentBudget`, `totalSpent`, `totalSalary`, `totalIncome`, `salaryCapUsed`) e `financial_transactions` (`auction_win | transfer_fee | salary | bonus | penalty | budget_adjustment`).
 - **Draft (`draft`):**
-  - `draft_configs` (`type`: `auction | snake | position_snake`, `status`: `draft | ready | running | done`), `draft_pool_players`, `squad_composition_rules`.
+  - `draft_configs` (versionadas e imutáveis ao iniciar: `type`, `status`, `configVersion`, `snapshotFingerprint`), `draft_pool_players`, `draft_picks`, `draft_shortlists`, `squad_composition_rules`.
 - **Gamificação & Sistema (`gamification` & `system`):**
   - `missions`, `member_missions`, `trophies` (`champion | runner_up | top_scorer | fair_play | mission | custom`), `notifications` (`in_app | whatsapp | telegram | push`), `audit_log`.
 
 ## 2. Invariantes de Regras de Negócio
 
-- **Leilões e Transferências:** Todo lance ou proposta aceita deve validar se a janela/leilão está ativa, se o valor respeita o incremento mínimo (`minIncrement`) e se o clube possui saldo disponível (`currentBudget`) e margem de teto salarial (`salaryCapUsed`), executando a atualização dentro de `TransactionManagerService.execute(...)`.
-- **Auditoria:** Ações administrativas sensíveis em uma federação (ajuste de orçamento, resolução de conflito de partida, edição manual de elenco, importação de Option File) devem registrar entrada em `audit_log` com `before` e `after`.
+- **Leilões e Transferências:** Todo lance ou proposta aceita deve validar se a janela/leilão está ativa, se o valor respeita o incremento mínimo (`minIncrement`) e se o clube possui saldo disponível (`availableBalance`, já descontando `escrowReserved` quando configurado), margem de teto salarial e limite máximo de 32 jogadores do PES 6, executando a atualização atomicamente dentro de `TransactionManagerService.execute(...)`.
+- **Auditoria:** Ações administrativas sensíveis em uma federação (ajuste de orçamento, estorno, resolução de conflito de partida, edição manual de elenco, emissão/revogação de convites, importação/exportação de Option File) devem registrar entrada em `audit_log` com `before` e `after`.
