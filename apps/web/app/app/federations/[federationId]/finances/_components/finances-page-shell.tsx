@@ -369,15 +369,27 @@ export function FinancesPageShell({
               </>
             }
             actions={
-              <Button
-                asChild
-                className="h-9 gap-1.5 bg-primary px-4 font-heading text-[11px] font-black uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
-              >
-                <Link href={`/app/federations/${federationId}/onboarding`}>
-                  <UserCheck className="size-3.5" aria-hidden="true" />
-                  <span>Ir para Vínculo &amp; Lobby</span>
-                </Link>
-              </Button>
+              <>
+                <Button
+                  asChild
+                  className="h-9 gap-1.5 bg-primary px-4 font-heading text-[11px] font-black uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+                >
+                  <Link href={`/app/federations/${federationId}/draft`}>
+                    <Dices className="size-3.5" aria-hidden="true" />
+                    <span>Abrir Sala de Draft</span>
+                  </Link>
+                </Button>
+                <Button
+                  asChild
+                  variant="outline"
+                  className="h-9 gap-1.5 border-border/80 bg-card px-4 font-heading text-[11px] font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:text-secondary"
+                >
+                  <Link href={`/app/federations/${federationId}/onboarding`}>
+                    <UserCheck className="size-3.5" aria-hidden="true" />
+                    <span>Vínculo &amp; Lobby</span>
+                  </Link>
+                </Button>
+              </>
             }
           />
 

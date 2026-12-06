@@ -41,6 +41,7 @@ describe("getMenuList", () => {
     const urls = navClub.map((item) => item.url);
     assert.deepEqual(urls, [
       "/app",
+      "/app/federations/5/draft",
       "/app/federations/5/standings",
       "/app/federations/5/squad",
       "/app/federations/5/training",
@@ -49,6 +50,21 @@ describe("getMenuList", () => {
       "/app/federations/5/finances",
       "/app/federations/5/onboarding",
     ]);
+
+    const draftItemDefault = navClub.find(
+      (item) => item.url === "/app/federations/5/draft",
+    );
+    assert.ok(draftItemDefault);
+    assert.equal(draftItemDefault.badge, undefined);
+
+    const draftPendingNav = getMenuList(
+      "/app/federations/5/draft",
+      createMembership({ role: "member", isLiveDraftPending: true }),
+      2,
+    ).navClub.find((item) => item.url === "/app/federations/5/draft");
+    assert.ok(draftPendingNav);
+    assert.equal(draftPendingNav.isActive, true);
+    assert.equal(draftPendingNav.badge, "AO VIVO");
 
     const standingsItem = navClub.find(
       (item) => item.url === "/app/federations/5/standings",

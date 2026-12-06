@@ -230,17 +230,29 @@ export function ClubBoundSuccessView({
         )}
 
         {isLiveDraftPending && (
-          <div className="relative z-10 flex items-start gap-2.5 rounded-md border border-secondary/35 bg-secondary/10 px-3.5 py-3 text-xs text-secondary">
-            <Dices className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <p className="font-sans leading-relaxed">
-              <strong className="font-heading uppercase">
-                Pronto para a Sala de Draft:
-              </strong>{" "}
-              seu clube já está vinculado! Assim que o organizador abrir o draft
-              de jogadores da temporada, você comandará{" "}
-              <strong className="text-foreground">{club.name}</strong> nas
-              escolhas.
-            </p>
+          <div className="relative z-10 flex flex-col gap-3 rounded-md border border-secondary/35 bg-secondary/10 px-3.5 py-3 text-xs text-secondary sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2.5">
+              <Dices className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <p className="font-sans leading-relaxed">
+                <strong className="font-heading uppercase">
+                  Pronto para a Sala de Draft:
+                </strong>{" "}
+                seu clube já está vinculado! Assim que o organizador abrir o
+                draft de jogadores da temporada, você comandará{" "}
+                <strong className="text-foreground">{club.name}</strong> nas
+                escolhas.
+              </p>
+            </div>
+            <Button
+              asChild
+              size="sm"
+              className="h-8 shrink-0 gap-1.5 bg-primary px-3 font-heading text-[10px] font-black uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+            >
+              <Link href={`/app/federations/${federationId}/draft`}>
+                <Dices className="size-3.5" aria-hidden="true" />
+                <span>Abrir Sala de Draft</span>
+              </Link>
+            </Button>
           </div>
         )}
 

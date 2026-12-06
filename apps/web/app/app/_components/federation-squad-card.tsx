@@ -57,14 +57,26 @@ export function FederationSquadCard({
 
       <div className="p-5">
         {isLiveDraftPending ? (
-          <div className="flex items-start gap-3 rounded-xl border border-secondary/40 bg-secondary/10 p-4 text-xs text-secondary">
-            <Dices className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
-            <p className="font-sans leading-relaxed">
-              Esta federação utiliza draft pós-deploy. O clube{" "}
-              <strong className="text-foreground">{club.name}</strong> já está
-              garantido — seus atletas serão listados aqui assim que a sala de
-              draft for concluída.
-            </p>
+          <div className="flex flex-col gap-3 rounded-xl border border-secondary/40 bg-secondary/10 p-4 text-xs text-secondary sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <Dices className="mt-0.5 size-5 shrink-0" aria-hidden="true" />
+              <p className="font-sans leading-relaxed">
+                Esta federação utiliza draft pós-deploy. O clube{" "}
+                <strong className="text-foreground">{club.name}</strong> já está
+                garantido — seus atletas serão listados aqui assim que a sala de
+                draft for concluída.
+              </p>
+            </div>
+            <Button
+              asChild
+              size="sm"
+              className="h-8 shrink-0 gap-1.5 bg-primary px-3 font-heading text-[10px] font-black uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+            >
+              <Link href={`/app/federations/${federationId}/draft`}>
+                <Dices className="size-3.5" aria-hidden="true" />
+                <span>Ir para o Draft</span>
+              </Link>
+            </Button>
           </div>
         ) : club.highlightPlayers.length === 0 ? (
           <p className="font-sans text-xs text-muted-foreground">

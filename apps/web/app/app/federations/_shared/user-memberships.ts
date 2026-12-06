@@ -154,6 +154,9 @@ export function resolveTargetHrefForSwitch(
     return "/app";
   }
 
+  if (/^\/app\/federations\/[^/]+\/draft(?:\/|$)/.test(cleanPath)) {
+    return `/app/federations/${federationId}/draft`;
+  }
   const standingsMatch =
     /^\/app\/federations\/[^/]+\/standings(?:\/([^/]+))?(?:\/|$)/.exec(
       cleanPath,

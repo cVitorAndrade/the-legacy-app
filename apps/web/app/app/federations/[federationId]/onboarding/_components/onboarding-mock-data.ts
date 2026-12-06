@@ -339,6 +339,7 @@ export function buildOnboardingScenarioFromCatalogFederation(
       clubId: string;
       origin: "self_pick" | "admin_assign" | "club_draw";
       role: "owner" | "member";
+      isLiveDraftPending?: boolean;
       standing: {
         position: number;
         played: number;
@@ -346,7 +347,7 @@ export function buildOnboardingScenarioFromCatalogFederation(
         wins: number;
         draws: number;
         losses: number;
-      };
+      } | null;
     }
   > = {
     "3": {
@@ -361,6 +362,13 @@ export function buildOnboardingScenarioFromCatalogFederation(
         draws: 3,
         losses: 1,
       },
+    },
+    "4": {
+      clubId: "mil",
+      origin: "club_draw",
+      role: "owner",
+      isLiveDraftPending: true,
+      standing: null,
     },
     "5": {
       clubId: "juv",
@@ -379,10 +387,12 @@ export function buildOnboardingScenarioFromCatalogFederation(
 
   const starterBinding = starterBindingByFederationId[federation.id] ?? null;
   const isLiveDraftPending =
-    policy.mode === "club_draw" &&
-    !isMidSeason &&
-    !isFull &&
-    starterBinding === null;
+    starterBinding?.isLiveDraftPending !== undefined
+      ? starterBinding.isLiveDraftPending
+      : policy.mode === "club_draw" &&
+        !isMidSeason &&
+        !isFull &&
+        starterBinding === null;
 
   const clubsWithDivision = clubsSlice.map((club, index) => {
     const isStarterUserClub = starterBinding?.clubId === club.id;
@@ -412,7 +422,7 @@ export function buildOnboardingScenarioFromCatalogFederation(
     }
   >();
 
-  if (isMidSeason || starterBinding !== null) {
+  if (isMidSeason || (starterBinding !== null && !isLiveDraftPending)) {
     for (const division of divisions) {
       const divItems = clubsWithDivision.filter(
         (item) => item.division.id === division.id,
@@ -421,11 +431,11 @@ export function buildOnboardingScenarioFromCatalogFederation(
         (item) => starterBinding?.clubId === item.club.id,
       );
       const reservedPos =
-        userItem && starterBinding
+        userItem && starterBinding?.standing
           ? Math.min(divItems.length, Math.max(1, starterBinding.standing.position))
           : null;
 
-      if (userItem && starterBinding && reservedPos !== null) {
+      if (userItem && starterBinding?.standing && reservedPos !== null) {
         standingByClubId.set(userItem.club.id, {
           ...starterBinding.standing,
           position: reservedPos,

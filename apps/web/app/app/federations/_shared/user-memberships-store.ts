@@ -1,9 +1,12 @@
 import { FEDERATIONS_MOCK_DATA } from "../_components/federation-mock-data";
 import { getCatalogOnboardingScenarioById } from "../[federationId]/onboarding/_components/onboarding-mock-data";
 import {
+  applyCompletedDraftToClubs,
+  applyCompletedDraftToScenario,
   loadDeployedWizardScenario,
   loadStoredOnboardingPatch,
 } from "./federation-invites-store";
+import { loadCompletedDraftSummary } from "../[federationId]/draft/_components/draft-room-store";
 import {
   ACTIVE_FEDERATION_STORAGE_KEY,
   USER_MEMBERSHIPS_UPDATED_EVENT,
@@ -26,10 +29,18 @@ export function loadAllUserMembershipsClient(): UserFederationMembership[] {
   // 1. Federação recém-provisionada localmente no Passo 06 do Wizard (sempre no topo se existir)
   const deployed = loadDeployedWizardScenario();
   if (deployed) {
-    const patch = loadStoredOnboardingPatch(deployed.federationId);
+    const completedDraft = loadCompletedDraftSummary(deployed.federationId);
+    const rawPatch = loadStoredOnboardingPatch(deployed.federationId);
+    const mergedPatch =
+      rawPatch && completedDraft
+        ? {
+            ...rawPatch,
+            clubs: applyCompletedDraftToClubs(rawPatch.clubs, completedDraft),
+          }
+        : rawPatch;
     const membership = buildMembershipFromScenarioAndPatch({
-      scenario: deployed.scenario,
-      patch,
+      scenario: applyCompletedDraftToScenario(deployed.scenario, completedDraft),
+      patch: mergedPatch,
       isDeployedFromWizard: true,
     });
     if (membership) {
@@ -44,10 +55,18 @@ export function loadAllUserMembershipsClient(): UserFederationMembership[] {
     const scenario = getCatalogOnboardingScenarioById(federation.id);
     if (!scenario) continue;
 
-    const patch = loadStoredOnboardingPatch(federation.id);
+    const completedDraft = loadCompletedDraftSummary(federation.id);
+    const rawPatch = loadStoredOnboardingPatch(federation.id);
+    const mergedPatch =
+      rawPatch && completedDraft
+        ? {
+            ...rawPatch,
+            clubs: applyCompletedDraftToClubs(rawPatch.clubs, completedDraft),
+          }
+        : rawPatch;
     const membership = buildMembershipFromScenarioAndPatch({
-      scenario,
-      patch,
+      scenario: applyCompletedDraftToScenario(scenario, completedDraft),
+      patch: mergedPatch,
       isDeployedFromWizard: false,
     });
 

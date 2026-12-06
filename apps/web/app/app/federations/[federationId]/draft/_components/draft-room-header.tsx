@@ -1,0 +1,482 @@
+"use client";
+
+import { memo, useRef, type KeyboardEvent } from "react";
+import Link from "next/link";
+import {
+  ArrowLeft,
+  CheckCircle2,
+  ClipboardCheck,
+  Dices,
+  Gamepad2,
+  Grid2x2,
+  History,
+  LayoutDashboard,
+  Lock,
+  Radio,
+  ShieldCheck,
+  Shirt,
+  Users,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  Avatar,
+  AvatarFallback,
+  AvatarImage,
+} from "@repo/ui/components/ui/avatar";
+import { Button } from "@repo/ui/components/ui/button";
+import { cn } from "@repo/ui/lib/utils";
+import { useActiveFederation } from "../../../../../../components/active-federation-provider";
+import {
+  getFederationInitials,
+  getSafeImageUrl,
+} from "../../../_components/federation-types";
+import {
+  DRAFT_MODE_LABELS,
+  DRAFT_TIMEOUT_LABELS,
+  formatOvrAverage,
+} from "../../../new/draft/_components/draft-types";
+import type { FederationOnboardingScenario } from "../../onboarding/_components/onboarding-mock-data";
+import {
+  DRAFT_ROOM_STATUS_LABELS,
+  DRAFT_ROOM_VIEW_DESCRIPTORS,
+  type DraftRoomKpiSummary,
+  type DraftRoomState,
+  type DraftRoomViewTab,
+} from "./draft-room-engine";
+import type { DraftConnectionState } from "./use-federation-draft-room";
+
+const TAB_ICONS: Record<DraftRoomViewTab, LucideIcon> = {
+  live: Radio,
+  board: Grid2x2,
+  rosters: Users,
+  audit: History,
+};
+
+interface DraftRoomHeaderProps {
+  scenario: FederationOnboardingScenario;
+  roomState: DraftRoomState;
+  kpis: DraftRoomKpiSummary;
+  activeTab: DraftRoomViewTab;
+  onSelectTab: (tab: DraftRoomViewTab) => void;
+  connectionState: DraftConnectionState;
+  isMemberOfFederation: boolean;
+}
+
+export const DraftRoomHeader = memo(function DraftRoomHeader({
+  scenario,
+  roomState,
+  kpis,
+  activeTab,
+  onSelectTab,
+  connectionState,
+  isMemberOfFederation,
+}: DraftRoomHeaderProps) {
+  const { selectFederation } = useActiveFederation();
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+  const safeLogo = getSafeImageUrl(scenario.logo);
+
+  const statusTone =
+    roomState.status === "live"
+      ? {
+          badge: "border-primary/45 bg-primary/14 text-primary",
+          dot: "bg-primary motion-safe:animate-pulse",
+        }
+      : roomState.status === "paused"
+        ? {
+            badge: "border-quaternary/45 bg-quaternary/12 text-quaternary",
+            dot: "bg-quaternary",
+          }
+        : roomState.status === "lobby"
+          ? {
+              badge: "border-secondary/45 bg-secondary/12 text-secondary",
+              dot: "bg-secondary motion-safe:animate-pulse",
+            }
+          : {
+              badge: "border-border/80 bg-muted/70 text-foreground",
+              dot: "bg-primary",
+            };
+
+  const handleTabKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) => {
+    const total = DRAFT_ROOM_VIEW_DESCRIPTORS.length;
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight") {
+      nextIndex = (index + 1) % total;
+    } else if (event.key === "ArrowLeft") {
+      nextIndex = (index - 1 + total) % total;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = total - 1;
+    }
+
+    if (nextIndex !== null) {
+      event.preventDefault();
+      const target = DRAFT_ROOM_VIEW_DESCRIPTORS[nextIndex];
+      if (target) {
+        onSelectTab(target.key);
+        tabRefs.current[nextIndex]?.focus();
+      }
+    }
+  };
+
+  const getTabBadge = (tab: DraftRoomViewTab): string => {
+    switch (tab) {
+      case "live":
+        return roomState.status === "live"
+          ? "AO VIVO"
+          : `${kpis.availablePoolCount}`;
+      case "board":
+        return `${kpis.completedSlots}/${kpis.totalScheduledSlots}`;
+      case "rosters":
+        return `${kpis.totalClubs}`;
+      case "audit":
+        return `${roomState.auditLog.length}`;
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      {/* Breadcrumb + atalhos de módulos */}
+      <nav
+        aria-label="Navegação da federação"
+        className="flex flex-wrap items-center justify-between gap-3"
+      >
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <Link
+            href="/app/federations"
+            className="inline-flex items-center gap-1.5 font-heading font-bold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ArrowLeft className="size-3.5" aria-hidden="true" />
+            <span>Federações</span>
+          </Link>
+          <span aria-hidden="true">/</span>
+          {isMemberOfFederation ? (
+            <button
+              type="button"
+              onClick={() =>
+                selectFederation(scenario.federationId, {
+                  navigateTo: "dashboard",
+                })
+              }
+              className="cursor-pointer font-heading font-bold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {scenario.federationName}
+            </button>
+          ) : (
+            <span className="font-heading font-bold uppercase tracking-wider text-muted-foreground">
+              {scenario.federationName}
+            </span>
+          )}
+          <span aria-hidden="true">/</span>
+          <span
+            aria-current="page"
+            className="font-heading font-bold uppercase tracking-wider text-primary"
+          >
+            Sala de Draft
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            asChild
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 border-border/80 bg-bento-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:bg-card hover:text-secondary"
+          >
+            <Link href={`/app/federations/${scenario.federationId}/squad`}>
+              <Shirt className="size-3.5 text-secondary" aria-hidden="true" />
+              <span>Elenco</span>
+            </Link>
+          </Button>
+          <Button
+            asChild
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 border-border/80 bg-bento-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-primary/45 hover:bg-card hover:text-primary"
+          >
+            <Link href="/app">
+              <LayoutDashboard
+                className="size-3.5 text-primary"
+                aria-hidden="true"
+              />
+              <span>Painel</span>
+            </Link>
+          </Button>
+        </div>
+      </nav>
+
+      {/* Hero da Sala de Draft */}
+      <header className="relative overflow-hidden rounded-2xl border border-border/85 bg-bento-card shadow-2xl">
+        <div
+          aria-hidden="true"
+          className="h-1 w-full bg-linear-to-r from-primary via-secondary to-quaternary/80"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-14 -top-14 size-64 rounded-full bg-secondary/12 blur-3xl"
+        />
+
+        <div className="relative z-10 flex flex-col gap-5 p-5 sm:p-6">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+            <div className="flex min-w-0 items-start gap-3.5 sm:gap-4">
+              <Avatar className="size-14 shrink-0 rounded-xl border border-primary/40 bg-card shadow-lg sm:size-16">
+                {safeLogo && (
+                  <AvatarImage
+                    src={safeLogo}
+                    alt={`Escudo de ${scenario.federationName}`}
+                    className="object-cover"
+                  />
+                )}
+                <AvatarFallback className="rounded-xl bg-primary/12 font-heading text-base font-black uppercase text-primary">
+                  {getFederationInitials(scenario.federationName)}
+                </AvatarFallback>
+              </Avatar>
+
+              <div className="min-w-0 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-sm border px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest",
+                      statusTone.badge,
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn("size-1.5 rounded-full", statusTone.dot)}
+                    />
+                    <span>{DRAFT_ROOM_STATUS_LABELS[roomState.status]}</span>
+                  </span>
+
+                  <span className="inline-flex items-center gap-1 rounded-sm border border-border/80 bg-background/75 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground">
+                    <Dices
+                      className="size-3 text-secondary"
+                      aria-hidden="true"
+                    />
+                    <span>{DRAFT_MODE_LABELS[roomState.config.draftMode]}</span>
+                  </span>
+
+                  <span className="rounded-sm border border-border/80 bg-background/75 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground">
+                    {scenario.seasonLabel}
+                  </span>
+
+                  <span className="hidden items-center gap-1 rounded-sm border border-border/75 bg-background/65 px-2 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline-flex">
+                    <Gamepad2
+                      className="size-3 text-primary"
+                      aria-hidden="true"
+                    />
+                    <span>{scenario.patchLabel}</span>
+                  </span>
+                </div>
+
+                <h1 className="font-heading text-3xl font-black uppercase leading-none tracking-tighter text-foreground sm:text-4xl">
+                  Sala de{" "}
+                  <span className="text-accent-foreground drop-shadow-[0_0_8px_color-mix(in_srgb,var(--primary)_55%,transparent)]">
+                    Draft
+                  </span>
+                </h1>
+
+                <p className="max-w-2xl font-sans text-xs leading-relaxed text-muted-foreground sm:text-sm">
+                  Distribuição oficial dos plantéis de{" "}
+                  <strong className="text-foreground">
+                    {scenario.federationName}
+                  </strong>{" "}
+                  com validação determinística das cotas posicionais, faixas de
+                  Overall e snapshot imutável{" "}
+                  <span className="font-mono text-foreground">
+                    v{roomState.config.configVersion}
+                  </span>
+                  .
+                </p>
+              </div>
+            </div>
+
+            {/* Telemetria de Servidor + Snapshot */}
+            <div className="flex shrink-0 flex-col items-start gap-2 lg:items-end">
+              <div
+                role="status"
+                aria-live="polite"
+                aria-atomic="true"
+                className="flex items-center gap-2 rounded-lg border border-border/80 bg-background/75 px-3 py-2"
+              >
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "size-2 rounded-full",
+                    connectionState === "syncing"
+                      ? "bg-quaternary motion-safe:animate-pulse"
+                      : "bg-primary motion-safe:animate-pulse",
+                  )}
+                />
+                <div className="flex flex-col">
+                  <span className="font-heading text-[10px] font-bold uppercase tracking-widest text-foreground">
+                    {connectionState === "syncing"
+                      ? "Confirmando no servidor..."
+                      : "Motor de Regras Sincronizado"}
+                  </span>
+                  <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                    Seed {roomState.config.seed} • #
+                    {roomState.config.snapshotFingerprint.slice(0, 8)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap gap-1.5">
+                <span className="inline-flex items-center gap-1 rounded-md border border-border/75 bg-background/65 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  <Lock className="size-2.5 text-primary" aria-hidden="true" />
+                  <span>
+                    {roomState.status === "lobby"
+                      ? "Snapshot destravado"
+                      : `Snapshot v${roomState.config.configVersion} travado`}
+                  </span>
+                </span>
+                <span className="inline-flex items-center gap-1 rounded-md border border-border/75 bg-background/65 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                  <ShieldCheck
+                    className="size-2.5 text-secondary"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Timeout:{" "}
+                    {DRAFT_TIMEOUT_LABELS[roomState.config.timeoutPolicy]}
+                  </span>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* 4 KPIs principais responsivos à sidebar */}
+          <dl className="grid grid-cols-2 gap-3 xl:grid-cols-4 md:group-data-[state=expanded]/sidebar-wrapper:grid-cols-2 2xl:group-data-[state=expanded]/sidebar-wrapper:grid-cols-4 tabular-nums">
+            <div className="rounded-xl border border-border/80 bg-background/70 p-3.5">
+              <dt className="flex items-center justify-between gap-2 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                <span>Progresso do Draft</span>
+                <ClipboardCheck
+                  className="size-3.5 text-primary"
+                  aria-hidden="true"
+                />
+              </dt>
+              <dd className="mt-1.5">
+                <p className="font-heading text-2xl font-black text-primary">
+                  {kpis.progressPercent}%
+                </p>
+                <p className="mt-0.5 font-sans text-[11px] text-muted-foreground">
+                  {kpis.completedSlots}/{kpis.totalScheduledSlots} picks •
+                  Rodada {kpis.currentRound}/{Math.max(1, kpis.totalRounds)}
+                </p>
+              </dd>
+            </div>
+
+            <div className="rounded-xl border border-border/80 bg-background/70 p-3.5">
+              <dt className="flex items-center justify-between gap-2 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                <span>Pool Disponível</span>
+                <Users
+                  className="size-3.5 text-secondary"
+                  aria-hidden="true"
+                />
+              </dt>
+              <dd className="mt-1.5">
+                <p className="font-heading text-2xl font-black text-foreground">
+                  {kpis.availablePoolCount}
+                </p>
+                <p className="mt-0.5 font-sans text-[11px] text-muted-foreground">
+                  +{kpis.surplusProjected} excedente previsto p/ mercado
+                </p>
+              </dd>
+            </div>
+
+            <div className="rounded-xl border border-border/80 bg-background/70 p-3.5">
+              <dt className="flex items-center justify-between gap-2 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                <span>Equilíbrio de OVR</span>
+                <Dices
+                  className="size-3.5 text-quaternary"
+                  aria-hidden="true"
+                />
+              </dt>
+              <dd className="mt-1.5">
+                <p className="font-heading text-2xl font-black text-foreground">
+                  ±{formatOvrAverage(kpis.ovrSpread)}
+                </p>
+                <p className="mt-0.5 font-sans text-[11px] text-muted-foreground">
+                  Meta máx.: ±
+                  {formatOvrAverage(roomState.config.maxOvrSpreadTenths / 10)}{" "}
+                  OVR
+                </p>
+              </dd>
+            </div>
+
+            <div className="rounded-xl border border-border/80 bg-background/70 p-3.5">
+              <dt className="flex items-center justify-between gap-2 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                <span>Clubes Conformes</span>
+                <CheckCircle2
+                  className="size-3.5 text-primary"
+                  aria-hidden="true"
+                />
+              </dt>
+              <dd className="mt-1.5">
+                <p className="font-heading text-2xl font-black text-foreground">
+                  {kpis.clubsCompliantCount}/{kpis.totalClubs}
+                </p>
+                <p className="mt-0.5 font-sans text-[11px] text-muted-foreground">
+                  {roomState.config.positionCounts.goalkeepers} GK •{" "}
+                  {roomState.config.positionCounts.defenders} DEF •{" "}
+                  {roomState.config.positionCounts.midfielders} MID •{" "}
+                  {roomState.config.positionCounts.forwards} FWD
+                </p>
+              </dd>
+            </div>
+          </dl>
+
+          {/* Navegação por Abas Acessível */}
+          <div
+            role="tablist"
+            aria-label="Seções da Sala de Draft"
+            className="flex flex-wrap items-center gap-2 border-t border-border/70 pt-4"
+          >
+            {DRAFT_ROOM_VIEW_DESCRIPTORS.map((descriptor, index) => {
+              const Icon = TAB_ICONS[descriptor.key];
+              const isSelected = activeTab === descriptor.key;
+              const badge = getTabBadge(descriptor.key);
+
+              return (
+                <button
+                  key={descriptor.key}
+                  ref={(el) => {
+                    tabRefs.current[index] = el;
+                  }}
+                  id={`draft-tab-${descriptor.key}`}
+                  role="tab"
+                  type="button"
+                  aria-selected={isSelected}
+                  aria-controls={`draft-tabpanel-${descriptor.key}`}
+                  tabIndex={isSelected ? 0 : -1}
+                  onClick={() => onSelectTab(descriptor.key)}
+                  onKeyDown={(event) => handleTabKeyDown(event, index)}
+                  className={cn(
+                    "inline-flex cursor-pointer items-center gap-2 rounded-lg border px-3.5 py-2 font-heading text-xs font-bold uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    isSelected
+                      ? "border-primary/60 bg-primary/14 text-primary shadow-[0_0_14px_color-mix(in_srgb,var(--primary)_18%,transparent)]"
+                      : "border-border/80 bg-background/60 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground",
+                  )}
+                >
+                  <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span>{descriptor.label}</span>
+                  <span
+                    className={cn(
+                      "rounded-sm px-1.5 py-0.5 font-mono text-[10px] font-black tabular-nums",
+                      isSelected
+                        ? "bg-primary/20 text-primary"
+                        : "bg-muted text-muted-foreground",
+                    )}
+                  >
+                    {badge}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      </header>
+    </div>
+  );
+});

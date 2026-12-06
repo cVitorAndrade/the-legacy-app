@@ -1,5 +1,6 @@
 import {
   CalendarDays,
+  Dices,
   Dumbbell,
   Gavel,
   Globe,
@@ -66,6 +67,15 @@ export function getMenuList(
       url: "/app",
       icon: LayoutDashboard,
       isActive: pathname === "/app",
+    },
+    {
+      title: "Sala de Draft",
+      url: `${fedBasePath}/draft`,
+      icon: Dices,
+      isActive:
+        pathname === `${fedBasePath}/draft` ||
+        pathname.startsWith(`${fedBasePath}/draft/`),
+      badge: activeMembership.isLiveDraftPending ? "AO VIVO" : undefined,
     },
     {
       title: "Classificação",

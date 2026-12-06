@@ -187,24 +187,37 @@ export function FederationMatchdayCard({
   if (isLiveDraftPending) {
     return (
       <section className="rounded-2xl border border-secondary/40 bg-bento-card p-5 sm:p-6">
-        <div className="flex items-start gap-3.5">
-          <div className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-secondary/40 bg-secondary/12 text-secondary">
-            <Dices className="size-5" aria-hidden="true" />
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+          <div className="flex items-start gap-3.5">
+            <div className="flex size-11 shrink-0 items-center justify-center rounded-xl border border-secondary/40 bg-secondary/12 text-secondary">
+              <Dices className="size-5" aria-hidden="true" />
+            </div>
+            <div className="space-y-1">
+              <p className="font-heading text-[10px] font-bold uppercase tracking-widest text-secondary">
+                Pré-Temporada • Draft Pendente
+              </p>
+              <h2 className="font-heading text-lg font-black uppercase tracking-tight text-foreground">
+                Calendário Liberado Após a Sala de Draft
+              </h2>
+              <p className="font-sans text-xs leading-relaxed text-muted-foreground">
+                Os confrontos e o OVR oficial de{" "}
+                <strong className="text-foreground">{club.name}</strong> serão
+                definidos assim que a distribuição de jogadores da temporada for
+                concluída.
+              </p>
+            </div>
           </div>
-          <div className="space-y-1">
-            <p className="font-heading text-[10px] font-bold uppercase tracking-widest text-secondary">
-              Pré-Temporada • Draft Pendente
-            </p>
-            <h2 className="font-heading text-lg font-black uppercase tracking-tight text-foreground">
-              Calendário Liberado Após a Sala de Draft
-            </h2>
-            <p className="font-sans text-xs leading-relaxed text-muted-foreground">
-              Os confrontos e o OVR oficial de{" "}
-              <strong className="text-foreground">{club.name}</strong> serão
-              definidos assim que a distribuição de jogadores da temporada for
-              concluída.
-            </p>
-          </div>
+
+          <Button
+            asChild
+            size="sm"
+            className="h-9 shrink-0 gap-1.5 bg-primary px-4 font-heading text-[10px] font-black uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+          >
+            <Link href={`/app/federations/${federationId}/draft`}>
+              <Dices className="size-3.5" aria-hidden="true" />
+              <span>Abrir Sala de Draft</span>
+            </Link>
+          </Button>
         </div>
       </section>
     );

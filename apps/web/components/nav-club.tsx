@@ -51,6 +51,9 @@ export function NavClub({
                 asChild
                 tooltip={item.title}
                 isActive={item.isActive}
+                className={
+                  item.badge && item.badge.length > 3 ? "pr-14" : undefined
+                }
               >
                 <Link
                   href={item.url}
