@@ -1,5 +1,10 @@
-import { getPositionCategory } from "../../../../../../lib/utils";
 import type { PositionCategory } from "../../../../../../types/players";
+import {
+  checkInitialDraftSetupFeasibility,
+  type FeasibilityClubDemand,
+  type FeasibilityPlayerInput,
+} from "../../../_shared/draft-feasibility-solver";
+import { resolveDraftPositionCategory } from "../../draft/_components/draft-types";
 import {
   MAX_PLAYERS_PER_CLUB,
   MIN_CLUBS_REQUIRED,
@@ -49,6 +54,10 @@ export type OverallRuleValidationRow = {
 
 export type DraftChecklistItem = {
   id: string;
+  code?: string;
+  messageKey?: string;
+  params?: Record<string, string | number>;
+  path?: string;
   severity: "error" | "warning" | "info" | "success";
   title: string;
   description: string;
@@ -145,8 +154,17 @@ export function validateDraftSetup(
 ): DraftSetupValidationSummary {
   const selectedPlayerSet = new Set(state.selectedPlayerIds);
   const selectedClubSet = new Set(state.selectedClubIds);
-  const selectedPlayers = allPlayers.filter((player) =>
-    selectedPlayerSet.has(player.id),
+  const seenSelectedIds = new Set<string>();
+  const selectedPlayers: TablePlayer[] = [];
+  for (const player of allPlayers) {
+    if (!selectedPlayerSet.has(player.id) || seenSelectedIds.has(player.id)) {
+      continue;
+    }
+    seenSelectedIds.add(player.id);
+    selectedPlayers.push(player);
+  }
+  const selectedPlayerById = new Map(
+    selectedPlayers.map((player) => [player.id, player]),
   );
 
   const clubsCount = selectedClubSet.size;
@@ -174,9 +192,14 @@ export function validateDraftSetup(
     FWD: 0,
   };
 
+  let invalidPositionPlayersCount = 0;
   for (const player of selectedPlayers) {
-    const category = getPositionCategory(player.position);
-    poolCountsByCategory[category] += 1;
+    const category = resolveDraftPositionCategory(player.position);
+    if (category) {
+      poolCountsByCategory[category] += 1;
+    } else {
+      invalidPositionPlayersCount += 1;
+    }
   }
 
   const positionRows: PositionValidationRow[] = POSITION_META.map((meta) => {
@@ -486,7 +509,10 @@ export function validateDraftSetup(
     for (const item of clubAllocations) {
       const primaryPos = item.positions[0];
       if (!primaryPos) continue;
-      posCounts[getPositionCategory(primaryPos)] += 1;
+      const resolvedCat = resolveDraftPositionCategory(primaryPos);
+      if (resolvedCat) {
+        posCounts[resolvedCat] += 1;
+      }
     }
 
     for (const meta of POSITION_META) {
@@ -521,6 +547,166 @@ export function validateDraftSetup(
       secondarySection: "step1-squad-structure",
       secondaryActionLabel: "Ajustar Estrutura",
     });
+  }
+
+  if (invalidPositionPlayersCount > 0) {
+    checklist.push({
+      id: "pool-invalid-positions",
+      code: "DRAFT_SETUP_INVALID_POSITIONS",
+      messageKey: "draft.setup.invalid_positions",
+      params: { count: invalidPositionPlayersCount },
+      path: "selectedPlayerIds",
+      severity: "error",
+      title: "Atletas com Posição PES 6 Inválida",
+      description: `${invalidPositionPlayersCount} atleta(s) selecionado(s) possuem posição não reconhecida pelo motor (GK, DEF, MID ou FWD). Remova-os da base para prosseguir.`,
+      targetSection: "step1-player-selector",
+      actionLabel: "Revisar Base",
+    });
+  }
+
+  // Validação conjunta Posição × Faixas de Overall (impede combinações matematicamente impossíveis)
+  const hasInvalidOverallRule = state.overallRules.some(
+    (rule) => rule.range.min > rule.range.max || rule.quantity <= 0,
+  );
+  const hasInvalidSquadSize =
+    totalPlayersPerClub < MIN_PLAYERS_PER_CLUB ||
+    totalPlayersPerClub > MAX_PLAYERS_PER_CLUB;
+  const hasMarginalShortages =
+    clubsCount < MIN_CLUBS_REQUIRED ||
+    hasInvalidSquadSize ||
+    hasInvalidOverallRule ||
+    invalidPositionPlayersCount > 0 ||
+    missingPlayers > 0 ||
+    shortagePositions.length > 0 ||
+    shortageOverallRows.length > 0 ||
+    overallSlotsOverflow > 0 ||
+    preAllocQuotaViolations.length > 0;
+
+  if (!hasMarginalShortages && state.overallRules.length > 0) {
+    const preAllocPlayerIds = new Set<string>();
+    const prePosByClub = new Map<string, Record<PositionCategory, number>>();
+    const preOvrByClub = new Map<string, number[]>();
+
+    for (const allocation of activePreAllocations) {
+      if (preAllocPlayerIds.has(allocation.playerId)) continue;
+      const poolPlayer = selectedPlayerById.get(allocation.playerId);
+      if (!poolPlayer) continue;
+      const cat = resolveDraftPositionCategory(poolPlayer.position);
+      if (!cat) continue;
+
+      preAllocPlayerIds.add(poolPlayer.id);
+      const clubPos = prePosByClub.get(allocation.allocatedClubId) ?? {
+        GK: 0,
+        DEF: 0,
+        MID: 0,
+        FWD: 0,
+      };
+      clubPos[cat] += 1;
+      prePosByClub.set(allocation.allocatedClubId, clubPos);
+
+      const clubOvrs = preOvrByClub.get(allocation.allocatedClubId) ?? [];
+      clubOvrs.push(poolPlayer.overall);
+      preOvrByClub.set(allocation.allocatedClubId, clubOvrs);
+    }
+
+    const availablePool: FeasibilityPlayerInput[] = [];
+    for (const player of selectedPlayers) {
+      if (preAllocPlayerIds.has(player.id)) continue;
+      const cat = resolveDraftPositionCategory(player.position);
+      if (!cat) continue;
+      availablePool.push({
+        id: player.id,
+        category: cat,
+        overall: player.overall,
+      });
+    }
+
+    const clubDemands: FeasibilityClubDemand[] = Array.from(
+      selectedClubSet,
+    ).map((clubId) => {
+      const prePos = prePosByClub.get(clubId) ?? {
+        GK: 0,
+        DEF: 0,
+        MID: 0,
+        FWD: 0,
+      };
+      const preOvrs = preOvrByClub.get(clubId) ?? [];
+      const remPos: Record<PositionCategory, number> = {
+        GK: Math.max(0, state.positionCounts.goalkeepers - prePos.GK),
+        DEF: Math.max(0, state.positionCounts.defenders - prePos.DEF),
+        MID: Math.max(0, state.positionCounts.midfielders - prePos.MID),
+        FWD: Math.max(0, state.positionCounts.forwards - prePos.FWD),
+      };
+      const remRules: Record<string, number> = {};
+      for (const rule of state.overallRules) {
+        const already = preOvrs.filter(
+          (ovr) => ovr >= rule.range.min && ovr <= rule.range.max,
+        ).length;
+        remRules[rule.id] = Math.max(0, rule.quantity - already);
+      }
+
+      return {
+        clubId,
+        remainingPositions: remPos,
+        remainingOverallRules: remRules,
+        remainingSlots: remPos.GK + remPos.DEF + remPos.MID + remPos.FWD,
+      };
+    });
+
+    const jointFeasibility = checkInitialDraftSetupFeasibility({
+      availablePool,
+      clubs: clubDemands,
+      overallRules: state.overallRules,
+    });
+
+    if (!jointFeasibility.feasible) {
+      // Remove badges de sucesso isolados para evitar mensagem contraditória no checklist
+      for (let i = checklist.length - 1; i >= 0; i -= 1) {
+        if (
+          checklist[i]?.id === "pos-all-ok" ||
+          checklist[i]?.id === "ovr-all-ok"
+        ) {
+          checklist.splice(i, 1);
+        }
+      }
+
+      const blockingRule = jointFeasibility.blockingRule;
+      const blockingPosMeta = jointFeasibility.blockingCategory
+        ? POSITION_META.find(
+            (meta) => meta.category === jointFeasibility.blockingCategory,
+          )
+        : null;
+
+      const detail =
+        blockingRule && blockingPosMeta
+          ? `Mesmo com totais isolados suficientes, a pool não possui combinação válida para fechar ${blockingPosMeta.label} junto com a faixa OVR ${blockingRule.range.min}–${blockingRule.range.max} em todos os ${clubsCount} clubes. Ajuste as faixas de OVR ou adicione atletas dessa combinação na base.`
+          : blockingRule
+            ? `A distribuição de posições na pool impede cumprir a faixa OVR ${blockingRule.range.min}–${blockingRule.range.max} junto com as cotas posicionais nos ${clubsCount} clubes. Ajuste as faixas ou amplie a base.`
+            : `As cotas de posição e as faixas de Overall configuradas não possuem combinação válida simultânea na pool selecionada para os ${clubsCount} clubes.`;
+
+      checklist.push({
+        id: "ovr-pos-joint-infeasible",
+        code: "DRAFT_POSITION_OVERALL_JOINT_INFEASIBLE",
+        messageKey: "draft.setup.position_overall_joint_infeasible",
+        params: {
+          clubsCount,
+          blockingCategory: jointFeasibility.blockingCategory ?? "",
+          ruleMin: blockingRule?.range.min ?? 0,
+          ruleMax: blockingRule?.range.max ?? 0,
+        },
+        path: "overallRules",
+        severity: "error",
+        title: "Combinação Posição × Faixa de OVR Inviável",
+        description: detail,
+        targetSection: "step1-overall-rules",
+        actionLabel: "Revisar Faixas de OVR",
+        secondarySection: "step1-player-selector",
+        secondaryActionLabel: "Ajustar Base",
+        targetOverallRange: blockingRule
+          ? [blockingRule.range.min, blockingRule.range.max]
+          : undefined,
+      });
+    }
   }
 
   const blockingErrorsCount = checklist.filter(

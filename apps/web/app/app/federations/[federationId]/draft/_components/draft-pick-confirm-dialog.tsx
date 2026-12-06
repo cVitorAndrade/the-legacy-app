@@ -37,6 +37,7 @@ interface DraftPickConfirmDialogProps {
   roomState: DraftRoomState;
   player: DraftPlayer | null;
   validation: DraftPickValidationResult | null;
+  submitError?: string | null;
   pendingAction: PendingDraftAction | null;
   onClose: () => void;
   onConfirm: () => void;
@@ -46,23 +47,24 @@ export function DraftPickConfirmDialog({
   roomState,
   player,
   validation,
+  submitError = null,
   pendingAction,
   onClose,
   onConfirm,
 }: DraftPickConfirmDialogProps) {
-  if (!player) return null;
-
   const isAuction = roomState.config.draftMode === "opening_auction";
-  const posStyle = getPlayerPositionStyle(player.position);
   const isSubmitting =
     pendingAction?.kind === "pick" || pendingAction?.kind === "nominate";
-  const canConfirm = Boolean(validation?.valid) && !isSubmitting;
-  const openingBid = isAuction
-    ? computeOpeningBidByOvr(
-        player.overall,
-        roomState.config.openingBidByOvrReference,
-      )
-    : null;
+  const canConfirm = Boolean(player && validation?.valid) && !isSubmitting;
+  const posStyle = player ? getPlayerPositionStyle(player.position) : null;
+  const openingBid =
+    player && isAuction
+      ? computeOpeningBidByOvr(
+          player.overall,
+          roomState.config.openingBidByOvrReference,
+          roomState.config.minReservePerRemainingSlot,
+        )
+      : null;
 
   return (
     <Dialog
@@ -71,21 +73,22 @@ export function DraftPickConfirmDialog({
         if (!open && !isSubmitting) onClose();
       }}
     >
-      <DialogContent className="border-border bg-bento-card sm:max-w-lg">
-        <DialogHeader>
-          <DialogTitle className="font-heading text-xl font-black uppercase tracking-tight text-foreground">
-            {isAuction
-              ? "Confirmar Nomeação no Leilão"
-              : "Confirmar Escolha no Draft"}
-          </DialogTitle>
-          <DialogDescription className="font-sans text-xs text-muted-foreground">
-            O servidor revalida integralmente todas as regras do snapshot{" "}
-            <span className="font-mono text-foreground">
-              v{roomState.config.configVersion}
-            </span>{" "}
-            antes de efetivar a escolha.
-          </DialogDescription>
-        </DialogHeader>
+      {player && posStyle && (
+        <DialogContent className="max-h-[90vh] overflow-y-auto border-border bg-bento-card sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle className="font-heading text-xl font-black uppercase tracking-tight text-foreground">
+              {isAuction
+                ? "Confirmar Nomeação no Leilão"
+                : "Confirmar Escolha no Draft"}
+            </DialogTitle>
+            <DialogDescription className="font-sans text-xs text-muted-foreground">
+              O servidor revalida integralmente todas as regras do snapshot{" "}
+              <span className="font-mono tabular-nums text-foreground">
+                v{roomState.config.configVersion}
+              </span>{" "}
+              antes de efetivar a escolha.
+            </DialogDescription>
+          </DialogHeader>
 
         {/* Cartão do Atleta */}
         <div className="flex items-center justify-between gap-3 rounded-xl border border-border/80 bg-background/75 p-4">
@@ -155,15 +158,20 @@ export function DraftPickConfirmDialog({
                     Pré-validação Aprovada
                   </p>
                   <p className="mt-0.5 font-sans text-[11px] text-foreground/90">
-                    Todas as cotas posicionais, faixas de Overall e regras do
-                    turno estão conformes.
+                    Todas as cotas posicionais, faixas de Overall e o fechamento
+                    global da sala estão conformes.
                   </p>
                 </div>
               </div>
             ) : (
-              <div className="space-y-1.5 rounded-xl border border-tertiary/50 bg-tertiary/10 p-3">
-                <p className="font-heading text-[10px] font-black uppercase tracking-widest text-tertiary">
-                  {validation.errors.length} violação(ões) impedem esta escolha:
+              <div
+                role="alert"
+                className="space-y-1.5 rounded-xl border border-tertiary/50 bg-tertiary/10 p-3"
+              >
+                <p className="font-heading text-[10px] font-black uppercase tracking-widest tabular-nums text-tertiary">
+                  {validation.errors.length === 1
+                    ? "1 violação impede esta escolha:"
+                    : `${validation.errors.length} violações impedem esta escolha:`}
                 </p>
                 <ul className="space-y-1.5">
                   {validation.errors.map((violation) => {
@@ -217,6 +225,19 @@ export function DraftPickConfirmDialog({
           </div>
         )}
 
+        {submitError && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-xl border border-tertiary/55 bg-tertiary/12 p-3 text-xs text-foreground"
+          >
+            <AlertCircle
+              className="mt-0.5 size-4 shrink-0 text-tertiary"
+              aria-hidden="true"
+            />
+            <span>{submitError}</span>
+          </div>
+        )}
+
         <DialogFooter className="gap-2">
           <Button
             type="button"
@@ -236,7 +257,10 @@ export function DraftPickConfirmDialog({
           >
             {isSubmitting ? (
               <>
-                <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+                <Loader2
+                  className="size-4 motion-safe:animate-spin"
+                  aria-hidden="true"
+                />
                 <span>Confirmando no servidor...</span>
               </>
             ) : isAuction ? (
@@ -262,7 +286,8 @@ export function DraftPickConfirmDialog({
             Escolha definitiva e auditável após confirmação oficial do servidor.
           </span>
         </div>
-      </DialogContent>
+        </DialogContent>
+      )}
     </Dialog>
   );
 }
