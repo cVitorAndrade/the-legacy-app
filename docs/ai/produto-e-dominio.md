@@ -72,6 +72,12 @@ Leia este arquivo ao tocar em regra de negócio, nomes de domínio ou fluxo de p
   3. `staff` (**Convite de Staff / Comissão**): concede papel `commissioner` ou `admin` sem ocupar vaga de clube.
 - **Ciclo de vida e auditoria:** convites suportam revogação irreversível, rotação (revoga o código anterior e emite um novo mantendo as regras), validação de status efetivo (`active | revoked | expired | exhausted | club_occupied`), controle de concorrência por versão e registro auditável de emissões, revogações, rotações e resgates.
 
+### Carreira Multi-Federação & Navegação por Páginas Próprias
+- **Um técnico, múltiplos clubes em federações diferentes:** um usuário pode participar simultaneamente de várias federações (comandando um clube diferente em cada uma, ou atuando como `owner`/`admin`/`commissioner` sem clube em uma federação enquanto joga em outra). Cada federação mantém orçamento, elenco, patch PES 6, calendário e ledger completamente isolados (`communityId`).
+- **Painel Expandido da Federação Ativa (`/app`) e Seletor Global (`TeamSwitcher` + `AppHeaderHud`):** a tela inicial autenticada foca integralmente na federação ativa em formato de centro de comando (hero com capa e KPIs, próximo confronto, classificação por divisão, espinha dorsal do elenco, economia/mercado, estrutura da liga e atividade recente). O seletor na Sidebar (`Alt+1`–`Alt+9`) e a barra de troca rápida atualizam `/app` instantaneamente.
+- **Visão Consolidada de Todas as Federações (`/app/my-federations`):** panorama completo de todos os clubes, cargos e pendências do usuário em modo **Grade** ou **Tabela Comparativa**, com atalho direto para colocar qualquer federação em foco em `/app`.
+- **Páginas Próprias por Área (sem hub por abas):** cada funcionalidade da federação possui sua própria página dedicada (ex.: **Mercado & Leilões**, **Vínculo de Clube**, **Central de Convites**, e as futuras páginas próprias de elenco, jogos, competições e financeiro).
+
 ### Draft
 - A organização configura um **conjunto de regras** por liga. Exemplos de tipo de regra: limite de jogadores por posição, teto de orçamento ou salário, tamanho mínimo e máximo de elenco, quotas por nacionalidade ou clube. [CONFIRMAR as regras reais]
 - Cada escolha é validada pelo motor antes de ser confirmada. O motor devolve **todas** as violações, não só a primeira.

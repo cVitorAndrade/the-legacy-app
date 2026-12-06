@@ -1,0 +1,432 @@
+"use client";
+
+import {
+  CheckCircle2,
+  Download,
+  Eye,
+  Lock,
+  RotateCcw,
+  Search,
+  ShieldCheck,
+  X,
+} from "lucide-react";
+import { Button } from "@repo/ui/components/ui/button";
+import { Input } from "@repo/ui/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@repo/ui/components/ui/select";
+import { cn } from "@repo/ui/lib/utils";
+import {
+  formatFinanceCurrency,
+  formatLedgerTimestampBr,
+  formatSignedFinanceCurrency,
+  LEDGER_CATEGORY_META,
+  LEDGER_GROUP_LABELS,
+  type FederationFinancePolicy,
+  type FinancialLedgerEntry,
+  type LedgerBalanceSummary,
+} from "./finance-engine";
+import type {
+  LedgerDirectionFilter,
+  LedgerGroupFilter,
+} from "./use-federation-finances";
+
+interface FinancesLedgerViewProps {
+  policy: FederationFinancePolicy;
+  balances: LedgerBalanceSummary;
+  entries: FinancialLedgerEntry[];
+  search: string;
+  onSearchChange: (value: string) => void;
+  directionFilter: LedgerDirectionFilter;
+  onDirectionFilterChange: (value: LedgerDirectionFilter) => void;
+  groupFilter: LedgerGroupFilter;
+  onGroupFilterChange: (value: LedgerGroupFilter) => void;
+  roundFilter: string;
+  onRoundFilterChange: (value: string) => void;
+  availableRounds: number[];
+  onInspectEntry: (entryId: string) => void;
+  onExportCsv: () => void;
+}
+
+const GROUP_FILTER_OPTIONS: ReadonlyArray<{
+  value: LedgerGroupFilter;
+  label: string;
+}> = [
+  { value: "all", label: "Todas as Categorias" },
+  { value: "transfers_auctions", label: LEDGER_GROUP_LABELS.transfers_auctions },
+  { value: "salaries", label: LEDGER_GROUP_LABELS.salaries },
+  { value: "matches", label: LEDGER_GROUP_LABELS.matches },
+  { value: "prizes_revenue", label: LEDGER_GROUP_LABELS.prizes_revenue },
+  { value: "taxes_fines", label: LEDGER_GROUP_LABELS.taxes_fines },
+  { value: "escrow", label: LEDGER_GROUP_LABELS.escrow },
+  {
+    value: "adjustments_reversals",
+    label: LEDGER_GROUP_LABELS.adjustments_reversals,
+  },
+  { value: "opening", label: LEDGER_GROUP_LABELS.opening },
+];
+
+const CATEGORY_TONE_CLASSES: Record<
+  (typeof LEDGER_CATEGORY_META)[keyof typeof LEDGER_CATEGORY_META]["tone"],
+  string
+> = {
+  primary: "border-primary/40 bg-primary/12 text-primary",
+  secondary: "border-secondary/40 bg-secondary/12 text-secondary",
+  tertiary: "border-tertiary/45 bg-tertiary/12 text-tertiary",
+  quaternary: "border-quaternary/45 bg-quaternary/12 text-quaternary",
+  muted: "border-border/80 bg-muted/60 text-muted-foreground",
+};
+
+export function FinancesLedgerView({
+  policy,
+  balances,
+  entries,
+  search,
+  onSearchChange,
+  directionFilter,
+  onDirectionFilterChange,
+  groupFilter,
+  onGroupFilterChange,
+  roundFilter,
+  onRoundFilterChange,
+  availableRounds,
+  onInspectEntry,
+  onExportCsv,
+}: FinancesLedgerViewProps) {
+  const symbol = policy.currencySymbol;
+
+  const filteredNet = entries.reduce((acc, e) => acc + e.signedAmount, 0);
+
+  return (
+    <div className="flex flex-col gap-5">
+      {/* Banner de Integridade Append-Only */}
+      <section className="flex flex-col gap-3 rounded-2xl border border-primary/35 bg-bento-card p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-start gap-3">
+          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-primary/40 bg-primary/12 text-primary">
+            <ShieldCheck className="size-5" aria-hidden="true" />
+          </div>
+          <div className="space-y-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-heading text-xs font-black uppercase tracking-widest text-foreground">
+                Livro-Razão Imutável (Append-Only)
+              </h2>
+              <span className="inline-flex items-center gap-1 rounded-sm border border-primary/40 bg-primary/12 px-2 py-0.5 font-mono text-[10px] font-bold text-primary">
+                <CheckCircle2 className="size-3" aria-hidden="true" />
+                <span>
+                  {balances.integrityVerified
+                    ? "Saldo == Soma dos Lançamentos"
+                    : "Inconsistência Detectada"}
+                </span>
+              </span>
+            </div>
+            <p className="font-sans text-xs text-muted-foreground">
+              Nenhum lançamento pode ser editado ou apagado. Correções geram um
+              novo lançamento de estorno vinculado ao original.
+            </p>
+          </div>
+        </div>
+
+        <div className="flex shrink-0 flex-wrap items-center gap-2">
+          <span className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-background/75 px-2.5 py-1.5 font-mono text-[10px] font-bold text-muted-foreground tabular-nums">
+            <Lock className="size-3 text-primary" aria-hidden="true" />
+            <span>{balances.ledgerChecksum}</span>
+          </span>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={onExportCsv}
+            disabled={entries.length === 0}
+            className="h-8 cursor-pointer gap-1.5 border-secondary/45 bg-secondary/10 px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-secondary hover:bg-secondary/20 hover:text-secondary"
+          >
+            <Download className="size-3.5" aria-hidden="true" />
+            <span>Exportar CSV</span>
+          </Button>
+        </div>
+      </section>
+
+      {/* Tabela do Ledger */}
+      <section className="overflow-hidden rounded-2xl border border-border/85 bg-bento-card shadow-2xl">
+        {/* Barra de Filtros */}
+        <div className="flex flex-col gap-3 border-b border-border/75 bg-card/65 px-5 py-4">
+          <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative w-full sm:w-64">
+                <Search
+                  className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <Input
+                  value={search}
+                  onChange={(e) => onSearchChange(e.target.value)}
+                  placeholder="Buscar descrição, atleta, #seq..."
+                  aria-label="Filtrar lançamentos do ledger"
+                  className="h-8 border-border/80 bg-background/85 pl-8 pr-7 text-xs"
+                />
+                {search && (
+                  <button
+                    type="button"
+                    aria-label="Limpar busca do extrato"
+                    onClick={() => onSearchChange("")}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+
+              <div
+                role="group"
+                aria-label="Filtrar por direção do lançamento"
+                className="flex items-center gap-1"
+              >
+                {(
+                  [
+                    { value: "all", label: "Todos" },
+                    { value: "credit", label: "Entradas (+)" },
+                    { value: "debit", label: "Saídas (-)" },
+                  ] as const
+                ).map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    aria-pressed={directionFilter === opt.value}
+                    onClick={() => onDirectionFilterChange(opt.value)}
+                    className={cn(
+                      "cursor-pointer rounded-sm border px-2.5 py-1 font-heading text-[10px] font-bold uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      directionFilter === opt.value
+                        ? opt.value === "credit"
+                          ? "border-primary/60 bg-primary/15 text-primary"
+                          : opt.value === "debit"
+                            ? "border-tertiary/60 bg-tertiary/15 text-tertiary"
+                            : "border-secondary/60 bg-secondary/15 text-secondary"
+                        : "border-border/75 bg-background/60 text-muted-foreground hover:border-border hover:text-foreground",
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Select
+                value={groupFilter}
+                onValueChange={(val) =>
+                  onGroupFilterChange(val as LedgerGroupFilter)
+                }
+              >
+                <SelectTrigger
+                  aria-label="Filtrar por categoria"
+                  className="h-8 w-48 border-border/80 bg-background/85 text-xs"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="border-border/85 bg-popover text-popover-foreground">
+                  {GROUP_FILTER_OPTIONS.map((opt) => (
+                    <SelectItem key={opt.value} value={opt.value}>
+                      {opt.label}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+
+              <Select value={roundFilter} onValueChange={onRoundFilterChange}>
+                <SelectTrigger
+                  aria-label="Filtrar por rodada"
+                  className="h-8 w-36 border-border/80 bg-background/85 text-xs"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="border-border/85 bg-popover text-popover-foreground">
+                  <SelectItem value="all">Todas rodadas</SelectItem>
+                  {availableRounds.map((round) => (
+                    <SelectItem key={round} value={String(round)}>
+                      {round === 0
+                        ? "Pré-Temporada"
+                        : `Rodada ${String(round).padStart(2, "0")}`}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-muted-foreground tabular-nums">
+            <span>
+              Exibindo <strong className="text-foreground">{entries.length}</strong>{" "}
+              de {balances.entriesCount} lançamentos • {balances.reversalsCount}{" "}
+              estorno(s)
+            </span>
+            <span>
+              Resultado do filtro:{" "}
+              <strong
+                className={
+                  filteredNet >= 0 ? "text-primary" : "text-tertiary"
+                }
+              >
+                {formatSignedFinanceCurrency(filteredNet, symbol)}
+              </strong>
+            </span>
+          </div>
+        </div>
+
+        {/* Tabela Responsiva */}
+        <div className="overflow-x-auto scrollbar-thin">
+          <table
+            aria-label="Extrato completo do livro-razão financeiro do clube"
+            className="w-full min-w-[860px] border-collapse text-left"
+          >
+            <thead>
+              <tr className="border-b border-border/75 bg-background/70 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                <th scope="col" className="px-4 py-3">
+                  Seq
+                </th>
+                <th scope="col" className="px-3 py-3">
+                  Data / Rod.
+                </th>
+                <th scope="col" className="px-3 py-3">
+                  Categoria
+                </th>
+                <th scope="col" className="px-3 py-3">
+                  Descrição &amp; Contrapartida
+                </th>
+                <th scope="col" className="px-3 py-3 text-right">
+                  Valor
+                </th>
+                <th scope="col" className="px-3 py-3 text-right">
+                  Saldo Após
+                </th>
+                <th scope="col" className="px-4 py-3 text-right">
+                  Recibo
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/55 text-xs">
+              {entries.map((entry) => {
+                const meta = LEDGER_CATEGORY_META[entry.category];
+                const isReversed = balances.reversedEntryIds.has(entry.id);
+                const isReversal = entry.category === "reversal";
+                const runningBalance =
+                  balances.runningBalanceById.get(entry.id) ?? 0;
+
+                return (
+                  <tr
+                    key={entry.id}
+                    className={cn(
+                      "transition-colors hover:bg-card/70",
+                      isReversed && "opacity-65",
+                    )}
+                  >
+                    <td className="px-4 py-3 font-mono text-xs font-bold text-muted-foreground tabular-nums">
+                      #{String(entry.sequence).padStart(3, "0")}
+                    </td>
+
+                    <td className="px-3 py-3 font-mono text-[11px] text-muted-foreground tabular-nums">
+                      <div>{formatLedgerTimestampBr(entry.createdAtIso)}</div>
+                      <div className="text-[10px] text-foreground/75">
+                        {entry.roundNumber === null
+                          ? "—"
+                          : entry.roundNumber === 0
+                            ? "Abertura"
+                            : `Rodada ${String(entry.roundNumber).padStart(2, "0")}`}
+                      </div>
+                    </td>
+
+                    <td className="px-3 py-3">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span
+                          className={cn(
+                            "inline-flex items-center gap-1 rounded-sm border px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider",
+                            CATEGORY_TONE_CLASSES[meta.tone],
+                          )}
+                        >
+                          {isReversal && (
+                            <RotateCcw
+                              className="size-2.5"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>{meta.shortLabel}</span>
+                        </span>
+                        {isReversed && (
+                          <span className="rounded-sm border border-quaternary/45 bg-quaternary/12 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-quaternary">
+                            Estornado
+                          </span>
+                        )}
+                      </div>
+                    </td>
+
+                    <td className="px-3 py-3">
+                      <p
+                        className={cn(
+                          "font-sans text-xs font-medium text-foreground",
+                          isReversed && "line-through",
+                        )}
+                      >
+                        {entry.description}
+                      </p>
+                      <p className="mt-0.5 font-mono text-[10px] text-muted-foreground">
+                        {entry.counterpartyLabel} • {entry.causeRef}
+                      </p>
+                    </td>
+
+                    <td
+                      className={cn(
+                        "px-3 py-3 text-right font-mono text-xs font-bold tabular-nums",
+                        entry.signedAmount >= 0
+                          ? "text-primary"
+                          : "text-tertiary",
+                        isReversed && "line-through",
+                      )}
+                    >
+                      {formatSignedFinanceCurrency(entry.signedAmount, symbol)}
+                    </td>
+
+                    <td
+                      className={cn(
+                        "px-3 py-3 text-right font-mono text-xs font-semibold tabular-nums",
+                        runningBalance >= 0
+                          ? "text-foreground"
+                          : "text-tertiary",
+                      )}
+                    >
+                      {formatFinanceCurrency(runningBalance, symbol)}
+                    </td>
+
+                    <td className="px-4 py-3 text-right">
+                      <button
+                        type="button"
+                        onClick={() => onInspectEntry(entry.id)}
+                        aria-label={`Abrir recibo auditável do lançamento #${entry.sequence}`}
+                        className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/80 bg-card px-2.5 py-1 font-heading text-[10px] font-bold uppercase tracking-wider text-foreground transition-colors hover:border-secondary/55 hover:text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                      >
+                        <Eye className="size-3" aria-hidden="true" />
+                        <span>Recibo</span>
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+
+              {entries.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={7}
+                    className="px-6 py-10 text-center font-sans text-xs text-muted-foreground"
+                  >
+                    Nenhum lançamento encontrado com os filtros aplicados.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </section>
+    </div>
+  );
+}

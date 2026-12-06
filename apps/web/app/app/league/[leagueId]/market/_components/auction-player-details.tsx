@@ -1,142 +1,266 @@
+"use client";
+
+import { Crown, Globe, ShieldCheck, Sparkles } from "lucide-react";
 import { Separator } from "@repo/ui/components/ui/separator";
-import { Timer } from "lucide-react";
+import { cn } from "@repo/ui/lib/utils";
+import {
+  formatMarketCurrency,
+  formatRelativeBidTime,
+  getEffectiveLotPrice,
+  getWinningBid,
+  type AuctionUserRelation,
+  type MarketAuctionLot,
+} from "./market-engine";
+import { PlayerCardCrest } from "./player-card-crest";
+import {
+  getPlayerRarityTier,
+  getPositionVisuals,
+  getTacticalRoleLabel,
+} from "./position-visuals";
 
-export default function AuctionPlayerDetails() {
+interface AuctionPlayerDetailsProps {
+  lot: MarketAuctionLot;
+  relation: AuctionUserRelation;
+  currencySymbol: string;
+  nowMs: number;
+}
+
+export function AuctionPlayerDetails({
+  lot,
+  relation,
+  currencySymbol,
+  nowMs,
+}: AuctionPlayerDetailsProps) {
+  const posVisuals = getPositionVisuals(lot.positionCategory);
+  const rarity = getPlayerRarityTier(lot.overall);
+  const winningBid = getWinningBid(lot);
+  const effectivePrice = getEffectiveLotPrice(lot);
+
+  const leaderBannerTone =
+    relation === "leading"
+      ? {
+          container: "border-foreground/30 bg-background/85",
+          dot: null,
+          icon: <Crown className="size-3.5 shrink-0 text-foreground" aria-hidden="true" />,
+          label: "text-foreground",
+          title: "Você lidera a disputa",
+        }
+      : relation === "outbid"
+        ? {
+            container: "border-tertiary/55 bg-tertiary/10",
+            dot: "bg-tertiary motion-safe:animate-pulse",
+            icon: null,
+            label: "text-tertiary",
+            title: "Seu lance foi superado",
+          }
+        : {
+            container: "border-border/90 bg-background/75",
+            dot: "bg-foreground/75 motion-safe:animate-pulse",
+            icon: null,
+            label: "text-muted-foreground",
+            title: "Maior lance atual",
+          };
+
   return (
-    <div className="border bg-card border-input p-3 rounded-md pb-2 flex flex-col gap-4">
-      <div className="flex items-center gap-6 z-10 relative flex-col sm:flex-row">
-        <div className="absolute top-0 right-0 opacity-3 pointer-events-none transform -translate-y-16">
-          <span className="text-[10rem] sm:text-[12rem] font-headline font-black italic select-none">
-            ATA
-          </span>
-        </div>
+    <section
+      aria-label="Resumo do atleta em leilão"
+      className="relative overflow-hidden rounded-xl border border-border/85 bg-card"
+    >
+      {/* Brilho sutil na cor exclusiva da posição do atleta */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 opacity-25"
+        style={{
+          backgroundImage: `radial-gradient(circle at 14% 16%, color-mix(in srgb, ${posVisuals.cssVar} 28%, transparent) 0%, transparent 52%)`,
+        }}
+      />
 
-        <div className="relative w-24 h-24 rounded-lg overflow-hidden shrink-0 border border-border/50 shadow-inner">
-          <img
-            alt="Kylian Mbappé"
-            className="w-full h-full object-cover"
-            src="https://lh3.googleusercontent.com/aida-public/AB6AXuDaJHF6ucfF3Jx8_oZxPpzbO0DV9gYQ2tZLnVADr_2mWhWEjSaKyjJ-iJOk_h6tF2kQKcFQoNKdWbu5oEygwfyovr6By4CF0s5C5zItB365Jz-SAHqRI6MfJv0ZjG0BvGB8RxYU2tUilhtGFttMlh3Gi6lfgsh-sxyNxiNmdCXWvwPZyt0ByV0teMe9PNCKocyHaTOmRrRF6SgDZAXrmvje4oX7bu7Bsa0fFdl_Ig60jbZUEtR90uYnrgPC888RaBTNrIYFZIfK8mk"
-          />
+      <div
+        aria-hidden="true"
+        className={cn("relative z-10 h-[2px] w-full", posVisuals.topBeamClass)}
+      />
 
-          <div className="absolute bottom-0 right-0 bg-linear-to-r from-pos-forward to-background text-foreground font-heading font-black text-sm px-2 py-0.5 rounded-tl-lg shadow-[0_0_10px_hsl(var(--pos-forward)/0.5)]">
-            91
+      <div className="relative z-10 flex flex-col gap-4 p-4">
+        {/* Identidade do Jogador com Camisa Tática PES 6 */}
+        <div className="flex items-start justify-between gap-4">
+          <div className="flex min-w-0 items-center gap-3.5">
+            <PlayerCardCrest
+              shirtNumber={lot.shirtNumber}
+              category={lot.positionCategory}
+              isElite={rarity.isFoil}
+              size="sm"
+            />
+
+            <div className="min-w-0 space-y-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span
+                  title={getTacticalRoleLabel(lot.primaryPosition)}
+                  className={cn(
+                    "inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-heading text-[11px] font-black uppercase tracking-wider",
+                    posVisuals.badgeClass,
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn("size-1.5 rounded-full", posVisuals.dotClass)}
+                  />
+                  <span>{lot.primaryPosition}</span>
+                </span>
+
+                <span className="font-sans text-[11px] font-medium text-muted-foreground">
+                  {getTacticalRoleLabel(lot.primaryPosition)}
+                </span>
+
+                {lot.secondaryPositions.map((secPos) => (
+                  <span
+                    key={secPos}
+                    title={getTacticalRoleLabel(secPos)}
+                    className="rounded-md border border-border/80 bg-background/80 px-1.5 py-0.5 font-heading text-[10px] font-bold uppercase text-muted-foreground"
+                  >
+                    {secPos}
+                  </span>
+                ))}
+              </div>
+
+              <h2 className="break-words font-heading text-lg font-black uppercase leading-tight tracking-tight text-foreground sm:text-2xl sm:leading-none">
+                {lot.playerName}
+              </h2>
+
+              <p className="font-sans text-xs text-muted-foreground">
+                Origem:{" "}
+                <strong className="font-semibold text-foreground">
+                  {lot.sellerClubName}
+                </strong>{" "}
+                • {lot.bids.length}{" "}
+                {lot.bids.length === 1
+                  ? "lance registrado"
+                  : "lances registrados"}
+              </p>
+            </div>
+          </div>
+
+          {/* OVR em branco AAA + selo de raridade (sem conflito com cor da posição) */}
+          <div className="flex shrink-0 flex-col items-center rounded-xl border border-border/85 bg-background/95 px-3.5 py-2 tabular-nums">
+            <span className="inline-flex items-center gap-1 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+              {rarity.isFoil && (
+                <Sparkles
+                  className={cn("size-2.5", posVisuals.jerseyAccentClass)}
+                  aria-hidden="true"
+                />
+              )}
+              <span>{rarity.label}</span>
+            </span>
+            <span className="mt-0.5 font-heading text-3xl font-black leading-none text-foreground">
+              {lot.overall}
+            </span>
           </div>
         </div>
 
-        <div className="flex flex-col">
-          <h1 className="text-3xl md:text-4xl font-heading font-black tracking-tighter text-foreground leading-none mb-3">
-            Kylian Mbappé
-          </h1>
+        {/* Ficha Física / Biometria responsiva */}
+        <dl className="grid grid-cols-2 gap-y-3 rounded-lg border border-border/80 bg-background/70 py-3 text-center sm:grid-cols-4 sm:gap-y-0 sm:divide-x sm:divide-border/70">
+          <div className="px-2">
+            <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+              Idade
+            </dt>
+            <dd className="mt-1 font-heading text-xs font-black text-foreground tabular-nums sm:text-sm">
+              {lot.age}a
+            </dd>
+          </div>
+          <div className="px-2">
+            <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+              Altura
+            </dt>
+            <dd className="mt-1 font-heading text-xs font-black text-foreground tabular-nums sm:text-sm">
+              {lot.heightCm}cm
+            </dd>
+          </div>
+          <div className="px-2">
+            <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+              Pé
+            </dt>
+            <dd className="mt-1 font-heading text-xs font-black uppercase text-foreground sm:text-sm">
+              {lot.preferredFoot === "left" ? "Canhoto" : "Destro"}
+            </dd>
+          </div>
+          <div className="px-2">
+            <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+              País
+            </dt>
+            <dd className="mt-1 inline-flex items-center justify-center gap-1 font-heading text-xs font-black uppercase text-foreground sm:text-sm">
+              <Globe
+                className="size-3.5 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <span>{lot.nationalityCode}</span>
+            </dd>
+          </div>
+        </dl>
 
-          <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5">
-            <div className="flex items-center gap-1.5 px-2 py-1 rounded bg-pos-forward/10 border border-pos-forward/40">
-              <span className="text-pos-forward font-heading font-bold text-xs uppercase tracking-wider">
-                ATA
-              </span>
-            </div>
+        <Separator className="bg-border/70" />
 
-            <div className="w-1 h-1 rounded-full bg-pos-forward"></div>
-
-            <div className="flex items-center gap-1.5">
-              <div className="flex items-center gap-1">
-                <span className="px-1.5 py-0.5 rounded-sm border border-pos-forward/40 bg-pos-forward/10 text-[10px] font-bold text-pos-forward hover:bg-muted transition-colors cursor-default">
-                  PE
-                </span>
-                <span className="px-1.5 py-0.5 rounded-sm border border-pos-forward/40 bg-pos-forward/10 text-[10px] font-bold text-pos-forward hover:bg-muted transition-colors cursor-default">
-                  PD
-                </span>
+        {/* Liderança & Valor Atual (monocromático de alto contraste — zero mistura com cor da posição) */}
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+          {winningBid ? (
+            <div
+              className={cn(
+                "flex min-w-0 items-center gap-2.5 rounded-lg border px-3 py-2",
+                leaderBannerTone.container,
+              )}
+            >
+              {leaderBannerTone.icon}
+              {leaderBannerTone.dot && (
+                <span
+                  aria-hidden="true"
+                  className={cn(
+                    "size-2 shrink-0 rounded-full",
+                    leaderBannerTone.dot,
+                  )}
+                />
+              )}
+              <div className="min-w-0">
+                <p
+                  className={cn(
+                    "font-heading text-[10px] font-bold uppercase tracking-widest",
+                    leaderBannerTone.label,
+                  )}
+                >
+                  {leaderBannerTone.title}
+                </p>
+                <p className="truncate font-heading text-xs font-bold text-foreground">
+                  {winningBid.bidderClubName} ({winningBid.bidderManagerName}) •{" "}
+                  <span className="font-sans font-normal text-muted-foreground">
+                    {formatRelativeBidTime(winningBid.createdAtMs, nowMs)}
+                  </span>
+                </p>
               </div>
             </div>
-          </div>
-        </div>
-      </div>
+          ) : (
+            <div className="flex min-w-0 items-center gap-2.5 rounded-lg border border-border/80 bg-background/70 px-3 py-2">
+              <ShieldCheck
+                className="size-4 shrink-0 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <div className="min-w-0">
+                <p className="font-heading text-[10px] font-bold uppercase tracking-widest text-foreground">
+                  Sem lances ainda
+                </p>
+                <p className="font-sans text-xs text-muted-foreground">
+                  Seja o primeiro a abrir disputa pelo valor inicial.
+                </p>
+              </div>
+            </div>
+          )}
 
-      <div className="w-full bg-card/40 backdrop-blur-xl bg-linear-to-b from-white/8 to-transparent border border-input ring-1 ring-inset ring-white/5 shadow-[-1px_1px_10px_rgba(0,0,0,0.2)] py-4 px-2 sm:px-8 grid grid-cols-3 divide-x divide-white/10 sm:flex sm:flex-row sm:justify-between sm:items-center sm:divide-x-0 sm:gap-2">
-        <div className="flex flex-col items-center px-2 sm:px-0">
-          <span className="text-muted-foreground/90 text-[10px] font-bold uppercase tracking-widest mb-1 select-none text-center">
-            Altura
-          </span>
-          <span className="text-foreground font-heading font-black text-sm sm:text-base">
-            182cm
-          </span>
-        </div>
-
-        <div className="hidden sm:block w-px h-8 bg-white/8"></div>
-
-        <div className="flex flex-col items-center px-2 sm:px-0">
-          <span className="text-muted-foreground/90 text-[10px] font-bold uppercase tracking-widest mb-1 select-none text-center">
-            Pé
-          </span>
-          <span className="text-foreground font-heading font-black uppercase text-sm sm:text-base">
-            Direito
-          </span>
-        </div>
-
-        <div className="hidden sm:block w-px h-8 bg-white/8"></div>
-
-        <div className="flex flex-col items-center px-2 sm:px-0">
-          <span className="text-muted-foreground/90 text-[10px] font-bold uppercase tracking-widest mb-1 select-none text-center">
-            País
-          </span>
-          <div className="flex items-center gap-1.5 mt-0.5">
-            <img
-              className="w-4 h-3 object-cover shadow-sm"
-              data-alt="close-up detail of Norway flag on high quality fabric"
-              src="https://lh3.googleusercontent.com/aida-public/AB6AXuAu0pv6ltr_Wj0VbRWbnpOxbKPRDhE0wXU6pJYRa9fZS75ABFuOo7Ksw_5PBzQsgHklpxzeAiL1nEJ-vnvKfDv_Xz5QY_r6pGCJIgfqeqnsLUmiYQLneYEdJdCmOLuicQFtrntvt2ap5UsvvfJDnGkB4CmugWDqrGwaVdjUjXFGhwjIGzYXyYApzyJRZXMSx8qkz7po005i2Mvyyfx_l-QT4JP6gqcPNddT2ycIx_SWU1og1sKqIAsFuqBwQvPtOp2wABg6jx0ikx4"
-            />
-            <span className="text-foreground sm:text-base font-heading font-black uppercase leading-none">
-              NOR
+          <div className="flex shrink-0 flex-col sm:items-end">
+            <span className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+              {winningBid ? "Lance Atual" : "Lance Inicial"}
             </span>
+            <p className="font-heading text-2xl font-black tracking-tight text-foreground tabular-nums">
+              {formatMarketCurrency(effectivePrice, currencySymbol)}
+            </p>
           </div>
         </div>
       </div>
-
-      <Separator className="w-full bg-border" />
-
-      <div className="flex items-center justify-between px-4 py-2.5 bg-primary/10 border border-primary/20 rounded-md">
-        <div className="flex items-center gap-3">
-          <span className="size-2 -mb-0.5 bg-primary rounded-full animate-pulse shadow-[0_0_8px_rgba(156,255,147,0.6)]"></span>
-
-          <div className="flex items-baseline gap-2">
-            <span className="text-xs font-bold text-primary uppercase tracking-widest font-heading">
-              Liderando
-            </span>
-            <span className="text-sm font-bold font-heading text-foreground">
-              PremiumGamer_99
-            </span>
-          </div>
-        </div>
-
-        <span className="text-[10px] hidden sm:inline font-bold text-muted-foreground uppercase tracking-widest">
-          Último lance há 3s
-        </span>
-      </div>
-
-      <Separator className="w-full bg-border" />
-
-      <div className="flex justify-between flex-col gap-4 items-end sm:items-center sm:flex-row">
-        <div className="text-right self-start hidden sm:block">
-          <p className="font-bold uppercase font-heading text-xs tracking-widest text-tertiary mb-1">
-            Tempo Restante
-          </p>
-          <p className="font-heading text-2xl font-black text-tertiary flex items-center gap-2 justify-end">
-            <span className="text-xl">
-              <Timer />
-            </span>{" "}
-            00:48s
-          </p>
-        </div>
-
-        <div className="flex flex-col gap-0.5">
-          <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest text-end">
-            Lance Atual
-          </span>
-          <div className="font-heading font-black text-3xl tabular-nums tracking-tighter flex items-baseline gap-1.5 drop-shadow-[0_0_8px_rgba(156,255,147,0.6)] text-primary">
-            <span className="text-primary tracking-normal">€</span>
-            923.000.000
-          </div>
-        </div>
-      </div>
-    </div>
+    </section>
   );
 }

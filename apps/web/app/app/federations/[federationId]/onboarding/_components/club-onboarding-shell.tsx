@@ -24,6 +24,7 @@ import {
 } from "@repo/ui/components/ui/avatar";
 import { Button } from "@repo/ui/components/ui/button";
 import { cn } from "@repo/ui/lib/utils";
+import { useActiveFederation } from "../../../../../../components/active-federation-provider";
 import {
   CLUB_ASSIGNMENT_MODE_SHORT_LABELS,
   shouldMaskClubRoster,
@@ -60,6 +61,10 @@ export function ClubOnboardingShell({
   federationId,
   initialScenario,
 }: ClubOnboardingShellProps) {
+  const { memberships, selectFederation } = useActiveFederation();
+  const isMemberOfFederation = memberships.some(
+    (item) => item.federationId === federationId,
+  );
   const [adminWorkspaceTab, setAdminWorkspaceTab] = useState<
     "clubs" | "invites"
   >("clubs");
@@ -199,7 +204,7 @@ export function ClubOnboardingShell({
               aria-pressed={perspective === "member"}
               onClick={() => setPerspective("member")}
               className={cn(
-                "cursor-pointer rounded-sm px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider transition-colors",
+                "cursor-pointer rounded-sm px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 perspective === "member"
                   ? "bg-primary text-primary-foreground"
                   : "text-muted-foreground hover:text-foreground",
@@ -212,7 +217,7 @@ export function ClubOnboardingShell({
               aria-pressed={perspective === "admin"}
               onClick={() => setPerspective("admin")}
               className={cn(
-                "cursor-pointer rounded-sm px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider transition-colors",
+                "cursor-pointer rounded-sm px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                 perspective === "admin"
                   ? "bg-secondary text-secondary-foreground"
                   : "text-muted-foreground hover:text-foreground",
@@ -227,7 +232,7 @@ export function ClubOnboardingShell({
               type="button"
               aria-pressed={!isNewcomerPreview}
               onClick={() => setNewcomerPreview(!isNewcomerPreview)}
-              className="cursor-pointer rounded-sm border border-border/70 bg-background/70 px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider text-foreground hover:border-secondary/50"
+              className="cursor-pointer rounded-sm border border-border/70 bg-background/70 px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider text-foreground hover:border-secondary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
               Perfil: {isNewcomerPreview ? "Novato" : "Veterano"}
             </button>
@@ -245,7 +250,7 @@ export function ClubOnboardingShell({
                 aria-pressed={policy.mode === item.mode}
                 onClick={() => setPreviewMode(item.mode)}
                 className={cn(
-                  "cursor-pointer rounded-sm px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider transition-colors",
+                  "cursor-pointer rounded-sm px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                   policy.mode === item.mode
                     ? "bg-card text-primary shadow-sm"
                     : "text-muted-foreground hover:text-foreground",
@@ -308,6 +313,21 @@ export function ClubOnboardingShell({
             </div>
 
             <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {isMemberOfFederation && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    selectFederation(federationId, { navigateTo: "dashboard" })
+                  }
+                  className="h-9 cursor-pointer gap-1.5 border-border/80 bg-background/70 font-heading text-[11px] font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:bg-card hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <Shield className="size-3.5" aria-hidden="true" />
+                  <span>Painel da Federação</span>
+                </Button>
+              )}
+
               <Button
                 asChild
                 variant="outline"
@@ -478,14 +498,25 @@ export function ClubOnboardingShell({
             type="button"
             role="tab"
             aria-selected={adminWorkspaceTab === "clubs"}
-            aria-controls="organizer-panel-clubs"
+            aria-controls={
+              adminWorkspaceTab === "clubs"
+                ? "organizer-panel-clubs"
+                : undefined
+            }
             tabIndex={adminWorkspaceTab === "clubs" ? 0 : -1}
             onClick={() => setAdminWorkspaceTab("clubs")}
             onKeyDown={(event) => {
-              if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+              if (
+                event.key === "ArrowRight" ||
+                event.key === "ArrowLeft" ||
+                event.key === "End"
+              ) {
                 event.preventDefault();
                 setAdminWorkspaceTab("invites");
                 document.getElementById("organizer-tab-invites")?.focus();
+              } else if (event.key === "Home") {
+                event.preventDefault();
+                setAdminWorkspaceTab("clubs");
               }
             }}
             className={cn(
@@ -504,14 +535,25 @@ export function ClubOnboardingShell({
             type="button"
             role="tab"
             aria-selected={adminWorkspaceTab === "invites"}
-            aria-controls="organizer-panel-invites"
+            aria-controls={
+              adminWorkspaceTab === "invites"
+                ? "organizer-panel-invites"
+                : undefined
+            }
             tabIndex={adminWorkspaceTab === "invites" ? 0 : -1}
             onClick={() => setAdminWorkspaceTab("invites")}
             onKeyDown={(event) => {
-              if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
+              if (
+                event.key === "ArrowRight" ||
+                event.key === "ArrowLeft" ||
+                event.key === "Home"
+              ) {
                 event.preventDefault();
                 setAdminWorkspaceTab("clubs");
                 document.getElementById("organizer-tab-clubs")?.focus();
+              } else if (event.key === "End") {
+                event.preventDefault();
+                setAdminWorkspaceTab("invites");
               }
             }}
             className={cn(

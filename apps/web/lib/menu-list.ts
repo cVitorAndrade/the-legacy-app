@@ -1,81 +1,144 @@
 import {
   CalendarDays,
+  Dices,
+  Dumbbell,
   Gavel,
   Globe,
-  Handshake,
-  Home,
   Landmark,
   LayoutDashboard,
-  Settings,
+  LayoutGrid,
+  PlusCircle,
   Shirt,
+  Ticket,
   Trophy,
+  UserCheck,
+  type LucideIcon,
 } from "lucide-react";
+import type { UserFederationMembership } from "../app/app/federations/_shared/user-memberships";
 
-export function getMenuList(pathname: string) {
-  return {
-    navGlobal: [
-      {
-        title: "Visão Geral",
-        url: "/app",
-        icon: Home,
-        isActive: pathname === "/app",
-      },
-      {
-        title: "Explorar Federações",
-        url: "/app/federations",
-        icon: Globe,
-        isActive: pathname === "/app/federations",
-      },
-      {
-        title: "Minha Conta",
-        url: "#",
-        icon: Settings,
-        isActive: pathname === "#",
-      },
-    ],
-    navClub: [
-      {
-        title: "Dashboard",
-        url: "#",
-        icon: LayoutDashboard,
-        isActive: pathname === "#",
-      },
-      {
-        title: "Meu Elenco",
-        url: "#",
-        icon: Shirt,
-        isActive: pathname === "#",
-      },
-      {
-        title: "Central de Jogos",
-        url: "#",
-        icon: CalendarDays,
-        isActive: pathname === "#",
-      },
-      {
-        title: "Competições",
-        url: "#",
-        icon: Trophy,
-        isActive: pathname === "#",
-      },
-      {
-        title: "Mercado",
-        url: "/app/league/uuid/market",
-        icon: Gavel,
-        isActive: pathname === "/app/league/uuid/market",
-      },
-      {
-        title: "Negociações",
-        url: "#",
-        icon: Handshake,
-        isActive: pathname === "#",
-      },
-      {
-        title: "Financeiro",
-        url: "#",
-        icon: Landmark,
-        isActive: pathname === "#",
-      },
-    ],
-  };
+export interface SidebarNavItem {
+  title: string;
+  url: string;
+  icon: LucideIcon;
+  isActive: boolean;
+  badge?: string;
+}
+
+export function getMenuList(
+  pathname: string,
+  activeMembership: UserFederationMembership | null = null,
+  membershipsCount = 0,
+): {
+  navGlobal: SidebarNavItem[];
+  navClub: SidebarNavItem[];
+} {
+  const navGlobal: SidebarNavItem[] = [
+    {
+      title: "Minhas Federações",
+      url: "/app/my-federations",
+      icon: LayoutGrid,
+      isActive: pathname === "/app/my-federations",
+      badge: membershipsCount > 0 ? String(membershipsCount) : undefined,
+    },
+    {
+      title: "Explorar Federações",
+      url: "/app/federations",
+      icon: Globe,
+      isActive: pathname === "/app/federations",
+    },
+    {
+      title: "Nova Federação",
+      url: "/app/federations/new",
+      icon: PlusCircle,
+      isActive: pathname.startsWith("/app/federations/new"),
+    },
+  ];
+
+  if (!activeMembership) {
+    return { navGlobal, navClub: [] };
+  }
+
+  const fedId = activeMembership.federationId;
+  const fedBasePath = `/app/federations/${fedId}`;
+
+  const navClub: SidebarNavItem[] = [
+    {
+      title: "Painel da Federação",
+      url: "/app",
+      icon: LayoutDashboard,
+      isActive: pathname === "/app",
+    },
+    {
+      title: "Sala de Draft",
+      url: `${fedBasePath}/draft`,
+      icon: Dices,
+      isActive:
+        pathname === `${fedBasePath}/draft` ||
+        pathname.startsWith(`${fedBasePath}/draft/`),
+      badge: activeMembership.isLiveDraftPending ? "AO VIVO" : undefined,
+    },
+    {
+      title: "Classificação",
+      url: `${fedBasePath}/standings`,
+      icon: Trophy,
+      isActive:
+        pathname === `${fedBasePath}/standings` ||
+        pathname.startsWith(`${fedBasePath}/standings/`),
+    },
+    {
+      title: "Meu Elenco",
+      url: `${fedBasePath}/squad`,
+      icon: Shirt,
+      isActive:
+        pathname === `${fedBasePath}/squad` ||
+        pathname.startsWith(`${fedBasePath}/squad/`),
+    },
+    {
+      title: "Treinos",
+      url: `${fedBasePath}/training`,
+      icon: Dumbbell,
+      isActive:
+        pathname === `${fedBasePath}/training` ||
+        pathname.startsWith(`${fedBasePath}/training/`),
+    },
+    {
+      title: "Central de Jogos",
+      url: `${fedBasePath}/matches`,
+      icon: CalendarDays,
+      isActive:
+        pathname === `${fedBasePath}/matches` ||
+        pathname.startsWith(`${fedBasePath}/matches/`),
+    },
+    {
+      title: "Mercado & Leilões",
+      url: `/app/league/${fedId}/market`,
+      icon: Gavel,
+      isActive: pathname === `/app/league/${fedId}/market`,
+    },
+    {
+      title: "Financeiro",
+      url: `${fedBasePath}/finances`,
+      icon: Landmark,
+      isActive:
+        pathname === `${fedBasePath}/finances` ||
+        pathname.startsWith(`${fedBasePath}/finances/`),
+    },
+    {
+      title: "Vínculo & Clube",
+      url: `${fedBasePath}/onboarding`,
+      icon: UserCheck,
+      isActive: pathname === `${fedBasePath}/onboarding`,
+    },
+  ];
+
+  if (activeMembership.role !== "member") {
+    navClub.push({
+      title: "Convites",
+      url: `${fedBasePath}/invites`,
+      icon: Ticket,
+      isActive: pathname === `${fedBasePath}/invites`,
+    });
+  }
+
+  return { navGlobal, navClub };
 }

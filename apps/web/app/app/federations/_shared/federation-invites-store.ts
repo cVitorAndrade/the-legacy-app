@@ -8,6 +8,10 @@ import {
   type FederationOnboardingScenario,
 } from "../[federationId]/onboarding/_components/onboarding-mock-data";
 import {
+  loadCompletedDraftSummary,
+  type CompletedDraftSummarySnapshot,
+} from "../[federationId]/draft/_components/draft-room-store";
+import {
   CLUB_ONBOARDING_STORAGE_PREFIX,
   DEFAULT_CLUB_DRAW_SEED,
   type ClubBindingAuditEntry,
@@ -384,6 +388,49 @@ export function loadDeployedWizardScenario(): {
   }
 }
 
+export function applyCompletedDraftToClubs(
+  clubs: readonly OnboardingClub[],
+  completed: CompletedDraftSummarySnapshot | null,
+): OnboardingClub[] {
+  if (!completed) return [...clubs];
+
+  const patchByClubId = new Map(
+    completed.clubs.map((entry) => [entry.clubId, entry]),
+  );
+
+  return clubs.map((club) => {
+    const patch = patchByClubId.get(club.id);
+    if (!patch) return club;
+    return {
+      ...club,
+      averageOvr: patch.averageOvr,
+      squadCount: patch.squadCount,
+      budget: patch.remainingBudget,
+      highlightPlayers:
+        patch.highlightPlayers.length > 0
+          ? patch.highlightPlayers
+          : club.highlightPlayers,
+    };
+  });
+}
+
+export function applyCompletedDraftToScenario(
+  scenario: FederationOnboardingScenario,
+  completedOverride?: CompletedDraftSummarySnapshot | null,
+): FederationOnboardingScenario {
+  const completed =
+    completedOverride !== undefined
+      ? completedOverride
+      : loadCompletedDraftSummary(scenario.federationId);
+  if (!completed) return scenario;
+
+  return {
+    ...scenario,
+    isLiveDraftPending: false,
+    clubs: applyCompletedDraftToClubs(scenario.clubs, completed),
+  };
+}
+
 export function resolveFederationScenarioClient(
   federationId: string,
   initialScenario: FederationOnboardingScenario | null,
@@ -399,7 +446,7 @@ export function resolveFederationScenarioClient(
 
   if (initialScenario) {
     return {
-      scenario: initialScenario,
+      scenario: applyCompletedDraftToScenario(initialScenario),
       primaryInviteCodeOverride: deployedInviteCodeOverride,
     };
   }
@@ -407,14 +454,14 @@ export function resolveFederationScenarioClient(
   const catalogScenario = getCatalogOnboardingScenarioById(federationId);
   if (catalogScenario) {
     return {
-      scenario: catalogScenario,
+      scenario: applyCompletedDraftToScenario(catalogScenario),
       primaryInviteCodeOverride: deployedInviteCodeOverride,
     };
   }
 
   if (deployed && deployed.federationId === federationId) {
     return {
-      scenario: deployed.scenario,
+      scenario: applyCompletedDraftToScenario(deployed.scenario),
       primaryInviteCodeOverride: deployed.inviteCode,
     };
   }
@@ -535,16 +582,22 @@ export function resolveInviteByCodeClient(
   // 2. Procura na federação provisionada localmente pelo Passo 06 do Wizard
   const deployed = loadDeployedWizardScenario();
   if (deployed) {
+    const resolvedDeployedScenario = applyCompletedDraftToScenario(
+      deployed.scenario,
+    );
     const payload =
       loadPersistedFederationInvites(deployed.federationId) ??
-      buildSeededInvitesForScenario(deployed.scenario, deployed.inviteCode);
+      buildSeededInvitesForScenario(
+        resolvedDeployedScenario,
+        deployed.inviteCode,
+      );
     const matched = payload.invites.find(
       (item) => normalizeInviteCode(item.code) === normalizedCode,
     );
     if (matched) {
       return {
         federationId: deployed.federationId,
-        scenario: deployed.scenario,
+        scenario: resolvedDeployedScenario,
         invitesPayload: payload,
         invite: matched,
       };
@@ -553,8 +606,9 @@ export function resolveInviteByCodeClient(
 
   // 3. Procura nas federações do catálogo padrão
   for (const federationId of KNOWN_CATALOG_FEDERATION_IDS) {
-    const scenario = getCatalogOnboardingScenarioById(federationId);
-    if (!scenario) continue;
+    const rawScenario = getCatalogOnboardingScenarioById(federationId);
+    if (!rawScenario) continue;
+    const scenario = applyCompletedDraftToScenario(rawScenario);
     const payload =
       loadPersistedFederationInvites(federationId) ??
       buildSeededInvitesForScenario(scenario);
@@ -615,10 +669,10 @@ export function loadLiveClubsForFederation(
   fallbackClubs: readonly OnboardingClub[],
 ): OnboardingClub[] {
   const stored = loadStoredOnboardingPatch(federationId);
-  if (stored && stored.clubs.length > 0) {
-    return stored.clubs;
-  }
-  return [...fallbackClubs];
+  const completedDraft = loadCompletedDraftSummary(federationId);
+  const baseClubs =
+    stored && stored.clubs.length > 0 ? stored.clubs : fallbackClubs;
+  return applyCompletedDraftToClubs(baseClubs, completedDraft);
 }
 
 export function applyInviteRedemptionToOnboardingStorage(params: {
@@ -647,9 +701,15 @@ export function applyInviteRedemptionToOnboardingStorage(params: {
     ? [clubAuditEntry, ...baseAuditLog].slice(0, 50)
     : baseAuditLog;
 
-  let nextMemberClubId = existing?.currentMemberClubId ?? null;
-  let nextBindingOrigin = existing?.bindingOrigin ?? null;
-  let nextEnteredWithoutClub = existing?.enteredWithoutClub ?? false;
+  let nextMemberClubId = existing
+    ? existing.currentMemberClubId
+    : scenario.initialMemberClubId;
+  let nextBindingOrigin = existing
+    ? (existing.bindingOrigin ?? null)
+    : (scenario.initialBindingOrigin ?? null);
+  let nextEnteredWithoutClub = existing
+    ? existing.enteredWithoutClub
+    : scenario.initialEnteredWithoutClub;
   let nextGrantedStaffRole = existing?.grantedStaffRole ?? null;
 
   if (inviteKind === "club_locked" && assignedClubId) {
@@ -662,6 +722,8 @@ export function applyInviteRedemptionToOnboardingStorage(params: {
       assignedRole === "admin" || assignedRole === "commissioner"
         ? assignedRole
         : null;
+  } else if (inviteKind === "general") {
+    nextEnteredWithoutClub = nextMemberClubId === null;
   }
 
   const nextPatch: StoredOnboardingPatch = {

@@ -184,7 +184,7 @@ export function ClubBoundSuccessView({
               <Star className="size-3.5 text-quaternary" aria-hidden="true" />
               <span>Principais Destaques do Seu Elenco</span>
             </h3>
-            <ul className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+            <ul className="grid grid-cols-1 gap-2 md:grid-cols-3 md:group-data-[state=expanded]/sidebar-wrapper:grid-cols-1 lg:group-data-[state=expanded]/sidebar-wrapper:grid-cols-3">
               {club.highlightPlayers.map((player) => {
                 const posStyle = getPlayerPositionStyle(player.position);
                 return (
@@ -230,17 +230,29 @@ export function ClubBoundSuccessView({
         )}
 
         {isLiveDraftPending && (
-          <div className="relative z-10 flex items-start gap-2.5 rounded-md border border-secondary/35 bg-secondary/10 px-3.5 py-3 text-xs text-secondary">
-            <Dices className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-            <p className="font-sans leading-relaxed">
-              <strong className="font-heading uppercase">
-                Pronto para a Sala de Draft:
-              </strong>{" "}
-              seu clube já está vinculado! Assim que o organizador abrir o draft
-              de jogadores da temporada, você comandará{" "}
-              <strong className="text-foreground">{club.name}</strong> nas
-              escolhas.
-            </p>
+          <div className="relative z-10 flex flex-col gap-3 rounded-md border border-secondary/35 bg-secondary/10 px-3.5 py-3 text-xs text-secondary sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2.5">
+              <Dices className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <p className="font-sans leading-relaxed">
+                <strong className="font-heading uppercase">
+                  Pronto para a Sala de Draft:
+                </strong>{" "}
+                seu clube já está vinculado! Assim que o organizador abrir o
+                draft de jogadores da temporada, você comandará{" "}
+                <strong className="text-foreground">{club.name}</strong> nas
+                escolhas.
+              </p>
+            </div>
+            <Button
+              asChild
+              size="sm"
+              className="h-8 shrink-0 gap-1.5 bg-primary px-3 font-heading text-[10px] font-black uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+            >
+              <Link href={`/app/federations/${federationId}/draft`}>
+                <Dices className="size-3.5" aria-hidden="true" />
+                <span>Abrir Sala de Draft</span>
+              </Link>
+            </Button>
           </div>
         )}
 
@@ -256,22 +268,34 @@ export function ClubBoundSuccessView({
             <span>Liberar Clube (Testar Outro Fluxo)</span>
           </Button>
 
-          <div className="flex flex-col gap-2.5 sm:flex-row sm:items-center">
+          <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
             <Button
               asChild
               variant="outline"
               className="h-10 cursor-pointer gap-2 border-border/80 bg-card font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:text-secondary focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <Link href="/app/federations">Explorar Federações</Link>
+              <Link href="/app/my-federations">Minhas Federações</Link>
             </Button>
 
             <Button
               asChild
-              className="h-10 cursor-pointer gap-2 bg-primary px-5 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_18px_color-mix(in_srgb,var(--primary)_35%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
+              variant="outline"
+              className="h-10 cursor-pointer gap-2 border-secondary/45 bg-secondary/10 font-heading text-xs font-bold uppercase tracking-widest text-secondary hover:bg-secondary/20 hover:text-secondary focus-visible:ring-2 focus-visible:ring-ring"
             >
               <Link href={`/app/league/${federationId}/market`}>
                 <Gavel className="size-4" aria-hidden="true" />
-                <span>Acessar Painel da Liga</span>
+                <span>Mercado &amp; Leilões</span>
+              </Link>
+            </Button>
+
+            <Button
+              asChild
+              variant="default"
+              className="h-10 cursor-pointer gap-2 bg-primary px-5 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_18px_color-mix(in_srgb,var(--primary)_35%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
+            >
+              <Link href="/app">
+                <Shield className="size-4" aria-hidden="true" />
+                <span>Abrir Painel da Federação</span>
                 <ArrowRight className="size-4" aria-hidden="true" />
               </Link>
             </Button>

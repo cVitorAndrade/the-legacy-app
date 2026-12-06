@@ -1,0 +1,540 @@
+"use client";
+
+import { useRef, type KeyboardEvent } from "react";
+import Link from "next/link";
+import {
+  ArrowLeft,
+  Banknote,
+  Building2,
+  Calculator,
+  Coins,
+  FastForward,
+  Gavel,
+  Landmark,
+  LayoutDashboard,
+  Lock,
+  Plus,
+  ReceiptText,
+  Shirt,
+  TrendingUp,
+  Wallet,
+  type LucideIcon,
+} from "lucide-react";
+import {
+  Avatar,
+  AvatarFallback,
+  AvatarImage,
+} from "@repo/ui/components/ui/avatar";
+import { Button } from "@repo/ui/components/ui/button";
+import { cn } from "@repo/ui/lib/utils";
+import { useActiveFederation } from "../../../../../../components/active-federation-provider";
+import {
+  getFederationInitials,
+  getSafeImageUrl,
+} from "../../../_components/federation-types";
+import type { OnboardingClub } from "../../../_shared/club-assignment";
+import type { FederationOnboardingScenario } from "../../onboarding/_components/onboarding-mock-data";
+import {
+  FINANCE_VIEW_DESCRIPTORS,
+  formatFinanceCompact,
+  type ClubFinanceState,
+  type ClubPayrollSummary,
+  type FederationFinancePolicy,
+  type FinanceViewTab,
+  type LedgerBalanceSummary,
+} from "./finance-engine";
+
+const TAB_ICONS: Record<FinanceViewTab, LucideIcon> = {
+  overview: TrendingUp,
+  ledger: ReceiptText,
+  payroll: Banknote,
+  simulator: Calculator,
+  league: Building2,
+};
+
+interface FinancesHeaderProps {
+  scenario: FederationOnboardingScenario;
+  activeClub: OnboardingClub | null;
+  policy: FederationFinancePolicy;
+  financeState: ClubFinanceState | null;
+  balances: LedgerBalanceSummary | null;
+  payroll: ClubPayrollSummary | null;
+  activeTab: FinanceViewTab;
+  onSelectTab: (tab: FinanceViewTab) => void;
+  isMemberOfFederation: boolean;
+  isDraftLocked: boolean;
+  isStaffOrAdmin: boolean;
+  isEconomyFrozen: boolean;
+  onOpenAdjustmentDialog: () => void;
+  onOpenSettlementDialog: () => void;
+}
+
+export function FinancesHeader({
+  scenario,
+  activeClub,
+  policy,
+  financeState,
+  balances,
+  payroll,
+  activeTab,
+  onSelectTab,
+  isMemberOfFederation,
+  isDraftLocked,
+  isStaffOrAdmin,
+  isEconomyFrozen,
+  onOpenAdjustmentDialog,
+  onOpenSettlementDialog,
+}: FinancesHeaderProps) {
+  const { selectFederation } = useActiveFederation();
+  const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
+
+  const safeAvatarUrl = getSafeImageUrl(
+    activeClub?.logoUrl || scenario.logo,
+  );
+  const avatarFallback = activeClub
+    ? activeClub.abbreviation
+    : getFederationInitials(scenario.federationName);
+
+  const canOperateTreasury =
+    isStaffOrAdmin &&
+    policy.economyEnabled &&
+    !isDraftLocked &&
+    !isEconomyFrozen &&
+    Boolean(activeClub && financeState);
+
+  const canSettleRound =
+    canOperateTreasury &&
+    Boolean(
+      financeState &&
+        financeState.currentRoundNumber < policy.totalSeasonRounds,
+    );
+
+  const handleTabKeyDown = (
+    event: KeyboardEvent<HTMLButtonElement>,
+    index: number,
+  ) => {
+    const total = FINANCE_VIEW_DESCRIPTORS.length;
+    let nextIndex: number | null = null;
+    if (event.key === "ArrowRight") {
+      nextIndex = (index + 1) % total;
+    } else if (event.key === "ArrowLeft") {
+      nextIndex = (index - 1 + total) % total;
+    } else if (event.key === "Home") {
+      nextIndex = 0;
+    } else if (event.key === "End") {
+      nextIndex = total - 1;
+    }
+
+    if (nextIndex !== null) {
+      event.preventDefault();
+      const target = FINANCE_VIEW_DESCRIPTORS[nextIndex];
+      if (target) {
+        onSelectTab(target.key);
+        tabRefs.current[nextIndex]?.focus();
+      }
+    }
+  };
+
+  return (
+    <div className="flex flex-col gap-4">
+      {/* Breadcrumb + atalhos */}
+      <nav
+        aria-label="Navegação da federação"
+        className="flex flex-wrap items-center justify-between gap-3"
+      >
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <Link
+            href="/app/federations"
+            className="inline-flex items-center gap-1.5 font-heading font-bold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <ArrowLeft className="size-3.5" aria-hidden="true" />
+            <span>Federações</span>
+          </Link>
+          <span aria-hidden="true">/</span>
+          {isMemberOfFederation ? (
+            <button
+              type="button"
+              onClick={() =>
+                selectFederation(scenario.federationId, {
+                  navigateTo: "dashboard",
+                })
+              }
+              className="cursor-pointer font-heading font-bold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {scenario.federationName}
+            </button>
+          ) : (
+            <span className="font-heading font-bold uppercase tracking-wider text-muted-foreground">
+              {scenario.federationName}
+            </span>
+          )}
+          <span aria-hidden="true">/</span>
+          <span
+            aria-current="page"
+            className="font-heading font-bold uppercase tracking-wider text-primary"
+          >
+            Gestão Financeira
+          </span>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            asChild
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 border-border/80 bg-bento-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:bg-card hover:text-primary"
+          >
+            <Link href={`/app/federations/${scenario.federationId}/squad`}>
+              <Shirt className="size-3.5 text-primary" aria-hidden="true" />
+              <span>Elenco</span>
+            </Link>
+          </Button>
+          <Button
+            asChild
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 border-border/80 bg-bento-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:bg-card hover:text-secondary"
+          >
+            <Link href={`/app/league/${scenario.federationId}/market`}>
+              <Gavel className="size-3.5 text-secondary" aria-hidden="true" />
+              <span>Mercado</span>
+            </Link>
+          </Button>
+          <Button
+            asChild
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 border-border/80 bg-bento-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-primary/45 hover:bg-card hover:text-primary"
+          >
+            <Link href="/app">
+              <LayoutDashboard
+                className="size-3.5 text-primary"
+                aria-hidden="true"
+              />
+              <span>Painel</span>
+            </Link>
+          </Button>
+        </div>
+      </nav>
+
+      {/* Cabeçalho Hero da Tesouraria */}
+      <header className="relative overflow-hidden rounded-2xl border border-border/85 bg-bento-card shadow-2xl">
+        <div
+          aria-hidden="true"
+          className="h-1 w-full bg-linear-to-r from-primary via-secondary to-quaternary/80"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-14 -top-14 size-64 rounded-full bg-primary/10 blur-3xl"
+        />
+
+        <div className="relative z-10 flex flex-col gap-4 p-5 sm:p-6">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+            <div className="flex min-w-0 items-start gap-3.5 sm:gap-4">
+              <Avatar className="size-14 shrink-0 rounded-xl border border-primary/40 bg-card shadow-lg sm:size-16">
+                {safeAvatarUrl && (
+                  <AvatarImage
+                    src={safeAvatarUrl}
+                    alt={
+                      activeClub
+                        ? `Escudo de ${activeClub.name}`
+                        : `Escudo de ${scenario.federationName}`
+                    }
+                    className={
+                      activeClub ? "object-contain p-1.5" : "object-cover"
+                    }
+                  />
+                )}
+                <AvatarFallback className="rounded-xl bg-primary/12 font-heading text-base font-black uppercase text-primary">
+                  {avatarFallback}
+                </AvatarFallback>
+              </Avatar>
+
+              <div className="min-w-0 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-sm border px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest tabular-nums",
+                      !policy.economyEnabled
+                        ? "border-border/80 bg-muted/70 text-muted-foreground"
+                        : isEconomyFrozen
+                          ? "border-quaternary/45 bg-quaternary/12 text-quaternary"
+                          : isDraftLocked
+                            ? "border-secondary/45 bg-secondary/12 text-secondary"
+                            : "border-primary/40 bg-primary/12 text-primary",
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "size-1.5 rounded-full motion-safe:animate-pulse",
+                        !policy.economyEnabled
+                          ? "bg-muted-foreground"
+                          : isEconomyFrozen
+                            ? "bg-quaternary"
+                            : isDraftLocked
+                              ? "bg-secondary"
+                              : "bg-primary",
+                      )}
+                    />
+                    <span>
+                      {!policy.economyEnabled
+                        ? "Sem Economia Ativa"
+                        : isEconomyFrozen
+                          ? "Economia Congelada"
+                          : isDraftLocked
+                            ? "Pré-Temporada • Draft Pendente"
+                            : `Ledger Ativo • Rodada ${financeState?.currentRoundNumber ?? 0}/${policy.totalSeasonRounds}`}
+                    </span>
+                  </span>
+
+                  <span className="rounded-sm border border-border/80 bg-background/75 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground">
+                    {scenario.seasonLabel}
+                  </span>
+
+                  <span className="inline-flex items-center gap-1 rounded-sm border border-border/80 bg-background/75 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                    <Landmark
+                      className="size-3 text-secondary"
+                      aria-hidden="true"
+                    />
+                    <span>{policy.economyModelLabel}</span>
+                  </span>
+
+                  {balances?.integrityVerified && (
+                    <span className="inline-flex items-center gap-1 rounded-sm border border-primary/30 bg-background/75 px-2 py-0.5 font-mono text-[10px] font-semibold text-primary">
+                      <Lock className="size-2.5" aria-hidden="true" />
+                      <span>Append-Only</span>
+                    </span>
+                  )}
+                </div>
+
+                <h1 className="font-heading text-3xl font-black uppercase leading-none tracking-tighter text-foreground sm:text-4xl">
+                  Gestão{" "}
+                  <span className="text-accent-foreground drop-shadow-[0_0_8px_color-mix(in_srgb,var(--primary)_55%,transparent)]">
+                    Financeira
+                  </span>
+                </h1>
+
+                <p className="max-w-2xl font-sans text-xs leading-relaxed text-muted-foreground sm:text-sm">
+                  {activeClub ? (
+                    <>
+                      Tesouraria oficial do{" "}
+                      <strong className="text-foreground">
+                        {activeClub.name}
+                      </strong>
+                      : acompanhe o livro-razão imutável, controle de folha e
+                      teto salarial, simulador de mercado e projeção da
+                      temporada.
+                    </>
+                  ) : (
+                    <>
+                      Panorama financeiro, regras econômicas e tesouraria
+                      oficial da federação{" "}
+                      <strong className="text-foreground">
+                        {scenario.federationName}
+                      </strong>
+                      .
+                    </>
+                  )}
+                </p>
+              </div>
+            </div>
+
+            {/* Pílulas de Telemetria + Ações de Tesouraria Staff */}
+            <div className="flex shrink-0 flex-col items-start gap-2 lg:items-end">
+              {balances && payroll && (
+                <div className="flex flex-wrap gap-1.5 lg:justify-end">
+                  <span className="inline-flex items-center gap-1 rounded-md border border-primary/40 bg-primary/10 px-2.5 py-1 font-mono text-[10px] font-bold text-primary tabular-nums">
+                    <Coins className="size-3" aria-hidden="true" />
+                    <span>
+                      Livre{" "}
+                      {formatFinanceCompact(
+                        balances.availableBalance,
+                        policy.currencySymbol,
+                      )}
+                    </span>
+                  </span>
+
+                  {balances.escrowReserved > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-md border border-quaternary/45 bg-quaternary/10 px-2.5 py-1 font-mono text-[10px] font-bold text-quaternary tabular-nums">
+                      <Lock className="size-3" aria-hidden="true" />
+                      <span>
+                        Escrow{" "}
+                        {formatFinanceCompact(
+                          balances.escrowReserved,
+                          policy.currencySymbol,
+                        )}
+                      </span>
+                    </span>
+                  )}
+
+                  {policy.salariesEnabled && (
+                    <span
+                      className={cn(
+                        "inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-mono text-[10px] font-semibold tabular-nums",
+                        payroll.isOverSalaryCap
+                          ? "border-tertiary/55 bg-tertiary/12 text-tertiary"
+                          : "border-border/80 bg-background/75 text-muted-foreground",
+                      )}
+                    >
+                      <Wallet
+                        className={cn(
+                          "size-3",
+                          payroll.isOverSalaryCap
+                            ? "text-tertiary"
+                            : "text-secondary",
+                        )}
+                        aria-hidden="true"
+                      />
+                      <span>
+                        Folha{" "}
+                        {formatFinanceCompact(
+                          payroll.totalRoundSalary,
+                          policy.currencySymbol,
+                        )}
+                        /rod.
+                        {policy.salaryCapEnabled
+                          ? ` (${payroll.salaryCapUsagePercent}%)`
+                          : ""}
+                      </span>
+                    </span>
+                  )}
+                </div>
+              )}
+
+              {canOperateTreasury && (
+                <div className="flex flex-wrap items-center gap-2 pt-0.5">
+                  {policy.manualAdminAdjustmentEnabled && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={onOpenAdjustmentDialog}
+                      className="h-8 cursor-pointer gap-1.5 border-quaternary/50 bg-quaternary/10 px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-quaternary hover:bg-quaternary/20 hover:text-quaternary"
+                    >
+                      <Plus className="size-3.5" aria-hidden="true" />
+                      <span>Lançamento Manual</span>
+                    </Button>
+                  )}
+
+                  {canSettleRound && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      onClick={onOpenSettlementDialog}
+                      className="h-8 cursor-pointer gap-1.5 bg-primary px-3 font-heading text-[10px] font-black uppercase tracking-widest text-primary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_24%,transparent)] hover:bg-primary/90 hover:text-primary-foreground"
+                    >
+                      <FastForward className="size-3.5" aria-hidden="true" />
+                      <span>
+                        Fechar Rodada{" "}
+                        {String((financeState?.currentRoundNumber ?? 0) + 1).padStart(
+                          2,
+                          "0",
+                        )}
+                      </span>
+                    </Button>
+                  )}
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Barra de Abas */}
+          {policy.economyEnabled && !isDraftLocked && activeClub && (
+            <div className="flex flex-col gap-3 border-t border-border/70 pt-3.5 sm:flex-row sm:items-center sm:justify-between">
+              <div
+                role="tablist"
+                aria-label="Visões da Gestão Financeira"
+                className="flex flex-wrap items-center gap-2"
+              >
+                {FINANCE_VIEW_DESCRIPTORS.map((item, idx) => {
+                  const Icon = TAB_ICONS[item.key];
+                  const isActive = activeTab === item.key;
+                  const badgeValue =
+                    item.key === "ledger"
+                      ? String(balances?.entriesCount ?? 0)
+                      : item.key === "payroll"
+                        ? `${payroll?.totalPlayersCount ?? 0}`
+                        : item.key === "league"
+                          ? String(scenario.clubs.length)
+                          : null;
+
+                  return (
+                    <button
+                      key={item.key}
+                      ref={(el) => {
+                        tabRefs.current[idx] = el;
+                      }}
+                      id={`finances-tab-${item.key}`}
+                      type="button"
+                      role="tab"
+                      aria-selected={isActive}
+                      aria-controls={`finances-tabpanel-${item.key}`}
+                      tabIndex={isActive ? 0 : -1}
+                      onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                      onClick={() => onSelectTab(item.key)}
+                      className={cn(
+                        "inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        isActive
+                          ? item.key === "overview"
+                            ? "border-primary/65 bg-primary/14 text-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_18%,transparent)]"
+                            : item.key === "ledger"
+                              ? "border-secondary/65 bg-secondary/14 text-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--secondary)_18%,transparent)]"
+                              : item.key === "payroll"
+                                ? "border-quaternary/65 bg-quaternary/14 text-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--quaternary)_18%,transparent)]"
+                                : item.key === "simulator"
+                                  ? "border-primary/65 bg-primary/14 text-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_18%,transparent)]"
+                                  : "border-secondary/65 bg-secondary/14 text-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--secondary)_18%,transparent)]"
+                          : "border-border/75 bg-background/65 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground",
+                      )}
+                    >
+                      <Icon
+                        className={cn(
+                          "size-4",
+                          isActive
+                            ? item.key === "payroll"
+                              ? "text-quaternary"
+                              : item.key === "ledger" || item.key === "league"
+                                ? "text-secondary"
+                                : "text-primary"
+                            : "text-muted-foreground",
+                        )}
+                        aria-hidden="true"
+                      />
+                      <span className="font-heading text-[11px] font-black uppercase tracking-wider">
+                        {item.label}
+                      </span>
+                      {badgeValue && (
+                        <span
+                          className={cn(
+                            "rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums",
+                            isActive
+                              ? item.key === "payroll"
+                                ? "border-quaternary/45 bg-quaternary/18 text-quaternary"
+                                : "border-secondary/45 bg-secondary/18 text-secondary"
+                              : "border-border/80 bg-card text-muted-foreground",
+                          )}
+                        >
+                          {badgeValue}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {balances && (
+                <div className="hidden items-center gap-2 font-mono text-[10px] font-bold text-muted-foreground xl:flex tabular-nums">
+                  <span>Checksum</span>
+                  <span className="rounded-sm border border-border/75 bg-background/75 px-2 py-0.5 text-primary">
+                    {balances.ledgerChecksum}
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </header>
+    </div>
+  );
+}

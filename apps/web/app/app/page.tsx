@@ -1,3 +1,5 @@
-export default function Page() {
-  return <div className="">Page</div>;
+import { ActiveFederationDashboard } from "./_components/active-federation-dashboard";
+
+export default function AppHomePage() {
+  return <ActiveFederationDashboard />;
 }

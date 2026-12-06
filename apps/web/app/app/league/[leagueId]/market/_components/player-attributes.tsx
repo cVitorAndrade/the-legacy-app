@@ -1,3 +1,5 @@
+"use client";
+
 import {
   Accordion,
   AccordionContent,
@@ -5,142 +7,105 @@ import {
   AccordionTrigger,
 } from "@repo/ui/components/ui/accordion";
 import { Progress } from "@repo/ui/components/ui/progress";
+import { cn } from "@repo/ui/lib/utils";
 import {
   getProgressColorClass,
   getRatingTextColor,
 } from "../../../../../../lib/utils";
-import { cn } from "@repo/ui/lib/utils";
+import type { PositionCategory } from "../../../../../../types/players";
+import {
+  getPlayerGroupAverage,
+  PES6_ATTRIBUTE_GROUPS,
+  PES6_ATTRIBUTES_CATALOG,
+  type Pes6AttributeGroupKey,
+  type Pes6Attributes,
+} from "../../../../federations/[federationId]/training/_components/training-engine";
 
-const PLAYER_ATTRIBUTES = [
-  {
-    category: "Ritmo",
-    label: "",
-    attributes: [
-      { label: "Vel. máxima", value: "Top Speed", rating: 96 },
-      { label: "Aceleração", value: "Acceleration", rating: 96 },
-      { label: "Agilidade", value: "Agility", rating: 90 },
-      { label: "Equilíbrio", value: "Balance", rating: 93 },
-      { label: "Salto", value: "Jump", rating: 78 },
-      { label: "Resistência", value: "Stamina", rating: 89 },
-      { label: "Estabilidade", value: "Condition", rating: 88 },
-    ],
-  },
-  {
-    category: "Ataque & Finalização",
-    label: "",
-    attributes: [
-      { label: "Ataque", value: "Attack", rating: 88 },
-      { label: "Precisão", value: "Shot Accuracy", rating: 77 },
-      { label: "Potência", value: "Shot Power", rating: 80 },
-      { label: "Téc. de chute", value: "Shot Technique", rating: 94 },
-      { label: "Cabeçada", value: "Header", rating: 72 },
-      { label: "Prec. tiro livre", value: "Free Kick Accuracy", rating: 86 },
-      { label: "Efeito", value: "Curling", rating: 91 },
-    ],
-  },
-  {
-    category: "Passe & Criação",
-    label: "",
-    attributes: [
-      { label: "Prec. passe curto", value: "Short Pass Accuracy", rating: 86 },
-      { label: "Vel. passe curto", value: "Short Pass Speed", rating: 92 },
-      { label: "Prec. passe longo", value: "Long Pass Accuracy", rating: 89 },
-      { label: "Vel. passe longo", value: "Long Pass Speed", rating: 90 },
-      { label: "Trabalho em equipe", value: "Teamwork", rating: 88 },
-    ],
-  },
-  {
-    category: "Técnica & Controle",
-    label: "",
-    attributes: [
-      { label: "Prec. drible", value: "Dribble Accuracy", rating: 90 },
-      { label: "Vel. drible", value: "Dribble Speed", rating: 92 },
-      { label: "Técnica", value: "Technique", rating: 98 },
-      {
-        label: "Frequência de uso do pé fraco",
-        value: "Weak Foot Frequency",
-        rating: 80,
-      },
-      {
-        label: "Precisão com o pé fraco",
-        value: "Weak Foot Accuracy",
-        rating: 68,
-      },
-    ],
-  },
-  {
-    category: "Defesa & Mentalidade",
-    label: "",
-    attributes: [
-      { label: "Defesa", value: "Defense", rating: 75 },
-      { label: "Resposta", value: "Response", rating: 84 },
-      { label: "Agressividade", value: "Aggressiveness", rating: 82 },
-      { label: "Mentalidade", value: "Mentality", rating: 86 },
-    ],
-  },
-  {
-    category: "Goleiro",
-    label: "",
-    attributes: [
-      {
-        label: "Qualidades de goleiro",
-        value: "Goalkeeping Skills",
-        rating: 40,
-      },
-    ],
-  },
-];
+interface PlayerAttributesProps {
+  attributes: Pes6Attributes;
+  positionCategory: PositionCategory;
+}
 
-export default function PlayerAttributes() {
+function getDefaultOpenGroup(category: PositionCategory): Pes6AttributeGroupKey {
+  switch (category) {
+    case "GK":
+      return "goalkeeping";
+    case "DEF":
+      return "defense";
+    case "MID":
+      return "passing";
+    case "FWD":
+      return "shooting";
+  }
+}
+
+export function PlayerAttributes({
+  attributes,
+  positionCategory,
+}: PlayerAttributesProps) {
+  const visibleGroups = PES6_ATTRIBUTE_GROUPS.filter(
+    (group) => positionCategory === "GK" || group.key !== "goalkeeping",
+  );
+  const defaultOpenItem = `item-${getDefaultOpenGroup(positionCategory)}`;
+
   return (
-    <div className="bg-card border border-input p-3 rounded-md">
-      <h3 className="font-heading font-bold text-xs uppercase tracking-widest text-muted-foreground mb-3">
-        Atributos do Jogador
-      </h3>
+    <section
+      aria-label="Atributos do jogador no PES 6"
+      className="rounded-xl border border-border/85 bg-card p-4"
+    >
+      <div className="mb-3 flex items-center justify-between gap-2">
+        <h3 className="font-heading text-xs font-bold uppercase tracking-widest text-muted-foreground">
+          Atributos PES 6
+        </h3>
+        <span className="font-sans text-[10px] text-muted-foreground">
+          Escala 40–99 • Clique para expandir
+        </span>
+      </div>
 
       <Accordion
         type="multiple"
-        className="space-y-3 bg-card border-inputrounded-md"
+        defaultValue={[defaultOpenItem]}
+        className="space-y-2.5"
       >
-        {PLAYER_ATTRIBUTES.map(({ category, attributes }) => {
-          const accumulatedRating = Number(
-            (
-              attributes.reduce((acc, attribute) => acc + attribute.rating, 0) /
-              attributes.length
-            ).toFixed(0),
+        {visibleGroups.map((group) => {
+          const groupAttributes = PES6_ATTRIBUTES_CATALOG.filter(
+            (item) => item.group === group.key,
           );
+          const groupAverage = getPlayerGroupAverage(attributes, group.key);
 
           return (
             <AccordionItem
-              key={category}
-              value={`item-${category}`}
-              className="rounded-md border border-border px-4 bg-popover/75 data-[state=open]:bg-popover transition-colors"
+              key={group.key}
+              value={`item-${group.key}`}
+              className="rounded-lg border border-border/80 bg-background/75 px-3.5 transition-colors data-[state=open]:bg-background"
             >
-              <AccordionTrigger className="hover:no-underline group py-4">
-                <div className="flex flex-1 gap-4 items-center justify-between pr-4">
-                  <div className="flex flex-col items-start text-left">
-                    <span className="text-sm font-heading font-bold text-foreground/80 group-hover:text-primary transition-colors">
-                      {category}
+              <AccordionTrigger className="group py-3 hover:no-underline">
+                <div className="flex flex-1 items-center justify-between gap-4 pr-3">
+                  <div className="flex min-w-0 flex-col items-start text-left">
+                    <span className="font-heading text-sm font-bold text-foreground transition-colors group-hover:text-primary">
+                      {group.label}
                     </span>
-                    <span className="text-sm text-muted-foreground font-semibold line-clamp-1">
-                      {attributes.map(({ label }) => label).join(", ")}.
+                    <span className="line-clamp-1 font-sans text-xs text-muted-foreground">
+                      {groupAttributes.map((attr) => attr.label).join(", ")}
                     </span>
                   </div>
-                  <div className="flex flex-col items-end">
+
+                  <div className="flex shrink-0 flex-col items-end">
                     <span
                       className={cn(
-                        "font-heading text-xl font-black leading-none",
-                        getRatingTextColor(accumulatedRating),
+                        "font-heading text-lg font-black leading-none tabular-nums",
+                        getRatingTextColor(groupAverage),
                       )}
                     >
-                      {accumulatedRating}
+                      {groupAverage}
                     </span>
 
                     <Progress
-                      value={accumulatedRating}
+                      value={groupAverage}
+                      aria-label={`Média de ${group.label}: ${groupAverage}`}
                       className={cn(
-                        "mt-1 h-1 w-16 bg-muted [&>div]:transition-all [&>div]:duration-300 [&>div]:ease-in-out",
-                        getProgressColorClass(accumulatedRating),
+                        "mt-1.5 h-1 w-14 bg-muted [&>div]:transition-transform [&>div]:duration-200",
+                        getProgressColorClass(groupAverage),
                       )}
                     />
                   </div>
@@ -148,35 +113,41 @@ export default function PlayerAttributes() {
               </AccordionTrigger>
 
               <AccordionContent>
-                <div className="grid grid-cols-1 gap-3 px-1 pb-2 pt-1">
-                  {attributes.map(({ label, rating }) => (
-                    <div className="flex flex-col gap-1.5" key={label}>
-                      <div className="flex justify-between text-[12px] font-bold text-muted-foreground tracking-widest uppercase">
-                        <span>{label}</span>
-                        <span
+                <div className="grid grid-cols-1 gap-2.5 pb-2 pt-1">
+                  {groupAttributes.map((attr) => {
+                    const value = attributes[attr.key];
+                    return (
+                      <div key={attr.key} className="flex flex-col gap-1">
+                        <div className="flex items-center justify-between text-[11px] font-semibold">
+                          <span className="text-muted-foreground">
+                            {attr.label}
+                          </span>
+                          <span
+                            className={cn(
+                              "font-heading font-black tabular-nums",
+                              getRatingTextColor(value),
+                            )}
+                          >
+                            {value}
+                          </span>
+                        </div>
+                        <Progress
+                          value={value}
+                          aria-label={`${attr.label}: ${value}`}
                           className={cn(
-                            "text-foreground font-black tabular-nums",
-                            getRatingTextColor(rating),
+                            "h-1 w-full bg-muted/80 [&>div]:transition-transform [&>div]:duration-200",
+                            getProgressColorClass(value),
                           )}
-                        >
-                          {rating}
-                        </span>
+                        />
                       </div>
-                      <Progress
-                        value={rating}
-                        style={
-                          { "--rating": `${rating}%` } as React.CSSProperties
-                        }
-                        className="h-0.5 w-full opacity-80 [&>div]:!transform-none [&>div]:w-full [&>div]:rounded-l-full [&>div]:bg-[linear-gradient(to_right,var(--rating-common)_0%,var(--rating-common)_74%,var(--rating-good)_75%,var(--rating-good)_79%,var(--rating-great)_80%,var(--rating-great)_89%,var(--rating-elite)_90%,var(--rating-elite)_100%)] [&>div]:[clip-path:inset(0_calc(100%-var(--rating))_0_0)] transition-[clip-path] duration-300 ease-in-out"
-                      />
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               </AccordionContent>
             </AccordionItem>
           );
         })}
       </Accordion>
-    </div>
+    </section>
   );
 }

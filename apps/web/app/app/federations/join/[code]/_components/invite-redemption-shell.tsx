@@ -64,6 +64,10 @@ import {
   savePersistedFederationInvites,
   type ResolvedInviteLookup,
 } from "../../../_shared/federation-invites-store";
+import {
+  notifyUserMembershipsChanged,
+  saveActiveFederationId,
+} from "../../../_shared/user-memberships-store";
 import { formatCompactCurrencyAmount } from "../../../new/finances/_components/finances-types";
 
 interface InviteRedemptionShellProps {
@@ -167,7 +171,9 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
       isHydrated: true,
       lookup,
       liveClubs,
-      currentMemberClubId: storedPatch?.currentMemberClubId ?? null,
+      currentMemberClubId: storedPatch
+        ? storedPatch.currentMemberClubId
+        : lookup.scenario.initialMemberClubId,
       nowIso,
     });
     setRedeemError(null);
@@ -204,9 +210,10 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
     const isClubBound =
       completed.redirectTarget === "club_bound" && completed.assignedClub;
 
-    const primaryHref = isStaff
-      ? `/app/federations/${completed.federationId}/invites`
-      : `/app/federations/${completed.federationId}/onboarding`;
+    const primaryHref =
+      isClubBound || isStaff
+        ? "/app"
+        : `/app/federations/${completed.federationId}/onboarding`;
 
     return (
       <div className="mx-auto flex max-w-2xl flex-col gap-5 pb-12 pt-6">
@@ -291,12 +298,18 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
                 variant="default"
                 className="h-11 gap-2 bg-primary px-6 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_18px_color-mix(in_srgb,var(--primary)_35%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
               >
-                <Link href={primaryHref}>
+                <Link
+                  href={primaryHref}
+                  onClick={() => {
+                    saveActiveFederationId(completed.federationId);
+                    notifyUserMembershipsChanged();
+                  }}
+                >
                   <span>
                     {isClubBound
-                      ? "Abrir Painel do Meu Clube"
+                      ? "Abrir Painel da Federação"
                       : isStaff
-                        ? "Abrir Central de Convites"
+                        ? "Abrir Painel da Federação (Staff)"
                         : "Avançar para Escolha de Clube"}
                   </span>
                   <ArrowRight className="size-4" aria-hidden="true" />
@@ -310,9 +323,21 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
                   className="h-11 border-border/80 bg-background/70 px-5 font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:bg-card hover:text-foreground"
                 >
                   <Link
-                    href={`/app/federations/${completed.federationId}/onboarding`}
+                    href={`/app/federations/${completed.federationId}/invites`}
                   >
-                    <span>Ir para Vínculos da Federação</span>
+                    <span>Central de Convites</span>
+                  </Link>
+                </Button>
+              )}
+
+              {isClubBound && (
+                <Button
+                  asChild
+                  variant="outline"
+                  className="h-11 border-border/80 bg-background/70 px-5 font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:bg-card hover:text-foreground"
+                >
+                  <Link href="/app/my-federations">
+                    <span>Ver Minhas Federações</span>
                   </Link>
                 </Button>
               )}
@@ -497,6 +522,8 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
       inviteKind: invite.kind,
       clubAuditEntry: result.clubAuditEntry,
     });
+    saveActiveFederationId(scenario.federationId);
+    notifyUserMembershipsChanged();
 
     setRedeemError(null);
     setCompleted({

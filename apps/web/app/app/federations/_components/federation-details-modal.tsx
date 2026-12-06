@@ -51,6 +51,8 @@ export interface FederationDetailsModalProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   primaryHref?: string;
+  primaryLabelOverride?: string;
+  isAlreadyMember?: boolean;
   onPrimaryAction?: (federation: Federation) => void;
   actions?: ReactNode;
 }
@@ -83,6 +85,8 @@ export function FederationDetailsModal({
   open,
   onOpenChange,
   primaryHref,
+  primaryLabelOverride,
+  isAlreadyMember = false,
   onPrimaryAction,
   actions,
 }: FederationDetailsModalProps) {
@@ -109,25 +113,36 @@ export function FederationDetailsModal({
 
   const hasPrimaryTrigger = Boolean(primaryHref || onPrimaryAction);
   const canJoinWaitlist =
+    !isAlreadyMember &&
     effectiveStatus === "full" &&
     federation.clubAssignment?.allowWaitlistWhenFull === true &&
     hasPrimaryTrigger;
   const waitlistVisual = canJoinWaitlist ? getWaitlistActionVisual() : null;
   const isPrimaryDisabled =
-    (config.isUnavailable && !canJoinWaitlist) || !hasPrimaryTrigger;
+    (!isAlreadyMember && config.isUnavailable && !canJoinWaitlist) ||
+    !hasPrimaryTrigger;
 
   const primaryButtonClassName = cn(
     "h-9 gap-2 rounded-md px-4 font-heading text-xs font-bold uppercase tracking-widest transition-colors motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card disabled:opacity-65",
     !isPrimaryDisabled && "cursor-pointer",
-    waitlistVisual ? waitlistVisual.ctaClass : config.ctaClass,
+    isAlreadyMember
+      ? "bg-primary text-primary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_25%,transparent)] hover:bg-primary/90 hover:text-primary-foreground"
+      : waitlistVisual
+        ? waitlistVisual.ctaClass
+        : config.ctaClass,
   );
 
   const primaryContent = (
     <>
       {waitlistVisual
         ? waitlistVisual.icon
-        : renderFederationActionIcon(effectiveStatus)}
-      <span>{waitlistVisual ? waitlistVisual.label : config.actionLabel}</span>
+        : renderFederationActionIcon(
+            isAlreadyMember ? "open" : effectiveStatus,
+          )}
+      <span>
+        {primaryLabelOverride ??
+          (waitlistVisual ? waitlistVisual.label : config.actionLabel)}
+      </span>
       <span className="sr-only"> — {federation.name}</span>
     </>
   );

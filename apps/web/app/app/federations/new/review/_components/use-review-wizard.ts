@@ -8,6 +8,10 @@ import {
   type ClubAssignmentPolicy,
 } from "../../../_shared/club-assignment";
 import {
+  notifyUserMembershipsChanged,
+  saveActiveFederationId,
+} from "../../../_shared/user-memberships-store";
+import {
   WIZARD_ROUTES,
   WIZARD_STORAGE_KEYS,
 } from "../../_shared/wizard-steps";
@@ -1168,6 +1172,7 @@ export function useReviewWizard(allPlayers: TablePlayer[]) {
             window.sessionStorage.removeItem(
               WIZARD_STORAGE_KEYS.deployedFederation,
             );
+            notifyUserMembershipsChanged();
           }
         }
       }
@@ -1341,6 +1346,8 @@ export function useReviewWizard(allPlayers: TablePlayer[]) {
             manifestSnapshot: manifest,
           }),
         );
+        saveActiveFederationId(receipt.federationId);
+        notifyUserMembershipsChanged();
         dispatch({ type: "COMPLETE_DEPLOY", receipt, manifest });
       } catch {
         dispatch({
@@ -1433,6 +1440,7 @@ export function useReviewWizard(allPlayers: TablePlayer[]) {
       window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.step5Draft);
       window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.step6Review);
       window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.deployedFederation);
+      notifyUserMembershipsChanged();
     } catch {
       // Continua mesmo sem acesso ao storage
     }
@@ -1448,6 +1456,7 @@ export function useReviewWizard(allPlayers: TablePlayer[]) {
     clearPendingTimers();
     try {
       window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.deployedFederation);
+      notifyUserMembershipsChanged();
     } catch {
       // Ignora erro de storage
     }
