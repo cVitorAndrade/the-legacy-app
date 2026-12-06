@@ -10,17 +10,19 @@ import {
   SidebarHeader,
   SidebarRail,
 } from "@repo/ui/components/ui/sidebar";
+import { useLogout } from "../hooks/use-auth-actions";
 import { getMenuList } from "../lib/menu-list";
+import { useAuthStore } from "../store/auth.store";
 import { useActiveFederation } from "./active-federation-provider";
 import { NavClub } from "./nav-club";
 import { NavMain } from "./nav-main";
 import { NavUser } from "./nav-user";
 import { TeamSwitcher } from "./team-switcher";
 
-const DEFAULT_USER = {
-  name: "Você (Técnico)",
-  email: "voce_pes6@thelegacy.gg",
-  avatar: "",
+const FALLBACK_USER = {
+  name: "Técnico",
+  email: "",
+  avatar: null,
 };
 
 function AppSidebarNavigation() {
@@ -53,6 +55,21 @@ function AppSidebarNavigation() {
   );
 }
 
+function AppSidebarFooterUser() {
+  const authUser = useAuthStore((state) => state.user);
+  const { logout } = useLogout();
+
+  const navUser = authUser
+    ? {
+        name: authUser.name.trim() || authUser.username || FALLBACK_USER.name,
+        email: authUser.email,
+        avatar: null,
+      }
+    : FALLBACK_USER;
+
+  return <NavUser user={navUser} onLogout={logout} />;
+}
+
 export function AppSidebar({ ...props }: ComponentProps<typeof Sidebar>) {
   return (
     <Sidebar collapsible="icon" {...props}>
@@ -63,7 +80,7 @@ export function AppSidebar({ ...props }: ComponentProps<typeof Sidebar>) {
         <AppSidebarNavigation />
       </SidebarContent>
       <SidebarFooter>
-        <NavUser user={DEFAULT_USER} />
+        <AppSidebarFooterUser />
       </SidebarFooter>
       <SidebarRail />
     </Sidebar>

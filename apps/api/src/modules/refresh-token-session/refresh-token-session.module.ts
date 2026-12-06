@@ -7,6 +7,7 @@ import { RefreshTokenSessionRepository } from './domain/repositories/refresh-tok
 import { PrismaRefreshTokenSessionRepository } from './infrastructure/database/prisma/repositories/prisma-refresh-token-session.repository';
 import { FindRefreshTokenSessionByTokenHashUseCase } from './application/use-cases/find-refresh-token-session-by-token-hash/find-refresh-token-session-by-token-hash.use-case';
 import { RevokeRefreshTokenSessionUseCase } from './application/use-cases/revoke-refresh-token-session/revoke-refresh-token-session.use-case';
+import { RevokeRefreshTokenSessionIfActiveUseCase } from './application/use-cases/revoke-refresh-token-session-if-active/revoke-refresh-token-session-if-active.use-case';
 import { RevokeAllRefreshTokenSessionsByFamilyIdUseCase } from './application/use-cases/revoke-all-refresh-token-sessions-by-family-id/revoke-all-refresh-token-sessions-by-family-id.use-case';
 import { UpdateRefreshTokenSessionUseCase } from './application/use-cases/update-refresh-token-session/update-refresh-token-session.use-case';
 
@@ -26,6 +27,7 @@ import { UpdateRefreshTokenSessionUseCase } from './application/use-cases/update
     CreateRefreshTokenSessionUseCase,
     FindRefreshTokenSessionByTokenHashUseCase,
     RevokeRefreshTokenSessionUseCase,
+    RevokeRefreshTokenSessionIfActiveUseCase,
     RevokeAllRefreshTokenSessionsByFamilyIdUseCase,
     UpdateRefreshTokenSessionUseCase,
   ],
@@ -34,6 +36,7 @@ import { UpdateRefreshTokenSessionUseCase } from './application/use-cases/update
     CreateRefreshTokenSessionUseCase,
     FindRefreshTokenSessionByTokenHashUseCase,
     RevokeRefreshTokenSessionUseCase,
+    RevokeRefreshTokenSessionIfActiveUseCase,
     RevokeAllRefreshTokenSessionsByFamilyIdUseCase,
     UpdateRefreshTokenSessionUseCase,
   ],

@@ -353,6 +353,7 @@ pnpm dev
 - [Especificação Binária do Option File PES 6 — PC e PS2](docs/ai/opt-formato.md)
 - [Chaves Criptográficas e Tabelas de Lookup do OPT](docs/ai/opt-chaves-e-tabelas.md)
 - [ADR 0001 — Tenant `Federation`, Tempo Real e Arquitetura do OPT](docs/adr/0001-arquitetura-opt-e-tenant-federation.md)
+- [ADR 0002 — Modelagem de Competições por Fases (`CompetitionStage`)](docs/adr/0002-modelagem-competicoes-por-stages.md)
 - [Diretrizes Gerais do Repositório (`AGENTS.md`)](AGENTS.md)
 - [Arquitetura do Backend (`apps/api/AGENTS.md`)](apps/api/AGENTS.md)
 - [Arquitetura do Frontend (`apps/web/AGENTS.md`)](apps/web/AGENTS.md)

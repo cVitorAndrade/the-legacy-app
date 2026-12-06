@@ -57,9 +57,9 @@ apps/api/src/
 6. **Transações (`TransactionManagerService`):**
    - O `DatabaseModule` envolve o `PrismaService` em um `Proxy` conectado ao `TransactionHost` do `nestjs-cls`.
    - Quando um Use Case executa escrita em múltiplos repositórios/casos de uso que precisam ser atômicos, injete `TransactionManagerService` e envolva as chamadas em `await this.transactionManagerService.execute(async () => { ... })`. Não passe objetos `tx` manualmente pelas assinaturas dos repositórios.
-7. **Tratamento de Erros (`ApplicationError`):**
-   - Erros de regra de negócio herdam de `ApplicationError` (`src/shared/domain/errors/application.error.ts`) e ficam em `application/errors/<name>.error.ts`.
-   - Ao criar um novo erro de aplicação que exija status HTTP diferente de `400 Bad Request` (ex.: `409 Conflict`, `401 Unauthorized`, `403 Forbidden`, `404 Not Found`), registre-o no mapa `errorToHttpMap` dentro de `src/shared/infrastructure/http/filters/application-error.filter.ts`.
+7. **Tratamento de Erros (`ApplicationError` / `DomainError`):**
+   - Erros de negócio herdam de `ApplicationError` (`src/shared/domain/errors/application.error.ts`) ou `DomainError` (`src/shared/domain/errors/domain.error.ts`, default `kind: 'DOMAIN_RULE'`), declarando sempre `code` estável, `kind` agnóstico de transporte (`BAD_INPUT | DOMAIN_RULE | UNAUTHENTICATED | FORBIDDEN | NOT_FOUND | CONFLICT`) e mensagem em pt-BR.
+   - O `ApplicationErrorFilter` (`src/shared/infrastructure/http/filters/application-error.filter.ts`) traduz `kind` na borda HTTP (`400`, `422`, `401`, `403`, `404`, `409`) devolvendo `{ statusCode, error, code, message, details? }`.
 8. **DTOs & Validação HTTP:**
    - DTOs de entrada ficam em `infrastructure/http/dtos/` com sufixo `RequestDto`, validados com decorators do `class-validator` (`@IsString()`, `@IsNotEmpty()`, `@IsEmail()`, `@MinLength()`, etc.) e propriedades com definite assignment (`field!: string;`).
    - O `ValidationPipe` global já está configurado com `whitelist: true`, `forbidNonWhitelisted: true` e `transform: true`.

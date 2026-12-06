@@ -24,7 +24,8 @@ Leia este arquivo ao tocar em regra de negócio, nomes de domínio ou fluxo de p
 | pt-BR | Código | Definição |
 | --- | --- | --- |
 | Federação | `Federation` | Entidade máxima e unidade de isolamento multi-tenant (`federationId`). Não há `Organization` acima. |
-| Competição | `Competition` | Liga (pontos corridos/divisões) ou Copa (grupos/mata-mata) dentro de uma temporada da federação. |
+| Competição | `Competition` | Liga (divisão) ou Copa dentro de uma temporada da federação, composta por um pipeline ordenado de `CompetitionStage`. |
+| Fase de Competição | `CompetitionStage` | Etapa pura de uma competição (`LEAGUE`, `GROUP_STAGE` ou `KNOCKOUT`), com ordem, regras próprias e transição de classificados para a fase seguinte. |
 | Temporada | `Season` | Ciclo competitivo da federação, com calendário, fases e arquivo `.opt` base associado. |
 | Técnico | `Manager` (`FederationMember`) | Participante vinculado a uma federação com papel (`owner \| admin \| commissioner \| member`) e clube opcional. |
 | Clube | `Club` | Time dentro da federação (com `optClubIndex` `0..139` quando oriundo de OPT). |
@@ -79,6 +80,19 @@ Leia este arquivo ao tocar em regra de negócio, nomes de domínio ou fluxo de p
 - **Painel Expandido da Federação Ativa (`/app`) e Seletor Global (`TeamSwitcher` + `AppHeaderHud`):** a tela inicial autenticada foca integralmente na federação ativa em formato de centro de comando (hero com capa e KPIs, próximo confronto, classificação por divisão, espinha dorsal do elenco, economia/mercado, estrutura da liga e atividade recente). O seletor na Sidebar (`Alt+1`–`Alt+9`) e a barra de troca rápida atualizam `/app` instantaneamente.
 - **Visão Consolidada de Todas as Federações (`/app/my-federations`):** panorama completo de todos os clubes, cargos e pendências do usuário em modo **Grade** ou **Tabela Comparativa**, com atalho direto para colocar qualquer federação em foco em `/app`.
 - **Páginas Próprias por Área (sem hub por abas):** cada funcionalidade da federação possui sua própria página dedicada (ex.: **Mercado & Leilões**, **Vínculo de Clube**, **Central de Convites**, e as futuras páginas próprias de elenco, jogos, competições e financeiro).
+
+### Competições por Fases (`Competition` → `CompetitionStage`)
+- **Pipeline ordenado de fases puras:** toda competição (liga ou copa) é modelada como uma sequência ordenada de `CompetitionStage`, cada uma com um único tipo puro:
+  1. `LEAGUE`: tabela única de pontos corridos (turno único ou ida/volta, critérios de desempate e zonas).
+  2. `GROUP_STAGE`: grupos (`StageGroup`) com tabela de classificação independente por grupo e número configurável de classificados por grupo.
+  3. `KNOCKOUT`: chaveamento eliminatório (`KnockoutRound` + `KnockoutTie`) em jogo único ou ida/volta, final configurável, regra de gol fora/pênaltis e disputa opcional de 3º lugar.
+- **Compilação automática a partir do Wizard:** os 5 formatos configuráveis na UI são compilados deterministicamente no deploy da federação (`POST /federations/deploy`):
+  - Liga `points` → `[Stage 1: LEAGUE]`
+  - Liga `points_knockout` → `[Stage 1: LEAGUE] → [Stage 2: KNOCKOUT (Playoffs)]`
+  - Copa `knockout` → `[Stage 1: KNOCKOUT]`
+  - Copa `groups_knockout` → `[Stage 1: GROUP_STAGE] → [Stage 2: KNOCKOUT]`
+  - Copa `league_knockout` → `[Stage 1: LEAGUE] → [Stage 2: KNOCKOUT]`
+- **Unificação operacional:** `StageStanding` unifica classificação de `LEAGUE` (`groupId = null`) e `GROUP_STAGE` (`groupId != null`); `KnockoutRound`/`KnockoutTie` unificam mata-matas de copas e playoffs de ligas; `Match` sempre aponta para `stageId` (+ `groupId?` ou `knockoutTieId?` + `legNumber?`); e `CompetitionQualificationRule` suporta entrada na fase inicial (`initial`) ou com *bye* direto no mata-mata (`knockout_bye`).
 
 ### Draft
 - A organização configura um **conjunto de regras** por liga: cotas exatas por categoria posicional (`GK`, `DEF`, `MID`, `FWD`), faixas mínimas de Overall (ex.: `90–99`, `85–89`, `80–84`, `70–79`), pré-alocações e regras de turno/leilão de abertura.

@@ -1,12 +1,12 @@
 import { Injectable } from '@nestjs/common';
 import { FindUserByEmailUseCase } from 'src/modules/user/application/use-cases/find-user-by-email/find-user-by-email.use-case';
-import { InvalidCredentialsError } from '../../erros/invalid-credentials.error';
+import { InvalidCredentialsError } from '../../errors/invalid-credentials.error';
 import { UserStatus } from 'src/modules/user/domain/enums/user-status.enum';
 import { FindIdentityByProviderAndUserIdUseCase } from 'src/modules/identity/application/use-cases/find-identity-by-provider-and-user-id/find-identity-by-provider-and-user-id.use-case';
 import { AuthProvider } from 'src/shared/domain/enums/auth-provider.enum';
 import { HasheProvider } from 'src/shared/application/cryptography/protocols/hasher.protocol';
+import { AuthTokenProvider } from 'src/shared/application/cryptography/protocols/auth-token.protocol';
 import { CreateRefreshTokenSessionUseCase } from 'src/modules/refresh-token-session/application/use-cases/create-refresh-token-session/create-refresh-token-session.use-case';
-import { AuthTokenService } from 'src/shared/infrastructure/cryptography/services/auth-token.service';
 
 interface LoginLocalRequest {
   email: string;
@@ -22,7 +22,7 @@ export class LocalLoginUseCase {
     private readonly findIdentityByProviderAndUserIdUseCase: FindIdentityByProviderAndUserIdUseCase,
     private readonly createRefreshTokenSession: CreateRefreshTokenSessionUseCase,
     private readonly hashProvider: HasheProvider,
-    private readonly authTokenService: AuthTokenService,
+    private readonly authTokenProvider: AuthTokenProvider,
   ) {}
 
   async execute(loginLocalRequest: LoginLocalRequest) {
@@ -35,7 +35,6 @@ export class LocalLoginUseCase {
       provider: AuthProvider.LOCAL,
       userId: user.id,
     });
-    console.log({ identity });
 
     if (!identity) throw new InvalidCredentialsError();
 
@@ -47,7 +46,6 @@ export class LocalLoginUseCase {
     const isActiveUser = user.status === UserStatus.ACTIVE;
 
     if (!isActiveUser || !isPasswordValid) {
-      console.log({ isActiveUser, isPasswordValid });
       throw new InvalidCredentialsError();
     }
 
@@ -58,11 +56,12 @@ export class LocalLoginUseCase {
         userId: user.id,
       });
 
-    const accessToken = this.authTokenService.createAccessToken({
+    const accessToken = this.authTokenProvider.createAccessToken({
       sub: user.id,
       email: user.email,
       name: user.name,
       username: user.username,
+      role: user.role,
       sessionId,
     });
 
@@ -74,6 +73,7 @@ export class LocalLoginUseCase {
         email: user.email,
         name: user.name,
         username: user.username,
+        role: user.role,
       },
     };
   }

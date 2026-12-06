@@ -4,5 +4,5 @@ export abstract class TokenProvider {
     secret: string,
     expiresIn: string | number,
   ): string;
-  abstract verify<T = any>(token: string, secret: string): T;
+  abstract verify<T = unknown>(token: string, secret: string): T;
 }

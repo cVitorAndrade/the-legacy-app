@@ -1,18 +1,42 @@
-import { Injectable, UnauthorizedException } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { CreateRefreshTokenSessionUseCase } from 'src/modules/refresh-token-session/application/use-cases/create-refresh-token-session/create-refresh-token-session.use-case';
 import { FindRefreshTokenSessionByTokenHashUseCase } from 'src/modules/refresh-token-session/application/use-cases/find-refresh-token-session-by-token-hash/find-refresh-token-session-by-token-hash.use-case';
 import { RevokeAllRefreshTokenSessionsByFamilyIdUseCase } from 'src/modules/refresh-token-session/application/use-cases/revoke-all-refresh-token-sessions-by-family-id/revoke-all-refresh-token-sessions-by-family-id.use-case';
-import { RevokeRefreshTokenSessionUseCase } from 'src/modules/refresh-token-session/application/use-cases/revoke-refresh-token-session/revoke-refresh-token-session.use-case';
+import { RevokeRefreshTokenSessionIfActiveUseCase } from 'src/modules/refresh-token-session/application/use-cases/revoke-refresh-token-session-if-active/revoke-refresh-token-session-if-active.use-case';
 import { FindUserByIdUseCase } from 'src/modules/user/application/use-cases/find-user-by-id/find-user-by-id.use-case';
 import { UserStatus } from 'src/modules/user/domain/enums/user-status.enum';
+import { AuthTokenProvider } from 'src/shared/application/cryptography/protocols/auth-token.protocol';
 import { TokenHashProvider } from 'src/shared/application/cryptography/protocols/token-hash.protocol';
-import { AuthTokenService } from 'src/shared/infrastructure/cryptography/services/auth-token.service';
+import { TransactionManagerService } from 'src/shared/application/database/protocols/transaction-manager.protocol';
+import { Clock } from 'src/shared/domain/protocols/clock.protocol';
+import { InactiveUserError } from '../../errors/inactive-user.error';
+import { InvalidRefreshTokenError } from '../../errors/invalid-refresh-token.error';
+import { RefreshTokenExpiredError } from '../../errors/refresh-token-expired.error';
+import { RefreshTokenReusedError } from '../../errors/refresh-token-reused.error';
 
 interface RefreshTokenRequest {
   rawRefreshToken: string;
   device: string;
   ipAddress: string;
 }
+
+type RotationAttemptResult =
+  | {
+      outcome: 'ROTATED';
+      newRawToken: string;
+      newSessionId: string;
+      user: {
+        id: string;
+        email: string;
+        name: string;
+        username: string;
+        role: string;
+      };
+    }
+  | {
+      outcome: 'REUSED';
+      familyId: string;
+    };
 
 @Injectable()
 export class RefreshTokenUseCase {
@@ -21,9 +45,11 @@ export class RefreshTokenUseCase {
     private readonly findRefreshTokenSessionByTokenHashUseCase: FindRefreshTokenSessionByTokenHashUseCase,
     private readonly findUserByIdUseCase: FindUserByIdUseCase,
     private readonly createRefreshTokenSessionUseCase: CreateRefreshTokenSessionUseCase,
-    private readonly revokeRefrehTokenSessionUseCase: RevokeRefreshTokenSessionUseCase,
+    private readonly revokeRefreshTokenSessionIfActiveUseCase: RevokeRefreshTokenSessionIfActiveUseCase,
     private readonly revokeAllRefreshTokenSessionsByFamilyIdUseCase: RevokeAllRefreshTokenSessionsByFamilyIdUseCase,
-    private readonly authTokenService: AuthTokenService,
+    private readonly authTokenProvider: AuthTokenProvider,
+    private readonly transactionManagerService: TransactionManagerService,
+    private readonly clock: Clock,
   ) {}
 
   async execute(refreshTokenRequest: RefreshTokenRequest) {
@@ -31,56 +57,88 @@ export class RefreshTokenUseCase {
       refreshTokenRequest.rawRefreshToken,
     );
 
-    console.log({
-      tokenHash,
-      first: this.tokenHashProvider.hash(refreshTokenRequest.rawRefreshToken),
-      second: this.tokenHashProvider.hash(refreshTokenRequest.rawRefreshToken),
-      third: this.tokenHashProvider.hash(refreshTokenRequest.rawRefreshToken),
-    });
+    const rotationAttempt =
+      await this.transactionManagerService.execute<RotationAttemptResult>(
+        async () => {
+          const refreshTokenSession =
+            await this.findRefreshTokenSessionByTokenHashUseCase.execute({
+              tokenHash,
+            });
 
-    const refreshTokenSession =
-      await this.findRefreshTokenSessionByTokenHashUseCase.execute({
-        tokenHash,
-      });
-    if (!refreshTokenSession) throw new UnauthorizedException();
+          if (!refreshTokenSession) {
+            throw new InvalidRefreshTokenError();
+          }
 
-    if (refreshTokenSession.expiresAt < new Date())
-      throw new UnauthorizedException();
+          if (refreshTokenSession.revokedAt !== null) {
+            return {
+              outcome: 'REUSED',
+              familyId: refreshTokenSession.familyId,
+            };
+          }
 
-    if (refreshTokenSession.revokedAt !== null) {
+          if (refreshTokenSession.expiresAt <= this.clock.now()) {
+            throw new RefreshTokenExpiredError();
+          }
+
+          const user = await this.findUserByIdUseCase.execute({
+            id: refreshTokenSession.userId,
+          });
+
+          if (!user || user.status !== UserStatus.ACTIVE) {
+            throw new InactiveUserError();
+          }
+
+          const wasRevokedAtomically =
+            await this.revokeRefreshTokenSessionIfActiveUseCase.execute({
+              id: refreshTokenSession.id,
+            });
+
+          if (!wasRevokedAtomically) {
+            return {
+              outcome: 'REUSED',
+              familyId: refreshTokenSession.familyId,
+            };
+          }
+
+          const { rawToken: newRawToken, sessionId: newSessionId } =
+            await this.createRefreshTokenSessionUseCase.execute({
+              device: refreshTokenRequest.device,
+              ipAddress: refreshTokenRequest.ipAddress,
+              userId: user.id,
+              familyId: refreshTokenSession.familyId,
+            });
+
+          return {
+            outcome: 'ROTATED',
+            newRawToken,
+            newSessionId,
+            user: {
+              id: user.id,
+              email: user.email,
+              name: user.name,
+              username: user.username,
+              role: user.role,
+            },
+          };
+        },
+      );
+
+    if (rotationAttempt.outcome === 'REUSED') {
       await this.revokeAllRefreshTokenSessionsByFamilyIdUseCase.execute({
-        familyId: refreshTokenSession.familyId,
+        familyId: rotationAttempt.familyId,
       });
-      throw new UnauthorizedException();
+      throw new RefreshTokenReusedError();
     }
 
-    await this.revokeRefrehTokenSessionUseCase.execute({
-      id: refreshTokenSession.id,
+    const accessToken = this.authTokenProvider.createAccessToken({
+      sub: rotationAttempt.user.id,
+      email: rotationAttempt.user.email,
+      name: rotationAttempt.user.name,
+      username: rotationAttempt.user.username,
+      role: rotationAttempt.user.role,
+      sessionId: rotationAttempt.newSessionId,
     });
 
-    const user = await this.findUserByIdUseCase.execute({
-      id: refreshTokenSession.userId,
-    });
-
-    if (!user || user.status !== UserStatus.ACTIVE)
-      throw new UnauthorizedException('Usuário não encontrado');
-
-    const { rawToken: newRawToken, sessionId: newSessionId } =
-      await this.createRefreshTokenSessionUseCase.execute({
-        device: refreshTokenRequest.device,
-        ipAddress: refreshTokenRequest.ipAddress,
-        userId: user.id,
-        familyId: refreshTokenSession.familyId,
-      });
-
-    const accessToken = this.authTokenService.createAccessToken({
-      sub: user.id,
-      email: user.email,
-      name: user.name,
-      username: user.username,
-      sessionId: newSessionId,
-    });
-
-    return { accessToken, rawRefreshToken: newRawToken };
+    return { accessToken, rawRefreshToken: rotationAttempt.newRawToken };
   }
 }

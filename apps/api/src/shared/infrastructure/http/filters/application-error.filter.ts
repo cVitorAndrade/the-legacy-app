@@ -5,30 +5,40 @@ import {
   HttpStatus,
 } from '@nestjs/common';
 import { Response } from 'express';
-import { IndetityAlreadyInUseError } from 'src/modules/identity/application/errors/identity-already-in-use.error';
-import { ProviderAlreadyLinked } from 'src/modules/identity/application/errors/provider-already-linked-error';
-import { EmailAlreadyInUseError } from 'src/modules/user/application/errors/email-already-in-use.error';
-import { ApplicationError } from 'src/shared/domain/errors/application.error';
+import {
+  ApplicationError,
+  ErrorKind,
+} from 'src/shared/domain/errors/application.error';
+
+const ERROR_KIND_TO_HTTP_STATUS: Readonly<Record<ErrorKind, HttpStatus>> = {
+  BAD_INPUT: HttpStatus.BAD_REQUEST,
+  UNAUTHENTICATED: HttpStatus.UNAUTHORIZED,
+  FORBIDDEN: HttpStatus.FORBIDDEN,
+  NOT_FOUND: HttpStatus.NOT_FOUND,
+  CONFLICT: HttpStatus.CONFLICT,
+  DOMAIN_RULE: HttpStatus.UNPROCESSABLE_ENTITY,
+};
 
 @Catch(ApplicationError)
 export class ApplicationErrorFilter implements ExceptionFilter {
-  private errorToHttpMap: Record<string, HttpStatus> = {
-    [EmailAlreadyInUseError.name]: HttpStatus.CONFLICT,
-    [IndetityAlreadyInUseError.name]: HttpStatus.CONFLICT,
-    [ProviderAlreadyLinked.name]: HttpStatus.CONFLICT,
-  };
-
   catch(exception: ApplicationError, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse<Response>();
 
-    const errorName = exception.constructor.name;
-    const status = this.errorToHttpMap[errorName] || HttpStatus.BAD_REQUEST;
+    const status =
+      ERROR_KIND_TO_HTTP_STATUS[exception.kind] ?? HttpStatus.BAD_REQUEST;
 
-    response.status(status).json({
+    const payload: Record<string, unknown> = {
       statusCode: status,
-      error: errorName,
+      error: exception.name,
+      code: exception.code,
       message: exception.message,
-    });
+    };
+
+    if (exception.details !== undefined) {
+      payload.details = exception.details;
+    }
+
+    response.status(status).json(payload);
   }
 }

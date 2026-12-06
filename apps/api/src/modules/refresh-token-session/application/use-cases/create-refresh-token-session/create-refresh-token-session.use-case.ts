@@ -1,8 +1,9 @@
 import { Inject, Injectable } from '@nestjs/common';
-import { RefreshTokenSessionRepository } from '../../../domain/repositories/refresh-token-session.repository';
-import { RefreshTokenSession } from '../../../domain/entities/refresh-token-session.entity';
+import { RefreshTokenSessionRepository } from 'src/modules/refresh-token-session/domain/repositories/refresh-token-session.repository';
+import { RefreshTokenSession } from 'src/modules/refresh-token-session/domain/entities/refresh-token-session.entity';
 import { RandomStringGeneratorProvider } from 'src/shared/application/cryptography/protocols/random-string-generator.protocol';
 import { TokenHashProvider } from 'src/shared/application/cryptography/protocols/token-hash.protocol';
+import { Clock } from 'src/shared/domain/protocols/clock.protocol';
 
 interface CreateRefreshTokenSessionRequest {
   userId: string;
@@ -19,16 +20,15 @@ export class CreateRefreshTokenSessionUseCase {
     private readonly refreshTokenSessionRepository: RefreshTokenSessionRepository,
     private readonly tokenHashProvider: TokenHashProvider,
     private readonly randomStringGeneratorProvider: RandomStringGeneratorProvider,
+    private readonly clock: Clock,
   ) {}
 
   async execute(
     createRefreshTokenSessionRequest: CreateRefreshTokenSessionRequest,
   ) {
     const rawToken = this.randomStringGeneratorProvider.generateString();
-
-    const expiresAt = new Date(
-      new Date().getTime() + this.refreshTokenExpiresInMs,
-    );
+    const now = this.clock.now();
+    const expiresAt = new Date(now.getTime() + this.refreshTokenExpiresInMs);
 
     const refreshTokenSession = new RefreshTokenSession({
       device: createRefreshTokenSessionRequest.device,
@@ -36,13 +36,8 @@ export class CreateRefreshTokenSessionUseCase {
       ipAddress: createRefreshTokenSessionRequest.ipAddress,
       tokenHash: this.tokenHashProvider.hash(rawToken),
       familyId: createRefreshTokenSessionRequest.familyId ?? undefined,
+      createdAt: now,
       expiresAt,
-    });
-
-    console.log({
-      first: this.tokenHashProvider.hash(rawToken),
-      second: this.tokenHashProvider.hash(rawToken),
-      thirt: this.tokenHashProvider.hash(rawToken),
     });
 
     await this.refreshTokenSessionRepository.create(refreshTokenSession);

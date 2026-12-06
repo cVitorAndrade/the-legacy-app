@@ -1,0 +1,14 @@
+import { OutboxEvent } from '../entities/outbox-event.entity';
+
+export interface FindPendingOutboxEventsParams {
+  now: Date;
+  limit: number;
+}
+
+export abstract class OutboxEventRepository {
+  abstract enqueue(event: OutboxEvent): Promise<void>;
+  abstract findPending(
+    params: FindPendingOutboxEventsParams,
+  ): Promise<OutboxEvent[]>;
+  abstract save(event: OutboxEvent): Promise<void>;
+}

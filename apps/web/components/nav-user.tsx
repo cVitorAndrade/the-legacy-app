@@ -29,20 +29,67 @@ import {
   SidebarMenuItem,
   useSidebar,
 } from "@repo/ui/components/ui/sidebar";
-import { useAuthActions } from "../hooks/use-auth-actions";
 
-export function NavUser({
+export interface NavUserProfile {
+  name: string;
+  email: string;
+  avatar?: string | null;
+}
+
+interface NavUserProps {
+  user: NavUserProfile;
+  onLogout: () => void | Promise<void>;
+}
+
+function getUserInitials(name: string): string {
+  const parts = name
+    .trim()
+    .split(/\s+/)
+    .filter((part) => part.length > 0);
+
+  if (parts.length === 0) {
+    return "TL";
+  }
+
+  const first = parts[0] ?? "";
+  if (parts.length === 1) {
+    return first.slice(0, 2).toUpperCase();
+  }
+
+  const last = parts[parts.length - 1] ?? "";
+  return `${first.charAt(0)}${last.charAt(0)}`.toUpperCase();
+}
+
+function UserSummary({
   user,
+  initials,
 }: {
-  user: {
-    name: string;
-    email: string;
-    avatar: string;
-  };
+  user: NavUserProfile;
+  initials: string;
 }) {
-  const { isMobile } = useSidebar();
+  return (
+    <>
+      <Avatar className="h-8 w-8 rounded-lg">
+        {user.avatar ? (
+          <AvatarImage src={user.avatar} alt={`Avatar de ${user.name}`} />
+        ) : null}
+        <AvatarFallback aria-hidden="true" className="rounded-lg">
+          {initials}
+        </AvatarFallback>
+      </Avatar>
+      <div className="grid flex-1 text-left text-sm leading-tight">
+        <span className="truncate font-semibold">{user.name}</span>
+        {user.email ? (
+          <span className="truncate text-xs">{user.email}</span>
+        ) : null}
+      </div>
+    </>
+  );
+}
 
-  const { logout } = useAuthActions();
+export function NavUser({ user, onLogout }: NavUserProps) {
+  const { isMobile } = useSidebar();
+  const initials = getUserInitials(user.name);
 
   return (
     <SidebarMenu>
@@ -51,63 +98,55 @@ export function NavUser({
           <DropdownMenuTrigger asChild>
             <SidebarMenuButton
               size="lg"
+              tooltip={user.name}
+              aria-label={`Menu da conta de ${user.name}`}
               className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground"
             >
-              <Avatar className="h-8 w-8 rounded-lg">
-                <AvatarImage src={user.avatar} alt={user.name} />
-                <AvatarFallback className="rounded-lg">CN</AvatarFallback>
-              </Avatar>
-              <div className="grid flex-1 text-left text-sm leading-tight">
-                <span className="truncate font-semibold">{user.name}</span>
-                <span className="truncate text-xs">{user.email}</span>
-              </div>
-              <ChevronsUpDown className="ml-auto size-4" />
+              <UserSummary user={user} initials={initials} />
+              <ChevronsUpDown aria-hidden="true" className="ml-auto size-4" />
             </SidebarMenuButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent
-            className="w-[--radix-dropdown-menu-trigger-width] min-w-56 rounded-lg"
+            className="w-[var(--radix-dropdown-menu-trigger-width)] min-w-56 rounded-lg"
             side={isMobile ? "bottom" : "right"}
             align="end"
             sideOffset={4}
           >
             <DropdownMenuLabel className="p-0 font-normal">
               <div className="flex items-center gap-2 px-1 py-1.5 text-left text-sm">
-                <Avatar className="h-8 w-8 rounded-lg">
-                  <AvatarImage src={user.avatar} alt={user.name} />
-                  <AvatarFallback className="rounded-lg">CN</AvatarFallback>
-                </Avatar>
-                <div className="grid flex-1 text-left text-sm leading-tight">
-                  <span className="truncate font-semibold">{user.name}</span>
-                  <span className="truncate text-xs">{user.email}</span>
-                </div>
+                <UserSummary user={user} initials={initials} />
               </div>
             </DropdownMenuLabel>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
-              <DropdownMenuItem>
-                <Sparkles />
-                Upgrade to Pro
+              <DropdownMenuItem disabled>
+                <Sparkles aria-hidden="true" />
+                Plano Pro (em breve)
               </DropdownMenuItem>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
             <DropdownMenuGroup>
-              <DropdownMenuItem>
-                <BadgeCheck />
-                Account
+              <DropdownMenuItem disabled>
+                <BadgeCheck aria-hidden="true" />
+                Minha conta (em breve)
               </DropdownMenuItem>
-              <DropdownMenuItem>
-                <CreditCard />
-                Billing
+              <DropdownMenuItem disabled>
+                <CreditCard aria-hidden="true" />
+                Assinatura (em breve)
               </DropdownMenuItem>
-              <DropdownMenuItem>
-                <Bell />
-                Notifications
+              <DropdownMenuItem disabled>
+                <Bell aria-hidden="true" />
+                Notificações (em breve)
               </DropdownMenuItem>
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
-            <DropdownMenuItem onClick={logout}>
-              <LogOut />
-              Log out
+            <DropdownMenuItem
+              onSelect={() => {
+                void onLogout();
+              }}
+            >
+              <LogOut aria-hidden="true" />
+              Sair
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

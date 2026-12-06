@@ -7,6 +7,7 @@ export abstract class RefreshTokenSessionRepository {
   ): Promise<RefreshTokenSession | null>;
   abstract findById(id: string): Promise<RefreshTokenSession | null>;
   abstract save(refreshTokenSession: RefreshTokenSession): Promise<void>;
+  abstract revokeIfActive(id: string, revokedAt: Date): Promise<boolean>;
   abstract revokeAllByFamilyId(
     familyId: string,
     data: Partial<RefreshTokenSession>,
