@@ -1,5 +1,10 @@
 import type { PositionCategory } from "../../../../../../types/players";
 import {
+  checkInitialDraftSetupFeasibility,
+  type FeasibilityClubDemand,
+  type FeasibilityPlayerInput,
+} from "../../../_shared/draft-feasibility-solver";
+import {
   MAX_DRAFT_SEED_LENGTH,
   MAX_OVR_SPREAD_TENTHS,
   MAX_PICK_TIMER_SECONDS,
@@ -455,6 +460,111 @@ export function validateDraftConfig({
     }
   }
 
+  // 3B. Validação conjunta Posição × Faixas de OVR (evita iniciar sala impossível de fechar)
+  const blockingMarginalCodes = new Set([
+    "DRAFT_MIN_CLUBS",
+    "DRAFT_SQUAD_SIZE_INVALID",
+    "DRAFT_POOL_SHORTAGE",
+    "DRAFT_POSITION_SHORTAGE",
+    "DRAFT_OVERALL_RULE_INVALID",
+    "DRAFT_OVERALL_SHORTAGE",
+    "DRAFT_OVERALL_SLOTS_OVERFLOW",
+    "DRAFT_PREALLOC_QUOTA_EXCEEDED",
+  ]);
+  const hasMarginalPrerequisiteErrors = items.some(
+    (item) =>
+      item.severity === "error" && blockingMarginalCodes.has(item.code),
+  );
+  if (
+    !hasMarginalPrerequisiteErrors &&
+    clubsCount >= MIN_DRAFT_CLUBS &&
+    setup.overallRules.length > 0
+  ) {
+    const preOvrByClub = new Map<string, number[]>();
+    const validPreIds = new Set<string>();
+    for (const alloc of setup.preAllocatedPlayers) {
+      if (!clubIdsSeen.has(alloc.allocatedClubId)) continue;
+      if (validPreIds.has(alloc.playerId)) continue;
+      const poolPlayer = playerById.get(alloc.playerId);
+      if (!poolPlayer) continue;
+      if (resolveDraftPositionCategory(poolPlayer.position) === null) continue;
+      validPreIds.add(poolPlayer.id);
+      const list = preOvrByClub.get(alloc.allocatedClubId) ?? [];
+      list.push(poolPlayer.overall);
+      preOvrByClub.set(alloc.allocatedClubId, list);
+    }
+
+    const availablePool: FeasibilityPlayerInput[] = [];
+    for (const player of uniquePlayers) {
+      if (validPreIds.has(player.id)) continue;
+      const cat = resolveDraftPositionCategory(player.position);
+      if (!cat) continue;
+      availablePool.push({
+        id: player.id,
+        category: cat,
+        overall: player.overall,
+      });
+    }
+
+    const clubDemands: FeasibilityClubDemand[] = Array.from(clubIdsSeen).map(
+      (clubId) => {
+        const prePos = clubPrePosCounts.get(clubId) ?? {
+          GK: 0,
+          DEF: 0,
+          MID: 0,
+          FWD: 0,
+        };
+        const preOvrs = preOvrByClub.get(clubId) ?? [];
+        const remPos: Record<PositionCategory, number> = {
+          GK: Math.max(0, setup.positionCounts.goalkeepers - prePos.GK),
+          DEF: Math.max(0, setup.positionCounts.defenders - prePos.DEF),
+          MID: Math.max(0, setup.positionCounts.midfielders - prePos.MID),
+          FWD: Math.max(0, setup.positionCounts.forwards - prePos.FWD),
+        };
+        const remRules: Record<string, number> = {};
+        for (const rule of setup.overallRules) {
+          const already = preOvrs.filter(
+            (ovr) => ovr >= rule.range.min && ovr <= rule.range.max,
+          ).length;
+          remRules[rule.id] = Math.max(0, rule.quantity - already);
+        }
+        return {
+          clubId,
+          remainingPositions: remPos,
+          remainingOverallRules: remRules,
+          remainingSlots: remPos.GK + remPos.DEF + remPos.MID + remPos.FWD,
+        };
+      },
+    );
+
+    const jointFeasibility = checkInitialDraftSetupFeasibility({
+      availablePool,
+      clubs: clubDemands,
+      overallRules: setup.overallRules,
+    });
+
+    if (!jointFeasibility.feasible) {
+      const rule = jointFeasibility.blockingRule;
+      items.push({
+        id: "draft-joint-pos-ovr-infeasible",
+        code: "DRAFT_POSITION_OVERALL_JOINT_INFEASIBLE",
+        severity: "error",
+        messageKey: "draft.validation.position_overall_joint_infeasible",
+        params: {
+          clubsCount,
+          blockingCategory: jointFeasibility.blockingCategory ?? "",
+          ruleMin: rule?.range.min ?? 0,
+          ruleMax: rule?.range.max ?? 0,
+        },
+        path: "setup.overallRules",
+        title: "Combinação Posição × Faixa de OVR inviável na pool",
+        description: rule
+          ? `A pool não permite cumprir simultaneamente as cotas posicionais e a faixa OVR ${rule.range.min}–${rule.range.max} em todos os ${clubsCount} clubes. Ajuste as regras no Passo 01.`
+          : `As cotas de posição e faixas de Overall do Passo 01 não possuem distribuição válida conjunta na pool atual.`,
+      });
+    }
+  }
+
   // 4. Seed determinística e limites de persistência
   const trimmedSeed = config.seed.trim();
   if (!trimmedSeed) {
@@ -592,9 +702,9 @@ export function validateDraftConfig({
         messageKey: "draft.validation.timeout_skip_risk",
         params: {},
         path: "config.timeoutPolicy",
-        title: "Pular turno pode deixar elencos incompletos",
+        title: "Pular turno usa auto-pick de segurança na sala",
         description:
-          "Se um técnico perder o prazo, o clube pode terminar o draft abaixo das cotas posicionais do Passo 01. Recomendamos Auto-pick Inteligente.",
+          "Para garantir que nenhum clube termine o draft com posições vazias ou regras descumpridas, o motor aplicará auto-pick válido automaticamente se o relógio zerar. Recomendamos configurar Auto-pick Inteligente diretamente.",
         actions: [
           {
             key: "fix-timeout",

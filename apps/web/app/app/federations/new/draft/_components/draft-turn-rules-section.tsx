@@ -48,9 +48,9 @@ const TIMEOUT_OPTIONS: ReadonlyArray<{
   },
   {
     value: "skip_turn",
-    title: "Pular Turno",
+    title: "Pular Turno (com Auto-pick)",
     description:
-      "Passa a vez para o próximo clube sem escolher; exige reposição manual posterior.",
+      "Na sala ao vivo, aplica auto-pick de segurança para impedir que qualquer clube termine com posições vazias.",
   },
 ];
 
@@ -95,9 +95,9 @@ export function DraftTurnRulesSection({
           </label>
           <p
             id="draft-pick-timer-seconds-desc"
-            className="font-sans text-xs text-muted-foreground"
+            className="font-sans text-xs tabular-nums text-muted-foreground"
           >
-            Cronômetro controlado pelo backend ({MIN_PICK_TIMER_SECONDS}s a{" "}
+            Cronômetro controlado pelo servidor ({MIN_PICK_TIMER_SECONDS}s a{" "}
             {MAX_PICK_TIMER_SECONDS}s).
           </p>
         </div>
@@ -112,7 +112,11 @@ export function DraftTurnRulesSection({
           step={15}
           suffix="s"
           tone="secondary"
-          label="Tempo limite por escolha em segundos"
+          label={
+            isAuctionMode
+              ? "Tempo base por lote de abertura em segundos"
+              : "Tempo limite por escolha em segundos"
+          }
         />
       </div>
 

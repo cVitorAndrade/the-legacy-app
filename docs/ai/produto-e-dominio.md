@@ -79,8 +79,11 @@ Leia este arquivo ao tocar em regra de negócio, nomes de domínio ou fluxo de p
 - **Páginas Próprias por Área (sem hub por abas):** cada funcionalidade da federação possui sua própria página dedicada (ex.: **Mercado & Leilões**, **Vínculo de Clube**, **Central de Convites**, e as futuras páginas próprias de elenco, jogos, competições e financeiro).
 
 ### Draft
-- A organização configura um **conjunto de regras** por liga. Exemplos de tipo de regra: limite de jogadores por posição, teto de orçamento ou salário, tamanho mínimo e máximo de elenco, quotas por nacionalidade ou clube. [CONFIRMAR as regras reais]
-- Cada escolha é validada pelo motor antes de ser confirmada. O motor devolve **todas** as violações, não só a primeira.
+- A organização configura um **conjunto de regras** por liga: cotas exatas por categoria posicional (`GK`, `DEF`, `MID`, `FWD`), faixas mínimas de Overall (ex.: `90–99`, `85–89`, `80–84`, `70–79`), pré-alocações e regras de turno/leilão de abertura.
+- Cada escolha, nomeação ou lance é validado pelo motor antes de ser confirmado. O motor devolve **todas** as violações, não só a primeira.
+- **Viabilidade conjunta (`Posição × Faixa de OVR`, local e global):** nenhuma escolha (manual, auto-pick ou lance de leilão) pode deixar o próprio clube ou o restante da sala sem combinação válida para cumprir todas as cotas de posição e faixas de OVR ao final do draft. A viabilidade conjunta inicial também é validada no setup da liga antes de abrir a sala.
+- **Reserva financeira real no Leilão de Abertura (local e global):** quando o lance inicial é guiado por referência de OVR, o teto máximo de lance de cada clube reserva o custo mínimo real das vagas e faixas obrigatórias restantes na pool e valida a viabilidade financeira global da sala, impedindo que qualquer clube fique sem saldo ou sem opções acessíveis para fechar o elenco.
+- **Timeout com auto-pick garantido:** quando o relógio do turno zera (mesmo sob configuração `skip_turn`), o motor executa um auto-pick válido (priorizando a fila pessoal do técnico quando elegível) para impedir elencos incompletos ou posições vazias ao final.
 - A configuração é **versionada** e vira imutável quando o draft começa.
 
 ### Leilão
@@ -114,6 +117,5 @@ Se a tarefa depender de um item abaixo, pergunte ao desenvolvedor. Quando ele re
 - [ ] Moeda do jogo: nome, unidade mínima, ledger de partidas dobradas?
 - [ ] Variante do leilão, incremento mínimo e anti-sniping.
 - [ ] Reserva de saldo (escrow) ao dar um lance?
-- [ ] Lista real de regras do draft.
 - [ ] Escopo do multi-tenant: organização, liga ou ambos?
 - [ ] Modelo de cobrança do B2B2C.

@@ -65,8 +65,10 @@ export function DraftRoomShell({
     filteredPool,
     shortlistPlayers,
     sectorAvailableCounts,
+    eligiblePoolCount,
     candidatePlayer,
     candidateValidation,
+    candidateSubmitError,
     openPickConfirm,
     closePickConfirm,
     handleChangeLobbyMode,
@@ -93,6 +95,7 @@ export function DraftRoomShell({
   if (!isHydrated) {
     return (
       <div
+        role="status"
         aria-busy="true"
         aria-label="Carregando Sala de Draft"
         className="flex flex-col gap-5 pb-10 pt-4"
@@ -151,64 +154,74 @@ export function DraftRoomShell({
         isMemberOfFederation={isMemberOfFederation}
       />
 
-      {/* Estado pendente (sem UI otimista) + feedback reativo acessível */}
-      <div role="status" aria-live="polite" aria-atomic="true" className="space-y-2">
-        {pendingAction && (
-          <div className="flex items-center gap-2.5 rounded-xl border border-quaternary/45 bg-quaternary/12 px-4 py-2.5 text-xs text-foreground">
-            <Loader2
-              className="size-4 shrink-0 animate-spin text-quaternary"
-              aria-hidden="true"
-            />
-            <span className="font-sans font-medium">{pendingAction.label}</span>
-          </div>
-        )}
-
-        {feedback && (
-          <div
-            key={feedback.id}
-            className={cn(
-              "flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs",
-              feedback.tone === "primary"
-                ? "border-primary/45 bg-primary/12 text-foreground"
-                : feedback.tone === "secondary"
-                  ? "border-secondary/45 bg-secondary/12 text-foreground"
-                  : feedback.tone === "quaternary"
-                    ? "border-quaternary/45 bg-quaternary/12 text-foreground"
-                    : "border-tertiary/50 bg-tertiary/12 text-foreground",
-            )}
-          >
-            <div className="flex items-center gap-2.5">
-              {feedback.tone === "tertiary" ? (
-                <AlertTriangle
-                  className="size-4 shrink-0 text-tertiary"
-                  aria-hidden="true"
-                />
-              ) : (
-                <CheckCircle2
-                  className={cn(
-                    "size-4 shrink-0",
-                    feedback.tone === "primary"
-                      ? "text-primary"
-                      : feedback.tone === "secondary"
-                        ? "text-secondary"
-                        : "text-quaternary",
-                  )}
-                  aria-hidden="true"
-                />
-              )}
-              <p className="font-sans font-medium">{feedback.message}</p>
-            </div>
-            <button
-              type="button"
-              aria-label="Fechar aviso"
-              onClick={dismissFeedback}
-              className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      {/* Estado pendente (sem UI otimista) + feedback reativo acessível sem gap fantasma */}
+      {(pendingAction || feedback) && (
+        <div className="space-y-2">
+          {pendingAction && (
+            <div
+              role="status"
+              aria-live="polite"
+              className="flex items-center gap-2.5 rounded-xl border border-quaternary/45 bg-quaternary/12 px-4 py-2.5 text-xs text-foreground"
             >
-              <X className="size-3.5" aria-hidden="true" />
-            </button>
-          </div>
-        )}
-      </div>
+              <Loader2
+                className="size-4 shrink-0 motion-safe:animate-spin text-quaternary"
+                aria-hidden="true"
+              />
+              <span className="font-sans font-medium">
+                {pendingAction.label}
+              </span>
+            </div>
+          )}
+
+          {feedback && (
+            <div
+              key={feedback.id}
+              role={feedback.tone === "tertiary" ? "alert" : "status"}
+              aria-live={feedback.tone === "tertiary" ? "assertive" : "polite"}
+              className={cn(
+                "flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs",
+                feedback.tone === "primary"
+                  ? "border-primary/45 bg-primary/12 text-foreground"
+                  : feedback.tone === "secondary"
+                    ? "border-secondary/45 bg-secondary/12 text-foreground"
+                    : feedback.tone === "quaternary"
+                      ? "border-quaternary/45 bg-quaternary/12 text-foreground"
+                      : "border-tertiary/50 bg-tertiary/12 text-foreground",
+              )}
+            >
+              <div className="flex items-center gap-2.5">
+                {feedback.tone === "tertiary" ? (
+                  <AlertTriangle
+                    className="size-4 shrink-0 text-tertiary"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <CheckCircle2
+                    className={cn(
+                      "size-4 shrink-0",
+                      feedback.tone === "primary"
+                        ? "text-primary"
+                        : feedback.tone === "secondary"
+                          ? "text-secondary"
+                          : "text-quaternary",
+                    )}
+                    aria-hidden="true"
+                  />
+                )}
+                <p className="font-sans font-medium">{feedback.message}</p>
+              </div>
+              <button
+                type="button"
+                aria-label="Fechar aviso"
+                onClick={dismissFeedback}
+                className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Faixa de turno / lobby / concluído sempre acessível no topo */}
       <DraftTurnBanner
@@ -269,6 +282,7 @@ export function DraftRoomShell({
                     roomState={roomState}
                     filteredPool={filteredPool}
                     sectorAvailableCounts={sectorAvailableCounts}
+                    eligiblePoolCount={eligiblePoolCount}
                     searchQuery={searchQuery}
                     onSearchChange={setSearchQuery}
                     sectorFilter={sectorFilter}
@@ -315,6 +329,7 @@ export function DraftRoomShell({
         roomState={roomState}
         player={candidatePlayer}
         validation={candidateValidation}
+        submitError={candidateSubmitError}
         pendingAction={pendingAction}
         onClose={closePickConfirm}
         onConfirm={handleConfirmPick}

@@ -54,6 +54,7 @@ interface DraftPoolPanelProps {
   roomState: DraftRoomState;
   filteredPool: readonly EnrichedPoolPlayer[];
   sectorAvailableCounts: Record<DraftPoolSectorFilter, number>;
+  eligiblePoolCount: number;
   searchQuery: string;
   onSearchChange: (value: string) => void;
   sectorFilter: DraftPoolSectorFilter;
@@ -73,6 +74,7 @@ export function DraftPoolPanel({
   roomState,
   filteredPool,
   sectorAvailableCounts,
+  eligiblePoolCount,
   searchQuery,
   onSearchChange,
   sectorFilter,
@@ -103,13 +105,15 @@ export function DraftPoolPanel({
               Pool Oficial PES 6
             </h2>
             <p className="font-sans text-[11px] text-muted-foreground">
-              Pré-validação automática das suas cotas posicionais e faixas de
-              Overall.
+              Pré-validação automática de posições, faixas de OVR e viabilidade
+              global da sala.
             </p>
           </div>
 
           <span className="rounded-md border border-border/80 bg-background/75 px-2.5 py-1 font-mono text-[10px] font-bold text-primary tabular-nums">
-            {filteredPool.length} exibidos
+            {filteredPool.length === 1
+              ? "1 exibido"
+              : `${filteredPool.length} exibidos`}
           </span>
         </div>
 
@@ -187,13 +191,19 @@ export function DraftPoolPanel({
           </div>
 
           {hasUserClub && (
-            <label className="flex cursor-pointer items-center gap-2 text-[11px] text-muted-foreground">
+            <label
+              htmlFor="draft-pool-only-eligible"
+              className="flex cursor-pointer items-center gap-2 text-[11px] text-muted-foreground"
+            >
               <Switch
+                id="draft-pool-only-eligible"
                 checked={onlyEligible}
                 onCheckedChange={onOnlyEligibleChange}
-                aria-label="Exibir apenas atletas elegíveis pelas regras do meu clube"
+                className="border border-border/80 data-[state=unchecked]:bg-muted [&>span]:data-[state=unchecked]:bg-muted-foreground"
               />
-              <span>Apenas elegíveis</span>
+              <span className="tabular-nums">
+                Apenas elegíveis ({eligiblePoolCount})
+              </span>
             </label>
           )}
         </div>
@@ -223,6 +233,7 @@ export function DraftPoolPanel({
               ? computeOpeningBidByOvr(
                   player.overall,
                   roomState.config.openingBidByOvrReference,
+                  roomState.config.minReservePerRemainingSlot,
                 )
               : null;
             const isPendingThisPlayer = pendingAction?.playerId === player.id;
@@ -357,6 +368,13 @@ export function DraftPoolPanel({
                       type="button"
                       size="sm"
                       disabled={isBusy}
+                      aria-label={
+                        isUsersTurn && isEligible
+                          ? isAuctionMode
+                            ? `Nomear ${player.name} (OVR ${player.overall}) no leilão`
+                            : `Escolher ${player.name} (OVR ${player.overall})`
+                          : `Inspecionar elegibilidade de ${player.name} (OVR ${player.overall})`
+                      }
                       variant={isUsersTurn && isEligible ? "default" : "outline"}
                       onClick={() => onSelectCandidate(player)}
                       className={cn(
@@ -374,11 +392,13 @@ export function DraftPoolPanel({
                       <span>
                         {isPendingThisPlayer
                           ? "Confirmando..."
-                          : isUsersTurn
+                          : isUsersTurn && isEligible
                             ? isAuctionMode
                               ? "Nomear"
                               : "Escolher"
-                            : "Inspecionar"}
+                            : isUsersTurn
+                              ? "Ver bloqueio"
+                              : "Inspecionar"}
                       </span>
                     </Button>
                   )}

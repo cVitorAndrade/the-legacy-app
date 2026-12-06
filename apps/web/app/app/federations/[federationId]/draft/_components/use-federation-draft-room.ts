@@ -117,8 +117,10 @@ export interface UseFederationDraftRoomResult {
   filteredPool: EnrichedPoolPlayer[];
   shortlistPlayers: EnrichedPoolPlayer[];
   sectorAvailableCounts: Record<DraftPoolSectorFilter, number>;
+  eligiblePoolCount: number;
   candidatePlayer: DraftPlayer | null;
   candidateValidation: DraftPickValidationResult | null;
+  candidateSubmitError: string | null;
   openPickConfirm: (player: DraftPlayer) => void;
   closePickConfirm: () => void;
   handleChangeLobbyMode: (mode: DraftMode) => void;
@@ -176,14 +178,20 @@ export function useFederationDraftRoom(params: {
 
   const [pendingAction, setPendingAction] =
     useState<PendingDraftAction | null>(null);
+  const pendingActionRef = useRef<PendingDraftAction | null>(null);
   const [candidatePlayerId, setCandidatePlayerId] = useState<string | null>(
     null,
   );
+  const [candidateSubmitError, setCandidateSubmitError] = useState<
+    string | null
+  >(null);
   const [autoAdvanceRivals, setAutoAdvanceRivals] = useState(true);
   const [feedback, setFeedback] = useState<DraftRoomFeedback | null>(null);
   const feedbackSeqRef = useRef(0);
   const confirmTimerRef = useRef<number | null>(null);
   const rivalTimerRef = useRef<number | null>(null);
+  const initialTabRef = useRef<string | null>(initialTab);
+  const lastTimeoutAttemptKeyRef = useRef<string | null>(null);
   const serverOffsetMs = 0;
 
   useEffect(() => {
@@ -250,7 +258,10 @@ export function useFederationDraftRoom(params: {
       };
       roomStateRef.current = syncedState;
       setRoomState(syncedState);
-      if (syncedState.status === "completed" && !isDraftRoomViewTab(initialTab)) {
+      if (
+        syncedState.status === "completed" &&
+        !isDraftRoomViewTab(initialTabRef.current)
+      ) {
         setActiveTabState("board");
       }
       setIsHydrated(true);
@@ -268,11 +279,14 @@ export function useFederationDraftRoom(params: {
 
     roomStateRef.current = initial;
     setRoomState(initial);
-    if (initial.status === "completed" && !isDraftRoomViewTab(initialTab)) {
+    if (
+      initial.status === "completed" &&
+      !isDraftRoomViewTab(initialTabRef.current)
+    ) {
       setActiveTabState("board");
     }
     setIsHydrated(true);
-  }, [federationId, initialScenario, initialTab]);
+  }, [federationId, initialScenario]);
 
   const setActiveTab = useCallback(
     (tab: DraftRoomViewTab) => {
@@ -370,24 +384,29 @@ export function useFederationDraftRoom(params: {
         state: DraftRoomState;
         message: string;
       },
-      onSettled?: (ok: boolean) => void,
+      onSettled?: (ok: boolean, message: string) => void,
     ) => {
-      if (pendingAction !== null || !roomStateRef.current) return;
-      setPendingAction(action);
-
-      if (confirmTimerRef.current !== null) {
-        window.clearTimeout(confirmTimerRef.current);
+      if (
+        pendingActionRef.current !== null ||
+        confirmTimerRef.current !== null ||
+        !roomStateRef.current
+      ) {
+        return;
       }
+      pendingActionRef.current = action;
+      setPendingAction(action);
 
       confirmTimerRef.current = window.setTimeout(() => {
         confirmTimerRef.current = null;
         const latest = roomStateRef.current;
         if (!latest) {
+          pendingActionRef.current = null;
           setPendingAction(null);
           return;
         }
 
         const result = executor(latest, Date.now() + serverOffsetMs);
+        pendingActionRef.current = null;
         setPendingAction(null);
 
         if (result.ok) {
@@ -396,14 +415,14 @@ export function useFederationDraftRoom(params: {
             result.state.status === "completed" ? "primary" : "secondary",
             result.message,
           );
-          onSettled?.(true);
+          onSettled?.(true, result.message);
         } else {
           pushFeedback("tertiary", result.message);
-          onSettled?.(false);
+          onSettled?.(false, result.message);
         }
       }, SERVER_CONFIRM_DELAY_MS);
     },
-    [commitState, pendingAction, pushFeedback],
+    [commitState, pushFeedback],
   );
 
   // Reavalia expiração caso o relógio tenha zerado enquanto uma ação estava pendente
@@ -419,9 +438,21 @@ export function useFederationDraftRoom(params: {
         ? roomState.activeAuction.endsAtMs
         : roomState.turnEndsAtMs;
 
-    if (activeDeadline !== null && Date.now() + serverOffsetMs >= activeDeadline) {
+    if (
+      activeDeadline !== null &&
+      Date.now() + serverOffsetMs >= activeDeadline
+    ) {
+      const attemptKey = `${roomState.version}:${activeDeadline}`;
+      if (lastTimeoutAttemptKeyRef.current === attemptKey) {
+        return;
+      }
+      lastTimeoutAttemptKeyRef.current = attemptKey;
+
       runConfirmedServerAction(
-        { kind: "timeout", label: "Processando encerramento oficial do relógio..." },
+        {
+          kind: "timeout",
+          label: "Processando encerramento oficial do relógio...",
+        },
         (latest, nowMs) =>
           resolveTurnTimeout(
             latest,
@@ -574,6 +605,16 @@ export function useFederationDraftRoom(params: {
     [availablePoolEnriched],
   );
 
+  const eligiblePoolCount = useMemo(() => {
+    let count = 0;
+    for (const entry of availablePoolEnriched) {
+      if (!entry.dryRun || entry.dryRun.valid) {
+        count += 1;
+      }
+    }
+    return count;
+  }, [availablePoolEnriched]);
+
   const filteredPool = useMemo(() => {
     const normalizedQuery = searchQuery.trim().toLowerCase();
     const list = availablePoolEnriched.filter((entry) => {
@@ -639,10 +680,12 @@ export function useFederationDraftRoom(params: {
   }, [candidatePlayer, poolSnapshotNowMs, roomState, userClubId]);
 
   const openPickConfirm = useCallback((player: DraftPlayer) => {
+    setCandidateSubmitError(null);
     setCandidatePlayerId(player.id);
   }, []);
 
   const closePickConfirm = useCallback(() => {
+    setCandidateSubmitError(null);
     setCandidatePlayerId(null);
   }, []);
 
@@ -697,6 +740,7 @@ export function useFederationDraftRoom(params: {
   const handleConfirmPick = useCallback(() => {
     const current = roomStateRef.current;
     if (!current || !candidatePlayer || !userClubId) return;
+    setCandidateSubmitError(null);
     const isAuction = current.config.draftMode === "opening_auction";
     runConfirmedServerAction(
       {
@@ -721,9 +765,12 @@ export function useFederationDraftRoom(params: {
               source: "manual_pick",
               nowMs,
             }),
-      (ok) => {
+      (ok, message) => {
         if (ok) {
+          setCandidateSubmitError(null);
           setCandidatePlayerId(null);
+        } else {
+          setCandidateSubmitError(message);
         }
       },
     );
@@ -807,6 +854,20 @@ export function useFederationDraftRoom(params: {
 
   const handleResetToLivePreview = useCallback(() => {
     if (!scenario || !isStaffOrAdmin) return;
+    if (confirmTimerRef.current !== null) {
+      window.clearTimeout(confirmTimerRef.current);
+      confirmTimerRef.current = null;
+    }
+    if (rivalTimerRef.current !== null) {
+      window.clearTimeout(rivalTimerRef.current);
+      rivalTimerRef.current = null;
+    }
+    pendingActionRef.current = null;
+    lastTimeoutAttemptKeyRef.current = null;
+    setPendingAction(null);
+    setCandidatePlayerId(null);
+    setCandidateSubmitError(null);
+
     clearPersistedDraftRoomState(federationId);
     const fresh = buildDraftRoomInitialState({
       scenario,
@@ -819,7 +880,7 @@ export function useFederationDraftRoom(params: {
     roomStateRef.current = fresh;
     savePersistedDraftRoomState(fresh);
     setRoomState(fresh);
-    setActiveTabState("live");
+    setActiveTab("live");
     notifyUserMembershipsChanged();
     refreshMemberships();
     pushFeedback(
@@ -832,6 +893,7 @@ export function useFederationDraftRoom(params: {
     pushFeedback,
     refreshMemberships,
     scenario,
+    setActiveTab,
     userClubId,
   ]);
 
@@ -904,8 +966,10 @@ export function useFederationDraftRoom(params: {
     filteredPool,
     shortlistPlayers,
     sectorAvailableCounts,
+    eligiblePoolCount,
     candidatePlayer,
     candidateValidation,
+    candidateSubmitError,
     openPickConfirm,
     closePickConfirm,
     handleChangeLobbyMode,

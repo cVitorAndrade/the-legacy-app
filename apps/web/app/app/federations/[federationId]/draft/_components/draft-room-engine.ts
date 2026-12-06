@@ -1,6 +1,14 @@
 import type { PositionCategory } from "../../../../../../types/players";
 import type { OnboardingClub } from "../../../_shared/club-assignment";
 import {
+  checkInitialDraftSetupFeasibility,
+  createDraftFeasibilityEvaluator,
+  type DraftFeasibilityEvaluator,
+  type DraftFeasibilityWitness,
+  type FeasibilityClubDemand,
+  type FeasibilityPlayerInput,
+} from "../../../_shared/draft-feasibility-solver";
+import {
   computeDraftSnapshotFingerprint,
   createSeededRng,
   deriveNextSeed,
@@ -48,12 +56,15 @@ export type DraftPickRuleCode =
   | "DRAFT_POSITION_QUOTA_FULL"
   | "DRAFT_POSITION_ROUND_MISMATCH"
   | "DRAFT_OVERALL_BAND_FEASIBILITY"
+  | "DRAFT_ROOM_GLOBAL_FEASIBILITY"
   | "DRAFT_AUCTION_NOMINATION_ACTIVE"
   | "DRAFT_AUCTION_NO_ACTIVE_LOT"
   | "DRAFT_AUCTION_LOT_EXPIRED"
   | "DRAFT_AUCTION_INVALID_AMOUNT"
   | "DRAFT_AUCTION_BID_TOO_LOW"
   | "DRAFT_AUCTION_INSUFFICIENT_BUDGET"
+  | "DRAFT_AUCTION_ROOM_BUDGET_FEASIBILITY"
+  | "DRAFT_AUCTION_UNSUPPORTED_MODE"
   | "DRAFT_AUCTION_ALREADY_LEADING"
   | "DRAFT_OVR_BALANCE_ADVISORY";
 
@@ -400,9 +411,11 @@ export function getTotalTargetPlayers(counts: DraftPositionCounts): number {
 export function computeOpeningBidByOvr(
   overall: number,
   useOvrReference: boolean,
+  minReservePerSlot: number = DEFAULT_MIN_RESERVE_PER_SLOT,
 ): number {
+  const safeFloor = Math.max(1, Math.trunc(minReservePerSlot));
   if (!useOvrReference) {
-    return DEFAULT_MIN_RESERVE_PER_SLOT;
+    return safeFloor;
   }
   if (overall >= 95) return 14_000_000;
   if (overall >= 90) return 10_000_000;
@@ -518,11 +531,74 @@ export function formatDraftRuleViolation(violation: DraftRuleViolation): {
         title: `Rodada exclusiva de ${String(p.requiredCategory ?? "")}`,
         detail: `No modo Snake Posicional, a rodada ${String(p.roundNumber ?? 1)} exige um atleta de ${getCategoryLabelSafe(p.requiredCategory)} (recebido: ${String(p.actualCategory ?? "")}).`,
       };
-    case "draft.room.overall_band_feasibility":
+    case "draft.room.overall_band_feasibility": {
+      const hasBandRange =
+        typeof p.blockingRuleMin === "number" &&
+        typeof p.blockingRuleMax === "number";
+      const hasBlockingCat =
+        typeof p.blockingCategory === "string" && p.blockingCategory.length > 0;
+
+      if (hasBandRange && hasBlockingCat) {
+        return {
+          title: `Bloqueia ${getCategoryLabelSafe(p.blockingCategory)} × OVR ${String(p.blockingRuleMin)}–${String(p.blockingRuleMax)}`,
+          detail: `Escolher este atleta impede seu clube de cumprir a faixa OVR ${String(p.blockingRuleMin)}–${String(p.blockingRuleMax)} com as vagas restantes de ${getCategoryLabelSafe(p.blockingCategory)} na pool.`,
+        };
+      }
+      if (hasBandRange) {
+        return {
+          title: `Inviabiliza faixa OVR ${String(p.blockingRuleMin)}–${String(p.blockingRuleMax)}`,
+          detail: `Escolher OVR ${String(p.playerOverall ?? 0)} impede seu clube de fechar a faixa obrigatória OVR ${String(p.blockingRuleMin)}–${String(p.blockingRuleMax)} nas posições restantes.`,
+        };
+      }
+      if (hasBlockingCat) {
+        return {
+          title: `Sem atletas disponíveis em ${getCategoryLabelSafe(p.blockingCategory)}`,
+          detail: `Escolher este atleta deixaria seu clube sem atletas suficientes de ${getCategoryLabelSafe(p.blockingCategory)} na pool para fechar o elenco.`,
+        };
+      }
+      if (typeof p.unmetSlots === "number" && p.unmetSlots > 0) {
+        return {
+          title: "Inviabiliza faixas obrigatórias de Overall",
+          detail: `Escolher OVR ${String(p.playerOverall ?? 0)} deixa ${String(p.remainingSlots ?? 0)} vaga(s), insuficiente para cumprir ${String(p.unmetSlots)} cota(s) restante(s) das faixas de OVR.`,
+        };
+      }
       return {
-        title: "Inviabiliza faixas obrigatórias de Overall",
-        detail: `Escolher OVR ${String(p.playerOverall ?? 0)} deixa ${String(p.remainingSlots ?? 0)} vaga(s), insuficiente para cumprir ${String(p.unmetSlots ?? 0)} cota(s) restante(s) das faixas de OVR.`,
+        title: "Inviabiliza fechamento das cotas do clube",
+        detail:
+          "Escolher este atleta impediria seu clube de cumprir todas as cotas de posição e faixas de Overall com os atletas restantes na pool.",
       };
+    }
+    case "draft.room.global_feasibility": {
+      const hasBandRange =
+        typeof p.blockingRuleMin === "number" &&
+        typeof p.blockingRuleMax === "number";
+      const hasBlockingCat =
+        typeof p.blockingCategory === "string" && p.blockingCategory.length > 0;
+
+      if (hasBandRange && hasBlockingCat) {
+        return {
+          title: `Escassez global (${String(p.blockingCategory)} × OVR ${String(p.blockingRuleMin)}–${String(p.blockingRuleMax)})`,
+          detail: `Esta escolha esgota a margem compartilhada da pool: os demais clubes ficariam sem combinação válida de ${getCategoryLabelSafe(p.blockingCategory)} na faixa OVR ${String(p.blockingRuleMin)}–${String(p.blockingRuleMax)}.`,
+        };
+      }
+      if (hasBandRange) {
+        return {
+          title: `Escassez global na faixa OVR ${String(p.blockingRuleMin)}–${String(p.blockingRuleMax)}`,
+          detail: `Esta escolha esgota a margem compartilhada da sala e impediria outros clubes de fechar a faixa OVR ${String(p.blockingRuleMin)}–${String(p.blockingRuleMax)} nas vagas restantes.`,
+        };
+      }
+      if (hasBlockingCat) {
+        return {
+          title: `Escassez global em ${getCategoryLabelSafe(p.blockingCategory)}`,
+          detail: `Esta escolha esgota a margem compartilhada da pool em ${getCategoryLabelSafe(p.blockingCategory)}, impedindo outros clubes de fechar o elenco.`,
+        };
+      }
+      return {
+        title: "Inviabiliza fechamento global da sala",
+        detail:
+          "Esta escolha criaria um impasse na pool compartilhada, impedindo que todos os clubes fechem posições e faixas de OVR ao final do draft.",
+      };
+    }
     case "draft.room.auction_nomination_active":
       return {
         title: "Leilão de abertura em andamento",
@@ -554,7 +630,19 @@ export function formatDraftRuleViolation(violation: DraftRuleViolation): {
     case "draft.room.auction_insufficient_budget":
       return {
         title: "Saldo insuficiente considerando reserva obrigatória",
-        detail: `Teto máximo de lance para manter reserva das vagas restantes: ${formatDraftCurrency(Number(p.maxAllowed ?? 0), currency)}.`,
+        detail: `Teto máximo de lance para manter reserva real das vagas e faixas restantes: ${formatDraftCurrency(Number(p.maxAllowed ?? 0), currency)}.`,
+      };
+    case "draft.room.auction_room_budget_feasibility":
+      return {
+        title: "Esgota opções acessíveis na sala do leilão",
+        detail:
+          "Esta operação deixaria outro clube sem atletas financeiramente acessíveis para completar suas cotas obrigatórias de posição e OVR.",
+      };
+    case "draft.room.auction_unsupported_mode":
+      return {
+        title: "Ação exclusiva do Leilão de Abertura",
+        detail:
+          "Nomeações, lances e liquidações de lote só são permitidos quando a sala está no modo Leilão de Abertura.",
       };
     case "draft.room.auction_already_leading":
       return {
@@ -851,19 +939,212 @@ export function deriveFeasibleCatalogDraftRules(
     }
   }
 
+  // Garante viabilidade conjunta (Posição × Faixas de OVR) na pool inicial
+  const feasibilityPool: FeasibilityPlayerInput[] = [];
+  for (const player of pool) {
+    const cat = resolveDraftPositionCategory(player.position);
+    if (!cat) continue;
+    feasibilityPool.push({
+      id: player.id,
+      category: cat,
+      overall: player.overall,
+    });
+  }
+
+  const evaluateRulesJointFeasibility = (
+    candidateRules: readonly DraftOverallRule[],
+  ) => {
+    const clubDemands: FeasibilityClubDemand[] = Array.from(
+      { length: safeClubs },
+      (_, idx) => ({
+        clubId: `catalog-club-${idx + 1}`,
+        remainingPositions: {
+          GK: positionCounts.goalkeepers,
+          DEF: positionCounts.defenders,
+          MID: positionCounts.midfielders,
+          FWD: positionCounts.forwards,
+        },
+        remainingOverallRules: Object.fromEntries(
+          candidateRules.map((rule) => [rule.id, rule.quantity]),
+        ),
+        remainingSlots: totalTarget,
+      }),
+    );
+
+    return checkInitialDraftSetupFeasibility({
+      availablePool: feasibilityPool,
+      clubs: clubDemands,
+      overallRules: candidateRules,
+    });
+  };
+
+  let guard = 0;
+  while (overallRules.length > 0 && guard < 32) {
+    const check = evaluateRulesJointFeasibility(overallRules);
+    if (check.feasible) break;
+    guard += 1;
+
+    // Prioriza reduzir a regra efetivamente apontada pelo solver como gargalo
+    let culpritIdx = check.blockingRule
+      ? overallRules.findIndex((rule) => rule.id === check.blockingRule?.id)
+      : -1;
+    if (culpritIdx === -1) {
+      culpritIdx = overallRules.length - 1;
+      let smallestSlack = Number.POSITIVE_INFINITY;
+      for (let i = 0; i < overallRules.length; i += 1) {
+        const rule = overallRules[i]!;
+        const supply = feasibilityPool.filter(
+          (p) => p.overall >= rule.range.min && p.overall <= rule.range.max,
+        ).length;
+        const slack = supply - rule.quantity * safeClubs;
+        if (slack < smallestSlack) {
+          smallestSlack = slack;
+          culpritIdx = i;
+        }
+      }
+    }
+    const target = overallRules[culpritIdx]!;
+    if (target.quantity > 1) {
+      overallRules[culpritIdx] = { ...target, quantity: target.quantity - 1 };
+    } else {
+      overallRules.splice(culpritIdx, 1);
+    }
+  }
+
   return { positionCounts, overallRules };
 }
 
+const feasibilityEvaluatorCache = new WeakMap<
+  DraftRoomState,
+  DraftFeasibilityEvaluator
+>();
+
+const seededWitnessCache = new WeakMap<
+  DraftRoomState,
+  DraftFeasibilityWitness
+>();
+
+/**
+ * Constrói (e memoriza por referência imutável de estado) o avaliador puro de
+ * viabilidade conjunta `Posição × Faixas de OVR × Reserva Financeira` da sala.
+ */
+export function getDraftRoomFeasibilityEvaluator(
+  state: DraftRoomState,
+): DraftFeasibilityEvaluator {
+  const cached = feasibilityEvaluatorCache.get(state);
+  if (cached) return cached;
+
+  const draftedIds = new Set(state.picks.map((pick) => pick.playerId));
+  const availablePool: FeasibilityPlayerInput[] = [];
+  for (const player of state.pool) {
+    if (draftedIds.has(player.id)) continue;
+    const category = resolveDraftPositionCategory(player.position);
+    if (!category) continue;
+    availablePool.push({
+      id: player.id,
+      category,
+      overall: player.overall,
+      openingBid: computeOpeningBidByOvr(
+        player.overall,
+        state.config.openingBidByOvrReference,
+        state.config.minReservePerRemainingSlot,
+      ),
+    });
+  }
+
+  const totalTarget = getTotalTargetPlayers(state.config.positionCounts);
+  const clubDemands: FeasibilityClubDemand[] = state.clubs.map((club) => {
+    const picks = getClubPicks(state.picks, club.id);
+    const posCounts = countClubPositions(picks);
+    const overalls = picks.map((p) => p.overall);
+    const compliance = evaluateOverallRulesCompliance(
+      overalls,
+      state.config.overallRules,
+    );
+
+    const remainingPositions: Record<PositionCategory, number> = {
+      GK: Math.max(0, state.config.positionCounts.goalkeepers - posCounts.GK),
+      DEF: Math.max(0, state.config.positionCounts.defenders - posCounts.DEF),
+      MID: Math.max(0, state.config.positionCounts.midfielders - posCounts.MID),
+      FWD: Math.max(0, state.config.positionCounts.forwards - posCounts.FWD),
+    };
+
+    const remainingOverallRules: Record<string, number> = {};
+    for (const item of compliance) {
+      remainingOverallRules[item.ruleId] = Math.max(
+        0,
+        item.required - item.actual,
+      );
+    }
+
+    return {
+      clubId: club.id,
+      remainingPositions,
+      remainingOverallRules,
+      remainingSlots: Math.max(0, totalTarget - picks.length),
+    };
+  });
+
+  const evaluator = createDraftFeasibilityEvaluator({
+    availablePool,
+    clubs: clubDemands,
+    overallRules: state.config.overallRules,
+    seededWitness: seededWitnessCache.get(state) ?? null,
+  });
+
+  feasibilityEvaluatorCache.set(state, evaluator);
+  return evaluator;
+}
+
+function buildBudgetsMap(state: DraftRoomState): Map<string, number> {
+  return new Map(state.clubs.map((c) => [c.id, c.remainingBudget]));
+}
+
 function computeClubMaxAllowedBid(
+  state: DraftRoomState,
   club: DraftRoomClub,
   clubPicksCount: number,
-  config: DraftRoomConfigSnapshot,
+  candidatePlayer?: FeasibilityPlayerInput,
 ): number {
-  const totalTarget = getTotalTargetPlayers(config.positionCounts);
+  const totalTarget = getTotalTargetPlayers(state.config.positionCounts);
+  if (clubPicksCount >= totalTarget) {
+    return 0;
+  }
   const remainingAfterThisPick = Math.max(0, totalTarget - (clubPicksCount + 1));
-  const reservedForRest =
-    remainingAfterThisPick * config.minReservePerRemainingSlot;
-  return Math.max(0, club.remainingBudget - reservedForRest);
+  const floorPerSlot = state.config.openingBidByOvrReference
+    ? state.config.minReservePerRemainingSlot
+    : Math.max(
+        state.config.minReservePerRemainingSlot,
+        computeOpeningBidByOvr(
+          70,
+          false,
+          state.config.minReservePerRemainingSlot,
+        ),
+      );
+  const flatReserve = remainingAfterThisPick * floorPerSlot;
+
+  if (
+    state.config.draftMode !== "opening_auction" ||
+    !state.config.openingBidByOvrReference ||
+    remainingAfterThisPick === 0
+  ) {
+    return Math.max(0, club.remainingBudget - flatReserve);
+  }
+
+  const evaluator = getDraftRoomFeasibilityEvaluator(state);
+  const dynamicReserve = candidatePlayer
+    ? evaluator.computeClubMinReserveAfterPick(
+        club.id,
+        candidatePlayer,
+        state.config.minReservePerRemainingSlot,
+      )
+    : evaluator.computeClubMinReserveAfterOneBestSlot(
+        club.id,
+        state.config.minReservePerRemainingSlot,
+      );
+
+  const effectiveReserve = Math.max(flatReserve, dynamicReserve ?? flatReserve);
+  return Math.max(0, club.remainingBudget - effectiveReserve);
 }
 
 /**
@@ -1074,7 +1355,8 @@ export function validateDraftPick(
         });
       }
 
-      // Viabilidade matemática das faixas obrigatórias de Overall
+      // Viabilidade matemática das faixas obrigatórias de Overall (escalar + conjunta Posição × OVR local e global)
+      let pushedClubOverallViolation = false;
       if (state.config.overallRules.length > 0 && clubPicks.length < totalTarget) {
         const projectedOveralls = [
           ...clubPicks.map((item) => item.overall),
@@ -1089,6 +1371,7 @@ export function validateDraftPick(
           state.config.overallRules,
         );
         if (unmetSlots > remainingAfter) {
+          pushedClubOverallViolation = true;
           violations.push({
             code: "DRAFT_OVERALL_BAND_FEASIBILITY",
             severity: "error",
@@ -1103,28 +1386,115 @@ export function validateDraftPick(
         }
       }
 
-      // Leilão de abertura: clube precisa ter saldo para o lance inicial + reserva mínima
-      if (state.config.draftMode === "opening_auction") {
+      const feasibilityPlayer: FeasibilityPlayerInput = {
+        id: player.id,
+        category,
+        overall: player.overall,
+        openingBid: computeOpeningBidByOvr(
+          player.overall,
+          state.config.openingBidByOvrReference,
+        ),
+      };
+
+      if (
+        !existingPick &&
+        clubPicks.length < totalTarget &&
+        posCounts[category] < posLimit
+      ) {
+        const evaluator = getDraftRoomFeasibilityEvaluator(state);
+        const feasibility = evaluator.checkHypotheticalPick(
+          club.id,
+          feasibilityPlayer,
+        );
+
+        if (!feasibility.clubFeasible) {
+          if (!pushedClubOverallViolation) {
+            const params: Record<string, string | number> = {
+              playerOverall: player.overall,
+              remainingSlots: Math.max(0, totalTarget - (clubPicks.length + 1)),
+            };
+            if (feasibility.clubBlockingCategory) {
+              params.blockingCategory = feasibility.clubBlockingCategory;
+            }
+            if (feasibility.clubBlockingRule) {
+              params.blockingRuleMin = feasibility.clubBlockingRule.range.min;
+              params.blockingRuleMax = feasibility.clubBlockingRule.range.max;
+            }
+            violations.push({
+              code: "DRAFT_OVERALL_BAND_FEASIBILITY",
+              severity: "error",
+              messageKey: "draft.room.overall_band_feasibility",
+              params,
+              path: "overallRules",
+            });
+          }
+        } else if (
+          !feasibility.roomFeasible &&
+          evaluator.isCurrentStateFeasible()
+        ) {
+          const params: Record<string, string | number> = {
+            playerOverall: player.overall,
+          };
+          if (feasibility.roomBlockingCategory) {
+            params.blockingCategory = feasibility.roomBlockingCategory;
+          }
+          if (feasibility.roomBlockingRule) {
+            params.blockingRuleMin = feasibility.roomBlockingRule.range.min;
+            params.blockingRuleMax = feasibility.roomBlockingRule.range.max;
+          }
+          violations.push({
+            code: "DRAFT_ROOM_GLOBAL_FEASIBILITY",
+            severity: "error",
+            messageKey: "draft.room.global_feasibility",
+            params,
+            path: "room.feasibility",
+          });
+        }
+      }
+
+      // Leilão de abertura: clube precisa ter saldo para o lance inicial + reserva real das vagas restantes
+      if (
+        state.config.draftMode === "opening_auction" &&
+        !existingPick &&
+        clubPicks.length < totalTarget &&
+        posCounts[category] < posLimit
+      ) {
         const openingBid = computeOpeningBidByOvr(
           player.overall,
           state.config.openingBidByOvrReference,
+          state.config.minReservePerRemainingSlot,
         );
-        const maxAllowed = computeClubMaxAllowedBid(
-          club,
-          clubPicks.length,
-          state.config,
-        );
-        if (openingBid > maxAllowed) {
+        const evaluator = getDraftRoomFeasibilityEvaluator(state);
+        const budgetCheck = evaluator.checkAuctionBudgetAfterWin({
+          clubId: club.id,
+          player: feasibilityPlayer,
+          bidAmount: openingBid,
+          budgetsByClubId: buildBudgetsMap(state),
+          minReservePerSlot: state.config.minReservePerRemainingSlot,
+          useOvrReferenceOpeningBid: state.config.openingBidByOvrReference,
+        });
+        if (!budgetCheck.clubAffordable) {
           violations.push({
             code: "DRAFT_AUCTION_INSUFFICIENT_BUDGET",
             severity: "error",
             messageKey: "draft.room.auction_insufficient_budget",
             params: {
               openingBid,
-              maxAllowed,
+              maxAllowed: budgetCheck.maxAllowedBid,
               currencySymbol: state.config.currencySymbol,
             },
             path: "club.remainingBudget",
+          });
+        } else if (!budgetCheck.roomAffordable) {
+          violations.push({
+            code: "DRAFT_AUCTION_ROOM_BUDGET_FEASIBILITY",
+            severity: "error",
+            messageKey: "draft.room.auction_room_budget_feasibility",
+            params: {
+              openingBid,
+              currencySymbol: state.config.currencySymbol,
+            },
+            path: "room.budgetFeasibility",
           });
         }
       }
@@ -1199,6 +1569,16 @@ export function validateOpeningAuctionBid(
 ): DraftPickValidationResult {
   const { clubId, amount, nowMs } = input;
   const violations: DraftRuleViolation[] = [];
+
+  if (state.config.draftMode !== "opening_auction") {
+    violations.push({
+      code: "DRAFT_AUCTION_UNSUPPORTED_MODE",
+      severity: "error",
+      messageKey: "draft.room.auction_unsupported_mode",
+      params: { draftMode: state.config.draftMode },
+      path: "config.draftMode",
+    });
+  }
 
   if (state.status !== "live") {
     violations.push({
@@ -1310,6 +1690,7 @@ export function validateOpeningAuctionBid(
         });
       }
 
+      let pushedBidOverallViolation = false;
       if (state.config.overallRules.length > 0 && clubPicks.length < totalTarget) {
         const projectedOveralls = [
           ...clubPicks.map((item) => item.overall),
@@ -1324,6 +1705,7 @@ export function validateOpeningAuctionBid(
           state.config.overallRules,
         );
         if (unmetSlots > remainingAfter) {
+          pushedBidOverallViolation = true;
           violations.push({
             code: "DRAFT_OVERALL_BAND_FEASIBILITY",
             severity: "error",
@@ -1338,23 +1720,101 @@ export function validateOpeningAuctionBid(
         }
       }
 
-      const maxAllowed = computeClubMaxAllowedBid(
-        club,
-        clubPicks.length,
-        state.config,
-      );
-      if (isAmountValidInteger && amount > maxAllowed) {
-        violations.push({
-          code: "DRAFT_AUCTION_INSUFFICIENT_BUDGET",
-          severity: "error",
-          messageKey: "draft.room.auction_insufficient_budget",
-          params: {
-            amount,
-            maxAllowed,
-            currencySymbol: state.config.currencySymbol,
-          },
-          path: "club.remainingBudget",
+      const lotFeasibilityPlayer: FeasibilityPlayerInput = {
+        id: lot.playerId,
+        category: lot.category,
+        overall: lot.overall,
+        openingBid: computeOpeningBidByOvr(
+          lot.overall,
+          state.config.openingBidByOvrReference,
+          state.config.minReservePerRemainingSlot,
+        ),
+      };
+
+      const evaluator = getDraftRoomFeasibilityEvaluator(state);
+      if (clubPicks.length < totalTarget && posCounts[lot.category] < posLimit) {
+        const feasibility = evaluator.checkHypotheticalPick(
+          club.id,
+          lotFeasibilityPlayer,
+        );
+        if (!feasibility.clubFeasible) {
+          if (!pushedBidOverallViolation) {
+            const params: Record<string, string | number> = {
+              playerOverall: lot.overall,
+              remainingSlots: Math.max(0, totalTarget - (clubPicks.length + 1)),
+            };
+            if (feasibility.clubBlockingCategory) {
+              params.blockingCategory = feasibility.clubBlockingCategory;
+            }
+            if (feasibility.clubBlockingRule) {
+              params.blockingRuleMin = feasibility.clubBlockingRule.range.min;
+              params.blockingRuleMax = feasibility.clubBlockingRule.range.max;
+            }
+            violations.push({
+              code: "DRAFT_OVERALL_BAND_FEASIBILITY",
+              severity: "error",
+              messageKey: "draft.room.overall_band_feasibility",
+              params,
+              path: "overallRules",
+            });
+          }
+        } else if (
+          !feasibility.roomFeasible &&
+          evaluator.isCurrentStateFeasible()
+        ) {
+          const params: Record<string, string | number> = {
+            playerOverall: lot.overall,
+          };
+          if (feasibility.roomBlockingCategory) {
+            params.blockingCategory = feasibility.roomBlockingCategory;
+          }
+          if (feasibility.roomBlockingRule) {
+            params.blockingRuleMin = feasibility.roomBlockingRule.range.min;
+            params.blockingRuleMax = feasibility.roomBlockingRule.range.max;
+          }
+          violations.push({
+            code: "DRAFT_ROOM_GLOBAL_FEASIBILITY",
+            severity: "error",
+            messageKey: "draft.room.global_feasibility",
+            params,
+            path: "room.feasibility",
+          });
+        }
+      }
+
+      if (isAmountValidInteger) {
+        const budgetCheck = evaluator.checkAuctionBudgetAfterWin({
+          clubId: club.id,
+          player: lotFeasibilityPlayer,
+          bidAmount: amount,
+          budgetsByClubId: buildBudgetsMap(state),
+          minReservePerSlot: state.config.minReservePerRemainingSlot,
+          useOvrReferenceOpeningBid: state.config.openingBidByOvrReference,
         });
+        if (!budgetCheck.clubAffordable) {
+          violations.push({
+            code: "DRAFT_AUCTION_INSUFFICIENT_BUDGET",
+            severity: "error",
+            messageKey: "draft.room.auction_insufficient_budget",
+            params: {
+              amount,
+              maxAllowed: budgetCheck.maxAllowedBid,
+              currencySymbol: state.config.currencySymbol,
+            },
+            path: "club.remainingBudget",
+          });
+        } else if (!budgetCheck.roomAffordable) {
+          violations.push({
+            code: "DRAFT_AUCTION_ROOM_BUDGET_FEASIBILITY",
+            severity: "error",
+            messageKey: "draft.room.auction_room_budget_feasibility",
+            params: {
+              amount,
+              currencySymbol: state.config.currencySymbol,
+            },
+            path: "room.budgetFeasibility",
+          });
+        }
       }
     }
   }
@@ -2337,22 +2797,43 @@ export function submitDraftPick(
     });
   }
 
+  const nextState: DraftRoomState = {
+    ...state,
+    status: advanced.isCompleted ? "completed" : "live",
+    schedule: advanced.nextSchedule,
+    currentSlotIndex: advanced.nextSlotIndex,
+    turnStartedAtMs: advanced.turnStartedAtMs,
+    turnEndsAtMs: advanced.turnEndsAtMs,
+    picks: [...state.picks, newPick],
+    shortlistsByClubId: nextShortlists,
+    auditLog: nextAuditLog.slice(0, 120),
+    sequence: nextSeq,
+    version: state.version + 1,
+  };
+
+  // Propaga a testemunha já comprovada para o próximo estado (garantia indutiva O(1))
+  if (!advanced.isCompleted) {
+    const nextWitness = getDraftRoomFeasibilityEvaluator(
+      state,
+    ).checkHypotheticalPick(clubId, {
+      id: player.id,
+      category,
+      overall: player.overall,
+      openingBid: computeOpeningBidByOvr(
+        player.overall,
+        state.config.openingBidByOvrReference,
+        state.config.minReservePerRemainingSlot,
+      ),
+    }).witness;
+    if (nextWitness) {
+      seededWitnessCache.set(nextState, nextWitness);
+    }
+  }
+
   return {
     ok: true,
     validation,
-    state: {
-      ...state,
-      status: advanced.isCompleted ? "completed" : "live",
-      schedule: advanced.nextSchedule,
-      currentSlotIndex: advanced.nextSlotIndex,
-      turnStartedAtMs: advanced.turnStartedAtMs,
-      turnEndsAtMs: advanced.turnEndsAtMs,
-      picks: [...state.picks, newPick],
-      shortlistsByClubId: nextShortlists,
-      auditLog: nextAuditLog.slice(0, 120),
-      sequence: nextSeq,
-      version: state.version + 1,
-    },
+    state: nextState,
     message: advanced.isCompleted
       ? `Draft finalizado! ${club.name} fechou a última escolha com ${player.name}.`
       : `Pick #${activeSlot.overallPickNumber} confirmado: ${player.name} (${player.position} • ${player.overall}) vai para ${club.name}.`,
@@ -2374,6 +2855,16 @@ export function nominateAuctionPlayer(
   },
 ): DraftActionResult {
   const { clubId, playerId, actor, openingBidOverride, nowMs } = input;
+  if (state.config.draftMode !== "opening_auction") {
+    return {
+      ok: false,
+      code: "DRAFT_AUCTION_UNSUPPORTED_MODE",
+      messageKey: "draft.room.auction_unsupported_mode",
+      state,
+      message:
+        "Nomeações de leilão só são permitidas quando a sala está no modo Leilão de Abertura.",
+    };
+  }
   const validation = validateDraftPick(state, { clubId, playerId, nowMs });
 
   const extraErrors: DraftRuleViolation[] = [];
@@ -2384,6 +2875,7 @@ export function nominateAuctionPlayer(
     ? computeOpeningBidByOvr(
         player.overall,
         state.config.openingBidByOvrReference,
+        state.config.minReservePerRemainingSlot,
       )
     : 0;
 
@@ -2412,12 +2904,35 @@ export function nominateAuctionPlayer(
           path: "openingBidOverride",
         });
       }
-      const maxAllowed = computeClubMaxAllowedBid(
-        club,
-        getClubPicks(state.picks, club.id).length,
-        state.config,
-      );
-      if (openingBidOverride > maxAllowed) {
+      const playerCategory = resolveDraftPositionCategory(player.position);
+      const overrideBudgetCheck = playerCategory
+        ? getDraftRoomFeasibilityEvaluator(state).checkAuctionBudgetAfterWin({
+            clubId: club.id,
+            player: {
+              id: player.id,
+              category: playerCategory,
+              overall: player.overall,
+              openingBid,
+            },
+            bidAmount: openingBidOverride,
+            budgetsByClubId: buildBudgetsMap(state),
+            minReservePerSlot: state.config.minReservePerRemainingSlot,
+            useOvrReferenceOpeningBid: state.config.openingBidByOvrReference,
+          })
+        : null;
+      const maxAllowed =
+        overrideBudgetCheck?.maxAllowedBid ??
+        computeClubMaxAllowedBid(
+          state,
+          club,
+          getClubPicks(state.picks, club.id).length,
+        );
+      if (
+        openingBidOverride > maxAllowed &&
+        !validation.errors.some(
+          (err) => err.code === "DRAFT_AUCTION_INSUFFICIENT_BUDGET",
+        )
+      ) {
         extraErrors.push({
           code: "DRAFT_AUCTION_INSUFFICIENT_BUDGET",
           severity: "error",
@@ -2425,6 +2940,24 @@ export function nominateAuctionPlayer(
           params: {
             amount: openingBidOverride,
             maxAllowed,
+            currencySymbol: state.config.currencySymbol,
+          },
+          path: "openingBidOverride",
+        });
+      } else if (
+        overrideBudgetCheck &&
+        overrideBudgetCheck.clubAffordable &&
+        !overrideBudgetCheck.roomAffordable &&
+        !validation.errors.some(
+          (err) => err.code === "DRAFT_AUCTION_ROOM_BUDGET_FEASIBILITY",
+        )
+      ) {
+        extraErrors.push({
+          code: "DRAFT_AUCTION_ROOM_BUDGET_FEASIBILITY",
+          severity: "error",
+          messageKey: "draft.room.auction_room_budget_feasibility",
+          params: {
+            amount: openingBidOverride,
             currencySymbol: state.config.currencySymbol,
           },
           path: "openingBidOverride",
@@ -2618,6 +3151,17 @@ export function settleOpeningAuctionLot(
   actor: DraftRoomActor,
   nowMs: number,
 ): DraftActionResult {
+  if (state.config.draftMode !== "opening_auction") {
+    return {
+      ok: false,
+      code: "DRAFT_AUCTION_UNSUPPORTED_MODE",
+      messageKey: "draft.room.auction_unsupported_mode",
+      state,
+      message:
+        "Liquidação de lotes só é permitida no modo Leilão de Abertura.",
+    };
+  }
+
   if (state.status !== "live") {
     return {
       ok: false,
@@ -2647,6 +3191,26 @@ export function settleOpeningAuctionLot(
       messageKey: "draft.room.club_not_in_room",
       state,
       message: "Clube vencedor não encontrado no estado do draft.",
+    };
+  }
+
+  if (state.picks.some((pick) => pick.playerId === lot.playerId)) {
+    return {
+      ok: false,
+      code: "DRAFT_PLAYER_ALREADY_DRAFTED",
+      messageKey: "draft.room.player_already_drafted",
+      state,
+      message: `${lot.playerName} já foi alocado em outro elenco.`,
+    };
+  }
+
+  if (winnerClub.remainingBudget < lot.currentBid) {
+    return {
+      ok: false,
+      code: "DRAFT_AUCTION_INSUFFICIENT_BUDGET",
+      messageKey: "draft.room.auction_insufficient_budget",
+      state,
+      message: `${winnerClub.name} não possui saldo suficiente para liquidar ${lot.playerName}.`,
     };
   }
 
@@ -2781,25 +3345,45 @@ export function settleOpeningAuctionLot(
     });
   }
 
+  const nextState: DraftRoomState = {
+    ...state,
+    status: isCompleted ? "completed" : "live",
+    clubs: nextClubs,
+    schedule: nextSchedule,
+    currentSlotIndex: nextSlotIndex,
+    turnStartedAtMs: isCompleted ? null : nowMs,
+    turnEndsAtMs: isCompleted
+      ? null
+      : nowMs + state.config.pickTimerSeconds * 1000,
+    picks: nextPicks,
+    activeAuction: null,
+    shortlistsByClubId: nextShortlists,
+    auditLog: nextAuditLog.slice(0, 120),
+    sequence: finalSeq,
+    version: state.version + 1,
+  };
+
+  if (!isCompleted) {
+    const nextWitness = getDraftRoomFeasibilityEvaluator(
+      state,
+    ).checkHypotheticalPick(winnerClub.id, {
+      id: lot.playerId,
+      category: lot.category,
+      overall: lot.overall,
+      openingBid: computeOpeningBidByOvr(
+        lot.overall,
+        state.config.openingBidByOvrReference,
+        state.config.minReservePerRemainingSlot,
+      ),
+    }).witness;
+    if (nextWitness) {
+      seededWitnessCache.set(nextState, nextWitness);
+    }
+  }
+
   return {
     ok: true,
-    state: {
-      ...state,
-      status: isCompleted ? "completed" : "live",
-      clubs: nextClubs,
-      schedule: nextSchedule,
-      currentSlotIndex: nextSlotIndex,
-      turnStartedAtMs: isCompleted ? null : nowMs,
-      turnEndsAtMs: isCompleted
-        ? null
-        : nowMs + state.config.pickTimerSeconds * 1000,
-      picks: nextPicks,
-      activeAuction: null,
-      shortlistsByClubId: nextShortlists,
-      auditLog: nextAuditLog.slice(0, 120),
-      sequence: finalSeq,
-      version: state.version + 1,
-    },
+    state: nextState,
     message: `Vendido! ${lot.playerName} arrematado por ${winnerClub.name} (${formatDraftCurrency(lot.currentBid, state.config.currencySymbol)}).`,
   };
 }
@@ -2961,15 +3545,8 @@ export function resolveTurnTimeout(
 
   const activeClub = state.clubs.find((c) => c.id === activeSlot.clubId);
 
-  if (state.config.timeoutPolicy === "skip_turn" && !options?.forceAutoPick) {
-    return skipActiveTurnSlot(
-      state,
-      actor,
-      nowMs,
-      `Pick #${activeSlot.overallPickNumber} pulado por tempo esgotado (${activeClub?.name ?? activeSlot.clubId}).`,
-    );
-  }
-
+  // Mantém auto-pick garantido ao esgotar o relógio (inclusive quando a política
+  // configurada é `skip_turn`), evitando elencos incompletos ou cotas abertas ao final.
   const candidate = selectAutoPickCandidate(
     state,
     activeSlot.clubId,
@@ -3491,6 +4068,20 @@ export function computeClubDraftSummaries(
     );
     const rulesDone = overallRuleCompliance.every((rule) => rule.satisfied);
 
+    const activeLotPlayer: FeasibilityPlayerInput | undefined =
+      state.config.draftMode === "opening_auction" && state.activeAuction
+        ? {
+            id: state.activeAuction.playerId,
+            category: state.activeAuction.category,
+            overall: state.activeAuction.overall,
+            openingBid: computeOpeningBidByOvr(
+              state.activeAuction.overall,
+              state.config.openingBidByOvrReference,
+              state.config.minReservePerRemainingSlot,
+            ),
+          }
+        : undefined;
+
     return {
       club,
       picks,
@@ -3505,7 +4096,14 @@ export function computeClubDraftSummaries(
       overallRuleCompliance,
       allRulesSatisfied:
         picks.length >= targetPlayers && quotasDone && rulesDone,
-      maxAllowedBid: computeClubMaxAllowedBid(club, picks.length, state.config),
+      maxAllowedBid: computeClubMaxAllowedBid(
+        state,
+        club,
+        picks.length,
+        activeLotPlayer && positionRemaining[activeLotPlayer.category] > 0
+          ? activeLotPlayer
+          : undefined,
+      ),
     };
   });
 }

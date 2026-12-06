@@ -570,4 +570,71 @@ describe("validateDraftConfig", () => {
     assert.ok(codes.has("DRAFT_SURPLUS_MARKET_CLOSED"));
     assert.ok(codes.has("DRAFT_SURPLUS_LOW"));
   });
+
+  it("blocks config when position quotas and overall bands are marginally covered but jointly infeasible", () => {
+    // 2 clubes × (2 GK + 5 DEF + 2 MID + 2 FWD = 11), exigindo 10 jogadores 70–79 por clube (20 total).
+    // Pool tem 4 GK (85..88, ZERO em 70–79), 12 DEF (70..79), 6 MID (70..79) e 6 FWD (70..79).
+    // Marginalmente OK: 4/4 GK, 12/10 DEF, 6/4 MID, 6/4 FWD, 24/20 na faixa 70–79.
+    // Conjuntamente IMPOSSÍVEL: cada clube só tem 9 vagas de linha para cumprir 10 cotas de 70–79!
+    const impossiblePool: DraftPlayer[] = [
+      { id: "gk-1", name: "GK 1", position: "GK", overall: 85, nationality: "BR", originalClub: "C" },
+      { id: "gk-2", name: "GK 2", position: "GK", overall: 86, nationality: "BR", originalClub: "C" },
+      { id: "gk-3", name: "GK 3", position: "GK", overall: 87, nationality: "BR", originalClub: "C" },
+      { id: "gk-4", name: "GK 4", position: "GK", overall: 88, nationality: "BR", originalClub: "C" },
+      ...Array.from({ length: 12 }, (_, i) => ({
+        id: `def-${i + 1}`,
+        name: `DEF ${i + 1}`,
+        position: "CB",
+        overall: 70 + (i % 10),
+        nationality: "BR",
+        originalClub: "C",
+      })),
+      ...Array.from({ length: 6 }, (_, i) => ({
+        id: `mid-${i + 1}`,
+        name: `MID ${i + 1}`,
+        position: "CMF",
+        overall: 70 + (i % 10),
+        nationality: "BR",
+        originalClub: "C",
+      })),
+      ...Array.from({ length: 6 }, (_, i) => ({
+        id: `fwd-${i + 1}`,
+        name: `FWD ${i + 1}`,
+        position: "CF",
+        overall: 70 + (i % 10),
+        nationality: "BR",
+        originalClub: "C",
+      })),
+    ];
+
+    const setup = createSampleSetup({
+      selectedClubs: createSampleSetup().selectedClubs.slice(0, 2),
+      selectedPlayers: impossiblePool,
+      positionCounts: { goalkeepers: 2, defenders: 5, midfielders: 2, forwards: 2 },
+      overallRules: [{ id: "common", range: { min: 70, max: 79 }, quantity: 10 }],
+      preAllocatedPlayers: [],
+    });
+
+    const config = {
+      ...createInitialDraftConfig(["rma", "bar"]),
+      draftMode: "snake" as const,
+      executionTiming: "post_deploy" as const,
+    };
+
+    const summary = validateDraftConfig({
+      config,
+      setup,
+      simulation: null,
+      isDrawLocked: false,
+    });
+
+    assert.equal(summary.isValid, false);
+    assert.ok(
+      summary.items.some(
+        (item) =>
+          item.code === "DRAFT_POSITION_OVERALL_JOINT_INFEASIBLE" &&
+          item.severity === "error",
+      ),
+    );
+  });
 });
