@@ -17,11 +17,13 @@ import {
   resolveTurnTimeout,
   resumeDraftRoom,
   settleOpeningAuctionLot,
+  simulateOpponentAction,
   startDraftRoom,
   submitDraftPick,
   toggleShortlistPlayer,
   validateDraftPick,
   validateOpeningAuctionBid,
+  type DraftRoomState,
 } from "./draft-room-engine";
 import {
   buildCompletedDraftSummary,
@@ -363,7 +365,7 @@ describe("draft-room-engine — validação de regras devolvendo TODAS as viola�
 });
 
 describe("draft-room-engine — timeout, shortlist e determinismo", () => {
-  it("prioriza a shortlist no auto_pick_best_fit, pula em skip_turn e mantém determinismo em auto_pick_random_fit", () => {
+  it("prioriza a shortlist no auto_pick_best_fit, aplica auto-pick de segurança mesmo em skip_turn e mantém determinismo em auto_pick_random_fit", () => {
     const pool = createSyntheticPool();
     const lobby = buildDraftRoomInitialState({
       scenario: createSampleScenario(),
@@ -414,7 +416,7 @@ describe("draft-room-engine — timeout, shortlist e determinismo", () => {
     assert.equal(randPickA.state.picks[0]?.playerId, randPickB.state.picks[0]?.playerId);
     assert.equal(randPickA.state.picks[0]?.source, "auto_pick_random");
 
-    // skip_turn e finalizeDraftRoom preenchendo elencos mesmo sob skip_turn
+    // Mesmo sob política skip_turn, timeout aplica auto-pick válido para evitar elenco incompleto
     const skipLobby = buildDraftRoomInitialState({
       scenario: createSampleScenario(),
       pool,
@@ -428,22 +430,23 @@ describe("draft-room-engine — timeout, shortlist e determinismo", () => {
       },
     });
     const skipLive = startDraftRoom(skipLobby, OWNER_ACTOR, FIXED_NOW_MS + 1000).state;
-    const afterSkip = resolveTurnTimeout(
+    const afterTimeout = resolveTurnTimeout(
       skipLive,
       OWNER_ACTOR,
       FIXED_NOW_MS + 100_000,
     );
-    assert.equal(afterSkip.ok, true);
-    assert.equal(afterSkip.state.schedule[0]?.status, "skipped");
-    assert.equal(afterSkip.state.currentSlotIndex, 1);
+    assert.equal(afterTimeout.ok, true);
+    assert.equal(afterTimeout.state.schedule[0]?.status, "picked");
+    assert.equal(afterTimeout.state.picks.length, 1);
+    assert.equal(afterTimeout.state.currentSlotIndex, 1);
 
     const finalizedFromSkip = finalizeDraftRoom(
-      afterSkip.state,
+      afterTimeout.state,
       OWNER_ACTOR,
       FIXED_NOW_MS + 120_000,
     );
     assert.equal(finalizedFromSkip.state.status, "completed");
-    assert.equal(finalizedFromSkip.state.picks.length, 11); // 11 restantes todos escolhidos (não pulados)
+    assert.equal(finalizedFromSkip.state.picks.length, 12); // Todos os 12 turnos preenchidos sem vaga vazia
     assert.ok(
       finalizedFromSkip.state.auditLog.some((e) => e.action === "room_completed"),
     );
@@ -741,5 +744,448 @@ describe("draft-room-engine — Leilão de Abertura e Sorteio Balanceado Pós-De
     assert.ok(completedSummary);
     assert.equal(completedSummary.clubs.length, 3);
     assert.ok(completedSummary.completedAtMs > 0);
+  });
+});
+
+/**
+ * Pool realista espelhando o perfil crítico do PES 6:
+ * - ZERO goleiros na faixa 70–79 (todos os GKs têm OVR >= 80)
+ * - Poucos atacantes na faixa 70–79 (apenas 7 em toda a pool)
+ */
+function createRealisticPes6Pool(): DraftPlayer[] {
+  const players: DraftPlayer[] = [];
+  let seq = 1;
+  const pushMany = (position: string, overalls: readonly number[]) => {
+    for (const overall of overalls) {
+      players.push({
+        id: `rp-${seq}`,
+        name: `Atleta ${position} ${seq}`,
+        position,
+        overall,
+        nationality: "Brazil",
+        originalClub: "PES Classic",
+      });
+      seq += 1;
+    }
+  };
+
+  // 20 GKs: 7 em 90–99, 6 em 85–89, 7 em 80–84, ZERO em 70–79!
+  pushMany("GK", [
+    96, 94, 92, 91, 90, 90, 90,
+    89, 88, 86, 86, 85, 85,
+    84, 84, 84, 83, 82, 81, 80,
+  ]);
+  // 56 DEFs: 12 em 90–99, 14 em 85–89, 15 em 80–84, 15 em 70–79
+  pushMany("CB", [
+    95, 94, 94, 94, 92, 92, 91, 91, 90, 90, 90, 90,
+    89, 89, 88, 88, 87, 87, 86, 86, 86, 86, 85, 85, 85, 85,
+    84, 84, 84, 84, 83, 83, 83, 82, 82, 82, 81, 81, 81, 80, 80,
+    79, 79, 78, 78, 77, 77, 76, 76, 75, 75, 74, 74, 73, 72, 71,
+  ]);
+  // 64 MIDs: 19 em 90–99, 19 em 85–89, 7 em 80–84, 19 em 70–79
+  pushMany("CMF", [
+    95, 94, 93, 93, 92, 91, 91, 91, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90, 90,
+    89, 89, 88, 88, 88, 87, 87, 87, 86, 86, 86, 86, 85, 85, 85, 85, 85, 85, 85,
+    84, 84, 83, 82, 82, 81, 80,
+    79, 79, 78, 78, 77, 77, 76, 76, 76, 75, 75, 75, 74, 74, 73, 73, 72, 72, 71,
+  ]);
+  // 55 FWDs: 18 em 90–99, 20 em 85–89, 10 em 80–84, apenas 7 em 70–79!
+  pushMany("CF", [
+    98, 97, 96, 96, 95, 94, 94, 94, 93, 92, 92, 92, 91, 91, 90, 90, 90, 90,
+    89, 89, 88, 88, 88, 87, 87, 87, 87, 86, 86, 86, 86, 85, 85, 85, 85, 85, 85, 85,
+    84, 84, 83, 83, 82, 82, 81, 81, 80, 80,
+    79, 78, 77, 76, 75, 74, 71,
+  ]);
+
+  return players;
+}
+
+function createEightClubScenario(): FederationOnboardingScenario {
+  const base = createSampleScenario();
+  const ids = ["mil", "rma", "bar", "mun", "liv", "che", "juv", "int"];
+  const names = [
+    "AC Milan",
+    "Real Madrid",
+    "Barcelona",
+    "Manchester United",
+    "Liverpool",
+    "Chelsea",
+    "Juventus",
+    "Inter Milan",
+  ];
+  return {
+    ...base,
+    divisions: [{ ...base.divisions[0]!, clubsCount: 8 }],
+    clubs: ids.map((id, idx) => ({
+      ...base.clubs[0]!,
+      id,
+      name: names[idx]!,
+      abbreviation: id.toUpperCase(),
+      budget: 96_000_000 + idx * 7_000_000,
+      managerId: idx === 0 ? "current-user" : `mgr-${idx}`,
+      managerName: idx === 0 ? "Você (Técnico)" : `Técnico ${idx}`,
+      managerUsername: `mgr_${idx}`,
+    })),
+  };
+}
+
+describe("draft-room-engine — viabilidade conjunta Posição × OVR × Orçamento (zero vagas sobrando)", () => {
+  it("fecha 100% dos elencos sem pular turnos em Snake, Snake Posicional e Leilão de Abertura com 0 GK 70–79", () => {
+    const pool = createRealisticPes6Pool();
+    const scenario = createEightClubScenario();
+
+    for (const mode of ["snake", "position_snake", "opening_auction"] as const) {
+      const lobby = buildDraftRoomInitialState({
+        scenario,
+        pool,
+        userClubId: "mil",
+        nowMs: FIXED_NOW_MS,
+        draftConfigOverride: {
+          draftMode: mode,
+          seed: `FEASIBLE-${mode.toUpperCase()}`,
+        },
+      });
+      const live = startDraftRoom(lobby, OWNER_ACTOR, FIXED_NOW_MS + 1000).state;
+      const finalized = finalizeDraftRoom(live, OWNER_ACTOR, FIXED_NOW_MS + 2000).state;
+      const summaries = computeClubDraftSummaries(finalized);
+      const kpis = computeDraftRoomKpis(finalized, summaries);
+
+      assert.equal(finalized.status, "completed", `${mode} deve concluir`);
+      assert.equal(kpis.skippedSlots, 0, `${mode} não pode pular nenhum turno`);
+      assert.equal(
+        kpis.clubsCompliantCount,
+        8,
+        `${mode} deve fechar 8/8 clubes em conformidade total`,
+      );
+      for (const summary of summaries) {
+        assert.equal(summary.totalPlayers, summary.targetPlayers);
+        assert.equal(summary.allRulesSatisfied, true);
+        assert.equal(summary.positionRemaining.GK, 0);
+        assert.equal(summary.positionRemaining.DEF, 0);
+        assert.equal(summary.positionRemaining.MID, 0);
+        assert.equal(summary.positionRemaining.FWD, 0);
+      }
+    }
+  });
+
+  it("mantém 100% de conformidade em Snake Posicional mesmo após recarga fria (JSON) a cada turno", () => {
+    const pool = createRealisticPes6Pool();
+    const scenario = createEightClubScenario();
+    const sixClubScenario = {
+      ...scenario,
+      divisions: [{ ...scenario.divisions[0]!, clubsCount: 6 }],
+      clubs: scenario.clubs.slice(0, 6),
+    };
+
+    const lobby = buildDraftRoomInitialState({
+      scenario: sixClubScenario,
+      pool,
+      userClubId: "mil",
+      nowMs: FIXED_NOW_MS,
+      draftConfigOverride: {
+        draftMode: "position_snake",
+        positionCounts: { goalkeepers: 2, defenders: 6, midfielders: 8, forwards: 4 },
+        overallRules: [
+          { id: "ovr-elite", range: { min: 90, max: 99 }, quantity: 2 },
+          { id: "ovr-great", range: { min: 85, max: 89 }, quantity: 4 },
+          { id: "ovr-good", range: { min: 80, max: 84 }, quantity: 4 },
+          { id: "ovr-common", range: { min: 70, max: 79 }, quantity: 6 },
+        ],
+      },
+    });
+
+    let state = startDraftRoom(lobby, OWNER_ACTOR, FIXED_NOW_MS + 1000).state;
+    let step = 0;
+    while (state.status === "live" && step < 150) {
+      step += 1;
+      // Simula recarga de página (perde caches em memória / WeakMap)
+      state = JSON.parse(JSON.stringify(state)) as DraftRoomState;
+      const res = resolveTurnTimeout(
+        state,
+        OWNER_ACTOR,
+        FIXED_NOW_MS + 2000 + step * 1000,
+        { forceAutoPick: true },
+      );
+      assert.equal(res.ok, true);
+      state = res.state;
+    }
+
+    const summaries = computeClubDraftSummaries(state);
+    const kpis = computeDraftRoomKpis(state, summaries);
+    assert.equal(state.status, "completed");
+    assert.equal(kpis.skippedSlots, 0);
+    assert.equal(kpis.clubsCompliantCount, 6);
+  });
+
+  it("completa 8/8 elencos no Leilão de Abertura competitivo (lances rivais + reserva real por OVR)", () => {
+    const pool = createRealisticPes6Pool();
+    const scenario = createEightClubScenario();
+
+    const lobby = buildDraftRoomInitialState({
+      scenario,
+      pool,
+      userClubId: null, // Todos os 8 clubes disputam lances competitivos
+      nowMs: FIXED_NOW_MS,
+      draftConfigOverride: {
+        draftMode: "opening_auction",
+        seed: "COMPETITIVE-AUCTION-2026",
+        openingBidByOvrReference: true,
+      },
+    });
+
+    let state = startDraftRoom(lobby, OWNER_ACTOR, FIXED_NOW_MS + 1000).state;
+    let steps = 0;
+    while (state.status === "live" && steps < 1200) {
+      steps += 1;
+      const res = simulateOpponentAction(state, FIXED_NOW_MS + 2000 + steps * 500);
+      assert.equal(res.ok, true);
+      state = res.state;
+    }
+
+    const summaries = computeClubDraftSummaries(state);
+    const kpis = computeDraftRoomKpis(state, summaries);
+    assert.equal(state.status, "completed");
+    assert.equal(kpis.clubsCompliantCount, 8);
+    for (const summary of summaries) {
+      assert.equal(summary.totalPlayers, summary.targetPlayers);
+      assert.equal(summary.allRulesSatisfied, true);
+      assert.ok(summary.club.remainingBudget >= 0);
+    }
+  });
+
+  it("bloqueia escolha manual que criaria impasse local (Posição × OVR) e impasse global da sala com mensagens traduzidas", () => {
+    const pool: DraftPlayer[] = [
+      { id: "gk-82", name: "Goleiro 82", position: "GK", overall: 82, nationality: "Brazil", originalClub: "C1" },
+      { id: "gk-90", name: "Goleiro 90", position: "GK", overall: 90, nationality: "Brazil", originalClub: "C1" },
+      { id: "cb-82", name: "Zagueiro 82", position: "CB", overall: 82, nationality: "Brazil", originalClub: "C1" },
+      { id: "cb-91", name: "Zagueiro 91", position: "CB", overall: 91, nationality: "Brazil", originalClub: "C1" },
+      { id: "cb-75", name: "Zagueiro 75", position: "CB", overall: 75, nationality: "Brazil", originalClub: "C1" },
+    ];
+
+    // Cenário 1: impasse LOCAL — 1 clube (2 vagas: 1 GK + 1 DEF, exige 1× 70–79), sem GK 70–79 na pool
+    const singleClubScenario = createSampleScenario({
+      clubs: createSampleScenario().clubs.slice(0, 1),
+    });
+    const localLobby = buildDraftRoomInitialState({
+      scenario: singleClubScenario,
+      pool,
+      userClubId: "mil",
+      nowMs: FIXED_NOW_MS,
+      draftConfigOverride: {
+        draftMode: "snake",
+        positionCounts: { goalkeepers: 1, defenders: 1, midfielders: 0, forwards: 0 },
+        overallRules: [{ id: "common", range: { min: 70, max: 79 }, quantity: 1 }],
+      },
+    });
+    const localLive = startDraftRoom(localLobby, OWNER_ACTOR, FIXED_NOW_MS + 1000).state;
+
+    // Tentar pegar CB(91) deixaria apenas vaga de GK para cumprir 70–79 -> bloqueado!
+    const blockedLocal = validateDraftPick(localLive, {
+      clubId: "mil",
+      playerId: "cb-91",
+      nowMs: FIXED_NOW_MS + 2000,
+    });
+    assert.equal(blockedLocal.valid, false);
+    const localErr = blockedLocal.errors.find(
+      (e) => e.code === "DRAFT_OVERALL_BAND_FEASIBILITY",
+    );
+    assert.ok(localErr);
+    const localMsg = formatDraftRuleViolation(localErr);
+    assert.ok(localMsg.detail.includes("70–79"));
+
+    // Pegar CB(75) é válido!
+    const allowedLocal = validateDraftPick(localLive, {
+      clubId: "mil",
+      playerId: "cb-75",
+      nowMs: FIXED_NOW_MS + 2000,
+    });
+    assert.equal(allowedLocal.valid, true);
+
+    // Cenário 2: impasse GLOBAL — 2 clubes (mil e rma), cada um precisa de 1 GK + 1 DEF e 1× 80–84.
+    // Pool para 2 clubes: 1 GK(82), 1 GK(90), 1 CB(82), 1 CB(91).
+    // Se o primeiro clube pega CB(91), ele localmente poderia pegar GK(82), mas o outro clube
+    // ficaria sem 80–84 ou disputando o único GK(82) após CB(82) — espera: se ambos precisam de
+    // 1× 80–84 e só existem 2 atletas 80–84 (GK-82 e CB-82), pegar CB(91) deixa o 1º clube precisando
+    // de GK(82), o que funciona se o 2º pegar CB(82) + GK(90). Agora adicione um 3º clube com 1 DEF livre
+    // e faça o 2º clube já ter 1 DEF(95) pré-alocado (só restando 1 GK para ele)!
+    const threeClubPool: DraftPlayer[] = [
+      { id: "gk-82", name: "Goleiro 82", position: "GK", overall: 82, nationality: "Brazil", originalClub: "C1" },
+      { id: "gk-90", name: "Goleiro 90", position: "GK", overall: 90, nationality: "Brazil", originalClub: "C1" },
+      { id: "gk-91", name: "Goleiro 91", position: "GK", overall: 91, nationality: "Brazil", originalClub: "C1" },
+      { id: "cb-82", name: "Zagueiro 82", position: "CB", overall: 82, nationality: "Brazil", originalClub: "C1" },
+      { id: "cb-91", name: "Zagueiro 91", position: "CB", overall: 91, nationality: "Brazil", originalClub: "C1" },
+      { id: "cb-95", name: "Zagueiro 95", position: "CB", overall: 95, nationality: "Brazil", originalClub: "C1" },
+    ];
+    const globalLobby = buildDraftRoomInitialState({
+      scenario: createSampleScenario(),
+      pool: threeClubPool,
+      userClubId: "mil",
+      nowMs: FIXED_NOW_MS,
+      draftConfigOverride: {
+        draftMode: "snake",
+        clubOrderMode: "manual",
+        positionCounts: { goalkeepers: 1, defenders: 1, midfielders: 0, forwards: 0 },
+        overallRules: [{ id: "band80", range: { min: 80, max: 84 }, quantity: 1 }],
+      },
+      preAllocationsOverride: [
+        // rma já tem 1 CB(95): só falta 1 GK e AINDA precisa de 1× 80–84 -> OBRIGADO a pegar GK(82)!
+        {
+          id: "pre-rma",
+          playerId: "cb-95",
+          name: "Zagueiro 95",
+          positions: ["CB"],
+          allocatedClubId: "rma",
+          allocatedAt: "Real Madrid",
+          overall: 95,
+        },
+        // bar já tem 1 GK(91) + precisa de 1 CB(82)? Não, pré-aloca bar com GK(91) e sem necessidade se só 2 clubes
+      ],
+    });
+    // Com 2 clubes apenas (mil e rma), rma já tem CB(95) (só falta GK -> precisa do único GK-82!).
+    // Portanto mil NÃO pode pegar CB(91), pois deixaria mil precisando de GK(82) também!
+    const twoClubGlobalLobby = buildDraftRoomInitialState({
+      scenario: createSampleScenario({
+        clubs: createSampleScenario().clubs.slice(0, 2),
+      }),
+      pool: threeClubPool.slice(0, 6),
+      userClubId: "mil",
+      nowMs: FIXED_NOW_MS,
+      draftConfigOverride: {
+        draftMode: "snake",
+        clubOrderMode: "manual",
+        positionCounts: { goalkeepers: 1, defenders: 1, midfielders: 0, forwards: 0 },
+        overallRules: [{ id: "band80", range: { min: 80, max: 84 }, quantity: 1 }],
+      },
+      preAllocationsOverride: [
+        {
+          id: "pre-rma",
+          playerId: "cb-95",
+          name: "Zagueiro 95",
+          positions: ["CB"],
+          allocatedClubId: "rma",
+          allocatedAt: "Real Madrid",
+          overall: 95,
+        },
+      ],
+    });
+    assert.ok(globalLobby.clubs.length === 3);
+    const twoClubLive = startDraftRoom(
+      twoClubGlobalLobby,
+      OWNER_ACTOR,
+      FIXED_NOW_MS + 1000,
+    ).state;
+
+    // No turno de mil: pegar CB(91) parece OK só para mil (há GK-82), mas trava a sala com rma!
+    const blockedGlobal = validateDraftPick(twoClubLive, {
+      clubId: "mil",
+      playerId: "cb-91",
+      nowMs: FIXED_NOW_MS + 2000,
+    });
+    assert.equal(blockedGlobal.valid, false);
+    const globalErr = blockedGlobal.errors.find(
+      (e) => e.code === "DRAFT_ROOM_GLOBAL_FEASIBILITY",
+    );
+    assert.ok(globalErr);
+    const globalMsg = formatDraftRuleViolation(globalErr);
+    assert.ok(globalMsg.title.length > 0 && globalMsg.detail.includes("80–84"));
+
+    // Pegar CB(82) mantém a sala 100% factível (mil pega GK-90 depois, rma pega GK-82)!
+    const okGlobal = validateDraftPick(twoClubLive, {
+      clubId: "mil",
+      playerId: "cb-82",
+      nowMs: FIXED_NOW_MS + 2000,
+    });
+    assert.equal(okGlobal.valid, true);
+  });
+
+  it("rejeita operações de leilão fora do modo opening_auction, zera teto de clube cheio e evita '0 cota(s)' na formatação", () => {
+    const pool = createSyntheticPool();
+    const snakeLobby = buildDraftRoomInitialState({
+      scenario: createSampleScenario(),
+      pool,
+      userClubId: "mil",
+      nowMs: FIXED_NOW_MS,
+      draftConfigOverride: {
+        draftMode: "snake",
+        positionCounts: { goalkeepers: 1, defenders: 1, midfielders: 0, forwards: 0 },
+        overallRules: [],
+      },
+    });
+    const snakeLive = startDraftRoom(snakeLobby, OWNER_ACTOR, FIXED_NOW_MS + 1000).state;
+
+    const badNom = nominateAuctionPlayer(snakeLive, {
+      clubId: snakeLive.schedule[0]!.clubId,
+      playerId: pool[0]!.id,
+      actor: OWNER_ACTOR,
+      nowMs: FIXED_NOW_MS + 2000,
+    });
+    assert.equal(badNom.ok, false);
+    assert.equal(badNom.code, "DRAFT_AUCTION_UNSUPPORTED_MODE");
+
+    const badBid = validateOpeningAuctionBid(snakeLive, {
+      clubId: snakeLive.schedule[0]!.clubId,
+      amount: 5_000_000,
+      nowMs: FIXED_NOW_MS + 2000,
+    });
+    assert.equal(badBid.valid, false);
+    assert.ok(badBid.errors.some((e) => e.code === "DRAFT_AUCTION_UNSUPPORTED_MODE"));
+
+    const badSettle = settleOpeningAuctionLot(
+      snakeLive,
+      OWNER_ACTOR,
+      FIXED_NOW_MS + 2000,
+    );
+    assert.equal(badSettle.ok, false);
+    assert.equal(badSettle.code, "DRAFT_AUCTION_UNSUPPORTED_MODE");
+
+    // Formatação sem blockingRuleMin/blockingRuleMax não pode exibir "0 cota(s)"
+    const catOnlyLocal = formatDraftRuleViolation({
+      code: "DRAFT_OVERALL_BAND_FEASIBILITY",
+      severity: "error",
+      messageKey: "draft.room.overall_band_feasibility",
+      params: { blockingCategory: "GK", unmetSlots: 0 },
+    });
+    assert.equal(catOnlyLocal.detail.includes("0 cota"), false);
+    assert.ok(catOnlyLocal.detail.includes("Goleiros"));
+
+    const catOnlyGlobal = formatDraftRuleViolation({
+      code: "DRAFT_ROOM_GLOBAL_FEASIBILITY",
+      severity: "error",
+      messageKey: "draft.room.global_feasibility",
+      params: { blockingCategory: "FWD" },
+    });
+    assert.equal(catOnlyGlobal.detail.includes("0 cota"), false);
+    assert.ok(catOnlyGlobal.detail.includes("Atacantes"));
+
+    // Clube completo no Leilão de Abertura deve expor maxAllowedBid = 0
+    const auctionLobby = buildDraftRoomInitialState({
+      scenario: createSampleScenario({
+        clubs: createSampleScenario().clubs.slice(0, 2),
+      }),
+      pool,
+      userClubId: "mil",
+      nowMs: FIXED_NOW_MS,
+      draftConfigOverride: {
+        draftMode: "opening_auction",
+        positionCounts: { goalkeepers: 1, defenders: 0, midfielders: 0, forwards: 0 },
+        overallRules: [],
+      },
+    });
+    const auctionLive = startDraftRoom(
+      auctionLobby,
+      OWNER_ACTOR,
+      FIXED_NOW_MS + 1000,
+    ).state;
+    const finalizedAuction = finalizeDraftRoom(
+      auctionLive,
+      OWNER_ACTOR,
+      FIXED_NOW_MS + 2000,
+    ).state;
+    const completedSummaries = computeClubDraftSummaries(finalizedAuction);
+    assert.equal(completedSummaries.length, 2);
+    for (const summary of completedSummaries) {
+      assert.equal(summary.totalPlayers, summary.targetPlayers);
+      assert.equal(summary.maxAllowedBid, 0);
+    }
   });
 });
