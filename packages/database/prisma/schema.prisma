@@ -62,3 +62,45 @@ model RefreshTokenSession {
   @@index([familyId])
   @@map("refresh_tokens_sessions")
 }
+
+model AuditLog {
+  id            String   @id
+  federationId  String?
+  actorUserId   String?
+  actorRole     String?
+  action        String
+  entityType    String
+  entityId      String
+  before        Json?
+  after         Json?
+  metadata      Json?
+  ipAddress     String?
+  correlationId String?
+  createdAt     DateTime
+
+  @@index([federationId, createdAt])
+  @@index([entityType, entityId])
+  @@index([actorUserId])
+  @@map("audit_logs")
+}
+
+model OutboxEvent {
+  id            String    @id
+  federationId  String?
+  aggregateType String
+  aggregateId   String
+  eventType     String
+  payload       Json
+  correlationId String?
+  status        String    @default("PENDING")
+  attempts      Int       @default(0)
+  availableAt   DateTime
+  processedAt   DateTime?
+  lastError     String?
+  createdAt     DateTime
+
+  @@index([status, availableAt])
+  @@index([federationId, createdAt])
+  @@index([aggregateType, aggregateId])
+  @@map("outbox_events")
+}
