@@ -9,6 +9,7 @@ export class PrismaRefreshTokenSessionRepository
   implements RefreshTokenSessionRepository
 {
   constructor(private readonly prismaService: PrismaService) {}
+
   async create(refreshTokenSession: RefreshTokenSession): Promise<void> {
     const prismaRefreshTokenSession =
       PrismaRefreshTokenSessionMapper.toPersistence(refreshTokenSession);
@@ -46,6 +47,20 @@ export class PrismaRefreshTokenSessionRepository
       data: prismaRefreshTokenSession,
       where: { id: prismaRefreshTokenSession.id },
     });
+  }
+
+  async revokeIfActive(id: string, revokedAt: Date): Promise<boolean> {
+    const result = await this.prismaService.refreshTokenSession.updateMany({
+      where: {
+        id,
+        revokedAt: null,
+      },
+      data: {
+        revokedAt,
+      },
+    });
+
+    return result.count === 1;
   }
 
   async revokeAllByFamilyId(

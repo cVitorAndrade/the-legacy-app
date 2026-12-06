@@ -89,13 +89,15 @@ export class RefreshTokenSession {
     this.props.revokedAt = revokedAt;
   }
 
-  public revoke() {
-    this.props.revokedAt = new Date();
+  public revoke(revokedAt: Date = new Date()) {
+    this.props.revokedAt = revokedAt;
   }
 
-  static getRevocationPolicy(): Pick<RefreshTokenSessionProps, 'revokedAt'> {
+  static getRevocationPolicy(
+    revokedAt: Date = new Date(),
+  ): Pick<RefreshTokenSessionProps, 'revokedAt'> {
     return {
-      revokedAt: new Date(),
+      revokedAt,
     };
   }
 }
