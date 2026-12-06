@@ -7,7 +7,7 @@ paths:
   - "**/*gateway*.ts"
 ---
 
-# Leilão em tempo real
+# Leilão em tempo real (Socket.IO + Redis/BullMQ)
 
 ## Autoridade do servidor
 
@@ -16,26 +16,26 @@ paths:
 
 ## Validação do lance (no caso de uso, não no gateway)
 
-- Leilão aberto no instante do servidor; valor ≥ lance atual + incremento mínimo; saldo disponível suficiente (descontadas as reservas); elegibilidade, como vaga no elenco e regras da liga. [CONFIRMAR]
-- Rejeição devolve erro de domínio com `code` estável; a UI traduz.
+- Leilão inglês ascendente aberto no instante do servidor (`Clock`); valor ≥ lance atual + incremento mínimo (fixo ou percentual, configurável por federação); saldo disponível suficiente (`availableBalance`, já descontando `escrowReserved` quando `reserveBalanceOnBid` ativo); vaga no elenco (máx. 32 do PES 6), teto salarial e elegibilidade pela política da federação.
+- Rejeição devolve `ApplicationError` / `DomainError` com `code` estável; a UI traduz.
 
 ## Concorrência
 
-- Serialize os lances **por leilão** (lock pessimista, versão otimista ou fila por leilão). [CONFIRMAR estratégia] Nunca podem existir dois lances vencedores.
+- Serialize os lances **por leilão** usando lock pessimista (`SELECT ... FOR UPDATE` na linha do lote dentro da transação PostgreSQL). Nunca podem existir dois lances vencedores.
 - Qualquer mudança no caminho de lance ou de fechamento exige teste de concorrência.
 
 ## Fechamento e liquidação
 
-- O fechamento roda **uma única vez** e é idempotente (timer ou job com trava).
-- Liquidação atômica: transferência do jogador (`squad`) + lançamentos no ledger (`finance`) + evento. Falha parcial não pode deixar estado intermediário. [CONFIRMAR: transação única ou saga com estorno]
-- Anti-sniping (extensão do prazo por lance tardio) [CONFIRMAR]: regra configurável, nunca hardcoded.
+- O fechamento roda **uma única vez** e é idempotente, agendado por **BullMQ** (sobre Redis) e reagendado em caso de anti-sniping.
+- Liquidação atômica em **transação única no PostgreSQL** (`TransactionManagerService.execute`): fechar lote (`auction`) + transferir jogador (`squad`) + lançamentos de débito/crédito/liberação de escrow (`finance`) + registro de evento. Falha parcial faz rollback completo.
+- **Anti-sniping** (janela e extensão configuráveis por federação), nunca hardcoded.
 
-## Tempo real
+## Tempo real (Socket.IO)
 
-- Gateway fino: autentica no handshake, autoriza por liga, aplica rate limit por usuário e delega ao caso de uso.
+- Gateway fino em `infrastructure/ws/`: autentica JWT no handshake, autoriza por `federationId` + papel, aplica rate limit por usuário (Redis) e delega ao caso de uso.
 - **Broadcast só depois do commit.** Cada evento carrega `sequence` monotônico por leilão.
 - Reconexão: o cliente envia `lastSequence`; o servidor responde com snapshot + eventos faltantes.
-- O estado do leilão é reconstruível a partir do banco; nada crítico vive apenas na memória do processo.
+- O estado do leilão é reconstruível a partir do PostgreSQL; nada crítico vive apenas na memória do processo.
 
 ## Testes
 

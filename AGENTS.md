@@ -10,16 +10,17 @@ Plataforma de gestão de ligas de **PES 6**. Organizadores criam ligas e tempora
 2. Um arquivo **OPT** é importado; o parser binário extrai times, jogadores e atributos.
 3. **Draft** e **leilão** distribuem os jogadores. Cada compra, venda, multa ou salário vira lançamentos no **ledger**.
 4. Durante a temporada, **treinos** evoluem habilidades, o ledger registra a economia e a **gamificação** concede conquistas e ranking.
-5. [CONFIRMAR] O estado final pode ser exportado de volta para OPT.
+5. O estado atualizado da temporada (transferências, camisas, evoluções de treino e táticas) pode ser **exportado de volta para `.opt`** (PC e PS2) sobre cópia imutável do arquivo base.
 
-Glossário, atores e regras de negócio: `docs/ai/produto-e-dominio.md`. Camadas e módulos: `docs/ai/arquitetura.md`.
+Glossário, atores e regras de negócio: `docs/ai/produto-e-dominio.md`. Camadas e módulos: `docs/ai/arquitetura.md`. Especificação binária do PES 6: `docs/ai/opt-formato.md` e `docs/ai/opt-chaves-e-tabelas.md`.
 
-## Stack [CONFIRMAR tudo]
+## Stack
 
-- Frontend: React + TypeScript, Tailwind CSS, GSAP; tema escuro "gaming" (Next.js?).
-- Backend: Node.js + NestJS + TypeScript.
-- Banco e ORM: [CONFIRMAR]. Tempo real: [CONFIRMAR: WebSocket, Socket.IO ou SSE].
-- Gerenciador de pacotes e monorepo: [CONFIRMAR].
+- Frontend: Next.js 16 + React 19 + TypeScript, Tailwind CSS v4, Zustand, React Hook Form + Zod, Motion/GSAP; tema escuro "gaming" (`apps/web` + `@repo/ui`).
+- Backend: Node.js + NestJS 11 + TypeScript (`apps/api`, camadas `domain/`, `application/`, `infrastructure/{database/prisma,http,ws,queues}`).
+- Banco e ORM: PostgreSQL + Prisma 7 (`@repo/database`) com transações via `nestjs-cls` (`TransactionManagerService`).
+- Tempo real e Filas (introduzidos a partir da Fase 4 — Draft/Leilão/OPT): **Socket.IO** (`@nestjs/platform-socket.io`) + **Redis** + **BullMQ** (incluindo worker de `.opt` em TypeScript puro).
+- Gerenciador de pacotes e monorepo: **pnpm** + **Turborepo**.
 
 ## Comandos Principais
 
@@ -33,8 +34,8 @@ Glossário, atores e regras de negócio: `docs/ai/produto-e-dominio.md`. Camadas
 
 ## Arquitetura (resumo)
 
-- Clean Architecture + DDD + SOLID. Dependências sempre para dentro: `interfaces → application → domain`; `infrastructure` implementa as portas.
-- Contextos: `identity`, `season`, `squad`, `skills`, `training`, `finance`, `gamification`. Motores: `draft`, `auction`, `opt`.
+- Clean Architecture + DDD + SOLID. Dependências sempre para dentro: `infrastructure/{http,ws,queues,database} → application → domain`; `infrastructure` implementa as portas (`abstract class`).
+- Contextos: `identity` (users/auth), `federation` (tenant raiz), `season` (temporadas/competições), `squad`, `training`, `match`, `finance`, `gamification`. Motores: `draft`, `auction`, `option-file` (OPT em TS puro, PC e PS2).
 - Contextos se comunicam por eventos de domínio e contratos explícitos, nunca importando entidades uns dos outros.
 
 ## Invariantes inegociáveis (quebrar = bug grave)
@@ -42,8 +43,8 @@ Glossário, atores e regras de negócio: `docs/ai/produto-e-dominio.md`. Camadas
 1. **Ledger append-only**: sem UPDATE/DELETE; correção por estorno; valores inteiros; operações idempotentes.
 2. **Servidor é a autoridade no leilão**: relógio, validação de lances e liquidação são do backend; o cliente só exibe.
 3. **Regras do draft são dados + funções puras**; o backend sempre revalida o que a UI simulou.
-4. **Parser OPT puro e isolado**: bytes → DTO tipado; sem regra de negócio, sem mutar a entrada, sem números mágicos.
-5. **Isolamento por tenant** [CONFIRMAR]: toda leitura e escrita escopada por organização/liga.
+4. **Parser/Exporter OPT puro e isolado em TS**: `Uint8Array`/`Buffer` → `OptSnapshot` / `OptMutationPatch`; suporta PC (`pc_raw`) e PS2 (`ps2_psu`, `ps2_xps`, `ps2_max`); zero regra de negócio, sem mutar o buffer de entrada, validação de checksums e constantes em `docs/ai/opt-formato.md` e `docs/ai/opt-chaves-e-tabelas.md`.
+5. **Isolamento por tenant (`federationId`)**: `Federation` é a entidade máxima (tenant raiz, sem `Organization` acima); toda leitura e escrita escopada por `federationId` vindo do contexto autenticado + papel (`owner | admin | commissioner | member`).
 6. **Nenhuma regra de negócio** em controller, gateway WS, hook de ORM ou componente React.
 7. **Tempo e aleatoriedade injetados** (`Clock`, `Random`) para testes determinísticos.
 
