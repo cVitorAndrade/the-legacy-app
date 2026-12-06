@@ -1,27 +1,34 @@
 import { Injectable } from '@nestjs/common';
+import { AuthTokenProvider } from 'src/shared/application/cryptography/protocols/auth-token.protocol';
 import { TokenProvider } from 'src/shared/application/cryptography/protocols/token.protocol';
-import { EnvConfig } from '../../env/protocols/env-config.protocol';
 import { RandomStringGeneratorProvider } from 'src/shared/application/cryptography/protocols/random-string-generator.protocol';
+import { EnvConfig } from 'src/shared/infrastructure/env/protocols/env-config.protocol';
+
+function toJwtExpiresInSeconds(expiresInMs: number): number {
+  return Math.max(1, Math.floor(expiresInMs / 1000));
+}
 
 @Injectable()
-export class AuthTokenService {
+export class AuthTokenService implements AuthTokenProvider {
   constructor(
     private readonly tokenProvider: TokenProvider,
     private readonly envConfig: EnvConfig,
     private readonly randomStringGeneratorProvider: RandomStringGeneratorProvider,
   ) {}
 
-  createAccessToken<TPayload extends object>(paylod: TPayload): string {
+  createAccessToken<TPayload extends object>(payload: TPayload): string {
     const secret = this.envConfig.getAccessTokenSecret();
-    const expiresIn = this.envConfig.getAccessTokenExpiresInMs();
+    const expiresInSeconds = toJwtExpiresInSeconds(
+      this.envConfig.getAccessTokenExpiresInMs(),
+    );
 
     return this.tokenProvider.sign(
       {
-        ...paylod,
+        ...payload,
         jti: this.randomStringGeneratorProvider.generateUUID(),
       },
       secret,
-      expiresIn,
+      expiresInSeconds,
     );
   }
 
@@ -31,14 +38,16 @@ export class AuthTokenService {
     return this.tokenProvider.verify<TPayload>(token, secret);
   }
 
-  createRefreshToken<TPayload extends object>(paylod: TPayload): string {
+  createRefreshToken<TPayload extends object>(payload: TPayload): string {
     const secret = this.envConfig.getRefreshTokenSecret();
-    const expiresIn = this.envConfig.getRefreshTokenExpiresInMs();
+    const expiresInSeconds = toJwtExpiresInSeconds(
+      this.envConfig.getRefreshTokenExpiresInMs(),
+    );
 
-    return this.tokenProvider.sign(paylod, secret, expiresIn);
+    return this.tokenProvider.sign(payload, secret, expiresInSeconds);
   }
 
-  verifyRereshToken<TPayload extends object>(token: string): TPayload {
+  verifyRefreshToken<TPayload extends object>(token: string): TPayload {
     const secret = this.envConfig.getRefreshTokenSecret();
 
     return this.tokenProvider.verify<TPayload>(token, secret);

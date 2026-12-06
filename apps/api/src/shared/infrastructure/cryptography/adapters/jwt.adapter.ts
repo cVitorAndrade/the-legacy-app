@@ -2,8 +2,6 @@ import { TokenProvider } from 'src/shared/application/cryptography/protocols/tok
 import jwt, { SignOptions } from 'jsonwebtoken';
 
 export class JwtAdapter implements TokenProvider {
-  constructor() {}
-
   sign<TPayload extends object>(
     payload: TPayload,
     secret: string,
@@ -15,7 +13,7 @@ export class JwtAdapter implements TokenProvider {
     });
   }
 
-  verify<T = any>(token: string, secret: string): T {
+  verify<T = unknown>(token: string, secret: string): T {
     return jwt.verify(token, secret, {
       algorithms: ['HS256'],
     }) as T;

@@ -38,7 +38,7 @@ import { PrismaTransactionManagerService } from './prisma/prisma-transaction-man
         return new Proxy(prismaReal, {
           get(target, prop) {
             const client = txHost.tx || target;
-            return Reflect.get(client, prop);
+            return Reflect.get(client, prop) as unknown;
           },
         });
       },
