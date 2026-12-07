@@ -18,6 +18,7 @@ describe('AuthController', () => {
     getAccessTokenExpiresInMs: jest.fn(),
     getRefreshTokenExpiresInMs: jest.fn().mockReturnValue(604_800_000),
     getWebUrl: jest.fn(),
+    getOptStorageDir: jest.fn().mockReturnValue('./uploads/opt'),
   };
 
   const localRegisterExecuteMock = jest.fn();

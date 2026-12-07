@@ -7,4 +7,5 @@ export abstract class EnvConfig {
   abstract getAccessTokenExpiresInMs(): number;
   abstract getRefreshTokenExpiresInMs(): number;
   abstract getWebUrl(): string;
+  abstract getOptStorageDir(): string;
 }

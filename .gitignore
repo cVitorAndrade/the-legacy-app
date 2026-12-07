@@ -38,6 +38,8 @@ pnpm-debug.log*
 
 # 📚 Referências Externas & Binários Locais de OPT (não versionar)
 references/
+opt/
+uploads/
 
 # 💻 Sistema Operacional e IDE
 .DS_Store

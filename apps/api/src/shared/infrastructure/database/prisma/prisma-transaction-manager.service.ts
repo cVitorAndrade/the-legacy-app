@@ -3,6 +3,8 @@ import { TransactionalAdapterPrisma } from '@nestjs-cls/transactional-adapter-pr
 import { Injectable } from '@nestjs/common';
 import { TransactionManagerService } from 'src/shared/application/database/protocols/transaction-manager.protocol';
 
+const DEFAULT_TRANSACTION_TIMEOUT_MS = 30_000;
+
 @Injectable()
 export class PrismaTransactionManagerService
   implements TransactionManagerService
@@ -12,6 +14,9 @@ export class PrismaTransactionManagerService
   ) {}
 
   async execute<T>(work: () => Promise<T>): Promise<T> {
-    return await this.txHost.withTransaction(work);
+    return await this.txHost.withTransaction(
+      { timeout: DEFAULT_TRANSACTION_TIMEOUT_MS },
+      work,
+    );
   }
 }

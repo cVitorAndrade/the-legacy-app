@@ -23,16 +23,19 @@ describe('envSchema', () => {
       ACCESS_TOKEN_EXPIRES_IN_MS: 900_000,
       REFRESH_TOKEN_EXPIRES_IN_MS: 604_800_000,
       WEB_URL: 'http://localhost:3000',
+      OPT_STORAGE_DIR: './uploads/opt',
     });
   });
 
-  it('preserva NODE_ENV explícito quando fornecido', () => {
+  it('preserva NODE_ENV e OPT_STORAGE_DIR explícitos quando fornecidos', () => {
     const parsed = envSchema.parse({
       ...validRawEnv,
       NODE_ENV: 'production',
+      OPT_STORAGE_DIR: '/var/data/opt',
     });
 
     expect(parsed.NODE_ENV).toBe('production');
+    expect(parsed.OPT_STORAGE_DIR).toBe('/var/data/opt');
   });
 
   it.each([

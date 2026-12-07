@@ -21,6 +21,7 @@ const envConfigStub: EnvConfig = {
   getAccessTokenExpiresInMs: jest.fn().mockReturnValue(900_000),
   getRefreshTokenExpiresInMs: jest.fn().mockReturnValue(604_800_000),
   getWebUrl: jest.fn(),
+  getOptStorageDir: jest.fn().mockReturnValue('./uploads/opt'),
 };
 
 @Global()
