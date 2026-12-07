@@ -1,7 +1,12 @@
+import { fetchDefaultOptCatalogServer } from "../../../../../lib/option-file.api";
 import { WizardStepHeader } from "../_shared/wizard-step-header";
 import { FinancesWizard } from "./_components/finances-wizard";
 
-export default function FederationFinancesStepPage() {
+export const dynamic = "force-dynamic";
+
+export default async function FederationFinancesStepPage() {
+  const initialCatalog = await fetchDefaultOptCatalogServer();
+
   return (
     <div className="py-4 flex flex-col gap-4">
       <WizardStepHeader
@@ -11,7 +16,7 @@ export default function FederationFinancesStepPage() {
         highlight="Premiações"
         description="Estruture o orçamento inicial dos clubes, gastos e saldo, salários por Overall, bônus por partida, premiações de fim de temporada, regras de controle e parâmetros avançados da economia."
       />
-      <FinancesWizard />
+      <FinancesWizard initialCatalog={initialCatalog} />
     </div>
   );
 }

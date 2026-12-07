@@ -22,7 +22,10 @@ import {
 import { cn } from "@repo/ui/lib/utils";
 import { SectionCard } from "../../_shared/section-card";
 import { WIZARD_ROUTES } from "../../_shared/wizard-steps";
-import { AVAILABLE_CLUBS } from "../../setup/_components/draft-setup-types";
+import {
+  AVAILABLE_CLUBS,
+  type FederationClub,
+} from "../../setup/_components/draft-setup-types";
 import {
   CUP_CATEGORY_LABELS,
   CUP_FORMAT_LABELS,
@@ -56,6 +59,7 @@ interface ReviewDossierAccordionProps {
   snapshot: ReviewHydratedSnapshot;
   audit: ReviewAuditSummary;
   simulation: DraftSimulationResult | null;
+  catalogClubs?: readonly FederationClub[];
 }
 
 const ACCORDION_TRIGGER_CLASS =
@@ -160,8 +164,9 @@ export function ReviewDossierAccordion({
   snapshot,
   audit,
   simulation,
+  catalogClubs = AVAILABLE_CLUBS,
 }: ReviewDossierAccordionProps) {
-  const clubLookup = new Map(AVAILABLE_CLUBS.map((club) => [club.id, club]));
+  const clubLookup = new Map(catalogClubs.map((club) => [club.id, club]));
   const selectedClubEntries = snapshot.step1.selectedClubIds
     .slice(0, 12)
     .map((id) => ({

@@ -1,4 +1,5 @@
 import { WIZARD_ROUTES } from "../../_shared/wizard-steps";
+import type { FederationClub } from "../../setup/_components/draft-setup-types";
 import type { Player as TablePlayer } from "../../setup/_components/player-selection-table/columns";
 import {
   validateDraftSetup,
@@ -97,9 +98,10 @@ export function validateReviewAudit(params: {
   snapshot: ReviewHydratedSnapshot;
   identity: ReviewIdentityConfig;
   allPlayers: TablePlayer[];
+  catalogClubs?: readonly FederationClub[];
   simulation: DraftSimulationResult | null;
 }): ReviewAuditSummary {
-  const { snapshot, identity, allPlayers, simulation } = params;
+  const { snapshot, identity, allPlayers, catalogClubs, simulation } = params;
 
   // 1. Re-executa os 5 validadores puros dos passos anteriores
   const step1Validation = validateDraftSetup(snapshot.step1, allPlayers);
@@ -111,6 +113,7 @@ export function validateReviewAudit(params: {
   const { divisions, cups, clubs } = buildFinancesContexts(
     snapshot.step1,
     snapshot.step2,
+    catalogClubs,
   );
   const selectedPlayerSet = new Set(snapshot.step1.selectedPlayerIds);
   const poolOveralls = allPlayers
@@ -137,7 +140,11 @@ export function validateReviewAudit(params: {
     finances,
   });
 
-  const draftSetupContext = buildDraftSetupContext(snapshot, allPlayers);
+  const draftSetupContext = buildDraftSetupContext(
+    snapshot,
+    allPlayers,
+    catalogClubs,
+  );
   const currentDraftFingerprint = computeDraftSnapshotFingerprint(
     draftSetupContext,
     snapshot.step5,

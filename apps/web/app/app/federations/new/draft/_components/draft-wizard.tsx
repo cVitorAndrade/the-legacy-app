@@ -1,6 +1,6 @@
 "use client";
 
-import { ALL_OPT_PLAYERS } from "../../setup/_components/player-selection-table/player-selection-table";
+import type { OptionFileCatalogResponse } from "../../../../../../lib/option-file.api";
 import { DraftContextBar } from "./draft-context-bar";
 import { DraftModeSection } from "./draft-mode-section";
 import { DraftOrderBalanceSection } from "./draft-order-balance-section";
@@ -12,7 +12,11 @@ import {
   useDraftWizard,
 } from "./use-draft-wizard";
 
-export function DraftWizard() {
+interface DraftWizardProps {
+  initialCatalog: OptionFileCatalogResponse;
+}
+
+export function DraftWizard({ initialCatalog }: DraftWizardProps) {
   const {
     setup,
     config,
@@ -32,7 +36,7 @@ export function DraftWizard() {
     dismissAutoUnlockNote,
     applyQuickFix,
     saveDraft,
-  } = useDraftWizard(ALL_OPT_PLAYERS);
+  } = useDraftWizard(initialCatalog);
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] 2xl:grid-cols-[minmax(0,1fr)_400px] gap-6 mt-2">

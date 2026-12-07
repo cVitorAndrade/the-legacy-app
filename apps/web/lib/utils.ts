@@ -1,4 +1,4 @@
-import { PlayerRating, PositionCategory } from "../types/players";
+import type { PlayerRating, PositionCategory } from "../types/players";
 
 export const getRatingTextColor = (rating: number) => {
   if (rating >= 90) return "text-rating-elite";
@@ -23,12 +23,13 @@ type PlayerPositionStyle = {
 export const getPlayerPositionStyle = (
   position: string,
 ): PlayerPositionStyle => {
-  const midfield = ["CMF", "DMF", "AMF", "LMF", "RMF"];
-  const forward = ["CF", "SS", "LWF", "RWF"];
-  const defender = ["SW", "CB", "LB", "RB", "LWB", "RWB", "SWB"];
+  const normalized = position.trim().toUpperCase();
+  const midfield = ["DM", "CM", "SM", "AM", "CMF", "DMF", "AMF", "LMF", "RMF"];
+  const forward = ["CF", "SS", "WF", "LWF", "RWF"];
+  const defender = ["SW", "CB", "SB", "WB", "LB", "RB", "LWB", "RWB", "SWB"];
   const goalkeeper = ["GK"];
 
-  if (midfield.includes(position)) {
+  if (midfield.includes(normalized)) {
     return {
       bg: "bg-pos-midfielder/25",
       border: "border-pos-midfielder",
@@ -36,7 +37,7 @@ export const getPlayerPositionStyle = (
     };
   }
 
-  if (forward.includes(position)) {
+  if (forward.includes(normalized)) {
     return {
       bg: "bg-pos-forward/15",
       border: "border-pos-forward",
@@ -44,7 +45,7 @@ export const getPlayerPositionStyle = (
     };
   }
 
-  if (defender.includes(position)) {
+  if (defender.includes(normalized)) {
     return {
       bg: "bg-pos-defender/25",
       border: "border-pos-defender",
@@ -52,7 +53,7 @@ export const getPlayerPositionStyle = (
     };
   }
 
-  if (goalkeeper.includes(position)) {
+  if (goalkeeper.includes(normalized)) {
     return {
       bg: "bg-pos-goalkeeper/25",
       border: "border-pos-goalkeeper",
@@ -114,16 +115,23 @@ const POSITION_MAP: Record<string, PositionCategory> = {
   GK: "GK",
   SW: "DEF",
   CB: "DEF",
+  SB: "DEF",
+  WB: "DEF",
   RB: "DEF",
   LB: "DEF",
   RWB: "DEF",
   LWB: "DEF",
   SWB: "DEF",
+  DM: "MID",
+  CM: "MID",
+  SM: "MID",
+  AM: "MID",
   DMF: "MID",
   CMF: "MID",
   AMF: "MID",
   RMF: "MID",
   LMF: "MID",
+  WF: "FWD",
   LWF: "FWD",
   RWF: "FWD",
   SS: "FWD",

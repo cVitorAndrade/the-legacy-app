@@ -30,11 +30,13 @@ export const columns: ColumnDef<Club>[] = [
       return (
         <div className="flex items-center gap-3">
           <Avatar className="h-10 w-10 bg-transparent shadow-sm">
-            <AvatarImage
-              className="rounded-md object-contain p-0.5"
-              src={logoUrl}
-              alt={`Logo do ${name}`}
-            />
+            {logoUrl ? (
+              <AvatarImage
+                className="rounded-md object-contain p-0.5"
+                src={logoUrl}
+                alt={`Logo do ${name}`}
+              />
+            ) : null}
             <AvatarFallback className="rounded-md bg-transparent">
               <Image
                 src={

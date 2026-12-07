@@ -77,7 +77,7 @@ export function ReviewDeploySuccess({
 }: ReviewDeploySuccessProps) {
   return (
     <section
-      aria-label="Confirmação de provisionamento local da federação"
+      aria-label="Confirmação de provisionamento da federação"
       className="mt-2 overflow-hidden rounded-xl border border-primary/40 bg-bento-card shadow-2xl"
     >
       <div
@@ -107,12 +107,12 @@ export function ReviewDeploySuccess({
                   aria-hidden="true"
                 />
                 <span className="font-heading text-[10px] font-bold uppercase tracking-widest text-primary">
-                  Prévia de Provisionamento Concluída
+                  Federação Provisionada
                 </span>
               </span>
 
               <span className="rounded-sm border border-secondary/35 bg-secondary/10 px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-widest text-secondary">
-                Manifesto Local Pronto
+                Persistida no Servidor
               </span>
             </div>
 
@@ -143,7 +143,7 @@ export function ReviewDeploySuccess({
           {/* Código de convite */}
           <div className="flex flex-col gap-2 rounded-lg border border-secondary/35 bg-card/70 p-4 md:min-w-[260px]">
             <span className="font-heading text-[10px] font-bold uppercase tracking-widest text-secondary">
-              Código de Convite (Prévia)
+              Código de Convite Oficial
             </span>
             <div className="flex items-center justify-between gap-2 rounded-md border border-border/70 bg-background/80 px-3 py-2">
               <span className="font-mono text-sm font-black tracking-widest text-foreground">
@@ -284,8 +284,7 @@ export function ReviewDeploySuccess({
                   <strong className="font-mono text-foreground">
                     {receipt.inviteCode}
                   </strong>{" "}
-                  com os técnicos quando o ambiente da federação for publicado
-                  no servidor.
+                  com os técnicos para liberarem acesso imediato à federação.
                 </span>
               </li>
               <li className="flex items-start gap-2">
@@ -308,7 +307,7 @@ export function ReviewDeploySuccess({
                   className="size-3.5 text-secondary"
                   aria-hidden="true"
                 />
-                <span>Registro de Auditoria (Local)</span>
+                <span>Registro de Auditoria</span>
               </h3>
               <dl className="space-y-1.5 font-mono text-[11px] tabular-nums">
                 <div className="flex items-center justify-between gap-2">

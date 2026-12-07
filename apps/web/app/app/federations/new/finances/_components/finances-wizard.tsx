@@ -1,5 +1,6 @@
 "use client";
 
+import type { OptionFileCatalogResponse } from "../../../../../../lib/option-file.api";
 import { BudgetSection } from "./budget-section";
 import { ControlSection } from "./control-section";
 import { ExtraEconomySection } from "./extra-economy-section";
@@ -14,7 +15,11 @@ import {
   useFinancesWizard,
 } from "./use-finances-wizard";
 
-export function FinancesWizard() {
+interface FinancesWizardProps {
+  initialCatalog: OptionFileCatalogResponse;
+}
+
+export function FinancesWizard({ initialCatalog }: FinancesWizardProps) {
   const {
     loansEnabled,
     divisions,
@@ -50,7 +55,7 @@ export function FinancesWizard() {
     removeOvrReferenceTier,
     resetOvrReferenceTiers,
     saveDraft,
-  } = useFinancesWizard();
+  } = useFinancesWizard(initialCatalog);
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] 2xl:grid-cols-[minmax(0,1fr)_400px] gap-6 mt-2">

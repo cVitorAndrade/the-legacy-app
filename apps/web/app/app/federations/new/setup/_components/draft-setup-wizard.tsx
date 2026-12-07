@@ -1,8 +1,7 @@
 "use client";
 
 import { useMemo } from "react";
-import { AVAILABLE_CLUBS } from "./draft-setup-types";
-import { ALL_OPT_PLAYERS } from "./player-selection-table/player-selection-table";
+import type { OptionFileCatalogResponse } from "../../../../../../lib/option-file.api";
 import { useDraftSetupWizard } from "./use-draft-setup-wizard";
 import { FederationOptUpload } from "./federation-opt-upload";
 import { SquadStructure } from "./squad-structure";
@@ -12,12 +11,19 @@ import { PreAllocatedPlayers } from "./pre-allocated-players";
 import { FederationPlayerSelector } from "./federation-player-selector";
 import { RealTimeValidation } from "./real-time-validation";
 
-export function DraftSetupWizard() {
+interface DraftSetupWizardProps {
+  initialCatalog: OptionFileCatalogResponse;
+}
+
+export function DraftSetupWizard({ initialCatalog }: DraftSetupWizardProps) {
   const {
+    catalog,
     state,
     validation,
     filterResetNonce,
     setOptStatus,
+    applyParsedCatalog,
+    resetToDefaultCatalog,
     incrementPosition,
     decrementPosition,
     applySquadPreset,
@@ -34,17 +40,17 @@ export function DraftSetupWizard() {
     jumpToPlayersWithPosition,
     jumpToPlayersWithOverallRange,
     continueToNextStep,
-  } = useDraftSetupWizard(ALL_OPT_PLAYERS);
+  } = useDraftSetupWizard(initialCatalog);
 
   const selectedPlayers = useMemo(() => {
     const selectedSet = new Set(state.selectedPlayerIds);
-    return ALL_OPT_PLAYERS.filter((player) => selectedSet.has(player.id));
-  }, [state.selectedPlayerIds]);
+    return catalog.players.filter((player) => selectedSet.has(player.id));
+  }, [catalog.players, state.selectedPlayerIds]);
 
   const selectedClubs = useMemo(() => {
     const selectedSet = new Set(state.selectedClubIds);
-    return AVAILABLE_CLUBS.filter((club) => selectedSet.has(club.id));
-  }, [state.selectedClubIds]);
+    return catalog.clubs.filter((club) => selectedSet.has(club.id));
+  }, [catalog.clubs, state.selectedClubIds]);
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] 2xl:grid-cols-[minmax(0,1fr)_400px] gap-6 mt-2">
@@ -53,9 +59,13 @@ export function DraftSetupWizard() {
           <FederationOptUpload
             persistedStatus={state.optStatus}
             persistedFileName={state.optFileName}
-            catalogClubsCount={AVAILABLE_CLUBS.length}
-            catalogPlayersCount={ALL_OPT_PLAYERS.length}
+            catalogClubsCount={catalog.clubs.length}
+            catalogPlayersCount={catalog.players.length}
+            hasDefaultTemplate={Boolean(initialCatalog.snapshot)}
+            defaultTemplateLabel={initialCatalog.snapshot?.name ?? null}
             onStatusChange={setOptStatus}
+            onCatalogLoaded={applyParsedCatalog}
+            onResetToDefault={resetToDefaultCatalog}
           />
         </div>
 
@@ -71,7 +81,7 @@ export function DraftSetupWizard() {
 
         <div id="step1-club-selector" className="scroll-mt-4">
           <FederationClubSelector
-            clubs={AVAILABLE_CLUBS}
+            clubs={catalog.clubs}
             selectedClubIds={state.selectedClubIds}
             onSelectedClubIdsChange={setSelectedClubIds}
           />
@@ -105,7 +115,7 @@ export function DraftSetupWizard() {
 
         <div id="step1-player-selector" className="scroll-mt-4">
           <FederationPlayerSelector
-            players={ALL_OPT_PLAYERS}
+            players={catalog.players}
             selectedPlayerIds={state.selectedPlayerIds}
             requiredTotalForDraft={validation.requiredTotalForDraft}
             positionCategoryFilter={state.playerPositionCategoryFilter}

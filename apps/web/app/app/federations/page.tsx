@@ -1,8 +1,11 @@
-import { FEDERATION_BANNERS_MOCK_DATA } from "./_components/federation-banners-data";
+import { fetchPublicFederationsServer } from "../../../lib/federations.api";
 import { FederationsGrid } from "./_components/federation-grid";
-import { FEDERATIONS_MOCK_DATA } from "./_components/federation-mock-data";
 
-export default function FederationsPage() {
+export const dynamic = "force-dynamic";
+
+export default async function FederationsPage() {
+  const federations = await fetchPublicFederationsServer();
+
   return (
     <div className="flex flex-col gap-6 pb-6 pt-4">
       <header className="border-b border-border/50 pb-5">
@@ -30,10 +33,7 @@ export default function FederationsPage() {
         </p>
       </header>
 
-      <FederationsGrid
-        federations={FEDERATIONS_MOCK_DATA}
-        banners={FEDERATION_BANNERS_MOCK_DATA}
-      />
+      <FederationsGrid federations={federations} banners={[]} />
     </div>
   );
 }

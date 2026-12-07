@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowLeft,
   CheckCircle2,
   Coins,
@@ -323,23 +324,30 @@ export function ReviewSummarySidebar({
               </Link>
             </Button>
 
+            {submitError && (
+              <div
+                role="alert"
+                className="flex items-start gap-2 rounded-md border border-destructive/45 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+              >
+                <AlertTriangle
+                  className="mt-0.5 size-3.5 shrink-0"
+                  aria-hidden="true"
+                />
+                <p className="font-sans leading-snug">{submitError}</p>
+              </div>
+            )}
+
             <p
               aria-live="polite"
               aria-atomic="true"
               className={cn(
                 "text-center font-sans text-[10px] font-bold uppercase tracking-widest",
-                submitError
-                  ? "text-destructive"
-                  : audit.canDeploy
-                    ? "text-primary"
-                    : "text-muted-foreground",
+                audit.canDeploy ? "text-primary" : "text-muted-foreground",
               )}
             >
-              {submitError
-                ? submitError
-                : audit.canDeploy
-                  ? "Passo 06 validado • Pronto para lançamento"
-                  : "Resolva os itens bloqueantes para publicar"}
+              {audit.canDeploy
+                ? "Passo 06 validado • Pronto para lançamento"
+                : "Resolva os itens bloqueantes para publicar"}
             </p>
           </CardFooter>
         </div>

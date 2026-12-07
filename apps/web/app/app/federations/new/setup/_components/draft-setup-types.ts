@@ -42,6 +42,7 @@ export type FederationClub = Club & {
 export type PositionFilterCategory = "ALL" | PositionCategory;
 
 export type DraftSetupState = {
+  optSnapshotId: string | null;
   optStatus: OptFileStatus;
   optFileName: string | null;
   positionCounts: PositionCounts;

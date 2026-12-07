@@ -75,12 +75,13 @@ export function DeployConfirmDialog({
               Publicar {manifest.identity.name}?
             </DialogTitle>
             <DialogDescription className="font-sans text-xs leading-relaxed text-muted-foreground">
-              Ao confirmar, será gerado o recibo de provisionamento local e o
-              manifesto assinado da temporada{" "}
+              Ao confirmar, sua federação, clubes, pool de atletas, competições
+              e convite inicial da temporada{" "}
               <strong className="text-foreground">
                 {manifest.identity.seasonName}
               </strong>{" "}
-              (pronto para envio à API assim que integrada).
+              serão provisionados de forma atômica no servidor com o manifesto
+              assinado.
             </DialogDescription>
           </DialogHeader>
 
