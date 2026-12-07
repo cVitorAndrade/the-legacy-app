@@ -60,9 +60,10 @@ describe('RefreshTokenUseCase', () => {
     verifyRefreshToken: jest.fn(),
   };
 
-  const transactionExecuteMock = jest.fn(<T>(cb: () => Promise<T>) => cb());
+  const transactionExecuteMock = jest.fn((cb: () => Promise<unknown>) => cb());
   const transactionManager: TransactionManagerService = {
-    execute: transactionExecuteMock,
+    execute: <T>(cb: () => Promise<T>) =>
+      transactionExecuteMock(cb) as Promise<T>,
   };
 
   const useCase = new RefreshTokenUseCase(
@@ -79,7 +80,7 @@ describe('RefreshTokenUseCase', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    transactionExecuteMock.mockImplementation(<T>(cb: () => Promise<T>) =>
+    transactionExecuteMock.mockImplementation((cb: () => Promise<unknown>) =>
       cb(),
     );
     revokeIfActiveMock.mockResolvedValue(true);
@@ -148,7 +149,54 @@ describe('RefreshTokenUseCase', () => {
     });
   });
 
+  it('aceita rotação quando falta exatamente 1ms para expirar (fronteira expiresAt > now)', async () => {
+    const almostExpiredSession = new RefreshTokenSession(
+      {
+        userId: 'user-1',
+        tokenHash: 'hash:almost-expired',
+        familyId: 'fam-boundary',
+        device: 'Chrome',
+        ipAddress: '127.0.0.1',
+        expiresAt: new Date(fixedNow.getTime() + 1),
+        revokedAt: null,
+      },
+      'sess-boundary',
+    );
+    const user = new User(
+      {
+        name: 'Castolo',
+        email: 'castolo@thelegacy.gg',
+        username: 'castolo',
+        password: 'hashed-password',
+        role: UserRole.USER,
+        status: UserStatus.ACTIVE,
+      },
+      'user-1',
+    );
+
+    findSessionByHashMock.mockResolvedValue(almostExpiredSession);
+    findUserByIdMock.mockResolvedValue(user);
+    createSessionMock.mockResolvedValue({
+      rawToken: 'boundary-new-raw',
+      sessionId: 'sess-boundary-new',
+      expiresAt: new Date('2026-12-13T22:00:00.000Z'),
+    });
+    createAccessTokenMock.mockReturnValue('boundary-access-jwt');
+
+    const result = await useCase.execute({
+      rawRefreshToken: 'almost-expired',
+      device: 'Chrome',
+      ipAddress: '127.0.0.1',
+    });
+
+    expect(result).toEqual({
+      accessToken: 'boundary-access-jwt',
+      rawRefreshToken: 'boundary-new-raw',
+    });
+  });
+
   it('detecta race condition (TOCTOU) quando revokeIfActive retorna false, revoga família fora da tx e lança RefreshTokenReusedError', async () => {
+    const callOrder: string[] = [];
     const session = new RefreshTokenSession(
       {
         userId: 'user-1',
@@ -173,9 +221,21 @@ describe('RefreshTokenUseCase', () => {
       'user-1',
     );
 
+    transactionExecuteMock.mockImplementation(
+      async (cb: () => Promise<unknown>) => {
+        callOrder.push('tx:start');
+        const output = await cb();
+        callOrder.push('tx:end');
+        return output;
+      },
+    );
     findSessionByHashMock.mockResolvedValue(session);
     findUserByIdMock.mockResolvedValue(user);
     revokeIfActiveMock.mockResolvedValue(false);
+    revokeFamilyMock.mockImplementation(() => {
+      callOrder.push('revokeFamily');
+      return Promise.resolve();
+    });
 
     await expect(
       useCase.execute({
@@ -185,7 +245,9 @@ describe('RefreshTokenUseCase', () => {
       }),
     ).rejects.toThrow(RefreshTokenReusedError);
 
+    expect(callOrder).toEqual(['tx:start', 'tx:end', 'revokeFamily']);
     expect(createSessionMock).not.toHaveBeenCalled();
+    expect(createAccessTokenMock).not.toHaveBeenCalled();
     expect(revokeFamilyMock).toHaveBeenCalledWith({ familyId: 'fam-race' });
   });
 
@@ -199,22 +261,25 @@ describe('RefreshTokenUseCase', () => {
         ipAddress: '127.0.0.1',
       }),
     ).rejects.toThrow(InvalidRefreshTokenError);
+
+    expect(revokeFamilyMock).not.toHaveBeenCalled();
+    expect(createAccessTokenMock).not.toHaveBeenCalled();
   });
 
-  it('revoga toda a família e lança RefreshTokenReusedError quando token já foi revogado', async () => {
-    const revokedSession = new RefreshTokenSession(
+  it('revoga toda a família e lança RefreshTokenReusedError quando token já foi revogado (mesmo se também expirado)', async () => {
+    const revokedAndExpiredSession = new RefreshTokenSession(
       {
         userId: 'user-1',
         tokenHash: 'hash:reused',
         familyId: 'fam-compromised',
         device: 'Chrome',
         ipAddress: '127.0.0.1',
-        expiresAt: new Date('2026-12-13T20:00:00.000Z'),
+        expiresAt: new Date('2026-12-01T00:00:00.000Z'),
         revokedAt: new Date('2026-12-06T21:00:00.000Z'),
       },
       'sess-revoked',
     );
-    findSessionByHashMock.mockResolvedValue(revokedSession);
+    findSessionByHashMock.mockResolvedValue(revokedAndExpiredSession);
 
     await expect(
       useCase.execute({
@@ -227,10 +292,11 @@ describe('RefreshTokenUseCase', () => {
     expect(revokeFamilyMock).toHaveBeenCalledWith({
       familyId: 'fam-compromised',
     });
+    expect(findUserByIdMock).not.toHaveBeenCalled();
   });
 
-  it('lança RefreshTokenExpiredError no milissegundo exato de expiração segundo o Clock', async () => {
-    const expiredSession = new RefreshTokenSession({
+  it('lança RefreshTokenExpiredError no milissegundo exato de expiração ou após expirar sem revogar família', async () => {
+    const expiredAtExactMs = new RefreshTokenSession({
       userId: 'user-1',
       tokenHash: 'hash:expired',
       familyId: 'fam-1',
@@ -239,7 +305,7 @@ describe('RefreshTokenUseCase', () => {
       expiresAt: fixedNow,
       revokedAt: null,
     });
-    findSessionByHashMock.mockResolvedValue(expiredSession);
+    findSessionByHashMock.mockResolvedValueOnce(expiredAtExactMs);
 
     await expect(
       useCase.execute({
@@ -248,39 +314,166 @@ describe('RefreshTokenUseCase', () => {
         ipAddress: '127.0.0.1',
       }),
     ).rejects.toThrow(RefreshTokenExpiredError);
+
+    const expiredInPast = new RefreshTokenSession({
+      userId: 'user-1',
+      tokenHash: 'hash:expired-past',
+      familyId: 'fam-1',
+      device: 'Chrome',
+      ipAddress: '127.0.0.1',
+      expiresAt: new Date(fixedNow.getTime() - 1),
+      revokedAt: null,
+    });
+    findSessionByHashMock.mockResolvedValueOnce(expiredInPast);
+
+    await expect(
+      useCase.execute({
+        rawRefreshToken: 'expired-past',
+        device: 'Chrome',
+        ipAddress: '127.0.0.1',
+      }),
+    ).rejects.toThrow(RefreshTokenExpiredError);
+
+    expect(findUserByIdMock).not.toHaveBeenCalled();
+    expect(revokeFamilyMock).not.toHaveBeenCalled();
   });
 
-  it('lança InactiveUserError sem revogar sessão quando usuário está suspenso', async () => {
+  it.each([UserStatus.SUSPENDED, UserStatus.DELETED])(
+    'lança InactiveUserError sem revogar sessão quando usuário está com status %s',
+    async (status) => {
+      const session = new RefreshTokenSession({
+        userId: 'user-1',
+        tokenHash: 'hash:valid',
+        familyId: 'fam-1',
+        device: 'Chrome',
+        ipAddress: '127.0.0.1',
+        expiresAt: new Date('2026-12-13T20:00:00.000Z'),
+        revokedAt: null,
+      });
+      const inactiveUser = new User(
+        {
+          name: 'Castolo',
+          email: 'castolo@thelegacy.gg',
+          username: 'castolo',
+          password: 'hashed-password',
+          status,
+        },
+        'user-1',
+      );
+      findSessionByHashMock.mockResolvedValue(session);
+      findUserByIdMock.mockResolvedValue(inactiveUser);
+
+      await expect(
+        useCase.execute({
+          rawRefreshToken: 'valid',
+          device: 'Chrome',
+          ipAddress: '127.0.0.1',
+        }),
+      ).rejects.toThrow(InactiveUserError);
+
+      expect(revokeIfActiveMock).not.toHaveBeenCalled();
+      expect(createSessionMock).not.toHaveBeenCalled();
+    },
+  );
+
+  it('lança InactiveUserError sem revogar sessão quando o usuário não existe mais', async () => {
     const session = new RefreshTokenSession({
-      userId: 'user-1',
-      tokenHash: 'hash:valid',
+      userId: 'deleted-user-id',
+      tokenHash: 'hash:orphan',
       familyId: 'fam-1',
       device: 'Chrome',
       ipAddress: '127.0.0.1',
       expiresAt: new Date('2026-12-13T20:00:00.000Z'),
       revokedAt: null,
     });
-    const suspendedUser = new User(
-      {
-        name: 'Castolo',
-        email: 'castolo@thelegacy.gg',
-        username: 'castolo',
-        password: 'hashed-password',
-        status: UserStatus.SUSPENDED,
-      },
-      'user-1',
-    );
     findSessionByHashMock.mockResolvedValue(session);
-    findUserByIdMock.mockResolvedValue(suspendedUser);
+    findUserByIdMock.mockResolvedValue(null);
 
     await expect(
       useCase.execute({
-        rawRefreshToken: 'valid',
+        rawRefreshToken: 'orphan',
         device: 'Chrome',
         ipAddress: '127.0.0.1',
       }),
     ).rejects.toThrow(InactiveUserError);
 
     expect(revokeIfActiveMock).not.toHaveBeenCalled();
+    expect(createSessionMock).not.toHaveBeenCalled();
+  });
+
+  it('emite accessToken apenas após commit da transação e não emite JWT se createSession falhar', async () => {
+    const callOrder: string[] = [];
+    const session = new RefreshTokenSession(
+      {
+        userId: 'user-1',
+        tokenHash: 'hash:tx-order',
+        familyId: 'fam-order',
+        device: 'Chrome',
+        ipAddress: '127.0.0.1',
+        expiresAt: new Date('2026-12-13T20:00:00.000Z'),
+        revokedAt: null,
+      },
+      'sess-order',
+    );
+    const user = new User(
+      {
+        name: 'Castolo',
+        email: 'castolo@thelegacy.gg',
+        username: 'castolo',
+        password: 'hashed-password',
+        role: UserRole.USER,
+        status: UserStatus.ACTIVE,
+      },
+      'user-1',
+    );
+
+    transactionExecuteMock.mockImplementation(
+      async (cb: () => Promise<unknown>) => {
+        callOrder.push('tx:start');
+        const output = await cb();
+        callOrder.push('tx:commit');
+        return output;
+      },
+    );
+    findSessionByHashMock.mockResolvedValue(session);
+    findUserByIdMock.mockResolvedValue(user);
+    createSessionMock.mockImplementationOnce(() => {
+      callOrder.push('createSession');
+      return Promise.resolve({
+        rawToken: 'ordered-raw',
+        sessionId: 'sess-ordered-new',
+        expiresAt: new Date('2026-12-13T22:00:00.000Z'),
+      });
+    });
+    createAccessTokenMock.mockImplementationOnce(() => {
+      callOrder.push('createAccessToken');
+      return 'ordered-jwt';
+    });
+
+    await useCase.execute({
+      rawRefreshToken: 'tx-order',
+      device: 'Chrome',
+      ipAddress: '127.0.0.1',
+    });
+
+    expect(callOrder).toEqual([
+      'tx:start',
+      'createSession',
+      'tx:commit',
+      'createAccessToken',
+    ]);
+
+    createAccessTokenMock.mockClear();
+    createSessionMock.mockRejectedValueOnce(new Error('session insert failed'));
+
+    await expect(
+      useCase.execute({
+        rawRefreshToken: 'tx-order',
+        device: 'Chrome',
+        ipAddress: '127.0.0.1',
+      }),
+    ).rejects.toThrow('session insert failed');
+
+    expect(createAccessTokenMock).not.toHaveBeenCalled();
   });
 });

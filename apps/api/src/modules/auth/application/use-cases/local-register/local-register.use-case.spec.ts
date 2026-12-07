@@ -1,6 +1,7 @@
 import { CreateIdentityUseCase } from 'src/modules/identity/application/use-cases/create-identity/create-identity.use-case';
 import { CreateRefreshTokenSessionUseCase } from 'src/modules/refresh-token-session/application/use-cases/create-refresh-token-session/create-refresh-token-session.use-case';
 import { CreateUserUseCase } from 'src/modules/user/application/use-cases/create-user/create-user.use-case';
+import { EmailAlreadyInUseError } from 'src/modules/user/application/errors/email-already-in-use.error';
 import { User } from 'src/modules/user/domain/entities/user.entity';
 import { UserRole } from 'src/modules/user/domain/enums/user-role.enum';
 import { AuthTokenProvider } from 'src/shared/application/cryptography/protocols/auth-token.protocol';
@@ -32,9 +33,10 @@ describe('LocalRegisterUseCase', () => {
     execute: createSessionExecuteMock,
   } as unknown as CreateRefreshTokenSessionUseCase;
 
-  const transactionExecuteMock = jest.fn(<T>(cb: () => Promise<T>) => cb());
+  const transactionExecuteMock = jest.fn((cb: () => Promise<unknown>) => cb());
   const transactionManager: TransactionManagerService = {
-    execute: transactionExecuteMock,
+    execute: <T>(cb: () => Promise<T>) =>
+      transactionExecuteMock(cb) as Promise<T>,
   };
 
   const useCase = new LocalRegisterUseCase(
@@ -47,12 +49,13 @@ describe('LocalRegisterUseCase', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
-    transactionExecuteMock.mockImplementation(<T>(cb: () => Promise<T>) =>
+    transactionExecuteMock.mockImplementation((cb: () => Promise<unknown>) =>
       cb(),
     );
   });
 
-  it('cria usuário, identidade LOCAL e sessão inicial atomicamente, emitindo JWT com role e projeção segura', async () => {
+  it('cria usuário, identidade LOCAL e sessão inicial atomicamente, emitindo JWT após commit e projeção segura', async () => {
+    const callOrder: string[] = [];
     const user = new User(
       {
         name: 'Minanda',
@@ -64,14 +67,34 @@ describe('LocalRegisterUseCase', () => {
       'user-99',
     );
 
-    createUserExecuteMock.mockResolvedValue(user);
-    createIdentityExecuteMock.mockResolvedValue(undefined);
-    createSessionExecuteMock.mockResolvedValue({
-      rawToken: 'initial-refresh-token',
-      sessionId: 'sess-99',
-      expiresAt: new Date(),
+    transactionExecuteMock.mockImplementation(
+      async (cb: () => Promise<unknown>) => {
+        callOrder.push('tx:start');
+        const output = await cb();
+        callOrder.push('tx:commit');
+        return output;
+      },
+    );
+    createUserExecuteMock.mockImplementation(() => {
+      callOrder.push('createUser');
+      return Promise.resolve(user);
     });
-    createAccessTokenMock.mockReturnValue('initial-access-jwt');
+    createIdentityExecuteMock.mockImplementation(() => {
+      callOrder.push('createIdentity');
+      return Promise.resolve(undefined);
+    });
+    createSessionExecuteMock.mockImplementation(() => {
+      callOrder.push('createSession');
+      return Promise.resolve({
+        rawToken: 'initial-refresh-token',
+        sessionId: 'sess-99',
+        expiresAt: new Date('2026-12-20T00:00:00.000Z'),
+      });
+    });
+    createAccessTokenMock.mockImplementation(() => {
+      callOrder.push('createAccessToken');
+      return 'initial-access-jwt';
+    });
 
     const result = await useCase.execute({
       name: 'Minanda',
@@ -83,6 +106,14 @@ describe('LocalRegisterUseCase', () => {
     });
 
     expect(transactionExecuteMock).toHaveBeenCalledTimes(1);
+    expect(callOrder).toEqual([
+      'tx:start',
+      'createUser',
+      'createIdentity',
+      'createSession',
+      'tx:commit',
+      'createAccessToken',
+    ]);
     expect(createIdentityExecuteMock).toHaveBeenCalledWith({
       provider: AuthProvider.LOCAL,
       providerId: 'argon2-password-hash',
@@ -113,5 +144,82 @@ describe('LocalRegisterUseCase', () => {
       },
     });
     expect('password' in result.user).toBe(false);
+  });
+
+  it('aborta transação e propaga EmailAlreadyInUseError sem criar identidade, sessão ou JWT', async () => {
+    createUserExecuteMock.mockRejectedValue(
+      new EmailAlreadyInUseError('minanda@thelegacy.gg'),
+    );
+
+    await expect(
+      useCase.execute({
+        name: 'Minanda',
+        email: 'minanda@thelegacy.gg',
+        username: 'minanda',
+        password: 'plain-password-123',
+        device: 'Firefox',
+        ipAddress: '10.0.0.1',
+      }),
+    ).rejects.toBeInstanceOf(EmailAlreadyInUseError);
+
+    expect(createIdentityExecuteMock).not.toHaveBeenCalled();
+    expect(createSessionExecuteMock).not.toHaveBeenCalled();
+    expect(createAccessTokenMock).not.toHaveBeenCalled();
+  });
+
+  it('aborta sem criar sessão ou JWT quando a criação de identidade falha dentro da transação', async () => {
+    const user = new User(
+      {
+        name: 'Minanda',
+        email: 'minanda@thelegacy.gg',
+        username: 'minanda',
+        password: 'argon2-password-hash',
+      },
+      'user-99',
+    );
+    createUserExecuteMock.mockResolvedValue(user);
+    createIdentityExecuteMock.mockRejectedValue(new Error('identity conflict'));
+
+    await expect(
+      useCase.execute({
+        name: 'Minanda',
+        email: 'minanda@thelegacy.gg',
+        username: 'minanda',
+        password: 'plain-password-123',
+        device: 'Firefox',
+        ipAddress: '10.0.0.1',
+      }),
+    ).rejects.toThrow('identity conflict');
+
+    expect(createSessionExecuteMock).not.toHaveBeenCalled();
+    expect(createAccessTokenMock).not.toHaveBeenCalled();
+  });
+
+  it('não emite JWT quando a criação da sessão de refresh token falha dentro da transação', async () => {
+    const user = new User(
+      {
+        name: 'Minanda',
+        email: 'minanda@thelegacy.gg',
+        username: 'minanda',
+        password: 'argon2-password-hash',
+      },
+      'user-99',
+    );
+    createUserExecuteMock.mockResolvedValue(user);
+    createIdentityExecuteMock.mockResolvedValue(undefined);
+    createSessionExecuteMock.mockRejectedValue(new Error('session db error'));
+
+    await expect(
+      useCase.execute({
+        name: 'Minanda',
+        email: 'minanda@thelegacy.gg',
+        username: 'minanda',
+        password: 'plain-password-123',
+        device: 'Firefox',
+        ipAddress: '10.0.0.1',
+      }),
+    ).rejects.toThrow('session db error');
+
+    expect(createAccessTokenMock).not.toHaveBeenCalled();
   });
 });

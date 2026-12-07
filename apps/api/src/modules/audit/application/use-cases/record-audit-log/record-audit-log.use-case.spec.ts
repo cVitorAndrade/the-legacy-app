@@ -29,6 +29,7 @@ describe('RecordAuditLogUseCase', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    createMock.mockResolvedValue(undefined);
   });
 
   it('registra AuditLog com id/timestamp determinísticos, normaliza campos vazios e devolve DTO leve', async () => {
@@ -42,6 +43,8 @@ describe('RecordAuditLogUseCase', () => {
       before: { balance: 1000 },
       after: { balance: 1500 },
       metadata: { reason: 'Premiação extra' },
+      ipAddress: '10.0.0.1',
+      correlationId: 'corr-123',
     });
 
     expect(result).toEqual({
@@ -52,11 +55,37 @@ describe('RecordAuditLogUseCase', () => {
     const saved = createMock.mock.calls[0][0];
     expect(saved.federationId).toBe('fed-1');
     expect(saved.actorUserId).toBeNull();
+    expect(saved.actorRole).toBe('owner');
     expect(saved.before).toEqual({ balance: 1000 });
     expect(saved.after).toEqual({ balance: 1500 });
+    expect(saved.metadata).toEqual({ reason: 'Premiação extra' });
+    expect(saved.ipAddress).toBe('10.0.0.1');
+    expect(saved.correlationId).toBe('corr-123');
   });
 
-  it('rejeita AuditLog sem action ou entityType/entityId com DomainError', async () => {
+  it('persiste campos opcionais como null quando apenas campos obrigatórios são informados', async () => {
+    const result = await useCase.execute({
+      action: 'system.maintenance',
+      entityType: 'system',
+      entityId: 'global',
+    });
+
+    expect(result).toEqual({
+      id: 'audit-uuid-1',
+      createdAt: fixedNow,
+    });
+    const saved = createMock.mock.calls[0][0];
+    expect(saved.federationId).toBeNull();
+    expect(saved.actorUserId).toBeNull();
+    expect(saved.actorRole).toBeNull();
+    expect(saved.before).toBeNull();
+    expect(saved.after).toBeNull();
+    expect(saved.metadata).toBeNull();
+    expect(saved.ipAddress).toBeNull();
+    expect(saved.correlationId).toBeNull();
+  });
+
+  it('rejeita AuditLog sem action, entityType ou entityId com DomainError sem persistir', async () => {
     await expect(
       useCase.execute({
         action: '   ',
@@ -73,6 +102,26 @@ describe('RecordAuditLogUseCase', () => {
       }),
     ).rejects.toThrow(DomainError);
 
+    await expect(
+      useCase.execute({
+        action: 'club.updated',
+        entityType: 'club',
+        entityId: '   ',
+      }),
+    ).rejects.toThrow(DomainError);
+
     expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it('propaga falha de persistência do repositório', async () => {
+    createMock.mockRejectedValue(new Error('audit write error'));
+
+    await expect(
+      useCase.execute({
+        action: 'club.created',
+        entityType: 'club',
+        entityId: 'club-1',
+      }),
+    ).rejects.toThrow('audit write error');
   });
 });

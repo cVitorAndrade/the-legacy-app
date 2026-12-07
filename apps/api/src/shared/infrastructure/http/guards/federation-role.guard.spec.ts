@@ -60,12 +60,26 @@ describe('FederationRoleGuard', () => {
     );
   });
 
-  it('retorna 404 quando federationId não existe nos params (nunca confia no body)', async () => {
-    const { context } = createContext({ params: {} });
-
-    await expect(guard.canActivate(context)).rejects.toThrow(
+  it('retorna 404 quando federationId não existe, está em branco ou não é string nos params (nunca confia no body)', async () => {
+    const { context: missingCtx } = createContext({ params: {} });
+    await expect(guard.canActivate(missingCtx)).rejects.toThrow(
       FederationNotFoundOrForbiddenError,
     );
+
+    const { context: blankCtx } = createContext({
+      params: { federationId: '   ' },
+    });
+    await expect(guard.canActivate(blankCtx)).rejects.toThrow(
+      FederationNotFoundOrForbiddenError,
+    );
+
+    const { context: nonStringCtx } = createContext({
+      params: { federationId: ['fed-1'] } as unknown as Record<string, string>,
+    });
+    await expect(guard.canActivate(nonStringCtx)).rejects.toThrow(
+      FederationNotFoundOrForbiddenError,
+    );
+
     expect(findMembershipMock).not.toHaveBeenCalled();
   });
 
@@ -96,6 +110,25 @@ describe('FederationRoleGuard', () => {
     await expect(guard.canActivate(context)).rejects.toThrow(
       InsufficientFederationRoleError,
     );
+  });
+
+  it('autoriza qualquer membro ativo quando não há restrição de papel (@RequireFederationMember)', async () => {
+    getAllAndOverrideMock.mockReturnValue(undefined);
+    const membership = {
+      federationId: 'fed-1',
+      memberId: 'mem-2',
+      userId: 'user-1',
+      role: FederationMemberRole.MEMBER,
+      clubId: 'club-7',
+    };
+    findMembershipMock.mockResolvedValue(membership);
+    const { context, request } = createContext({
+      params: { federationId: '  fed-1  ' },
+    });
+
+    await expect(guard.canActivate(context)).resolves.toBe(true);
+    expect(findMembershipMock).toHaveBeenCalledWith('user-1', 'fed-1');
+    expect(request.federationAccess).toEqual(membership);
   });
 
   it('autoriza e anexa request.federationAccess quando o papel é permitido', async () => {

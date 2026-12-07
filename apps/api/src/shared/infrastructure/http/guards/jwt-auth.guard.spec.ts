@@ -58,12 +58,15 @@ describe('JwtAuthGuard', () => {
     expect(() =>
       guard.canActivate(createContext('Basic abc123').context),
     ).toThrow(UnauthenticatedError);
+    expect(() => guard.canActivate(createContext('Bearer').context)).toThrow(
+      UnauthenticatedError,
+    );
     expect(() =>
       guard.canActivate(createContext('Bearer token extra-lixo').context),
     ).toThrow(UnauthenticatedError);
   });
 
-  it('rejeita token expirado, com claims ausentes ou role inválida com INVALID_ACCESS_TOKEN', () => {
+  it('rejeita token expirado, com claims ausentes/em branco ou role inválida com INVALID_ACCESS_TOKEN', () => {
     verifyAccessTokenMock.mockImplementationOnce(() => {
       throw new Error('jwt expired');
     });
@@ -84,6 +87,18 @@ describe('JwtAuthGuard', () => {
     ).toThrow(InvalidAccessTokenError);
 
     verifyAccessTokenMock.mockReturnValueOnce({
+      sub: '   ',
+      email: 'castolo@thelegacy.gg',
+      name: 'Castolo',
+      username: 'castolo',
+      role: 'USER',
+      sessionId: 'session-456',
+    });
+    expect(() =>
+      guard.canActivate(createContext('Bearer blank-sub-token').context),
+    ).toThrow(InvalidAccessTokenError);
+
+    verifyAccessTokenMock.mockReturnValueOnce({
       sub: 'user-123',
       role: 'USER',
     });
@@ -92,8 +107,8 @@ describe('JwtAuthGuard', () => {
     ).toThrow(InvalidAccessTokenError);
   });
 
-  it('anexa request.user quando o Bearer token é válido', () => {
-    verifyAccessTokenMock.mockReturnValue({
+  it('anexa request.user para role USER e ADMIN aceitando esquema bearer case-insensitive', () => {
+    verifyAccessTokenMock.mockReturnValueOnce({
       sub: 'user-123',
       email: 'castolo@thelegacy.gg',
       name: 'Castolo',
@@ -113,5 +128,21 @@ describe('JwtAuthGuard', () => {
       role: 'USER',
       sessionId: 'session-456',
     });
+
+    verifyAccessTokenMock.mockReturnValueOnce({
+      sub: 'admin-1',
+      email: 'admin@thelegacy.gg',
+      name: 'Admin',
+      username: 'admin',
+      role: 'ADMIN',
+      sessionId: 'session-admin',
+    });
+
+    const { context: adminCtx, request: adminReq } = createContext(
+      '  bearer   admin-token  ',
+    );
+    expect(guard.canActivate(adminCtx)).toBe(true);
+    expect(verifyAccessTokenMock).toHaveBeenLastCalledWith('admin-token');
+    expect(adminReq.user?.role).toBe('ADMIN');
   });
 });

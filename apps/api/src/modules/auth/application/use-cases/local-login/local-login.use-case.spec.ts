@@ -53,6 +53,53 @@ describe('LocalLoginUseCase', () => {
     jest.clearAllMocks();
   });
 
+  it('lança InvalidCredentialsError quando usuário não existe sem consultar identidade nem comparar senha', async () => {
+    findUserByEmailExecuteMock.mockResolvedValue(null);
+
+    await expect(
+      useCase.execute({
+        email: 'naoexiste@thelegacy.gg',
+        password: 'any-password',
+        device: 'Chrome',
+        ipAddress: '127.0.0.1',
+      }),
+    ).rejects.toBeInstanceOf(InvalidCredentialsError);
+
+    expect(findIdentityExecuteMock).not.toHaveBeenCalled();
+    expect(compareMock).not.toHaveBeenCalled();
+    expect(createSessionExecuteMock).not.toHaveBeenCalled();
+  });
+
+  it('lança InvalidCredentialsError quando usuário existe mas não possui identidade LOCAL vinculada', async () => {
+    const oauthUser = new User(
+      {
+        name: 'Castolo',
+        email: 'castolo@thelegacy.gg',
+        username: 'castolo',
+        password: 'unused-password',
+      },
+      'user-1',
+    );
+    findUserByEmailExecuteMock.mockResolvedValue(oauthUser);
+    findIdentityExecuteMock.mockResolvedValue(null);
+
+    await expect(
+      useCase.execute({
+        email: 'castolo@thelegacy.gg',
+        password: 'valid-password',
+        device: 'Chrome',
+        ipAddress: '127.0.0.1',
+      }),
+    ).rejects.toBeInstanceOf(InvalidCredentialsError);
+
+    expect(findIdentityExecuteMock).toHaveBeenCalledWith({
+      provider: AuthProvider.LOCAL,
+      userId: 'user-1',
+    });
+    expect(compareMock).not.toHaveBeenCalled();
+    expect(createSessionExecuteMock).not.toHaveBeenCalled();
+  });
+
   it('lança InvalidCredentialsError (kind UNAUTHENTICATED) quando senha não confere', async () => {
     const user = new User(
       {
@@ -84,7 +131,52 @@ describe('LocalLoginUseCase', () => {
       code: 'INVALID_CREDENTIALS',
       kind: 'UNAUTHENTICATED',
     });
+
+    expect(compareMock).toHaveBeenCalledWith('wrong-password', 'hash-password');
+    expect(createSessionExecuteMock).not.toHaveBeenCalled();
+    expect(createAccessTokenMock).not.toHaveBeenCalled();
   });
+
+  it.each([UserStatus.SUSPENDED, UserStatus.DELETED])(
+    'lança InvalidCredentialsError para usuário com status %s mesmo com senha válida (evita enumeração de conta)',
+    async (status) => {
+      const inactiveUser = new User(
+        {
+          name: 'Castolo',
+          email: 'castolo@thelegacy.gg',
+          username: 'castolo',
+          password: 'hash-password',
+          status,
+        },
+        'user-1',
+      );
+      const identity = new Identity({
+        provider: AuthProvider.LOCAL,
+        providerId: 'hash-password',
+        userId: 'user-1',
+      });
+
+      findUserByEmailExecuteMock.mockResolvedValue(inactiveUser);
+      findIdentityExecuteMock.mockResolvedValue(identity);
+      compareMock.mockResolvedValue(true);
+
+      await expect(
+        useCase.execute({
+          email: 'castolo@thelegacy.gg',
+          password: 'valid-password',
+          device: 'Chrome',
+          ipAddress: '127.0.0.1',
+        }),
+      ).rejects.toBeInstanceOf(InvalidCredentialsError);
+
+      expect(compareMock).toHaveBeenCalledWith(
+        'valid-password',
+        'hash-password',
+      );
+      expect(createSessionExecuteMock).not.toHaveBeenCalled();
+      expect(createAccessTokenMock).not.toHaveBeenCalled();
+    },
+  );
 
   it('retorna tokens e projeção segura do usuário (sem expor hash de senha)', async () => {
     const user = new User(
@@ -110,7 +202,7 @@ describe('LocalLoginUseCase', () => {
     createSessionExecuteMock.mockResolvedValue({
       rawToken: 'refresh-raw',
       sessionId: 'sess-1',
-      expiresAt: new Date(),
+      expiresAt: new Date('2026-12-20T00:00:00.000Z'),
     });
     createAccessTokenMock.mockReturnValue('access-jwt');
 
@@ -121,6 +213,19 @@ describe('LocalLoginUseCase', () => {
       ipAddress: '127.0.0.1',
     });
 
+    expect(createSessionExecuteMock).toHaveBeenCalledWith({
+      device: 'Chrome',
+      ipAddress: '127.0.0.1',
+      userId: 'user-1',
+    });
+    expect(createAccessTokenMock).toHaveBeenCalledWith({
+      sub: 'user-1',
+      email: 'castolo@thelegacy.gg',
+      name: 'Castolo',
+      username: 'castolo',
+      role: UserRole.USER,
+      sessionId: 'sess-1',
+    });
     expect(result).toEqual({
       rawRefreshToken: 'refresh-raw',
       accessToken: 'access-jwt',
@@ -133,6 +238,5 @@ describe('LocalLoginUseCase', () => {
       },
     });
     expect('password' in result.user).toBe(false);
-    expect(InvalidCredentialsError).toBeDefined();
   });
 });
