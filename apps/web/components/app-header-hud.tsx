@@ -71,7 +71,7 @@ export function AppHeaderHud() {
   const standingsHref = `/app/federations/${activeMembership.federationId}/standings`;
   const matchesHref = `/app/federations/${activeMembership.federationId}/matches`;
   const financesHref = `/app/federations/${activeMembership.federationId}/finances`;
-  const marketHref = `/app/league/${activeMembership.federationId}/market`;
+  const marketHref = `/app/federations/${activeMembership.federationId}/market`;
 
   // Re-lê saldo atualizado do ledger quando houver alteração na sessão
   void financeRevision;

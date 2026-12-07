@@ -136,11 +136,11 @@ export interface UseFederationMarketResult {
 }
 
 export function useFederationMarket(params: {
-  leagueId: string;
+  federationId: string;
   initialScenario: FederationOnboardingScenario | null;
   initialTab?: string | null;
 }): UseFederationMarketResult {
-  const { leagueId, initialScenario, initialTab = null } = params;
+  const { federationId, initialScenario, initialTab = null } = params;
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -172,7 +172,7 @@ export function useFederationMarket(params: {
 
   const [policy, setPolicy] = useState<MarketPolicy>(() =>
     buildDefaultMarketPolicy(
-      leagueId,
+      federationId,
       initialScenario?.currencySymbol ?? "€",
       "open",
       Date.now(),
@@ -184,7 +184,7 @@ export function useFederationMarket(params: {
   const [pendingBidLotId, setPendingBidLotId] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<MarketFeedbackBanner | null>(null);
 
-  const bootstrappedLeagueIdRef = useRef<string | null>(null);
+  const bootstrappedFederationIdRef = useRef<string | null>(null);
   const feedbackSeqRef = useRef(0);
   const bidRequestCounterRef = useRef(0);
   const isMountedRef = useRef(true);
@@ -240,26 +240,31 @@ export function useFederationMarket(params: {
   }, []);
 
   const isMemberOfFederation = useMemo(
-    () => memberships.some((item) => item.federationId === leagueId),
-    [memberships, leagueId],
+    () => memberships.some((item) => item.federationId === federationId),
+    [memberships, federationId],
   );
 
   const matchingMembership = useMemo(
     () =>
-      memberships.find((item) => item.federationId === leagueId) ??
-      (activeMembership?.federationId === leagueId ? activeMembership : null),
-    [memberships, activeMembership, leagueId],
+      memberships.find((item) => item.federationId === federationId) ??
+      (activeMembership?.federationId === federationId
+        ? activeMembership
+        : null),
+    [memberships, activeMembership, federationId],
   );
 
   // 1. Sincroniza cenário, clube ativo e saldo vivo (sem resetar os lotes já em andamento!)
   useEffect(() => {
     if (!isFederationHydrated) return;
 
-    const resolved = resolveFederationScenarioClient(leagueId, initialScenario);
+    const resolved = resolveFederationScenarioClient(
+      federationId,
+      initialScenario,
+    );
     const activeScenario = resolved.scenario;
     setScenario(activeScenario);
 
-    const storedOnboarding = loadStoredOnboardingPatch(leagueId);
+    const storedOnboarding = loadStoredOnboardingPatch(federationId);
     const effectiveClubs =
       storedOnboarding && storedOnboarding.clubs.length > 0
         ? storedOnboarding.clubs
@@ -282,7 +287,7 @@ export function useFederationMarket(params: {
     const refreshBalance = () => {
       if (resolvedClub) {
         const liveFinance = loadLiveClubFinanceSnapshot(
-          leagueId,
+          federationId,
           resolvedClub.id,
         );
         if (liveFinance) {
@@ -299,9 +304,9 @@ export function useFederationMarket(params: {
 
     refreshBalance();
 
-    // Bootstrap dos lotes e política ocorre apenas uma vez por leagueId
-    if (bootstrappedLeagueIdRef.current !== leagueId) {
-      bootstrappedLeagueIdRef.current = leagueId;
+    // Bootstrap dos lotes e política ocorre apenas uma vez por federationId
+    if (bootstrappedFederationIdRef.current !== federationId) {
+      bootstrappedFederationIdRef.current = federationId;
       const bootNowMs = Date.now();
       const currencySymbol =
         matchingMembership?.club?.currencySymbol ??
@@ -311,7 +316,7 @@ export function useFederationMarket(params: {
 
       setPolicy(
         buildDefaultMarketPolicy(
-          leagueId,
+          federationId,
           currencySymbol,
           marketWindowStatus,
           bootNowMs,
@@ -319,7 +324,7 @@ export function useFederationMarket(params: {
       );
 
       const seeded = buildInitialMarketLots({
-        federationId: leagueId,
+        federationId,
         userClubId: resolvedClub?.id ?? "club-demo-user",
         userClubName: resolvedClub?.name ?? "Meu Clube FC",
         userManagerName: activeScenario?.currentUser.name ?? "Você",
@@ -327,7 +332,7 @@ export function useFederationMarket(params: {
       });
 
       setAllLots(seeded.lots);
-      const persistedWatchlist = loadPersistedWatchlist(leagueId);
+      const persistedWatchlist = loadPersistedWatchlist(federationId);
       setWatchlistIdList(persistedWatchlist ?? seeded.initialWatchlistIds);
       setNowTick(bootNowMs);
       setIsHydrated(true);
@@ -343,7 +348,7 @@ export function useFederationMarket(params: {
         handleFinancesEvent,
       );
     };
-  }, [isFederationHydrated, leagueId, initialScenario, matchingMembership]);
+  }, [isFederationHydrated, federationId, initialScenario, matchingMembership]);
 
   // 2. Sincroniza aba inclusive ao voltar no histórico para `/market` sem `?tab=`
   useEffect(() => {
@@ -513,7 +518,7 @@ export function useFederationMarket(params: {
 
       watchlistRef.current = next;
       setWatchlistIdList(next);
-      savePersistedWatchlist(leagueId, next);
+      savePersistedWatchlist(federationId, next);
 
       if (target) {
         pushFeedback(
@@ -524,7 +529,7 @@ export function useFederationMarket(params: {
         );
       }
     },
-    [leagueId, pushFeedback],
+    [federationId, pushFeedback],
   );
 
   const openLotDrawer = useCallback((lotId: string) => {
@@ -585,7 +590,7 @@ export function useFederationMarket(params: {
 
       isSubmittingRef.current = true;
       bidRequestCounterRef.current += 1;
-      const idempotencyKey = `bid:${leagueId}:${lotId}:${Date.now()}:${bidRequestCounterRef.current}`;
+      const idempotencyKey = `bid:${federationId}:${lotId}:${Date.now()}:${bidRequestCounterRef.current}`;
 
       setPendingBidLotId(lotId);
       setConnectionState("syncing");
@@ -624,7 +629,7 @@ export function useFederationMarket(params: {
       const result = validateAndApplyBid({
         lots: latestLots,
         lotId,
-        federationId: leagueId,
+        federationId,
         bidderClubId: effectiveUserClubId,
         bidderClubName: activeClub?.name ?? "Meu Clube FC",
         bidderManagerName: scenario?.currentUser.name ?? "Você",
@@ -651,7 +656,7 @@ export function useFederationMarket(params: {
       return result;
     },
     [
-      leagueId,
+      federationId,
       serverOffsetMs,
       effectiveUserClubId,
       activeClub?.name,
@@ -662,7 +667,7 @@ export function useFederationMarket(params: {
 
   return {
     isHydrated,
-    federationId: leagueId,
+    federationId,
     federationName: scenario?.federationName ?? "Master Liga Oficial",
     seasonLabel: scenario?.seasonLabel ?? "Temporada 01",
     patchLabel: scenario?.patchLabel ?? "PES 6 Original",

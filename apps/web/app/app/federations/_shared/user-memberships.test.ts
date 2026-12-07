@@ -119,7 +119,7 @@ describe("extractFederationIdFromPathname", () => {
       "5",
     );
     assert.equal(
-      extractFederationIdFromPathname("/app/league/3/market"),
+      extractFederationIdFromPathname("/app/federations/3/market"),
       "3",
     );
     assert.equal(extractFederationIdFromPathname("/app/federations/new"), null);
@@ -128,7 +128,7 @@ describe("extractFederationIdFromPathname", () => {
       null,
     );
     assert.equal(
-      extractFederationIdFromPathname("/app/league/uuid/market"),
+      extractFederationIdFromPathname("/app/federations/new/setup"),
       null,
     );
     assert.equal(extractFederationIdFromPathname("/app"), null);
@@ -238,10 +238,10 @@ describe("resolveTargetHrefForSwitch", () => {
     assert.equal(
       resolveTargetHrefForSwitch(
         "5",
-        "/app/league/3/market",
+        "/app/federations/3/market",
         "preserve_subroute",
       ),
-      "/app/league/5/market",
+      "/app/federations/5/market",
     );
     assert.equal(resolveTargetHrefForSwitch("5", "/app/my-federations", "dashboard"), "/app");
     assert.equal(resolveTargetHrefForSwitch("5", "/app", "none"), null);

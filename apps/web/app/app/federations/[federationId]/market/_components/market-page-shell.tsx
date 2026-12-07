@@ -27,7 +27,7 @@ import { PlayerAuctionCard } from "./player-auction-card";
 import { useFederationMarket } from "./use-federation-market";
 
 interface MarketPageShellProps {
-  leagueId: string;
+  federationId: string;
   initialScenario: FederationOnboardingScenario | null;
   initialTab?: string | null;
 }
@@ -57,7 +57,7 @@ function MarketLoadingSkeleton() {
 }
 
 export function MarketPageShell({
-  leagueId,
+  federationId: routeFederationId,
   initialScenario,
   initialTab = null,
 }: MarketPageShellProps) {
@@ -105,7 +105,7 @@ export function MarketPageShell({
     handleLotExpired,
     handleWindowExpired,
   } = useFederationMarket({
-    leagueId,
+    federationId: routeFederationId,
     initialScenario,
     initialTab,
   });

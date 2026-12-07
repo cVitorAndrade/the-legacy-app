@@ -61,7 +61,7 @@ export function FederationHeroBanner({
   const safeClubLogo = club ? getSafeImageUrl(club.logoUrl) : null;
 
   const fedId = scenario.federationId;
-  const marketHref = `/app/league/${fedId}/market`;
+  const marketHref = `/app/federations/${fedId}/market`;
   const onboardingHref = `/app/federations/${fedId}/onboarding`;
   const invitesHref = `/app/federations/${fedId}/invites`;
 

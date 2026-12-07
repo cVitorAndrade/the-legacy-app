@@ -287,7 +287,7 @@ export function OnboardingStatusSidebar({
                         size="sm"
                         className="h-8 w-full cursor-pointer bg-secondary font-heading text-[10px] font-bold uppercase tracking-widest text-secondary-foreground hover:bg-secondary/90"
                       >
-                        <Link href={`/app/league/${federationId}/market`}>
+                        <Link href={`/app/federations/${federationId}/market`}>
                           Explorar Mercado (Leitura)
                         </Link>
                       </Button>

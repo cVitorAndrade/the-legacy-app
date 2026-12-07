@@ -165,7 +165,7 @@ export function SquadHeader({
             size="sm"
             className="h-8 gap-1.5 border-border/80 bg-bento-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:bg-card hover:text-secondary"
           >
-            <Link href={`/app/league/${scenario.federationId}/market`}>
+            <Link href={`/app/federations/${scenario.federationId}/market`}>
               <Gavel className="size-3.5 text-secondary" aria-hidden="true" />
               <span>Mercado</span>
             </Link>

@@ -199,7 +199,7 @@ export function FederationSectionPlaceholder({
               variant="outline"
               className="h-10 gap-2 border-border/80 bg-card px-4 font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:border-secondary/45 hover:text-secondary"
             >
-              <Link href={`/app/league/${federationId}/market`}>
+              <Link href={`/app/federations/${federationId}/market`}>
                 <Gavel className="size-4" aria-hidden="true" />
                 <span>Mercado &amp; Leilões</span>
               </Link>

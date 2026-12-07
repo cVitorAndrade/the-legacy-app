@@ -1,19 +1,19 @@
 import { Suspense } from "react";
-import { getCatalogOnboardingScenarioById } from "../../../federations/[federationId]/onboarding/_components/onboarding-mock-data";
+import { getCatalogOnboardingScenarioById } from "../onboarding/_components/onboarding-mock-data";
 import { MarketPageShell } from "./_components/market-page-shell";
 
-interface LeagueMarketPageProps {
-  params: Promise<{ leagueId: string }>;
+interface FederationMarketPageProps {
+  params: Promise<{ federationId: string }>;
   searchParams: Promise<{ tab?: string }>;
 }
 
 export default async function MarketPage({
   params,
   searchParams,
-}: LeagueMarketPageProps) {
-  const { leagueId } = await params;
+}: FederationMarketPageProps) {
+  const { federationId } = await params;
   const { tab } = await searchParams;
-  const initialScenario = getCatalogOnboardingScenarioById(leagueId);
+  const initialScenario = getCatalogOnboardingScenarioById(federationId);
 
   return (
     <Suspense
@@ -28,8 +28,8 @@ export default async function MarketPage({
       }
     >
       <MarketPageShell
-        key={leagueId}
-        leagueId={leagueId}
+        key={federationId}
+        federationId={federationId}
         initialScenario={initialScenario}
         initialTab={tab ?? null}
       />

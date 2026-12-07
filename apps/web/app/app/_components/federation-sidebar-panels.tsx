@@ -48,7 +48,7 @@ export function FederationSidebarPanels({
 }: FederationSidebarPanelsProps) {
   const club = membership.club;
   const fedId = scenario.federationId;
-  const marketHref = `/app/league/${fedId}/market`;
+  const marketHref = `/app/federations/${fedId}/market`;
   const financesHref = `/app/federations/${fedId}/finances`;
 
   const marketDotClass =
