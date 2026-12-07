@@ -64,4 +64,22 @@ describe('ApplicationErrorFilter', () => {
       message: 'Regra violada.',
     });
   });
+
+  it('faz fallback para HTTP 400 caso um kind desconhecido chegue em runtime', () => {
+    const { host, status, json } = createMockHost();
+    const error = new ApplicationError('Kind inesperado.', {
+      code: 'UNKNOWN_KIND',
+      kind: 'UNMAPPED_KIND' as unknown as ErrorKind,
+    });
+
+    filter.catch(error, host);
+
+    expect(status).toHaveBeenCalledWith(400);
+    expect(json).toHaveBeenCalledWith({
+      statusCode: 400,
+      error: 'ApplicationError',
+      code: 'UNKNOWN_KIND',
+      message: 'Kind inesperado.',
+    });
+  });
 });

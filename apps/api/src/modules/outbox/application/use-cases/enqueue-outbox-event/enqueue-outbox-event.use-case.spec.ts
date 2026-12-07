@@ -31,6 +31,7 @@ describe('EnqueueOutboxEventUseCase', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    enqueueMock.mockResolvedValue(undefined);
   });
 
   it('enfileira evento PENDING determinístico e devolve DTO leve', async () => {
@@ -53,9 +54,33 @@ describe('EnqueueOutboxEventUseCase', () => {
     const saved = enqueueMock.mock.calls[0][0];
     expect(saved.attempts).toBe(0);
     expect(saved.federationId).toBe('fed-1');
+    expect(saved.correlationId).toBe('corr-1');
   });
 
-  it('rejeita evento sem eventType com DomainError', async () => {
+  it('respeita availableAt futuro (agendamento adiado) e normaliza opcionais omitidos para null', async () => {
+    const scheduledAt = new Date('2026-12-06T23:00:00.000Z');
+    const response = await useCase.execute({
+      aggregateType: 'auction',
+      aggregateId: 'lot-9',
+      eventType: 'AuctionClosingSoon',
+      payload: { lotId: 'lot-9' },
+      availableAt: scheduledAt,
+    });
+
+    expect(response).toEqual({
+      id: 'outbox-uuid-1',
+      status: OutboxEventStatus.PENDING,
+      availableAt: scheduledAt,
+      createdAt: fixedNow,
+    });
+
+    const saved = enqueueMock.mock.calls[0][0];
+    expect(saved.federationId).toBeNull();
+    expect(saved.correlationId).toBeNull();
+    expect(saved.availableAt).toBe(scheduledAt);
+  });
+
+  it('rejeita evento sem eventType com DomainError sem enfileirar', async () => {
     await expect(
       useCase.execute({
         aggregateType: 'federation',
@@ -65,5 +90,18 @@ describe('EnqueueOutboxEventUseCase', () => {
       }),
     ).rejects.toThrow(DomainError);
     expect(enqueueMock).not.toHaveBeenCalled();
+  });
+
+  it('propaga falha de persistência quando o repositório falha ao enfileirar', async () => {
+    enqueueMock.mockRejectedValue(new Error('outbox insert error'));
+
+    await expect(
+      useCase.execute({
+        aggregateType: 'federation',
+        aggregateId: 'fed-1',
+        eventType: 'FederationDeployed',
+        payload: {},
+      }),
+    ).rejects.toThrow('outbox insert error');
   });
 });

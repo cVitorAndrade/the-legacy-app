@@ -12,6 +12,7 @@ describe('AuthTokenService', () => {
   };
 
   const getAccessTokenExpiresInMsMock = jest.fn().mockReturnValue(900_000);
+  const getRefreshTokenExpiresInMsMock = jest.fn().mockReturnValue(604_800_000);
   const envConfig: EnvConfig = {
     getAppPort: jest.fn(),
     getNodeEnv: jest.fn(),
@@ -19,7 +20,7 @@ describe('AuthTokenService', () => {
     getAccessTokenSecret: jest.fn().mockReturnValue('access-secret'),
     getRefreshTokenSecret: jest.fn().mockReturnValue('refresh-secret'),
     getAccessTokenExpiresInMs: getAccessTokenExpiresInMsMock,
-    getRefreshTokenExpiresInMs: jest.fn().mockReturnValue(604_800_000),
+    getRefreshTokenExpiresInMs: getRefreshTokenExpiresInMsMock,
     getWebUrl: jest.fn(),
   };
 
@@ -56,6 +57,27 @@ describe('AuthTokenService', () => {
     expect(signMock).toHaveBeenCalledWith(
       { sub: 'user-1', jti: 'jti-fixed-uuid' },
       'access-secret',
+      1,
+    );
+  });
+
+  it('assina refresh token convertendo expiresInMs para segundos e respeitando mínimo de 1 segundo', () => {
+    signMock.mockReturnValue('signed-refresh-jwt');
+
+    const token = service.createRefreshToken({ sub: 'user-1' });
+
+    expect(token).toBe('signed-refresh-jwt');
+    expect(signMock).toHaveBeenCalledWith(
+      { sub: 'user-1' },
+      'refresh-secret',
+      604_800,
+    );
+
+    getRefreshTokenExpiresInMsMock.mockReturnValueOnce(200);
+    service.createRefreshToken({ sub: 'user-1' });
+    expect(signMock).toHaveBeenLastCalledWith(
+      { sub: 'user-1' },
+      'refresh-secret',
       1,
     );
   });

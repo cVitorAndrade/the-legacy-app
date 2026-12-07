@@ -68,3 +68,15 @@ apps/api/src/
 10. **Código Limpo:**
     - Não deixe `console.log` de depuração em Use Cases ou Controllers.
     - Use imports absolutos a partir de `src/...` para referências entre módulos e `shared/`.
+
+## Política Obrigatória de Testes (`docs/ai/politica-de-testes.md`)
+
+Nenhum módulo, entidade, caso de uso, mapper, repositório, DTO, controller, guard, filter, decorator, adapter ou correção de bug pode ser entregue sem testes automatizados (`*.spec.ts`) colocalizados:
+
+- **Entidades e Value Objects (`domain/`)**: unitário puro (`*.entity.spec.ts`) validando defaults, invariantes, transições de estado e `DomainError` (`code`/`kind`).
+- **Casos de Uso (`application/use-cases/`)**: `*.use-case.spec.ts` com fakes tipados (sem `any`) e `Clock`/`Random` falsos, cobrindo caminho feliz, **todos** os erros tipados, atomicidade transacional, efeitos pós-commit, privacidade (sem expor `password`/`tokenHash`) e casos de borda.
+- **Mappers e Repositórios (`infrastructure/database/prisma/`)**: `*.mapper.spec.ts` (round-trip, nulos/`Prisma.DbNull`, dados corrompidos) e `*.repository.spec.ts` (filtros `federationId`, condições atômicas, ordenação/limites).
+- **Borda HTTP (`dtos/`, `controllers/`, `guards/`, `filters/`, `decorators/`)**: limites exatos de `class-validator`, flags de cookie (`httpOnly`, `sameSite: 'strict'`, `secure` em dev/prod), entradas malformadas e projeção segura.
+- **Módulos NestJS (`*.module.ts`)**: `*.module.spec.ts` compilando o módulo via `Test.createTestingModule` (com stubs de infra, sem banco real nem `.env`) para validar o grafo de DI e todos os bindings/exports.
+
+Antes de concluir qualquer alteração em `apps/api`, execute `pnpm --filter api test:cov`, `pnpm --filter api lint` e `pnpm --filter api build`.
