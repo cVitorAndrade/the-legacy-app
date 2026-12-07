@@ -12,7 +12,7 @@ Plataforma de gestão de ligas de **PES 6**. Organizadores criam ligas e tempora
 4. Durante a temporada, **treinos** evoluem habilidades, o ledger registra a economia e a **gamificação** concede conquistas e ranking.
 5. O estado atualizado da temporada (transferências, camisas, evoluções de treino e táticas) pode ser **exportado de volta para `.opt`** (PC e PS2) sobre cópia imutável do arquivo base.
 
-Glossário, atores e regras de negócio: `docs/ai/produto-e-dominio.md`. Camadas e módulos: `docs/ai/arquitetura.md`. Especificação binária do PES 6: `docs/ai/opt-formato.md` e `docs/ai/opt-chaves-e-tabelas.md`.
+Glossário, atores e regras de negócio: `docs/ai/produto-e-dominio.md`. Camadas e módulos: `docs/ai/arquitetura.md`. Política obrigatória de testes: `docs/ai/politica-de-testes.md`. Especificação binária do PES 6: `docs/ai/opt-formato.md` e `docs/ai/opt-chaves-e-tabelas.md`.
 
 ## Stack
 
@@ -26,6 +26,8 @@ Glossário, atores e regras de negócio: `docs/ai/produto-e-dominio.md`. Camadas
 
 - `pnpm dev` — Inicia todos os apps em modo desenvolvimento via Turborepo.
 - `pnpm build` — Compila pacotes e aplicações respeitando o grafo `^build`.
+- `pnpm test` — Executa todas as suítes de testes automatizados via Turborepo.
+- `pnpm --filter api test:cov` — Executa a suíte de testes da API com relatório de cobertura.
 - `pnpm lint` — Executa o ESLint em todo o monorepo (`--max-warnings 0` no frontend/UI).
 - `pnpm check-types` — Gera tipos do Next (`next typegen`) e executa `tsc --noEmit`.
 - `pnpm format` — Formata arquivos `.ts`, `.tsx` e `.md` com Prettier + `prettier-plugin-tailwindcss`.
@@ -47,6 +49,7 @@ Glossário, atores e regras de negócio: `docs/ai/produto-e-dominio.md`. Camadas
 5. **Isolamento por tenant (`federationId`)**: `Federation` é a entidade máxima (tenant raiz, sem `Organization` acima); toda leitura e escrita escopada por `federationId` vindo do contexto autenticado + papel (`owner | admin | commissioner | member`).
 6. **Nenhuma regra de negócio** em controller, gateway WS, hook de ORM ou componente React.
 7. **Tempo e aleatoriedade injetados** (`Clock`, `Random`) para testes determinísticos.
+8. **Testes automatizados obrigatórios (Definition of Done)**: nenhum módulo, entidade, caso de uso, mapper, repositório, DTO, controller, guard, filter, adapter ou correção de bug pode ser entregue sem testes cobrindo caminho feliz, erros esperados e casos de borda (`docs/ai/politica-de-testes.md`).
 
 Detalhes por área ficam em `.claude/rules/`. No Claude Code esses arquivos carregam sozinhos ao abrir arquivos da área; em outras ferramentas, leia o arquivo da área antes de editar.
 
@@ -73,7 +76,7 @@ Detalhes por área ficam em `.claude/rules/`. No Claude Code esses arquivos carr
 - Leia o doc ou a regra da área antes de editar.
 - Em `finance`, `auction`, `draft` e `opt`, proponha um plano curto antes de mexer no código.
 - Não invente regra de negócio. Se faltar, pergunte e registre em "Decisões em aberto" de `docs/ai/produto-e-dominio.md`.
-- Toda mudança de comportamento vem com teste. Rode lint, tipos e testes antes de dar a tarefa por concluída.
+- **Testes são obrigatórios e bloqueantes:** todo código novo ou alterado e toda correção de bug devem incluir testes completos (incluindo casos de borda) conforme `docs/ai/politica-de-testes.md`. Rode `pnpm test`, `pnpm lint` e `pnpm check-types` antes de dar qualquer tarefa por concluída.
 - Migrações: crie uma nova; nunca edite uma já aplicada.
 - Nunca leia nem commite `.env` ou segredos; nunca use dados reais de usuários em fixtures.
 - Mudanças pequenas e revisáveis; sem refatoração paralela que ninguém pediu.

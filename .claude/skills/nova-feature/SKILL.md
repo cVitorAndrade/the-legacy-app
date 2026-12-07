@@ -17,18 +17,18 @@ Implemente a feature: $ARGUMENTS
 
 Apresente um plano curto: arquivos por camada, contratos (DTOs, eventos), migração, testes. Em `finance`, `auction`, `draft` ou `opt`, espere aprovação antes de editar.
 
-## 3. Implementar, nesta ordem
+## 3. Implementar, nesta ordem (testes obrigatórios em cada camada — `docs/ai/politica-de-testes.md`)
 
-1. **Domínio**: entidades, value objects, eventos e erros tipados — com testes unitários primeiro.
-2. **Aplicação**: caso de uso e portas; transação e idempotência definidas aqui.
-3. **Infraestrutura**: repositório e **nova** migração (nunca edite uma já aplicada).
-4. **Interfaces**: controller ou gateway fino, validação de entrada e tradução de erros.
+1. **Domínio**: entidades, value objects, eventos e erros tipados — com testes unitários (`*.entity.spec.ts`) cobrindo invariantes e casos de borda primeiro.
+2. **Aplicação**: caso de uso e portas; transação e idempotência definidas aqui — acompanhado de `*.use-case.spec.ts` (caminho feliz, todos os erros tipados, atomicidade e casos de borda).
+3. **Infraestrutura**: mapper, repositório, módulo DI e **nova** migração (nunca edite uma já aplicada) — acompanhados de `*.mapper.spec.ts`, `*.repository.spec.ts` e `*.module.spec.ts`.
+4. **Interfaces**: controller ou gateway fino, DTOs de validação e tradução de erros — acompanhados de `*.dto.spec.ts` e `*.controller.spec.ts`.
 5. **UI**: pasta da feature, hook de dados, componentes e estados de carregando, erro e pendente.
 
 ## 4. Verificar
 
-- Rode lint, tipos e testes (comandos em `AGENTS.md`).
-- Delegue o diff ao `revisor-de-dominio` e, se houve UI, ao `revisor-de-ui`.
+- Rode `pnpm test`, `pnpm --filter api test:cov`, `pnpm lint`, `pnpm check-types` e `pnpm build` (comandos em `AGENTS.md`). Nenhum código sem testes pode ser considerado concluído.
+- Delegue o diff ao `revisor-de-dominio` e, se houve UI, ao `revisor-de-ui`; se faltar cobertura ou cenários de borda, acione `escritor-de-testes`.
 
 ## 5. Documentar
 

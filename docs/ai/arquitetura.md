@@ -77,6 +77,8 @@ docs/
 
 ## Estratégia de testes
 
+> **Política completa e obrigatória:** leia `docs/ai/politica-de-testes.md`. Nenhum módulo, entidade, caso de uso, mapper, repositório, DTO, controller, guard, adapter ou bug fix pode ser entregue sem testes automatizados cobrindo caminho feliz, erros tipados e casos de borda.
+
 | Camada | Tipo | Observações |
 | --- | --- | --- |
 | Domínio e regras do draft | Unitário puro, tabular | Sem Nest, sem banco |
