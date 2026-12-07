@@ -3,16 +3,17 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { useRouter } from "next/navigation";
 import z from "zod";
+import type { OptionFileCatalogResponse } from "../../../../../../lib/option-file.api";
+import {
+  selectDefaultCatalogClubIds,
+  selectDefaultCatalogPlayerIds,
+} from "../../_shared/default-player-pool";
+import { useActiveOptCatalog } from "../../_shared/use-active-opt-catalog";
 import {
   WIZARD_ROUTES,
   WIZARD_STORAGE_KEYS,
 } from "../../_shared/wizard-steps";
-import {
-  AVAILABLE_CLUBS,
-  INITIAL_POSITION_COUNTS,
-  INITIAL_SELECTED_CLUB_IDS,
-} from "../../setup/_components/draft-setup-types";
-import { ALL_OPT_PLAYERS } from "../../setup/_components/player-selection-table/player-selection-table";
+import { INITIAL_POSITION_COUNTS } from "../../setup/_components/draft-setup-types";
 import {
   INITIAL_CUPS,
   INITIAL_LEAGUES,
@@ -245,23 +246,11 @@ const persistedFinancesSchema = z.object({
     .optional(),
 });
 
-const DEFAULT_EXCLUDED_POOL_IDS = new Set([
-  "166",
-  "167",
-  "168",
-  "169",
-  "170",
-  "171",
-  "172",
-  "173",
-  "174",
-  "175",
-]);
-
-function getDefaultPoolOveralls(): number[] {
-  return ALL_OPT_PLAYERS.filter(
-    (player) => !DEFAULT_EXCLUDED_POOL_IDS.has(player.id),
-  ).map((player) => player.overall);
+function getDefaultPoolOveralls(catalog: OptionFileCatalogResponse): number[] {
+  const defaultIds = new Set(selectDefaultCatalogPlayerIds(catalog.players));
+  return catalog.players
+    .filter((player) => defaultIds.has(player.id))
+    .map((player) => player.overall);
 }
 
 function getDefaultSquadSize(): number {
@@ -273,16 +262,18 @@ function getDefaultSquadSize(): number {
   );
 }
 
-function getDefaultClubs(): WizardClubContext[] {
-  const initialSet = new Set(INITIAL_SELECTED_CLUB_IDS);
-  return AVAILABLE_CLUBS.filter((club) => initialSet.has(club.id)).map(
-    (club) => ({
+function getDefaultClubs(
+  catalog: OptionFileCatalogResponse,
+): WizardClubContext[] {
+  const initialSet = new Set(selectDefaultCatalogClubIds(catalog.clubs));
+  return catalog.clubs
+    .filter((club) => initialSet.has(club.id))
+    .map((club) => ({
       id: club.id,
       name: club.name,
       abbreviation: club.abbreviation,
       logoUrl: club.logoUrl,
-    }),
-  );
+    }));
 }
 
 function getDefaultDivisions(): WizardDivisionContext[] {
@@ -438,17 +429,19 @@ function mergeCupPrizes(
   return next;
 }
 
-function createInitialState(): FinancesWizardState {
+function createInitialState(
+  initialCatalog: OptionFileCatalogResponse,
+): FinancesWizardState {
   const divisions = getDefaultDivisions();
   const cups = getDefaultCups();
-  const clubs = getDefaultClubs();
+  const clubs = getDefaultClubs(initialCatalog);
   return {
     loansEnabled: true,
     divisions,
     cups,
     clubs,
     squadSize: getDefaultSquadSize(),
-    poolOveralls: getDefaultPoolOveralls(),
+    poolOveralls: getDefaultPoolOveralls(initialCatalog),
     config: createInitialFinancesConfig(divisions, clubs, cups),
     draftSaved: false,
     submitError: null,
@@ -938,25 +931,28 @@ function extractMaxIdSuffix(ids: string[], fallback: number): number {
   return max + 1;
 }
 
-export function useFinancesWizard() {
+export function useFinancesWizard(initialCatalog: OptionFileCatalogResponse) {
   const router = useRouter();
+  const { catalog, isSnapshotSettled } = useActiveOptCatalog(initialCatalog);
   const [state, dispatch] = useReducer(
     financesWizardReducer,
-    undefined,
+    initialCatalog,
     createInitialState,
   );
   const nextSeqRef = useRef(20);
-  const hasHydratedRef = useRef(false);
+  const hydratedSnapshotKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (hasHydratedRef.current) return;
-    hasHydratedRef.current = true;
+    if (!isSnapshotSettled) return;
+    const snapshotKey = catalog.snapshot?.id ?? "__empty__";
+    if (hydratedSnapshotKeyRef.current === snapshotKey) return;
+    hydratedSnapshotKeyRef.current = snapshotKey;
 
-    let clubs = getDefaultClubs();
+    let clubs = getDefaultClubs(catalog);
     let divisions = getDefaultDivisions();
     let cups = getDefaultCups();
     let squadSize = getDefaultSquadSize();
-    let poolOveralls = getDefaultPoolOveralls();
+    let poolOveralls = getDefaultPoolOveralls(catalog);
     let loansEnabled = true;
     let savedConfigPatch: Partial<FinancesConfig> | undefined;
     let hasSavedDraft = false;
@@ -973,14 +969,14 @@ export function useFinancesWizard() {
             parsed.data.selectedClubIds.length > 0
           ) {
             const selectedSet = new Set(parsed.data.selectedClubIds);
-            const resolved = AVAILABLE_CLUBS.filter((club) =>
-              selectedSet.has(club.id),
-            ).map((club) => ({
-              id: club.id,
-              name: club.name,
-              abbreviation: club.abbreviation,
-              logoUrl: club.logoUrl,
-            }));
+            const resolved = catalog.clubs
+              .filter((club) => selectedSet.has(club.id))
+              .map((club) => ({
+                id: club.id,
+                name: club.name,
+                abbreviation: club.abbreviation,
+                logoUrl: club.logoUrl,
+              }));
             if (resolved.length > 0) {
               clubs = resolved;
             }
@@ -991,9 +987,9 @@ export function useFinancesWizard() {
             parsed.data.selectedPlayerIds.length > 0
           ) {
             const playerSet = new Set(parsed.data.selectedPlayerIds);
-            const resolvedOveralls = ALL_OPT_PLAYERS.filter((player) =>
-              playerSet.has(player.id),
-            ).map((player) => player.overall);
+            const resolvedOveralls = catalog.players
+              .filter((player) => playerSet.has(player.id))
+              .map((player) => player.overall);
             if (resolvedOveralls.length > 0) {
               poolOveralls = resolvedOveralls;
             }
@@ -1098,7 +1094,7 @@ export function useFinancesWizard() {
       configPatch: savedConfigPatch,
       hasSavedDraft,
     });
-  }, []);
+  }, [catalog, isSnapshotSettled]);
 
   const validation = useMemo(
     () =>

@@ -3,9 +3,11 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowLeft,
   CheckCircle2,
   Coins,
+  Loader2,
   Lock,
   Rocket,
   Shield,
@@ -41,6 +43,8 @@ interface ReviewSummarySidebarProps {
   manifest: FederationDeployManifest;
   currencySymbol: string;
   isDeploying: boolean;
+  isLoadingSnapshot?: boolean;
+  snapshotLoadError?: string | null;
   submitError: string | null;
   onJumpToSection: (sectionId: ReviewSectionId) => void;
   onDeployClick: () => void;
@@ -59,6 +63,8 @@ export function ReviewSummarySidebar({
   manifest,
   currencySymbol,
   isDeploying,
+  isLoadingSnapshot = false,
+  snapshotLoadError = null,
   submitError,
   onJumpToSection,
   onDeployClick,
@@ -248,12 +254,6 @@ export function ReviewSummarySidebar({
                   </span>
                 )}
               </div>
-
-              <span aria-live="polite" aria-atomic="true" className="sr-only">
-                {audit.canDeploy
-                  ? `Federação pronta para deploy com ${audit.allWarningCount} aviso(s).`
-                  : `${audit.allBlockingCount} pendência(s) bloqueante(s) impedem o deploy.`}
-              </span>
             </div>
 
             <div className="space-y-3">
@@ -282,65 +282,113 @@ export function ReviewSummarySidebar({
 
         <div className="mt-auto shrink-0 border-t border-border bg-card/50">
           <CardFooter className="z-10 flex-col gap-3 border-none bg-transparent p-5">
-            <Button
-              type="button"
-              disabled={!audit.canDeploy || isDeploying}
-              onClick={onDeployClick}
-              className={cn(
-                "flex h-12 w-full items-center justify-center gap-2 font-heading text-sm font-bold uppercase tracking-widest transition-colors motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card",
-                audit.canDeploy
-                  ? "cursor-pointer bg-primary text-primary-foreground shadow-[0_0_18px_color-mix(in_srgb,var(--primary)_45%,transparent)] hover:bg-primary/90 hover:text-primary-foreground"
-                  : "border border-border/70 bg-muted/80 text-muted-foreground disabled:opacity-100",
-              )}
-            >
-              {audit.canDeploy ? (
-                <>
-                  <Rocket className="size-4" aria-hidden="true" />
-                  <span>Publicar Federação</span>
-                </>
-              ) : (
-                <>
-                  <Lock className="size-4" aria-hidden="true" />
-                  <span>
-                    Corrija {audit.allBlockingCount}{" "}
-                    {audit.allBlockingCount === 1
-                      ? "Bloqueante"
-                      : "Bloqueantes"}
-                  </span>
-                </>
-              )}
-            </Button>
+            {(() => {
+              const effectiveError = snapshotLoadError ?? submitError;
+              const isBusy = isDeploying || isLoadingSnapshot;
+              const isActionEnabled =
+                audit.canDeploy && !isBusy && !snapshotLoadError;
 
-            <Button
-              asChild
-              variant="ghost"
-              size="sm"
-              className="w-full font-heading text-[11px] uppercase tracking-widest text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <Link href={WIZARD_ROUTES.draft}>
-                <ArrowLeft className="size-3.5" aria-hidden="true" />
-                <span>Voltar ao Passo 05</span>
-              </Link>
-            </Button>
+              return (
+                <>
+                  <Button
+                    type="button"
+                    disabled={!isActionEnabled}
+                    aria-busy={isBusy}
+                    onClick={onDeployClick}
+                    className={cn(
+                      "flex h-12 w-full items-center justify-center gap-2 font-heading text-sm font-bold uppercase tracking-widest transition-colors motion-reduce:transition-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card",
+                      isActionEnabled
+                        ? "cursor-pointer bg-primary text-primary-foreground shadow-[0_0_18px_color-mix(in_srgb,var(--primary)_45%,transparent)] hover:bg-primary/90 hover:text-primary-foreground"
+                        : "border border-border/70 bg-muted/80 text-muted-foreground disabled:opacity-100",
+                    )}
+                  >
+                    {isDeploying ? (
+                      <>
+                        <Loader2
+                          className="size-4 motion-safe:animate-spin"
+                          aria-hidden="true"
+                        />
+                        <span>Provisionando...</span>
+                      </>
+                    ) : isLoadingSnapshot ? (
+                      <>
+                        <Loader2
+                          className="size-4 motion-safe:animate-spin"
+                          aria-hidden="true"
+                        />
+                        <span>Sincronizando OPT...</span>
+                      </>
+                    ) : snapshotLoadError ? (
+                      <>
+                        <AlertTriangle className="size-4" aria-hidden="true" />
+                        <span>OPT Indisponível</span>
+                      </>
+                    ) : audit.canDeploy ? (
+                      <>
+                        <Rocket className="size-4" aria-hidden="true" />
+                        <span>Publicar Federação</span>
+                      </>
+                    ) : (
+                      <>
+                        <Lock className="size-4" aria-hidden="true" />
+                        <span>
+                          Corrija {audit.allBlockingCount}{" "}
+                          {audit.allBlockingCount === 1
+                            ? "Bloqueante"
+                            : "Bloqueantes"}
+                        </span>
+                      </>
+                    )}
+                  </Button>
 
-            <p
-              aria-live="polite"
-              aria-atomic="true"
-              className={cn(
-                "text-center font-sans text-[10px] font-bold uppercase tracking-widest",
-                submitError
-                  ? "text-destructive"
-                  : audit.canDeploy
-                    ? "text-primary"
-                    : "text-muted-foreground",
-              )}
-            >
-              {submitError
-                ? submitError
-                : audit.canDeploy
-                  ? "Passo 06 validado • Pronto para lançamento"
-                  : "Resolva os itens bloqueantes para publicar"}
-            </p>
+                  <Button
+                    asChild
+                    variant="ghost"
+                    size="sm"
+                    className="w-full font-heading text-[11px] uppercase tracking-widest text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <Link href={WIZARD_ROUTES.draft}>
+                      <ArrowLeft className="size-3.5" aria-hidden="true" />
+                      <span>Voltar ao Passo 05</span>
+                    </Link>
+                  </Button>
+
+                  {effectiveError && (
+                    <div
+                      role="alert"
+                      className="flex items-start gap-2 rounded-md border border-destructive/45 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+                    >
+                      <AlertTriangle
+                        className="mt-0.5 size-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                      <p className="font-sans leading-snug">{effectiveError}</p>
+                    </div>
+                  )}
+
+                  <p
+                    aria-live="polite"
+                    aria-atomic="true"
+                    className={cn(
+                      "text-center font-sans text-[10px] font-bold uppercase tracking-widest",
+                      isActionEnabled
+                        ? "text-primary"
+                        : "text-muted-foreground",
+                    )}
+                  >
+                    {isDeploying
+                      ? "Provisionando federação no servidor..."
+                      : isLoadingSnapshot
+                        ? "Sincronizando catálogo do Option File..."
+                        : snapshotLoadError
+                          ? "Reimporte o Option File no Passo 01 para publicar"
+                          : audit.canDeploy
+                            ? `Passo 06 validado • Pronto para lançamento${audit.allWarningCount > 0 ? ` (${audit.allWarningCount} aviso(s))` : ""}`
+                            : `${audit.allBlockingCount} pendência(s) bloqueante(s) impedem o deploy`}
+                  </p>
+                </>
+              );
+            })()}
           </CardFooter>
         </div>
       </Card>

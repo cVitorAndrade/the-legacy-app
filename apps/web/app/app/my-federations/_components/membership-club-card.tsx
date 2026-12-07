@@ -53,7 +53,7 @@ export function MembershipClubCard({
   const safeFedLogo = getSafeImageUrl(membership.federationLogo);
   const isStaffOrOrganizer = membership.role !== "member";
 
-  const marketHref = `/app/league/${membership.federationId}/market`;
+  const marketHref = `/app/federations/${membership.federationId}/market`;
   const onboardingHref = `/app/federations/${membership.federationId}/onboarding`;
   const invitesHref = `/app/federations/${membership.federationId}/invites`;
 

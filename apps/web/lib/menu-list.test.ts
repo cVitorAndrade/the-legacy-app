@@ -46,7 +46,7 @@ describe("getMenuList", () => {
       "/app/federations/5/squad",
       "/app/federations/5/training",
       "/app/federations/5/matches",
-      "/app/league/5/market",
+      "/app/federations/5/market",
       "/app/federations/5/finances",
       "/app/federations/5/onboarding",
     ]);

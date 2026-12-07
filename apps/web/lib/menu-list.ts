@@ -111,9 +111,11 @@ export function getMenuList(
     },
     {
       title: "Mercado & Leilões",
-      url: `/app/league/${fedId}/market`,
+      url: `${fedBasePath}/market`,
       icon: Gavel,
-      isActive: pathname === `/app/league/${fedId}/market`,
+      isActive:
+        pathname === `${fedBasePath}/market` ||
+        pathname.startsWith(`${fedBasePath}/market/`),
     },
     {
       title: "Financeiro",

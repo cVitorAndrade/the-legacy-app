@@ -75,12 +75,13 @@ export function DeployConfirmDialog({
               Publicar {manifest.identity.name}?
             </DialogTitle>
             <DialogDescription className="font-sans text-xs leading-relaxed text-muted-foreground">
-              Ao confirmar, será gerado o recibo de provisionamento local e o
-              manifesto assinado da temporada{" "}
+              Ao confirmar, sua federação, clubes, pool de atletas, competições
+              e convite inicial da temporada{" "}
               <strong className="text-foreground">
                 {manifest.identity.seasonName}
               </strong>{" "}
-              (pronto para envio à API assim que integrada).
+              serão provisionados de forma atômica no servidor com o manifesto
+              assinado.
             </DialogDescription>
           </DialogHeader>
 
@@ -222,6 +223,7 @@ export function DeployConfirmDialog({
             <Button
               type="button"
               disabled={isDeploying}
+              aria-busy={isDeploying}
               onClick={onConfirm}
               className="h-10 cursor-pointer gap-2 bg-primary px-5 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_35%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
             >

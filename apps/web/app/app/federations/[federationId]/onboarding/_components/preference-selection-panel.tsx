@@ -195,7 +195,7 @@ export function PreferenceSelectionPanel({
               size="sm"
               className="h-9 cursor-pointer gap-1.5 border-secondary/45 bg-secondary/10 font-heading text-xs font-bold uppercase tracking-widest text-secondary hover:bg-secondary hover:text-secondary-foreground"
             >
-              <Link href={`/app/league/${federationId}/market`}>
+              <Link href={`/app/federations/${federationId}/market`}>
                 <span>Navegar em Modo Leitura</span>
               </Link>
             </Button>

@@ -1,6 +1,6 @@
 "use client";
 
-import { ALL_OPT_PLAYERS } from "../../setup/_components/player-selection-table/player-selection-table";
+import type { OptionFileCatalogResponse } from "../../../../../../lib/option-file.api";
 import { DeployConfirmDialog } from "./deploy-confirm-dialog";
 import { ReviewClubAssignmentSection } from "./review-club-assignment-section";
 import { ReviewDeploySuccess } from "./review-deploy-success";
@@ -12,8 +12,15 @@ import { ReviewSignoffSection } from "./review-signoff-section";
 import { ReviewSummarySidebar } from "./review-summary-sidebar";
 import { scrollToReviewSection, useReviewWizard } from "./use-review-wizard";
 
-export function ReviewWizard() {
+interface ReviewWizardProps {
+  initialCatalog: OptionFileCatalogResponse;
+}
+
+export function ReviewWizard({ initialCatalog }: ReviewWizardProps) {
   const {
+    catalog,
+    isLoadingSnapshot,
+    snapshotLoadError,
     snapshot,
     identity,
     simulation,
@@ -39,7 +46,7 @@ export function ReviewWizard() {
     downloadManifestJson,
     startFreshFederation,
     reopenReviewFromReceipt,
-  } = useReviewWizard(ALL_OPT_PLAYERS);
+  } = useReviewWizard(initialCatalog);
 
   if (deployedReceipt) {
     return (
@@ -87,6 +94,7 @@ export function ReviewWizard() {
             snapshot={snapshot}
             audit={audit}
             simulation={simulation}
+            catalogClubs={catalog.clubs}
           />
 
           <ReviewManifestSection
@@ -109,6 +117,8 @@ export function ReviewWizard() {
             manifest={manifest}
             currencySymbol={snapshot.step3.currencySymbol}
             isDeploying={isDeploying}
+            isLoadingSnapshot={isLoadingSnapshot}
+            snapshotLoadError={snapshotLoadError}
             submitError={submitError}
             onJumpToSection={scrollToReviewSection}
             onDeployClick={openConfirmDeploy}

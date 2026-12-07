@@ -45,6 +45,7 @@ describe('PrismaService', () => {
     getAccessTokenExpiresInMs: jest.fn(),
     getRefreshTokenExpiresInMs: jest.fn(),
     getWebUrl: jest.fn(),
+    getOptStorageDir: jest.fn().mockReturnValue('./uploads/opt'),
   };
 
   beforeEach(() => {

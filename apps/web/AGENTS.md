@@ -20,13 +20,13 @@ apps/web/
 │   └── app/                         # Área autenticada (/app/* protegida via proxy.ts)
 │       ├── layout.tsx               # AppLayout com SidebarProvider, AppSidebar e Header
 │       ├── page.tsx                 # Visão Geral
-│       ├── federations/
-│       │   ├── page.tsx
-│       │   └── _components/
-│       └── league/[leagueId]/
-│           └── market/
-│               ├── page.tsx
-│               └── _components/
+│       └── federations/
+│           ├── page.tsx
+│           ├── _components/
+│           └── [federationId]/
+│               └── market/
+│                   ├── page.tsx
+│                   └── _components/
 ├── components/                      # Componentes globais de layout (app-sidebar, nav-*, team-switcher, user-notifications)
 ├── hooks/                           # Hooks customizados (ex.: use-auth-actions.ts)
 ├── lib/                             # Clientes HTTP e utilitários (api.ts, auth.api.ts, menu-list.ts, utils.ts)
@@ -49,7 +49,7 @@ apps/web/
    - Use **apenas named exports** (`export function ComponentName()`) em todos os componentes (`_components/*`, `components/*`, `hooks/*`, `lib/*`, `store/*`).
    - `export default` só é permitido em arquivos especiais do Next.js: `page.tsx`, `layout.tsx`, `loading.tsx`, `error.tsx`, `not-found.tsx` e `next.config.ts`.
 4. **Organização de Componentes de Rota (`_components`):**
-   - Componentes exclusivos de uma rota ficam colocalizados em uma subpasta `_components/` dentro daquela rota (ex.: `app/app/league/[leagueId]/market/_components/player-auction-card.tsx`).
+   - Componentes exclusivos de uma rota ficam colocalizados em uma subpasta `_components/` dentro daquela rota (ex.: `app/app/federations/[federationId]/market/_components/player-auction-card.tsx`).
    - Componentes reutilizados em múltiplas rotas do app ficam em `apps/web/components/`.
    - Componentes primitivos de UI agnósticos de domínio ficam em `packages/ui/src/components/ui/`.
 5. **Consumo de `@repo/ui`:**

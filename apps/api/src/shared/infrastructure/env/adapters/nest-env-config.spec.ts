@@ -12,6 +12,7 @@ describe('NestEnvConfigAdapter', () => {
     ACCESS_TOKEN_EXPIRES_IN_MS: 900_000,
     REFRESH_TOKEN_EXPIRES_IN_MS: 604_800_000,
     WEB_URL: 'https://thelegacy.gg',
+    OPT_STORAGE_DIR: '/data/opt',
   };
 
   const getMock = jest.fn((key: keyof EnvVariables) => values[key]);
@@ -34,6 +35,7 @@ describe('NestEnvConfigAdapter', () => {
     expect(adapter.getAccessTokenExpiresInMs()).toBe(900_000);
     expect(adapter.getRefreshTokenExpiresInMs()).toBe(604_800_000);
     expect(adapter.getWebUrl()).toBe('https://thelegacy.gg');
+    expect(adapter.getOptStorageDir()).toBe('/data/opt');
 
     expect(getMock).toHaveBeenCalledWith('API_PORT', { infer: true });
     expect(getMock).toHaveBeenCalledWith('NODE_ENV', { infer: true });
@@ -51,5 +53,6 @@ describe('NestEnvConfigAdapter', () => {
       infer: true,
     });
     expect(getMock).toHaveBeenCalledWith('WEB_URL');
+    expect(getMock).toHaveBeenCalledWith('OPT_STORAGE_DIR', { infer: true });
   });
 });

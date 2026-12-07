@@ -118,11 +118,6 @@ export function extractFederationIdFromPathname(
     }
   }
 
-  const leagueMatch = /^\/app\/league\/([^/]+)(?:\/|$)/.exec(cleanPath);
-  if (leagueMatch?.[1] && leagueMatch[1] !== "uuid") {
-    return leagueMatch[1];
-  }
-
   return null;
 }
 
@@ -145,13 +140,14 @@ export function resolveTargetHrefForSwitch(
   if (cleanPath === "/app") {
     return null;
   }
-  if (/^\/app\/league\/[^/]+\/market(?:\/|$)/.test(cleanPath)) {
-    return `/app/league/${federationId}/market`;
-  }
 
   const fedSegment = /^\/app\/federations\/([^/]+)(?:\/|$)/.exec(cleanPath)?.[1];
   if (fedSegment && RESERVED_FEDERATION_SEGMENTS.has(fedSegment)) {
     return "/app";
+  }
+
+  if (/^\/app\/federations\/[^/]+\/market(?:\/|$)/.test(cleanPath)) {
+    return `/app/federations/${federationId}/market`;
   }
 
   if (/^\/app\/federations\/[^/]+\/draft(?:\/|$)/.test(cleanPath)) {

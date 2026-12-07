@@ -66,6 +66,7 @@ export function ReviewIdentitySection({
   const seasonId = `${baseId}-season`;
   const seasonHintId = `${baseId}-season-hint`;
   const patchId = `${baseId}-patch`;
+  const patchHintId = `${baseId}-patch-hint`;
   const descId = `${baseId}-description`;
   const descHintId = `${baseId}-description-hint`;
 
@@ -84,6 +85,9 @@ export function ReviewIdentitySection({
   const isSeasonTooShort = trimmedSeason.length < MIN_SEASON_NAME_LENGTH;
   const isSeasonTooLong = trimmedSeason.length > MAX_SEASON_NAME_LENGTH;
   const isSeasonInvalid = isSeasonTooShort || isSeasonTooLong;
+
+  const trimmedPatchLength = identity.patchLabel.trim().length;
+  const isPatchTooLong = trimmedPatchLength > MAX_PATCH_LABEL_LENGTH;
 
   const trimmedDescLength = identity.description.trim().length;
   const isDescriptionOver = trimmedDescLength > MAX_FEDERATION_DESCRIPTION_LENGTH;
@@ -265,8 +269,26 @@ export function ReviewIdentitySection({
                 onUpdateIdentity({ patchLabel: event.target.value })
               }
               placeholder={optFileName ?? "Ex.: PES 6 Vanilla, MLB Patch..."}
-              className="h-10 border-border/80 bg-card/80 text-base md:text-sm"
+              aria-invalid={isPatchTooLong}
+              aria-describedby={patchHintId}
+              className={cn(
+                "h-10 bg-card/80 text-base md:text-sm",
+                isPatchTooLong
+                  ? "border-destructive focus-visible:ring-destructive"
+                  : "border-border/80",
+              )}
             />
+            <span
+              id={patchHintId}
+              className={cn(
+                "font-sans text-[11px]",
+                isPatchTooLong ? "text-destructive" : "text-muted-foreground",
+              )}
+            >
+              {isPatchTooLong
+                ? `Máximo de ${MAX_PATCH_LABEL_LENGTH} caracteres.`
+                : "Identifica o patch ou Option File usado como base da temporada."}
+            </span>
           </div>
         </div>
 

@@ -110,7 +110,7 @@ const POSITION_META: ReadonlyArray<{
     label: "Defensores",
     singularLabel: "Defensor",
     shortLabel: "DEF",
-    positionsHint: "SW, CB, LB, RB, LWB, RWB, SWB",
+    positionsHint: "SW, CB, SB, WB, LB, RB",
   },
   {
     category: "MID",
@@ -118,7 +118,7 @@ const POSITION_META: ReadonlyArray<{
     label: "Meio-campistas",
     singularLabel: "Meio-campista",
     shortLabel: "MID",
-    positionsHint: "DMF, CMF, LMF, RMF, AMF",
+    positionsHint: "DM, CM, SM, AM, DMF, CMF, AMF",
   },
   {
     category: "FWD",
@@ -126,7 +126,7 @@ const POSITION_META: ReadonlyArray<{
     label: "Atacantes",
     singularLabel: "Atacante",
     shortLabel: "FWD",
-    positionsHint: "LWF, RWF, SS, CF",
+    positionsHint: "WF, LWF, RWF, SS, CF",
   },
 ];
 
@@ -295,6 +295,16 @@ export function validateDraftSetup(
       severity: "success",
       title: "Option File Sincronizado",
       description: `Base carregada a partir de ${state.optFileName ?? "KONAMI-WIN32PES6OPT"}.`,
+    });
+  } else if (allPlayers.length === 0) {
+    checklist.push({
+      id: "opt-missing",
+      severity: "info",
+      title: "Option File Necessário",
+      description:
+        "Nenhum catálogo padrão está carregado no servidor. Importe seu KONAMI-WIN32PES6OPT (.opt, .psu ou .xps) acima para carregar clubes e atletas reais.",
+      targetSection: "step1-opt-upload",
+      actionLabel: "Importar OPT",
     });
   } else {
     checklist.push({

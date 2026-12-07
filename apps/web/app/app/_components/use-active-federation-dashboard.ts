@@ -1,20 +1,19 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useActiveFederation } from "../../../components/active-federation-provider";
+import {
+  getFederationDashboardClient,
+  mapDashboardApiToScenarioAndMetadata,
+  type FederationDashboardApiResponse,
+} from "../../../lib/federations.api";
+import { useAuthStore } from "../../../store/auth.store";
 import type {
   ClubBindingAuditEntry,
   OnboardingClub,
 } from "../federations/_shared/club-assignment";
-import {
-  loadStoredOnboardingPatch,
-  resolveFederationScenarioClient,
-} from "../federations/_shared/federation-invites-store";
 import type { UserFederationMembership } from "../federations/_shared/user-memberships";
-import {
-  getCatalogOnboardingScenarioById,
-  type FederationOnboardingScenario,
-} from "../federations/[federationId]/onboarding/_components/onboarding-mock-data";
+import type { FederationOnboardingScenario } from "../federations/[federationId]/onboarding/_components/onboarding-mock-data";
 import {
   CLUB_FINANCES_UPDATED_EVENT,
   loadLiveClubFinanceSnapshot,
@@ -25,7 +24,6 @@ import {
   computeClubFinanceBreakdown,
   computeClubWinRate,
   computeFederationOccupancy,
-  getFederationCatalogMetadata,
   type ClubFinanceBreakdown,
   type FederationCatalogMetadata,
   type FederationOccupancySummary,
@@ -34,6 +32,8 @@ import {
 
 export interface ActiveFederationDashboardState {
   isHydrated: boolean;
+  dashboardError: string | null;
+  retryDashboard: () => void;
   memberships: UserFederationMembership[];
   activeMembership: UserFederationMembership | null;
   scenario: FederationOnboardingScenario | null;
@@ -51,60 +51,115 @@ export interface ActiveFederationDashboardState {
   openJoinInviteModal: () => void;
 }
 
+const EMPTY_METADATA: FederationCatalogMetadata = {
+  description: null,
+  established: null,
+  verified: false,
+  connectionType: null,
+  economyModel: null,
+  scheduleCadence: null,
+  competitions: [],
+  rules: [],
+};
+
 export function useActiveFederationDashboard(): ActiveFederationDashboardState {
   const {
-    isHydrated,
+    isHydrated: isMembershipsHydrated,
     memberships,
+    membershipsError,
     activeMembership,
     selectFederation,
+    refreshMemberships,
     openJoinInviteModal,
   } = useActiveFederation();
+  const authUser = useAuthStore((state) => state.user);
 
-  const resolvedData = useMemo(() => {
-    if (!isHydrated || !activeMembership) {
-      return {
-        scenario: null as FederationOnboardingScenario | null,
-        liveClubs: [] as OnboardingClub[],
-        auditLog: [] as ClubBindingAuditEntry[],
-      };
-    }
-
-    const catalogScenario = getCatalogOnboardingScenarioById(
-      activeMembership.federationId,
-    );
-    const { scenario } = resolveFederationScenarioClient(
-      activeMembership.federationId,
-      catalogScenario,
-    );
-
-    if (!scenario) {
-      return {
-        scenario: null as FederationOnboardingScenario | null,
-        liveClubs: [] as OnboardingClub[],
-        auditLog: [] as ClubBindingAuditEntry[],
-      };
-    }
-
-    const patch = loadStoredOnboardingPatch(scenario.federationId);
-    const liveClubs =
-      patch && patch.clubs.length > 0 ? patch.clubs : scenario.clubs;
-    const auditLog = patch?.auditLog ?? scenario.auditLog;
-
-    return {
-      scenario,
-      liveClubs,
-      auditLog,
-    };
-  }, [isHydrated, activeMembership]);
-
-  const { scenario, liveClubs, auditLog } = resolvedData;
-  const activeClub = activeMembership?.club ?? null;
   const activeFederationId = activeMembership?.federationId ?? null;
+  const activeClub = activeMembership?.club ?? null;
+
+  const [dashboardPayload, setDashboardPayload] = useState<{
+    federationId: string;
+    data: FederationDashboardApiResponse;
+  } | null>(null);
+  const [dashboardFetchError, setDashboardFetchError] = useState<string | null>(
+    null,
+  );
+  const [retryNonce, setRetryNonce] = useState(0);
+  const [isLoadingDashboard, setIsLoadingDashboard] = useState(false);
+  const fetchSeqRef = useRef(0);
+
+  useEffect(() => {
+    if (!isMembershipsHydrated) return;
+
+    if (!activeFederationId) {
+      setDashboardPayload(null);
+      setDashboardFetchError(null);
+      setIsLoadingDashboard(false);
+      return;
+    }
+
+    const requestId = ++fetchSeqRef.current;
+    setIsLoadingDashboard(true);
+    setDashboardFetchError(null);
+
+    getFederationDashboardClient(activeFederationId)
+      .then((data) => {
+        if (requestId !== fetchSeqRef.current) return;
+        setDashboardPayload({ federationId: activeFederationId, data });
+        setDashboardFetchError(null);
+      })
+      .catch(() => {
+        if (requestId !== fetchSeqRef.current) return;
+        setDashboardPayload(null);
+        setDashboardFetchError(
+          "Não foi possível carregar os dados do painel da federação. Verifique sua conexão e tente novamente.",
+        );
+      })
+      .finally(() => {
+        if (requestId === fetchSeqRef.current) {
+          setIsLoadingDashboard(false);
+        }
+      });
+  }, [isMembershipsHydrated, activeFederationId, retryNonce]);
+
+  const retryDashboard = useCallback(() => {
+    if (!activeFederationId) {
+      void refreshMemberships();
+      return;
+    }
+    setRetryNonce((prev) => prev + 1);
+  }, [activeFederationId, refreshMemberships]);
+
+  const currentDashboard =
+    dashboardPayload && dashboardPayload.federationId === activeFederationId
+      ? dashboardPayload.data
+      : null;
+
+  const mapped = useMemo(() => {
+    if (!currentDashboard) {
+      return {
+        scenario: null as FederationOnboardingScenario | null,
+        metadata: EMPTY_METADATA,
+        auditLog: [] as ClubBindingAuditEntry[],
+      };
+    }
+
+    return mapDashboardApiToScenarioAndMetadata(currentDashboard, {
+      id: authUser?.id ?? "current-user",
+      name: authUser?.name ?? "Você",
+      username: authUser?.username ?? "tecnico",
+    });
+  }, [currentDashboard, authUser?.id, authUser?.name, authUser?.username]);
+
+  const { scenario, metadata, auditLog } = mapped;
+  const liveClubs = useMemo(
+    () => currentDashboard?.clubs ?? [],
+    [currentDashboard],
+  );
 
   const defaultDivisionId =
     activeClub?.divisionId ?? scenario?.divisions[0]?.id ?? null;
 
-  // Vincula a divisão escolhida ao federationId ativo para evitar flash de divisão antiga ao alternar federações
   const [divisionSelection, setDivisionSelection] = useState<{
     federationId: string;
     divisionId: string;
@@ -130,17 +185,10 @@ export function useActiveFederationDashboard(): ActiveFederationDashboardState {
     return defaultDivisionId;
   }, [scenario, activeFederationId, divisionSelection, defaultDivisionId]);
 
-  const metadata = useMemo(
-    () =>
-      activeMembership
-        ? getFederationCatalogMetadata(activeMembership.federationId)
-        : getFederationCatalogMetadata(""),
-    [activeMembership],
-  );
-
   const occupancy = useMemo(
-    () => computeFederationOccupancy(liveClubs),
-    [liveClubs],
+    () =>
+      currentDashboard?.occupancy ?? computeFederationOccupancy(liveClubs),
+    [currentDashboard, liveClubs],
   );
 
   const upcomingFixtures = useMemo(
@@ -192,8 +240,16 @@ export function useActiveFederationDashboard(): ActiveFederationDashboardState {
     [selectFederation],
   );
 
+  const dashboardError =
+    dashboardFetchError ?? (memberships.length === 0 ? membershipsError : null);
+
+  const isHydrated =
+    isMembershipsHydrated && (!activeFederationId || !isLoadingDashboard);
+
   return {
     isHydrated,
+    dashboardError,
+    retryDashboard,
     memberships,
     activeMembership,
     scenario,

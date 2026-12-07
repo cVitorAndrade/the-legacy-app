@@ -282,7 +282,7 @@ export function ClubBoundSuccessView({
               variant="outline"
               className="h-10 cursor-pointer gap-2 border-secondary/45 bg-secondary/10 font-heading text-xs font-bold uppercase tracking-widest text-secondary hover:bg-secondary/20 hover:text-secondary focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <Link href={`/app/league/${federationId}/market`}>
+              <Link href={`/app/federations/${federationId}/market`}>
                 <Gavel className="size-4" aria-hidden="true" />
                 <span>Mercado &amp; Leilões</span>
               </Link>

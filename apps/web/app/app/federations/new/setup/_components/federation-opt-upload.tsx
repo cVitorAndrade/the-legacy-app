@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
+import axios from "axios";
 import {
   AlertTriangle,
   Check,
@@ -21,20 +22,37 @@ import {
 } from "lucide-react";
 import { Button } from "@repo/ui/components/ui/button";
 import { cn } from "@repo/ui/lib/utils";
-import { useUploader } from "../../../../../../hooks/use-uploader";
+import {
+  parseOptFileClient,
+  type OptionFileCatalogResponse,
+} from "../../../../../../lib/option-file.api";
 import type { OptFileStatus } from "./draft-setup-types";
 
-const PES6_OPT_STANDARD_BYTES = 1_179_012;
+const PES6_OPT_STANDARD_BYTES = 1_191_936;
 const MAX_OPT_FILE_BYTES = 5 * 1024 * 1024;
 const PES6_DEFAULT_SAVE_PATH =
   "Documentos\\KONAMI\\Pro Evolution Soccer 6\\save\\folder1\\KONAMI-WIN32PES6OPT";
+
+interface LocalOptUploadFile {
+  file: File;
+  name: string;
+  size: number;
+  progress: number;
+  status: "idle" | "uploading" | "completed" | "error";
+  errorSource?: "local" | "server";
+  errorMessage?: string;
+}
 
 interface FederationOptUploadProps {
   persistedStatus?: OptFileStatus;
   persistedFileName?: string | null;
   catalogClubsCount?: number;
   catalogPlayersCount?: number;
+  hasDefaultTemplate?: boolean;
+  defaultTemplateLabel?: string | null;
   onStatusChange?: (status: OptFileStatus, fileName: string | null) => void;
+  onCatalogLoaded?: (catalog: OptionFileCatalogResponse) => void;
+  onResetToDefault?: () => void;
 }
 
 function formatFileSize(bytes: number): string {
@@ -44,9 +62,72 @@ function formatFileSize(bytes: number): string {
 }
 
 function getUploadStageLabel(progress: number): string {
-  if (progress < 36) return "Validando cabeçalho e checksum do binário...";
-  if (progress < 72) return "Decriptando blocos do Option File...";
-  return "Extraindo clubes, elencos e atributos PES 6...";
+  if (progress < 36) return "Enviando e validando cabeçalho do Option File...";
+  if (progress < 72) return "Validando checksums e decriptando blocos PES 6...";
+  return "Extraindo clubes, elencos e atributos do Option File...";
+}
+
+function extractBackendErrorMessage(error: unknown): string {
+  if (axios.isAxiosError(error)) {
+    const data = error.response?.data as
+      | { message?: string | string[] }
+      | undefined;
+    if (typeof data?.message === "string" && data.message.trim().length > 0) {
+      return data.message;
+    }
+    if (Array.isArray(data?.message) && data.message.length > 0) {
+      return data.message.join(" ");
+    }
+    if (error.response?.status === 401) {
+      return "Sua sessão expirou. Faça login novamente para enviar um Option File personalizado.";
+    }
+  }
+  return "Não foi possível processar o Option File no servidor. Verifique se o arquivo é válido e tente novamente.";
+}
+
+function validateOptFile(file: File): { isValid: boolean; errorMessage?: string } {
+  const trimmedName = file.name.trim();
+  const upperName = trimmedName.toUpperCase();
+
+  if (upperName.endsWith(".MAX")) {
+    return {
+      isValid: false,
+      errorMessage:
+        "O formato PS2 Action Replay MAX (.max) ainda não é suportado nesta fase. Envie KONAMI-WIN32PES6OPT (PC), .opt, .psu ou .xps.",
+    };
+  }
+
+  const isSupportedFormat =
+    upperName.endsWith(".OPT") ||
+    upperName.endsWith(".PSU") ||
+    upperName.endsWith(".XPS") ||
+    /^KONAMI-WIN32PES6OPT(?:\s*\(\d+\))?$/i.test(trimmedName);
+
+  if (!isSupportedFormat) {
+    return {
+      isValid: false,
+      errorMessage:
+        "Formato não reconhecido. Selecione KONAMI-WIN32PES6OPT (PC sem extensão), .opt, .psu ou .xps do PES 6.",
+    };
+  }
+
+  if (file.size === 0) {
+    return {
+      isValid: false,
+      errorMessage:
+        "O arquivo selecionado está vazio (0 bytes). Exporte novamente o Option File do PES 6.",
+    };
+  }
+
+  if (file.size > MAX_OPT_FILE_BYTES) {
+    return {
+      isValid: false,
+      errorMessage:
+        "Arquivo acima do limite suportado (5 MB). Verifique se selecionou o Option File correto e não uma pasta compactada.",
+    };
+  }
+
+  return { isValid: true };
 }
 
 export function FederationOptUpload({
@@ -54,69 +135,170 @@ export function FederationOptUpload({
   persistedFileName = null,
   catalogClubsCount = 0,
   catalogPlayersCount = 0,
+  hasDefaultTemplate = false,
+  defaultTemplateLabel = null,
   onStatusChange,
+  onCatalogLoaded,
+  onResetToDefault,
 }: FederationOptUploadProps) {
-  const hasInteractedRef = useRef(false);
+  const isMountedRef = useRef(true);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
   const pathGuideId = useId();
+
+  const [activeFile, setActiveFile] = useState<LocalOptUploadFile | null>(null);
+  const [isDragging, setIsDragging] = useState(false);
   const [showPathGuide, setShowPathGuide] = useState(false);
   const [copiedPath, setCopiedPath] = useState(false);
 
   useEffect(() => {
+    isMountedRef.current = true;
     return () => {
+      isMountedRef.current = false;
       if (copyTimerRef.current !== null) {
         clearTimeout(copyTimerRef.current);
       }
     };
   }, []);
 
-  const validateOptFile = useCallback((file: File) => {
-    const trimmedName = file.name.trim();
-    const isCorrectName =
-      trimmedName.toUpperCase().endsWith(".OPT") ||
-      /^KONAMI-WIN32PES6OPT(?:\s*\(\d+\))?$/i.test(trimmedName);
-
-    if (!isCorrectName) {
-      return {
-        isValid: false,
-        errorMessage:
-          "Formato não reconhecido. Selecione o arquivo KONAMI-WIN32PES6OPT (sem extensão) ou um arquivo .opt do PES 6.",
+  const selectFile = useCallback(
+    (file: File) => {
+      const validation = validateOptFile(file);
+      const nextFile: LocalOptUploadFile = {
+        file,
+        name: file.name,
+        size: file.size,
+        progress: 0,
+        status: validation.isValid ? "idle" : "error",
+        errorSource: validation.isValid ? undefined : "local",
+        errorMessage: validation.errorMessage,
       };
-    }
+      setActiveFile(nextFile);
+      onStatusChange?.(validation.isValid ? "ready" : "error", file.name);
+    },
+    [onStatusChange],
+  );
 
-    if (file.size === 0) {
-      return {
-        isValid: false,
-        errorMessage:
-          "O arquivo selecionado está vazio (0 bytes). Exporte novamente o Option File do PES 6.",
-      };
-    }
-
-    if (file.size > MAX_OPT_FILE_BYTES) {
-      return {
-        isValid: false,
-        errorMessage:
-          "Arquivo acima do limite suportado (5 MB). Verifique se selecionou o Option File correto e não uma pasta compactada.",
-      };
-    }
-
-    return { isValid: true };
+  const onDragOver = useCallback((event: React.DragEvent<HTMLElement>) => {
+    if (!Array.from(event.dataTransfer.types).includes("Files")) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = "copy";
+    setIsDragging(true);
   }, []);
 
-  const {
-    files,
-    isDragging,
-    fileInputRef,
-    onDragOver,
-    onDragLeave,
-    onDrop,
-    onFileInputChange,
-    removeFile,
-    startUpload,
-    openPicker,
-  } = useUploader({ multiple: false, validator: validateOptFile });
+  const handleContainerDragLeave = useCallback(
+    (event: React.DragEvent<HTMLElement>) => {
+      if (event.currentTarget.contains(event.relatedTarget as Node | null)) {
+        return;
+      }
+      event.preventDefault();
+      setIsDragging(false);
+    },
+    [],
+  );
 
-  const activeFile = files[files.length - 1];
+  const onDrop = useCallback(
+    (event: React.DragEvent<HTMLElement>) => {
+      event.preventDefault();
+      setIsDragging(false);
+      const droppedFile = event.dataTransfer.files?.[0];
+      if (droppedFile) {
+        selectFile(droppedFile);
+      }
+    },
+    [selectFile],
+  );
+
+  const onFileInputChange = useCallback(
+    (event: React.ChangeEvent<HTMLInputElement>) => {
+      const pickedFile = event.target.files?.[0];
+      if (pickedFile) {
+        selectFile(pickedFile);
+      }
+      event.target.value = "";
+    },
+    [selectFile],
+  );
+
+  const openPicker = useCallback(() => {
+    fileInputRef.current?.click();
+  }, []);
+
+  const handleStartUpload = useCallback(async () => {
+    if (
+      !activeFile ||
+      (activeFile.status !== "idle" &&
+        !(activeFile.status === "error" && activeFile.errorSource === "server"))
+    ) {
+      return;
+    }
+
+    const targetFile = activeFile.file;
+    setActiveFile((prev) =>
+      prev
+        ? {
+            ...prev,
+            status: "uploading",
+            progress: 12,
+            errorSource: undefined,
+            errorMessage: undefined,
+          }
+        : prev,
+    );
+    onStatusChange?.("uploading", targetFile.name);
+
+    try {
+      const parsedCatalog = await parseOptFileClient(targetFile, (percent) => {
+        if (!isMountedRef.current) return;
+        setActiveFile((prev) =>
+          prev && prev.file === targetFile
+            ? { ...prev, progress: Math.max(prev.progress, percent) }
+            : prev,
+        );
+      });
+
+      if (!isMountedRef.current) return;
+      const resolvedName = parsedCatalog.snapshot?.fileName ?? targetFile.name;
+      setActiveFile((prev) =>
+        prev && prev.file === targetFile
+          ? {
+              ...prev,
+              status: "completed",
+              progress: 100,
+              errorSource: undefined,
+              errorMessage: undefined,
+            }
+          : prev,
+      );
+      onCatalogLoaded?.(parsedCatalog);
+      onStatusChange?.("completed", resolvedName);
+    } catch (error) {
+      if (!isMountedRef.current) return;
+      const message = extractBackendErrorMessage(error);
+      setActiveFile((prev) =>
+        prev && prev.file === targetFile
+          ? {
+              ...prev,
+              status: "error",
+              progress: 0,
+              errorSource: "server",
+              errorMessage: message,
+            }
+          : prev,
+      );
+      onStatusChange?.("error", targetFile.name);
+    }
+  }, [activeFile, onCatalogLoaded, onStatusChange]);
+
+  const handleRemoveFile = useCallback(() => {
+    setActiveFile(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+    onResetToDefault?.();
+    onStatusChange?.("idle", null);
+  }, [onResetToDefault, onStatusChange]);
+
   const hasLocalFile = Boolean(activeFile);
   const isRestoredCompleted =
     !hasLocalFile && persistedStatus === "completed";
@@ -126,36 +308,33 @@ export function FederationOptUpload({
     activeFile?.status === "completed" || isRestoredCompleted;
   const hasError = activeFile?.status === "error";
   const isReady = hasLocalFile && activeFile?.status === "idle";
+  const hasCatalogData = catalogClubsCount > 0 && catalogPlayersCount > 0;
 
-  let computedStatus: OptFileStatus = "idle";
-  let badgeLabel = "Base Padrão";
+  let badgeLabel = hasCatalogData ? "Base Padrão PES 6" : "OPT Necessário";
   let badgePulse = false;
-  let badgeTone =
-    "bg-muted/70 border-border text-muted-foreground";
-  let dotTone = "bg-muted-foreground";
-  let accentBarTone = "bg-border";
+  let badgeTone = hasCatalogData
+    ? "bg-muted/70 border-border text-muted-foreground"
+    : "bg-quaternary/15 border-quaternary/40 text-quaternary";
+  let dotTone = hasCatalogData ? "bg-muted-foreground" : "bg-quaternary";
+  let accentBarTone = hasCatalogData ? "bg-border" : "bg-quaternary";
 
   if (hasError) {
-    computedStatus = "error";
     badgeLabel = "Arquivo Inválido";
     badgeTone = "bg-destructive/15 border-destructive/40 text-destructive";
     dotTone = "bg-destructive";
     accentBarTone = "bg-destructive";
   } else if (isAllCompleted) {
-    computedStatus = "completed";
     badgeLabel = "OPT Sincronizado";
     badgeTone = "bg-primary/15 border-primary/40 text-primary";
     dotTone = "bg-primary";
     accentBarTone = "bg-primary";
   } else if (isUploading) {
-    computedStatus = "uploading";
     badgeLabel = "Importando";
     badgePulse = true;
     badgeTone = "bg-primary/15 border-primary/40 text-primary";
     dotTone = "bg-primary";
     accentBarTone = "bg-primary";
   } else if (isReady) {
-    computedStatus = "ready";
     badgeLabel = "Pronto p/ Importar";
     badgeTone = "bg-secondary/15 border-secondary/40 text-secondary";
     dotTone = "bg-secondary";
@@ -170,20 +349,6 @@ export function FederationOptUpload({
 
   const isStandardSize = activeFile?.size === PES6_OPT_STANDARD_BYTES;
 
-  useEffect(() => {
-    if (hasLocalFile) {
-      hasInteractedRef.current = true;
-    }
-    if (!hasInteractedRef.current) return;
-    onStatusChange?.(computedStatus, displayFileName);
-  }, [hasLocalFile, computedStatus, displayFileName, onStatusChange]);
-
-  const handleRemoveFile = () => {
-    hasInteractedRef.current = true;
-    removeFile();
-    onStatusChange?.("idle", null);
-  };
-
   const handleCopyPath = async () => {
     try {
       await navigator.clipboard.writeText(PES6_DEFAULT_SAVE_PATH);
@@ -197,13 +362,6 @@ export function FederationOptUpload({
     } catch {
       // Clipboard indisponível no contexto atual
     }
-  };
-
-  const handleContainerDragLeave = (event: React.DragEvent<HTMLElement>) => {
-    if (event.currentTarget.contains(event.relatedTarget as Node | null)) {
-      return;
-    }
-    onDragLeave(event);
   };
 
   return (
@@ -232,7 +390,7 @@ export function FederationOptUpload({
         )}
       />
 
-      {/* Overlay global de drag-and-drop (funciona em qualquer estado) */}
+      {/* Overlay global de drag-and-drop */}
       {isDragging && (
         <div
           aria-hidden="true"
@@ -247,7 +405,7 @@ export function FederationOptUpload({
           <p className="font-mono text-[11px] text-muted-foreground">
             {hasLocalFile || isRestoredCompleted
               ? "O arquivo atual será substituído automaticamente"
-              : "KONAMI-WIN32PES6OPT ou .opt"}
+              : "KONAMI-WIN32PES6OPT, .opt, .psu ou .xps"}
           </p>
         </div>
       )}
@@ -277,7 +435,7 @@ export function FederationOptUpload({
                 Option File Central
               </h2>
               <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-sm bg-muted/70 border border-border text-muted-foreground">
-                PES 6 PC
+                PES 6 PC / PS2
               </span>
             </div>
             <p className="text-xs font-medium text-muted-foreground mt-0.5">
@@ -285,7 +443,11 @@ export function FederationOptUpload({
               <span className="font-mono font-semibold text-primary">
                 KONAMI-WIN32PES6OPT
               </span>{" "}
-              para carregar clubes, elencos e atributos do patch oficial.
+              (ou save PS2{" "}
+              <span className="font-mono font-semibold text-secondary">
+                .psu / .xps
+              </span>
+              ) para extrair clubes, elencos e atributos reais do patch.
             </p>
           </div>
         </div>
@@ -367,10 +529,11 @@ export function FederationOptUpload({
             {PES6_DEFAULT_SAVE_PATH}
           </code>
           <p className="text-[11px] text-muted-foreground leading-snug">
-            O arquivo original do PES 6 não tem extensão e possui cerca de{" "}
-            <strong className="text-foreground">1,12 MB</strong> (1.179.012
-            bytes). Se preferir testar primeiro, você pode continuar com o
-            catálogo padrão abaixo.
+            O arquivo original do PES 6 de PC não tem extensão e possui{" "}
+            <strong className="text-foreground">1,14 MB</strong> (1.191.936
+            bytes). Para PS2, exporte o save em formato{" "}
+            <strong className="text-foreground">.psu</strong> ou{" "}
+            <strong className="text-foreground">.xps</strong>.
           </p>
         </div>
       )}
@@ -379,52 +542,92 @@ export function FederationOptUpload({
         type="file"
         ref={fileInputRef}
         onChange={onFileInputChange}
-        aria-label="Selecionar Option File KONAMI-WIN32PES6OPT"
+        aria-label="Selecionar Option File KONAMI-WIN32PES6OPT, .opt, .psu ou .xps"
         className="hidden"
       />
 
       {/* Estado Idle: Dropzone */}
       {!hasLocalFile && !isRestoredCompleted && (
-        <button
-          type="button"
-          onClick={openPicker}
-          className="w-full bg-card/40 rounded-lg border-2 border-dashed border-border hover:border-primary/50 hover:bg-card/70 px-5 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 cursor-pointer transition-all motion-reduce:transition-none relative z-10 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-        >
-          <span className="flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left min-w-0">
-            <span
-              aria-hidden="true"
-              className="size-12 rounded-lg bg-muted/80 border border-border group-hover:border-primary/30 flex items-center justify-center shrink-0 transition-colors motion-reduce:transition-none"
-            >
-              <FileBox className="w-6 h-6 text-primary" />
+        <div className="flex flex-col gap-3 relative z-10">
+          <button
+            type="button"
+            onClick={openPicker}
+            className="w-full bg-card/40 rounded-lg border-2 border-dashed border-border hover:border-primary/50 hover:bg-card/70 px-5 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 cursor-pointer transition-all motion-reduce:transition-none text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <span className="flex flex-col sm:flex-row items-center gap-4 text-center sm:text-left min-w-0">
+              <span
+                aria-hidden="true"
+                className="size-12 rounded-lg bg-muted/80 border border-border group-hover:border-primary/30 flex items-center justify-center shrink-0 transition-colors motion-reduce:transition-none"
+              >
+                <FileBox className="w-6 h-6 text-primary" />
+              </span>
+
+              <span className="flex flex-col gap-1 min-w-0">
+                <span className="font-heading text-sm font-bold text-foreground uppercase tracking-wide">
+                  Arraste o Option File aqui ou clique para buscar
+                </span>
+                <span className="text-xs text-muted-foreground font-medium">
+                  {hasCatalogData
+                    ? `Base oficial PES 6 já carregada (${catalogClubsCount} clubes e ${catalogPlayersCount} atletas). Envie um OPT próprio se usar patch customizado.`
+                    : "Nenhum catálogo padrão configurado no servidor. Envie seu Option File PES 6 para carregar clubes e jogadores reais."}
+                </span>
+                <span className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5 mt-1">
+                  <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-sm bg-muted border border-border/80 text-muted-foreground">
+                    KONAMI-WIN32PES6OPT
+                  </span>
+                  <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-sm bg-muted border border-border/80 text-muted-foreground">
+                    .OPT
+                  </span>
+                  <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-sm bg-muted border border-border/80 text-muted-foreground">
+                    .PSU / .XPS
+                  </span>
+                  <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-sm bg-muted border border-border/80 text-muted-foreground">
+                    Máx. 5 MB
+                  </span>
+                </span>
+              </span>
             </span>
 
-            <span className="flex flex-col gap-1 min-w-0">
-              <span className="font-heading text-sm font-bold text-foreground uppercase tracking-wide">
-                Arraste o Option File aqui ou clique para buscar
-              </span>
-              <span className="text-xs text-muted-foreground font-medium">
-                Carrega clubes, elencos e atributos do patch. Opcional para
-                testes com o catálogo padrão.
-              </span>
-              <span className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5 mt-1">
-                <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-sm bg-muted border border-border/80 text-muted-foreground">
-                  KONAMI-WIN32PES6OPT
-                </span>
-                <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-sm bg-muted border border-border/80 text-muted-foreground">
-                  .OPT
-                </span>
-                <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-sm bg-muted border border-border/80 text-muted-foreground">
-                  Máx. 5 MB
-                </span>
-              </span>
+            <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-primary/40 bg-primary/10 text-primary font-heading text-xs font-bold uppercase tracking-wider shrink-0">
+              <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+              Procurar
             </span>
-          </span>
+          </button>
 
-          <span className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-primary/40 bg-primary/10 text-primary font-heading text-xs font-bold uppercase tracking-wider shrink-0">
-            <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
-            Procurar
-          </span>
-        </button>
+          {hasCatalogData && (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 tabular-nums">
+              <div className="rounded-md border border-border/70 bg-card/50 px-3 py-2 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-heading font-bold uppercase tracking-wider text-muted-foreground">
+                  <Shield className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                  Clubes na base
+                </span>
+                <span className="font-heading font-black text-sm text-foreground">
+                  {catalogClubsCount}
+                </span>
+              </div>
+
+              <div className="rounded-md border border-border/70 bg-card/50 px-3 py-2 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-heading font-bold uppercase tracking-wider text-muted-foreground">
+                  <Users className="w-3.5 h-3.5 text-secondary" aria-hidden="true" />
+                  Atletas PES 6
+                </span>
+                <span className="font-heading font-black text-sm text-foreground">
+                  {catalogPlayersCount}
+                </span>
+              </div>
+
+              <div className="rounded-md border border-border/70 bg-card/50 px-3 py-2 flex items-center justify-between gap-2">
+                <span className="inline-flex items-center gap-1.5 text-[10px] font-heading font-bold uppercase tracking-wider text-muted-foreground">
+                  <Database className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+                  Origem
+                </span>
+                <span className="font-mono font-bold text-[11px] truncate text-foreground">
+                  {defaultTemplateLabel ?? "PES 6 Original"}
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
       )}
 
       {/* Estado com Arquivo (Pronto / Processando / Erro / Sincronizado) */}
@@ -536,12 +739,13 @@ export function FederationOptUpload({
                 <p className="text-xs text-muted-foreground leading-snug">
                   Arquivo pronto. Clique em{" "}
                   <strong className="text-foreground">Importar Dados</strong>{" "}
-                  para processar os clubes e jogadores deste patch.
+                  para decodificar os clubes e jogadores deste Option File no
+                  servidor.
                 </p>
               ) : (
                 <p className="text-xs text-muted-foreground leading-snug">
-                  Base sincronizada com sucesso. Arraste outro arquivo sobre
-                  este card caso queira substituir o patch.
+                  Option File decodificado e armazenado com sucesso. Arraste
+                  outro arquivo sobre este card caso queira substituir o patch.
                 </p>
               )}
             </div>
@@ -605,41 +809,60 @@ export function FederationOptUpload({
           <Database className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span className="text-[11px] font-medium truncate">
             {isAllCompleted
-              ? "Dados carregados do Option File selecionado"
+              ? "Dados reais extraídos do Option File enviado"
               : isUploading
-                ? "Processando estrutura binária do Option File..."
+                ? "Decodificando estrutura binária do Option File no servidor..."
                 : isReady
-                  ? "Aguardando confirmação para importar os dados"
+                  ? "Aguardando confirmação para processar o binário"
                   : hasError
                     ? "Selecione um Option File válido para substituir"
-                    : "Catálogo padrão PES 6 ativo até você importar um OPT"}
+                    : hasCatalogData
+                      ? `Base oficial ${defaultTemplateLabel ?? "PES 6"} ativa até você importar outro OPT`
+                      : "Envie um Option File PES 6 para carregar clubes e jogadores"}
           </span>
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
           {hasError ? (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={openPicker}
-              className="font-heading text-xs font-bold uppercase tracking-wider cursor-pointer"
-            >
-              <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
-              Tentar Outro Arquivo
-            </Button>
-          ) : isAllCompleted ? (
             <>
+              {activeFile?.errorSource === "server" && (
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    void handleStartUpload();
+                  }}
+                  className="bg-primary text-primary-foreground hover:bg-primary/90 font-heading text-xs font-black px-3.5 uppercase tracking-wider cursor-pointer"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
+                  Tentar Novamente
+                </Button>
+              )}
               <Button
                 type="button"
-                variant="ghost"
+                variant="outline"
                 size="sm"
-                onClick={handleRemoveFile}
-                className="font-heading text-xs font-bold uppercase tracking-wider text-muted-foreground hover:text-destructive hover:bg-destructive/10 cursor-pointer"
+                onClick={openPicker}
+                className="font-heading text-xs font-bold uppercase tracking-wider cursor-pointer"
               >
-                <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
-                Usar Padrão
+                <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
+                Tentar Outro Arquivo
               </Button>
+            </>
+          ) : isAllCompleted ? (
+            <>
+              {hasDefaultTemplate && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleRemoveFile}
+                  className="font-heading text-xs font-bold uppercase tracking-wider text-muted-foreground hover:text-destructive hover:bg-destructive/10 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
+                  Usar Padrão
+                </Button>
+              )}
               <Button
                 type="button"
                 variant="outline"
@@ -667,7 +890,9 @@ export function FederationOptUpload({
               <Button
                 type="button"
                 size="sm"
-                onClick={startUpload}
+                onClick={() => {
+                  void handleStartUpload();
+                }}
                 disabled={!isReady || isUploading}
                 className="bg-primary text-primary-foreground hover:bg-primary/90 font-heading text-xs font-black px-4 uppercase tracking-wider cursor-pointer disabled:opacity-50"
               >

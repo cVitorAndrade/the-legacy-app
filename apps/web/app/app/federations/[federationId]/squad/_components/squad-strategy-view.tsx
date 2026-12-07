@@ -625,7 +625,7 @@ export function SquadStrategyView({
               size="sm"
               className="h-9 w-full gap-1.5 border-secondary/45 bg-secondary/10 font-heading text-[10px] font-black uppercase tracking-widest text-secondary hover:bg-secondary/20 hover:text-secondary"
             >
-              <Link href={`/app/league/${federationId}/market`}>
+              <Link href={`/app/federations/${federationId}/market`}>
                 <Gavel className="size-3.5" aria-hidden="true" />
                 <span>Reforçar no Mercado &amp; Leilões</span>
               </Link>

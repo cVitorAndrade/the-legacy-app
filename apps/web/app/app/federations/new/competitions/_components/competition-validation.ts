@@ -796,12 +796,18 @@ export function getCupCriticalIssues(
     { competitionId: cup.id, label: cupName, tab: "qualification" },
   ];
 
-  if (cup.name.trim().length < 2 || cup.acronym.trim().length < 2) {
+  if (
+    cup.name.trim().length < 2 ||
+    cup.name.trim().length > 60 ||
+    cup.acronym.trim().length < 2 ||
+    cup.acronym.trim().length > 10
+  ) {
     issues.push({
       id: `cup-identity-${cup.id}`,
       severity: "error",
-      title: `${cupName}: Identidade Incompleta`,
-      description: "Informe nome e sigla com pelo menos 2 caracteres.",
+      title: `${cupName}: Identidade Inválida`,
+      description:
+        "Informe nome (2 a 60 caracteres) e sigla (2 a 10 caracteres).",
       targets: cupGeneralTarget,
     });
   }
@@ -1084,14 +1090,18 @@ export function validateCompetitions(
   }
 
   const missingLeagueIdentity = leagues.filter(
-    (l) => l.name.trim().length < 2 || l.acronym.trim().length < 2,
+    (l) =>
+      l.name.trim().length < 2 ||
+      l.name.trim().length > 60 ||
+      l.acronym.trim().length < 2 ||
+      l.acronym.trim().length > 10,
   );
   if (missingLeagueIdentity.length > 0) {
     items.push({
       id: "missing-league-identity",
       severity: "error",
-      title: "Identidade de Liga Incompleta",
-      description: `${missingLeagueIdentity.length} liga(s) precisam de nome e sigla com pelo menos 2 caracteres.`,
+      title: "Identidade de Liga Inválida",
+      description: `${missingLeagueIdentity.length} liga(s) precisam de nome (2 a 60 caracteres) e sigla (2 a 10 caracteres).`,
       targets: missingLeagueIdentity.map((l) => ({
         competitionId: l.id,
         label: l.name.trim() || `${l.divisionLevel}ª Divisão`,

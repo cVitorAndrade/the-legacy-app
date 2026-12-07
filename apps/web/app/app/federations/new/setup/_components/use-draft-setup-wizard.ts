@@ -10,11 +10,15 @@ import {
 } from "react";
 import { useRouter } from "next/navigation";
 import z from "zod";
+import type { OptionFileCatalogResponse } from "../../../../../../lib/option-file.api";
+import {
+  selectDefaultCatalogClubIds,
+  selectDefaultCatalogPlayerIds,
+} from "../../_shared/default-player-pool";
+import { useActiveOptCatalog } from "../../_shared/use-active-opt-catalog";
 import {
   INITIAL_OVERALL_RULES,
   INITIAL_POSITION_COUNTS,
-  INITIAL_PRE_ALLOCATED_PLAYERS,
-  INITIAL_SELECTED_CLUB_IDS,
   MAX_PLAYERS_PER_CLUB,
   MIN_PLAYERS_PER_CLUB,
   type DraftSetupState,
@@ -28,7 +32,6 @@ import {
   validateDraftSetup,
   type DraftSectionId,
 } from "./draft-setup-validation";
-import type { Player as TablePlayer } from "./player-selection-table/columns";
 import {
   WIZARD_ROUTES,
   WIZARD_STORAGE_KEYS,
@@ -37,6 +40,7 @@ import {
 const STORAGE_KEY = WIZARD_STORAGE_KEYS.step1Setup;
 
 const persistedDraftSchema = z.object({
+  optSnapshotId: z.string().nullable().optional(),
   optStatus: z
     .enum(["idle", "ready", "uploading", "completed", "error"])
     .optional(),
@@ -94,6 +98,7 @@ function extractMaxNumericSuffix(ids: string[], fallback: number): number {
 
 type PersistedDraftPayload = Pick<
   DraftSetupState,
+  | "optSnapshotId"
   | "optStatus"
   | "optFileName"
   | "positionCounts"
@@ -108,6 +113,14 @@ type DraftSetupAction =
       type: "SET_OPT_STATUS";
       status: OptFileStatus;
       fileName: string | null;
+    }
+  | {
+      type: "APPLY_OPT_CATALOG";
+      snapshotId: string | null;
+      status: OptFileStatus;
+      fileName: string | null;
+      selectedClubIds: string[];
+      selectedPlayerIds: string[];
     }
   | { type: "INCREMENT_POSITION"; position: keyof PositionCounts }
   | { type: "DECREMENT_POSITION"; position: keyof PositionCounts }
@@ -136,24 +149,6 @@ type DraftSetupAction =
     }
   | { type: "HYDRATE"; payload: Partial<PersistedDraftPayload> };
 
-function createInitialSelectedPlayerIds(allPlayers: TablePlayer[]): string[] {
-  const excludedGkIds = new Set([
-    "166",
-    "167",
-    "168",
-    "169",
-    "170",
-    "171",
-    "172",
-    "173",
-    "174",
-    "175",
-  ]);
-  return allPlayers
-    .filter((player) => !excludedGkIds.has(player.id))
-    .map((player) => player.id);
-}
-
 function getSquadTotal(counts: PositionCounts): number {
   return (
     counts.goalkeepers +
@@ -173,6 +168,19 @@ function draftSetupReducer(
         ...state,
         optStatus: action.status,
         optFileName: action.fileName,
+      };
+
+    case "APPLY_OPT_CATALOG":
+      return {
+        ...state,
+        optSnapshotId: action.snapshotId,
+        optStatus: action.status,
+        optFileName: action.fileName,
+        selectedClubIds: action.selectedClubIds,
+        selectedPlayerIds: action.selectedPlayerIds,
+        preAllocatedPlayers: [],
+        playerPositionCategoryFilter: "ALL",
+        playerOverallFilter: null,
       };
 
     case "INCREMENT_POSITION": {
@@ -300,8 +308,15 @@ function draftSetupReducer(
     case "HYDRATE":
       return {
         ...state,
+        optSnapshotId:
+          action.payload.optSnapshotId !== undefined
+            ? action.payload.optSnapshotId
+            : state.optSnapshotId,
         optStatus: action.payload.optStatus ?? state.optStatus,
-        optFileName: action.payload.optFileName ?? state.optFileName,
+        optFileName:
+          action.payload.optFileName !== undefined
+            ? action.payload.optFileName
+            : state.optFileName,
         positionCounts: action.payload.positionCounts ?? state.positionCounts,
         selectedClubIds:
           action.payload.selectedClubIds ?? state.selectedClubIds,
@@ -332,31 +347,38 @@ export function scrollToDraftSection(sectionId: DraftSectionId) {
   });
 }
 
-export function useDraftSetupWizard(allPlayers: TablePlayer[]) {
+export function useDraftSetupWizard(initialCatalog: OptionFileCatalogResponse) {
   const router = useRouter();
   const nextIdCounterRef = useRef(10);
-  const hasHydratedRef = useRef(false);
+  const hydratedSnapshotKeyRef = useRef<string | null>(null);
   const [filterResetNonce, setFilterResetNonce] = useState(0);
+
+  const { catalog, setCatalog, isSnapshotSettled } =
+    useActiveOptCatalog(initialCatalog);
 
   const [state, dispatch] = useReducer(
     draftSetupReducer,
-    allPlayers,
-    (players): DraftSetupState => ({
+    initialCatalog,
+    (initial): DraftSetupState => ({
+      optSnapshotId: initial.snapshot?.id ?? null,
       optStatus: "idle",
       optFileName: null,
       positionCounts: INITIAL_POSITION_COUNTS,
-      selectedClubIds: INITIAL_SELECTED_CLUB_IDS,
-      selectedPlayerIds: createInitialSelectedPlayerIds(players),
+      selectedClubIds: selectDefaultCatalogClubIds(initial.clubs),
+      selectedPlayerIds: selectDefaultCatalogPlayerIds(initial.players),
       overallRules: INITIAL_OVERALL_RULES,
-      preAllocatedPlayers: INITIAL_PRE_ALLOCATED_PLAYERS,
+      preAllocatedPlayers: [],
       playerPositionCategoryFilter: "ALL",
       playerOverallFilter: null,
     }),
   );
 
   useEffect(() => {
-    if (hasHydratedRef.current) return;
-    hasHydratedRef.current = true;
+    if (!isSnapshotSettled) return;
+    const snapshotKey = catalog.snapshot?.id ?? "__empty__";
+    if (hydratedSnapshotKeyRef.current === snapshotKey) return;
+    hydratedSnapshotKeyRef.current = snapshotKey;
+
     try {
       const raw = window.sessionStorage.getItem(STORAGE_KEY);
       if (!raw) return;
@@ -365,20 +387,54 @@ export function useDraftSetupWizard(allPlayers: TablePlayer[]) {
       if (!result.success) return;
 
       const payload = result.data;
+      const validClubIds = new Set(catalog.clubs.map((club) => club.id));
+      const validPlayerIds = new Set(catalog.players.map((player) => player.id));
+
+      const filteredClubIds = payload.selectedClubIds?.filter((id) =>
+        validClubIds.has(id),
+      );
+      const filteredPlayerIds = payload.selectedPlayerIds?.filter((id) =>
+        validPlayerIds.has(id),
+      );
+      const filteredPreAllocations = payload.preAllocatedPlayers?.filter(
+        (item) =>
+          validClubIds.has(item.allocatedClubId) &&
+          validPlayerIds.has(item.playerId),
+      );
+
       const hydratedIds = [
         ...(payload.overallRules?.map((rule) => rule.id) ?? []),
-        ...(payload.preAllocatedPlayers?.map((item) => item.id) ?? []),
+        ...(filteredPreAllocations?.map((item) => item.id) ?? []),
       ];
       nextIdCounterRef.current =
         extractMaxNumericSuffix(hydratedIds, nextIdCounterRef.current) + 1;
 
-      dispatch({ type: "HYDRATE", payload });
+      dispatch({
+        type: "HYDRATE",
+        payload: {
+          optSnapshotId: catalog.snapshot?.id ?? null,
+          optStatus: payload.optStatus,
+          optFileName: payload.optFileName,
+          positionCounts: payload.positionCounts,
+          selectedClubIds:
+            filteredClubIds && filteredClubIds.length > 0
+              ? filteredClubIds
+              : selectDefaultCatalogClubIds(catalog.clubs),
+          selectedPlayerIds:
+            filteredPlayerIds && filteredPlayerIds.length > 0
+              ? filteredPlayerIds
+              : selectDefaultCatalogPlayerIds(catalog.players),
+          overallRules: payload.overallRules,
+          preAllocatedPlayers: filteredPreAllocations ?? [],
+        },
+      });
     } catch {
       // Ignora erro de parse/storage indisponível
     }
-  }, []);
+  }, [catalog, isSnapshotSettled]);
 
   const {
+    optSnapshotId,
     optStatus,
     optFileName,
     positionCounts,
@@ -400,7 +456,7 @@ export function useDraftSetupWizard(allPlayers: TablePlayer[]) {
           overallRules,
           preAllocatedPlayers,
         },
-        allPlayers,
+        catalog.players,
       ),
     [
       optStatus,
@@ -410,7 +466,7 @@ export function useDraftSetupWizard(allPlayers: TablePlayer[]) {
       selectedPlayerIds,
       overallRules,
       preAllocatedPlayers,
-      allPlayers,
+      catalog.players,
     ],
   );
 
@@ -420,6 +476,82 @@ export function useDraftSetupWizard(allPlayers: TablePlayer[]) {
     },
     [],
   );
+
+  const applyParsedCatalog = useCallback(
+    (nextCatalog: OptionFileCatalogResponse) => {
+      const nextSnapshotId = nextCatalog.snapshot?.id ?? null;
+      const nextFileName = nextCatalog.snapshot?.fileName ?? null;
+      const nextClubIds = selectDefaultCatalogClubIds(nextCatalog.clubs);
+      const nextPlayerIds = selectDefaultCatalogPlayerIds(nextCatalog.players);
+
+      hydratedSnapshotKeyRef.current = nextSnapshotId ?? "__empty__";
+      setCatalog(nextCatalog);
+      dispatch({
+        type: "APPLY_OPT_CATALOG",
+        snapshotId: nextSnapshotId,
+        status: "completed",
+        fileName: nextFileName,
+        selectedClubIds: nextClubIds,
+        selectedPlayerIds: nextPlayerIds,
+      });
+
+      try {
+        const persisted: PersistedDraftPayload = {
+          optSnapshotId: nextSnapshotId,
+          optStatus: "completed",
+          optFileName: nextFileName,
+          positionCounts,
+          selectedClubIds: nextClubIds,
+          selectedPlayerIds: nextPlayerIds,
+          overallRules,
+          preAllocatedPlayers: [],
+        };
+        window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(persisted));
+      } catch {
+        // Ignora indisponibilidade de sessionStorage
+      }
+
+      setFilterResetNonce((prev) => prev + 1);
+    },
+    [overallRules, positionCounts, setCatalog],
+  );
+
+  const resetToDefaultCatalog = useCallback(() => {
+    const defaultSnapshotId = initialCatalog.snapshot?.id ?? null;
+    const defaultClubIds = selectDefaultCatalogClubIds(initialCatalog.clubs);
+    const defaultPlayerIds = selectDefaultCatalogPlayerIds(
+      initialCatalog.players,
+    );
+
+    hydratedSnapshotKeyRef.current = defaultSnapshotId ?? "__empty__";
+    setCatalog(initialCatalog);
+    dispatch({
+      type: "APPLY_OPT_CATALOG",
+      snapshotId: defaultSnapshotId,
+      status: "idle",
+      fileName: null,
+      selectedClubIds: defaultClubIds,
+      selectedPlayerIds: defaultPlayerIds,
+    });
+
+    try {
+      const persisted: PersistedDraftPayload = {
+        optSnapshotId: defaultSnapshotId,
+        optStatus: "idle",
+        optFileName: null,
+        positionCounts,
+        selectedClubIds: defaultClubIds,
+        selectedPlayerIds: defaultPlayerIds,
+        overallRules,
+        preAllocatedPlayers: [],
+      };
+      window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(persisted));
+    } catch {
+      // Ignora indisponibilidade de sessionStorage
+    }
+
+    setFilterResetNonce((prev) => prev + 1);
+  }, [initialCatalog, overallRules, positionCounts, setCatalog]);
 
   const incrementPosition = useCallback((position: keyof PositionCounts) => {
     dispatch({ type: "INCREMENT_POSITION", position });
@@ -532,6 +664,7 @@ export function useDraftSetupWizard(allPlayers: TablePlayer[]) {
     if (!validation.isValid) return;
     try {
       const payload: PersistedDraftPayload = {
+        optSnapshotId: catalog.snapshot?.id ?? optSnapshotId ?? null,
         optStatus,
         optFileName,
         positionCounts,
@@ -547,6 +680,8 @@ export function useDraftSetupWizard(allPlayers: TablePlayer[]) {
     router.push(WIZARD_ROUTES.competitions);
   }, [
     router,
+    optSnapshotId,
+    catalog.snapshot?.id,
     optStatus,
     optFileName,
     positionCounts,
@@ -558,10 +693,13 @@ export function useDraftSetupWizard(allPlayers: TablePlayer[]) {
   ]);
 
   return {
+    catalog,
     state,
     validation,
     filterResetNonce,
     setOptStatus,
+    applyParsedCatalog,
+    resetToDefaultCatalog,
     incrementPosition,
     decrementPosition,
     applySquadPreset,

@@ -1,0 +1,53 @@
+import { Global, Module } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
+import { EnvConfig } from 'src/shared/infrastructure/env/protocols/env-config.protocol';
+import { SharedKernelModule } from 'src/shared/infrastructure/shared-kernel.module';
+import { ProvisionSeasonClubsUseCase } from './application/use-cases/provision-season-clubs/provision-season-clubs.use-case';
+import { ClubModule } from './club.module';
+import { ClubPlayerRepository } from './domain/repositories/club-player.repository';
+import { ClubRepository } from './domain/repositories/club.repository';
+import { PrismaClubPlayerRepository } from './infrastructure/database/prisma/repositories/prisma-club-player.repository';
+import { PrismaClubRepository } from './infrastructure/database/prisma/repositories/prisma-club.repository';
+
+const envConfigStub: EnvConfig = {
+  getAppPort: jest.fn(),
+  getNodeEnv: jest.fn().mockReturnValue('test'),
+  getDatabaseUrl: jest.fn().mockReturnValue('postgresql://test'),
+  getAccessTokenSecret: jest.fn().mockReturnValue('access-secret'),
+  getRefreshTokenSecret: jest.fn().mockReturnValue('refresh-secret'),
+  getAccessTokenExpiresInMs: jest.fn().mockReturnValue(900_000),
+  getRefreshTokenExpiresInMs: jest.fn().mockReturnValue(604_800_000),
+  getWebUrl: jest.fn().mockReturnValue('http://localhost:3000'),
+  getOptStorageDir: jest.fn().mockReturnValue('./uploads/opt'),
+};
+
+@Global()
+@Module({
+  providers: [{ provide: EnvConfig, useValue: envConfigStub }],
+  exports: [EnvConfig],
+})
+class TestEnvModule {}
+
+describe('ClubModule', () => {
+  it('resolve ClubRepository e ClubPlayerRepository', async () => {
+    const prismaStub = { $connect: jest.fn() };
+    const moduleRef = await Test.createTestingModule({
+      imports: [TestEnvModule, SharedKernelModule, ClubModule],
+    })
+      .overrideProvider('PRISMA_REAL_CLIENT')
+      .useValue(prismaStub)
+      .overrideProvider(PrismaService)
+      .useValue(prismaStub)
+      .compile();
+
+    expect(moduleRef.get(ClubRepository)).toBeInstanceOf(PrismaClubRepository);
+    expect(moduleRef.get(ClubPlayerRepository)).toBeInstanceOf(
+      PrismaClubPlayerRepository,
+    );
+    expect(moduleRef.get(ProvisionSeasonClubsUseCase)).toBeInstanceOf(
+      ProvisionSeasonClubsUseCase,
+    );
+    await moduleRef.close();
+  });
+});

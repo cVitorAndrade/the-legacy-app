@@ -2,7 +2,14 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { useRouter } from "next/navigation";
+import axios from "axios";
 import z from "zod";
+import {
+  buildDeployFederationApiPayload,
+  deployFederationClient,
+} from "../../../../../../lib/federations.api";
+import type { OptionFileCatalogResponse } from "../../../../../../lib/option-file.api";
+import { useActiveOptCatalog } from "../../_shared/use-active-opt-catalog";
 import {
   createDefaultClubAssignmentPolicy,
   type ClubAssignmentPolicy,
@@ -19,7 +26,6 @@ import {
   MAX_PLAYERS_PER_CLUB,
   MIN_PLAYERS_PER_CLUB,
 } from "../../setup/_components/draft-setup-types";
-import type { Player as TablePlayer } from "../../setup/_components/player-selection-table/columns";
 import type {
   CupConfig,
   LeagueConfig,
@@ -61,7 +67,6 @@ import {
   buildDraftSetupContext,
   buildFinancesContexts,
   createDefaultReviewSnapshot,
-  createDeployedReceipt,
   createInitialReviewIdentity,
   slugifyFederationName,
   type DeployedFederationReceipt,
@@ -75,6 +80,7 @@ import {
 import { validateReviewAudit } from "./review-validation";
 
 const step1StorageSchema = z.object({
+  optSnapshotId: z.string().nullable().optional(),
   optStatus: z
     .enum(["idle", "ready", "uploading", "completed", "error"])
     .optional(),
@@ -708,13 +714,19 @@ type ReviewWizardAction =
   | { type: "RESET_DEPLOYED_STATE"; snapshot: ReviewHydratedSnapshot };
 
 function createInitialReviewState(
-  allPlayers: readonly TablePlayer[],
+  initialCatalog: OptionFileCatalogResponse,
 ): ReviewWizardState {
-  const snapshot = createDefaultReviewSnapshot(allPlayers);
+  const snapshot = createDefaultReviewSnapshot(
+    initialCatalog.players,
+    initialCatalog.clubs,
+    initialCatalog.snapshot?.id ?? null,
+  );
   return {
     isHydrated: false,
     snapshot,
-    identity: createInitialReviewIdentity(snapshot.step1.optFileName),
+    identity: createInitialReviewIdentity(
+      snapshot.step1.optFileName ?? initialCatalog.snapshot?.name ?? null,
+    ),
     isConfirmDialogOpen: false,
     isDeploying: false,
     deployedReceipt: null,
@@ -851,6 +863,7 @@ function reviewWizardReducer(
       return {
         ...state,
         isDeploying: false,
+        isConfirmDialogOpen: false,
         submitError: action.message,
       };
 
@@ -911,26 +924,45 @@ export function scrollToReviewSection(sectionId: ReviewSectionId) {
   element.focus({ preventScroll: true });
 }
 
-export function useReviewWizard(allPlayers: TablePlayer[]) {
+function extractDeployErrorMessage(error: unknown): string {
+  if (axios.isAxiosError(error)) {
+    const data = error.response?.data as
+      | { message?: string | string[] }
+      | undefined;
+    if (typeof data?.message === "string" && data.message.trim().length > 0) {
+      return data.message;
+    }
+    if (Array.isArray(data?.message) && data.message.length > 0) {
+      return data.message.join(" ");
+    }
+    if (error.response?.status === 401) {
+      return "Sua sessão expirou. Faça login novamente para publicar a federação.";
+    }
+    if (error.response?.status === 409) {
+      return "Já existe uma federação usando este slug. Escolha outro slug e tente novamente.";
+    }
+  }
+  return "Não foi possível publicar a federação no servidor. Verifique sua conexão e tente novamente.";
+}
+
+export function useReviewWizard(initialCatalog: OptionFileCatalogResponse) {
   const router = useRouter();
+  const { catalog, isLoadingSnapshot, isSnapshotSettled, snapshotLoadError } =
+    useActiveOptCatalog(initialCatalog);
   const [state, dispatch] = useReducer(
     reviewWizardReducer,
-    allPlayers,
+    initialCatalog,
     createInitialReviewState,
   );
-  const hasHydratedRef = useRef(false);
+  const hydratedSnapshotKeyRef = useRef<string | null>(null);
   const isMountedRef = useRef(true);
+  const deployInFlightRef = useRef(false);
   const copyTimeoutRef = useRef<number | null>(null);
-  const deployTimeoutRef = useRef<number | null>(null);
 
   const clearPendingTimers = useCallback(() => {
     if (copyTimeoutRef.current !== null) {
       window.clearTimeout(copyTimeoutRef.current);
       copyTimeoutRef.current = null;
-    }
-    if (deployTimeoutRef.current !== null) {
-      window.clearTimeout(deployTimeoutRef.current);
-      deployTimeoutRef.current = null;
     }
   }, []);
 
@@ -944,10 +976,19 @@ export function useReviewWizard(allPlayers: TablePlayer[]) {
 
   // Hidrata os 5 passos anteriores + rascunho de identidade do Passo 06 com validação Zod e reconciliação
   useEffect(() => {
-    if (hasHydratedRef.current) return;
-    hasHydratedRef.current = true;
+    if (!isSnapshotSettled) return;
+    const snapshotKey = catalog.snapshot?.id ?? "__empty__";
+    if (hydratedSnapshotKeyRef.current === snapshotKey) return;
+    hydratedSnapshotKeyRef.current = snapshotKey;
 
-    const snapshot = createDefaultReviewSnapshot(allPlayers);
+    const snapshot = createDefaultReviewSnapshot(
+      catalog.players,
+      catalog.clubs,
+      catalog.snapshot?.id ?? null,
+    );
+
+    const validClubIds = new Set(catalog.clubs.map((club) => club.id));
+    const validPlayerIds = new Set(catalog.players.map((player) => player.id));
 
     // Passo 01
     try {
@@ -959,6 +1000,7 @@ export function useReviewWizard(allPlayers: TablePlayer[]) {
         if (parsed.success) {
           snapshot.persistedSteps.step1 = true;
           const data = parsed.data;
+          snapshot.step1.optSnapshotId = catalog.snapshot?.id ?? null;
           if (data.optStatus) snapshot.step1.optStatus = data.optStatus;
           if (data.optFileName !== undefined) {
             snapshot.step1.optFileName = data.optFileName;
@@ -967,16 +1009,31 @@ export function useReviewWizard(allPlayers: TablePlayer[]) {
             snapshot.step1.positionCounts = data.positionCounts;
           }
           if (data.selectedClubIds) {
-            snapshot.step1.selectedClubIds = data.selectedClubIds;
+            const resolvedClubIds = data.selectedClubIds.filter((id) =>
+              validClubIds.has(id),
+            );
+            if (resolvedClubIds.length > 0) {
+              snapshot.step1.selectedClubIds = resolvedClubIds;
+            }
           }
           if (data.selectedPlayerIds) {
-            snapshot.step1.selectedPlayerIds = data.selectedPlayerIds;
+            const resolvedPlayerIds = data.selectedPlayerIds.filter((id) =>
+              validPlayerIds.has(id),
+            );
+            if (resolvedPlayerIds.length > 0) {
+              snapshot.step1.selectedPlayerIds = resolvedPlayerIds;
+            }
           }
           if (data.overallRules) {
             snapshot.step1.overallRules = data.overallRules;
           }
           if (data.preAllocatedPlayers) {
-            snapshot.step1.preAllocatedPlayers = data.preAllocatedPlayers;
+            snapshot.step1.preAllocatedPlayers =
+              data.preAllocatedPlayers.filter(
+                (item) =>
+                  validClubIds.has(item.allocatedClubId) &&
+                  validPlayerIds.has(item.playerId),
+              );
           }
         }
       }
@@ -1007,6 +1064,7 @@ export function useReviewWizard(allPlayers: TablePlayer[]) {
     const { divisions, cups, clubs } = buildFinancesContexts(
       snapshot.step1,
       snapshot.step2,
+      catalog.clubs,
     );
     const defaultFinances = createInitialFinancesConfig(divisions, clubs, cups);
     snapshot.step3 = defaultFinances;
@@ -1104,7 +1162,9 @@ export function useReviewWizard(allPlayers: TablePlayer[]) {
     }
 
     // Rascunho do Passo 06 (identidade/publicação)
-    let identity = createInitialReviewIdentity(snapshot.step1.optFileName);
+    let identity = createInitialReviewIdentity(
+      snapshot.step1.optFileName ?? catalog.snapshot?.name ?? null,
+    );
     try {
       const rawStep6 = window.sessionStorage.getItem(
         WIZARD_STORAGE_KEYS.step6Review,
@@ -1130,7 +1190,11 @@ export function useReviewWizard(allPlayers: TablePlayer[]) {
     }
 
     // Calcula o manifesto atual para descartar recibo obsoleto caso passos 01–05 tenham sido editados
-    const draftContext = buildDraftSetupContext(snapshot, allPlayers);
+    const draftContext = buildDraftSetupContext(
+      snapshot,
+      catalog.players,
+      catalog.clubs,
+    );
     const hydratedSimulation =
       snapshot.step5HasExecutedDraw &&
       snapshot.step5.seed.trim() &&
@@ -1160,20 +1224,9 @@ export function useReviewWizard(allPlayers: TablePlayer[]) {
           deployedReceipt = envelope.data.receipt;
           deployedManifest = currentManifest;
         } else {
-          // Compatibilidade com formato antigo ou recibo desatualizado
-          const legacyReceipt = deployedReceiptSchema.safeParse(parsedJson);
-          if (
-            legacyReceipt.success &&
-            legacyReceipt.data.manifestHash === currentManifest.fingerprint
-          ) {
-            deployedReceipt = legacyReceipt.data;
-            deployedManifest = currentManifest;
-          } else {
-            window.sessionStorage.removeItem(
-              WIZARD_STORAGE_KEYS.deployedFederation,
-            );
-            notifyUserMembershipsChanged();
-          }
+          window.sessionStorage.removeItem(
+            WIZARD_STORAGE_KEYS.deployedFederation,
+          );
         }
       }
     } catch {
@@ -1187,7 +1240,7 @@ export function useReviewWizard(allPlayers: TablePlayer[]) {
       deployedReceipt,
       deployedManifest,
     });
-  }, [allPlayers]);
+  }, [catalog, isSnapshotSettled]);
 
   // Persiste alterações de identidade SOMENTE após hidratação concluída (nunca no 1º mount nem pós-reset)
   useEffect(() => {
@@ -1224,8 +1277,8 @@ export function useReviewWizard(allPlayers: TablePlayer[]) {
   ]);
 
   const draftSetupContext = useMemo(
-    () => buildDraftSetupContext(state.snapshot, allPlayers),
-    [state.snapshot, allPlayers],
+    () => buildDraftSetupContext(state.snapshot, catalog.players, catalog.clubs),
+    [state.snapshot, catalog.players, catalog.clubs],
   );
 
   const simulation = useMemo<DraftSimulationResult | null>(() => {
@@ -1244,10 +1297,11 @@ export function useReviewWizard(allPlayers: TablePlayer[]) {
       validateReviewAudit({
         snapshot: state.snapshot,
         identity: state.identity,
-        allPlayers,
+        allPlayers: catalog.players,
+        catalogClubs: catalog.clubs,
         simulation,
       }),
-    [state.snapshot, state.identity, allPlayers, simulation],
+    [state.snapshot, state.identity, catalog.players, catalog.clubs, simulation],
   );
 
   const manifest = useMemo(
@@ -1300,7 +1354,19 @@ export function useReviewWizard(allPlayers: TablePlayer[]) {
     [],
   );
 
+  const effectiveIsLoadingSnapshot = isLoadingSnapshot || !isSnapshotSettled;
+
   const openConfirmDeploy = useCallback(() => {
+    if (effectiveIsLoadingSnapshot || deployInFlightRef.current) {
+      return;
+    }
+    if (snapshotLoadError) {
+      dispatch({
+        type: "FAIL_DEPLOY",
+        message: snapshotLoadError,
+      });
+      return;
+    }
     if (!audit.canDeploy) {
       dispatch({
         type: "FAIL_DEPLOY",
@@ -1309,55 +1375,71 @@ export function useReviewWizard(allPlayers: TablePlayer[]) {
       return;
     }
     dispatch({ type: "SET_CONFIRM_DIALOG_OPEN", open: true });
-  }, [audit.canDeploy]);
+  }, [audit.canDeploy, effectiveIsLoadingSnapshot, snapshotLoadError]);
 
   const setConfirmDialogOpen = useCallback((open: boolean) => {
     dispatch({ type: "SET_CONFIRM_DIALOG_OPEN", open });
   }, []);
 
-  const executeDeploy = useCallback(() => {
-    if (!audit.canDeploy || state.isDeploying) {
+  const executeDeploy = useCallback(async () => {
+    if (
+      !audit.canDeploy ||
+      state.isDeploying ||
+      effectiveIsLoadingSnapshot ||
+      Boolean(snapshotLoadError) ||
+      deployInFlightRef.current
+    ) {
       return;
     }
 
+    deployInFlightRef.current = true;
     dispatch({ type: "START_DEPLOY" });
 
-    const prefersReducedMotion =
-      typeof window !== "undefined" &&
-      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const delayMs = prefersReducedMotion ? 120 : 650;
+    try {
+      const payload = buildDeployFederationApiPayload({
+        snapshot: state.snapshot,
+        identity: state.identity,
+        manifest,
+        optSnapshotId: catalog.snapshot?.id ?? null,
+      });
 
-    if (deployTimeoutRef.current !== null) {
-      window.clearTimeout(deployTimeoutRef.current);
-    }
-
-    deployTimeoutRef.current = window.setTimeout(() => {
-      deployTimeoutRef.current = null;
+      const receipt = await deployFederationClient(payload);
       if (!isMountedRef.current) return;
+
       try {
-        const receipt = createDeployedReceipt(
-          manifest,
-          new Date().toISOString(),
-        );
-        window.sessionStorage.setItem(
-          WIZARD_STORAGE_KEYS.deployedFederation,
-          JSON.stringify({
-            receipt,
-            manifestSnapshot: manifest,
-          }),
-        );
-        saveActiveFederationId(receipt.federationId);
-        notifyUserMembershipsChanged();
-        dispatch({ type: "COMPLETE_DEPLOY", receipt, manifest });
+        window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.step1Setup);
+        window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.step2Competitions);
+        window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.step3Finances);
+        window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.step4Market);
+        window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.step5Draft);
+        window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.step6Review);
+        window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.deployedFederation);
       } catch {
-        dispatch({
-          type: "FAIL_DEPLOY",
-          message:
-            "Não foi possível concluir o provisionamento local da federação neste navegador.",
-        });
+        // Ignora storage indisponível
       }
-    }, delayMs);
-  }, [audit.canDeploy, manifest, state.isDeploying]);
+
+      saveActiveFederationId(receipt.federationId);
+      notifyUserMembershipsChanged();
+      dispatch({ type: "COMPLETE_DEPLOY", receipt, manifest });
+    } catch (error) {
+      if (!isMountedRef.current) return;
+      dispatch({
+        type: "FAIL_DEPLOY",
+        message: extractDeployErrorMessage(error),
+      });
+    } finally {
+      deployInFlightRef.current = false;
+    }
+  }, [
+    audit.canDeploy,
+    catalog.snapshot?.id,
+    effectiveIsLoadingSnapshot,
+    manifest,
+    snapshotLoadError,
+    state.identity,
+    state.isDeploying,
+    state.snapshot,
+  ]);
 
   const scheduleCopiedReset = useCallback((field: "manifest" | "invite") => {
     if (!isMountedRef.current) return;
@@ -1447,10 +1529,14 @@ export function useReviewWizard(allPlayers: TablePlayer[]) {
 
     dispatch({
       type: "RESET_DEPLOYED_STATE",
-      snapshot: createDefaultReviewSnapshot(allPlayers),
+      snapshot: createDefaultReviewSnapshot(
+        catalog.players,
+        catalog.clubs,
+        catalog.snapshot?.id ?? null,
+      ),
     });
     router.push(WIZARD_ROUTES.setup);
-  }, [allPlayers, clearPendingTimers, router]);
+  }, [catalog.clubs, catalog.players, catalog.snapshot?.id, clearPendingTimers, router]);
 
   const reopenReviewFromReceipt = useCallback(() => {
     clearPendingTimers();
@@ -1464,6 +1550,9 @@ export function useReviewWizard(allPlayers: TablePlayer[]) {
   }, [clearPendingTimers]);
 
   return {
+    catalog,
+    isLoadingSnapshot: effectiveIsLoadingSnapshot,
+    snapshotLoadError,
     snapshot: state.snapshot,
     identity: state.identity,
     simulation,

@@ -22,6 +22,7 @@ describe('AuthTokenService', () => {
     getAccessTokenExpiresInMs: getAccessTokenExpiresInMsMock,
     getRefreshTokenExpiresInMs: getRefreshTokenExpiresInMsMock,
     getWebUrl: jest.fn(),
+    getOptStorageDir: jest.fn().mockReturnValue('./uploads/opt'),
   };
 
   const randomStrings: RandomStringGeneratorProvider = {

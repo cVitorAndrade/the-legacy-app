@@ -1,0 +1,353 @@
+import {
+  Pes6Attribute99Key,
+  Pes6Position,
+  Pes6SpecialSkill,
+} from 'src/shared/domain/pes6/pes6-player.constants';
+import { OPT_MAX_UPLOAD_BYTES } from 'src/modules/option-file/domain/constants/opt-limits.constants';
+
+export { OPT_MAX_UPLOAD_BYTES };
+
+export const OPT_PAYLOAD_LENGTH = 1_191_936; // 0x123000
+
+/** Primeiros 4 bytes de um arquivo PC cifrado (4844 LE XOR OF_KEY_PC[0..3]). */
+export const OPT_PC_HEADER_MAGIC = [0x9f, 0x72, 0xe1, 0xc6] as const;
+
+/** Prefixo de 17 bytes dos arquivos PS2 .xps (SharkPort / X-Port). */
+export const OPT_SHARKPORT_MAGIC = [
+  13, 0, 0, 0, 83, 104, 97, 114, 107, 80, 111, 114, 116, 83, 97, 118, 101,
+] as const;
+
+/** Prefixo ASCII de 12 bytes dos arquivos PS2 .max (Action Replay MAX). */
+export const OPT_MAX_MAGIC = 'Ps2PowerSave';
+
+/** Constante da cifra de Camada 2 (blocos 1..9). */
+export const OPT_CIPHER_CONST = 0x7ab3684c; // 2058577996
+
+/** Endereço inicial de cada um dos 10 blocos (checksum fica em block[i] - 8). */
+export const OPT_BLOCK_START = [
+  12, 5144, 9544, 14288, 37116, 657956, 751472, 763804, 911144, 1170520,
+] as const;
+
+/** Tamanho em bytes de cada um dos 10 blocos. */
+export const OPT_BLOCK_SIZE = [
+  4844, 1268, 4730, 22816, 620000, 93501, 12320, 147328, 259364, 21032,
+] as const;
+
+export const OPT_CHECKSUM_OFFSET_FROM_BLOCK_START = 8;
+
+export const OPT_BASE_PLAYER_START = 37_116;
+export const OPT_EDIT_PLAYER_START = 14_288;
+export const OPT_PLAYER_RECORD_SIZE = 124;
+export const OPT_BASE_PLAYER_MIN_ID = 1;
+export const OPT_BASE_PLAYER_MAX_ID = 4_999;
+export const OPT_EDIT_PLAYER_MIN_ID = 32_768;
+export const OPT_EDIT_PLAYER_MAX_ID = 32_951;
+
+export const OPT_CLUBS_START = 751_472;
+export const OPT_CLUB_RECORD_SIZE = 88;
+export const OPT_CLUBS_COUNT = 140;
+
+export const OPT_SQUAD_SLOT32_START = 667_730;
+export const OPT_SQUAD_NUM32_START = 659_635;
+export const OPT_CLUB_SQUAD_SLOTS = 32;
+export const OPT_EMPTY_SHIRT_BYTE = 0xff;
+
+export const OPT_FORMATIONS_START = 677_202;
+export const OPT_FORMATION_RECORD_SIZE = 364;
+export const OPT_FORMATION_CLUB_TEAM_BASE = 64;
+export const OPT_FORMATION_SLOT_PERM_OFFSET = 6;
+
+export const OPT_PSU_GAME_ID_OFFSET = 64;
+export const OPT_PSU_GAME_ID_LENGTH = 19;
+export const OPT_XPS_GAME_ID_OFFSET = 6;
+export const OPT_XPS_GAME_ID_LENGTH = 19;
+export const OPT_XPS_TRAILING_BYTES = 4;
+
+/** Ordem exata dos 26 atributos 1–99 nos bytes relativos 54..79 do jogador. */
+export const OPT_PLAYER_ATTR99_BYTE_ORDER: readonly Pes6Attribute99Key[] = [
+  'attack',
+  'defense',
+  'balance',
+  'stamina',
+  'topSpeed',
+  'acceleration',
+  'response',
+  'agility',
+  'dribbleAccuracy',
+  'dribbleSpeed',
+  'shortPassAccuracy',
+  'shortPassSpeed',
+  'longPassAccuracy',
+  'longPassSpeed',
+  'shotAccuracy',
+  'shotPower',
+  'shotTechnique',
+  'freeKickAccuracy',
+  'curling',
+  'header',
+  'jump',
+  'teamwork',
+  'technique',
+  'aggressiveness',
+  'mentality',
+  'goalkeepingSkills',
+] as const;
+
+/** Ordem exata das 12 flags de posição jogável no bit 7 dos bytes 54..65. */
+export const OPT_PLAYER_POSITION_BIT7_ORDER: readonly Pes6Position[] = [
+  'GK',
+  'SW',
+  'CB',
+  'SB',
+  'DM',
+  'WB',
+  'CM',
+  'SM',
+  'AM',
+  'WF',
+  'SS',
+  'CF',
+] as const;
+
+/** Ordem exata das 14 primeiras estrelas especiais no bit 7 dos bytes 66..79. */
+export const OPT_PLAYER_SKILLS_BYTES_66_79: readonly Pes6SpecialSkill[] = [
+  'penaltis',
+  'centro',
+  'drible',
+  'drible_tatico',
+  'posicionamento',
+  'reacao',
+  'criador_jogadas',
+  'passador',
+  'artilheiro',
+  'matador_1x1',
+  'pivo',
+  'posicionamento_linha',
+  'chute_media_distancia',
+  'lado_campo',
+] as const;
+
+/** Ordem exata das 8 estrelas especiais nos bits 0..7 do byte 82. */
+export const OPT_PLAYER_SKILLS_BYTE_82: readonly Pes6SpecialSkill[] = [
+  'passe_de_primeira',
+  'chute_de_tres_dedos',
+  'marcacao',
+  'carrinho',
+  'cobertura',
+  'linha_de_impedimento',
+  'goleiro_pegador_penalti',
+  'goleiro_1x1',
+] as const;
+
+/** Estrela 23: Long Throw reside no bit 7 (0x80) do byte 84. */
+export const OPT_PLAYER_SKILL_BYTE_84_BIT7: Pes6SpecialSkill =
+  'arremesso_longo';
+
+/** Chave Camada 1 — OF_KEY_PC (256 bytes unsigned 0..255, apenas PC). */
+export const OF_KEY_PC = new Uint8Array([
+  115, 96, 225, 198, 31, 60, 173, 66, 11, 88, 185, 254, 55, 180, 5, 250, 163,
+  80, 145, 54, 79, 44, 93, 178, 59, 72, 105, 110, 103, 164, 181, 106, 211, 64,
+  65, 166, 127, 28, 13, 34, 107, 56, 25, 222, 151, 148, 101, 218, 3, 48, 241,
+  22, 175, 12, 189, 146, 155, 40, 201, 78, 199, 132, 21, 74, 51, 32, 161, 134,
+  223, 252, 109, 2, 203, 24, 121, 190, 247, 116, 197, 186, 99, 16, 81, 246, 15,
+  236, 29, 114, 251, 8, 41, 46, 39, 100, 117, 42, 147, 0, 1, 102, 63, 220, 205,
+  226, 43, 248, 217, 158, 87, 84, 37, 154, 195, 240, 177, 214, 111, 204, 125,
+  82, 91, 232, 137, 14, 135, 68, 213, 10, 243, 224, 97, 70, 159, 188, 45, 194,
+  139, 216, 57, 126, 183, 52, 133, 122, 35, 208, 17, 182, 207, 172, 221, 50,
+  187, 200, 233, 238, 231, 36, 53, 234, 83, 192, 193, 38, 255, 156, 141, 162,
+  235, 184, 153, 94, 23, 20, 229, 90, 131, 176, 113, 150, 47, 140, 61, 18, 27,
+  168, 73, 206, 71, 4, 149, 202, 179, 160, 33, 6, 95, 124, 237, 130, 75, 152,
+  249, 62, 119, 244, 69, 58, 227, 144, 209, 118, 143, 108, 157, 242, 123, 136,
+  169, 174, 167, 228, 245, 170, 19, 128, 129, 230, 191, 92, 77, 98, 171, 120,
+  89, 30, 215, 212, 165, 26, 67, 112, 49, 86, 239, 76, 253, 210, 219, 104, 9,
+  142, 7, 196, 85, 138,
+]);
+
+/** Chave Camada 2 — OF_KEY (446 inteiros uint32, PC e PS2, blocos 1..9). */
+export const OF_KEY = new Uint32Array([
+  2058578050, 2058578078, 2058578109, 2058578079, 2058578084, 2058578115,
+  2058578073, 2058578105, 2058578068, 2058578101, 2058578095, 2058578045,
+  2058578100, 2058578111, 2058578096, 2058578068, 2058578101, 2058578117,
+  2058578115, 2058578071, 2058578064, 2058578045, 2058578078, 2058578085,
+  2058578062, 2058578116, 2058578109, 2058578045, 2058578115, 2058578076,
+  2058578049, 2058578093, 2058578066, 2058578051, 2058578082, 2058578114,
+  2058578045, 2058578093, 2058578052, 2058578112, 2058578073, 2058578063,
+  2058578100, 2058578102, 2058578103, 2058578053, 2058578085, 2058578078,
+  2058578077, 2058578115, 2058578076, 2058578086, 2058578116, 2058578111,
+  2058578083, 2058578109, 2058578072, 2058578047, 2058578081, 2058578049,
+  2058578074, 2058578048, 2058578086, 2058578110, 2058578098, 2058578102,
+  2058578105, 2058578050, 2058578046, 2058578086, 2058578095, 2058578083,
+  2058578065, 2058578062, 2058578047, 2058578116, 2058578109, 2058578100,
+  2058578068, 2058578100, 2058578109, 2058578104, 2058578079, 2058578084,
+  2058578084, 2058578083, 2058578084, 2058578098, 2058578096, 2058578070,
+  2058578068, 2058578110, 2058578094, 2058578045, 2058578114, 2058578082,
+  2058578116, 2058578068, 2058578114, 2058578097, 2058578085, 2058578115,
+  2058578072, 2058578068, 2058578047, 2058578099, 2058578076, 2058578101,
+  2058578086, 2058578117, 2058578052, 2058578109, 2058578070, 2058578050,
+  2058578118, 2058578046, 2058578109, 2058578098, 2058578099, 2058578064,
+  2058578048, 2058578103, 2058578069, 2058578075, 2058578068, 2058578085,
+  2058578110, 2058578111, 2058578114, 2058578110, 2058578081, 2058578084,
+  2058578077, 2058578073, 2058578084, 2058578100, 2058578104, 2058578063,
+  2058578083, 2058578049, 2058578065, 2058578109, 2058578105, 2058578099,
+  2058578105, 2058578062, 2058578069, 2058578070, 2058578065, 2058578066,
+  2058578047, 2058578100, 2058578107, 2058578077, 2058578062, 2058578050,
+  2058578113, 2058578080, 2058578065, 2058578083, 2058578095, 2058578111,
+  2058578096, 2058578044, 2058578116, 2058578053, 2058578084, 2058578077,
+  2058578118, 2058578100, 2058578072, 2058578044, 2058578073, 2058578104,
+  2058578117, 2058578074, 2058578069, 2058578110, 2058578050, 2058578045,
+  2058578045, 2058578047, 2058578047, 2058578106, 2058578064, 2058578099,
+  2058578095, 2058578063, 2058578067, 2058578068, 2058578049, 2058578108,
+  2058578098, 2058578115, 2058578099, 2058578097, 2058578106, 2058578097,
+  2058578116, 2058578116, 2058578110, 2058578118, 2058578099, 2058578111,
+  2058578106, 2058578109, 2058578101, 2058578093, 2058578077, 2058578053,
+  2058578061, 2058578098, 2058578050, 2058578086, 2058578104, 2058578098,
+  2058578113, 2058578102, 2058578065, 2058578077, 2058578082, 2058578044,
+  2058578050, 2058578085, 2058578117, 2058578045, 2058578117, 2058578113,
+  2058578082, 2058578051, 2058578110, 2058578103, 2058578096, 2058578069,
+  2058578052, 2058578114, 2058578046, 2058578044, 2058578047, 2058578108,
+  2058578083, 2058578075, 2058578077, 2058578069, 2058578050, 2058578101,
+  2058578063, 2058578082, 2058578052, 2058578108, 2058578106, 2058578109,
+  2058578112, 2058578062, 2058578071, 2058578051, 2058578047, 2058578097,
+  2058578062, 2058578100, 2058578048, 2058578080, 2058578080, 2058578077,
+  2058578047, 2058578048, 2058578096, 2058578100, 2058578118, 2058578105,
+  2058578096, 2058578072, 2058578085, 2058578084, 2058578061, 2058578114,
+  2058578044, 2058578049, 2058578053, 2058578093, 2058578064, 2058578049,
+  2058578083, 2058578069, 2058578073, 2058578104, 2058578080, 2058578098,
+  2058578103, 2058578093, 2058578049, 2058578044, 2058578099, 2058578094,
+  2058578070, 2058578103, 2058578070, 2058578062, 2058578078, 2058578102,
+  2058578104, 2058578109, 2058578068, 2058578067, 2058578108, 2058578108,
+  2058578076, 2058578086, 2058578053, 2058578104, 2058578093, 2058578070,
+  2058578105, 2058578110, 2058578094, 2058578112, 2058578086, 2058578049,
+  2058578101, 2058578086, 2058578108, 2058578071, 2058578095, 2058578079,
+  2058578097, 2058578116, 2058578111, 2058578046, 2058578103, 2058578071,
+  2058578067, 2058578063, 2058578096, 2058578048, 2058578079, 2058578103,
+  2058578068, 2058578114, 2058578079, 2058578072, 2058578102, 2058578115,
+  2058578053, 2058578047, 2058578084, 2058578046, 2058578110, 2058578044,
+  2058578108, 2058578101, 2058578078, 2058578073, 2058578086, 2058578049,
+  2058578107, 2058578069, 2058578077, 2058578086, 2058578079, 2058578110,
+  2058578048, 2058578116, 2058578101, 2058578108, 2058578081, 2058578093,
+  2058578113, 2058578065, 2058578045, 2058578080, 2058578109, 2058578075,
+  2058578097, 2058578071, 2058578049, 2058578053, 2058578078, 2058578050,
+  2058578075, 2058578067, 2058578083, 2058578061, 2058578116, 2058578116,
+  2058578075, 2058578093, 2058578116, 2058578100, 2058578093, 2058578052,
+  2058578085, 2058578047, 2058578095, 2058578081, 2058578045, 2058578044,
+  2058578101, 2058578097, 2058578110, 2058578115, 2058578096, 2058578069,
+  2058578053, 2058578050, 2058578112, 2058578085, 2058578104, 2058578082,
+  2058578073, 2058578099, 2058578081, 2058578045, 2058578079, 2058578071,
+  2058578080, 2058578047, 2058578113, 2058578076, 2058578082, 2058578117,
+  2058578086, 2058578046, 2058578099, 2058578068, 2058578074, 2058578108,
+  2058578064, 2058578077, 2058578115, 2058578066, 2058578074, 2058578104,
+  2058578082, 2058578115, 2058578117, 2058578082, 2058578117, 2058578048,
+  2058578053, 2058578107, 2058578079, 2058578116, 2058578081, 2058578086,
+  2058578064, 2058577996,
+]);
+
+/** Tabela oficial de 106 nacionalidades (0..105, byte 112 do jogador). */
+export const PES6_NATIONALITIES = [
+  'Austria',
+  'Belgium',
+  'Bulgaria',
+  'Croatia',
+  'Czech Republic',
+  'Denmark',
+  'England',
+  'Finland',
+  'France',
+  'Germany',
+  'Greece',
+  'Hungary',
+  'Ireland',
+  'Italy',
+  'Latvia',
+  'Netherlands',
+  'Northern Ireland',
+  'Norway',
+  'Poland',
+  'Portugal',
+  'Romania',
+  'Russia',
+  'Scotland',
+  'Serbia and Montenegro',
+  'Slovakia',
+  'Slovenia',
+  'Spain',
+  'Sweden',
+  'Switzerland',
+  'Turkey',
+  'Ukraine',
+  'Wales',
+  'Angola',
+  'Cameroon',
+  "Cote d'Ivoire",
+  'Ghana',
+  'Nigeria',
+  'South Africa',
+  'Togo',
+  'Tunisia',
+  'Costa Rica',
+  'Mexico',
+  'Trinidad and Tobago',
+  'USA',
+  'Argentina',
+  'Brazil',
+  'Chile',
+  'Colombia',
+  'Ecuador',
+  'Paraguay',
+  'Peru',
+  'Uruguay',
+  'Iran',
+  'Japan',
+  'Saudi Arabia',
+  'South Korea',
+  'Australia',
+  'Bosnia and Herzegovina',
+  'Estonia',
+  'Israel',
+  'Honduras',
+  'Jamaica',
+  'Panama',
+  'Bolivia',
+  'Venezuela',
+  'China',
+  'Uzbekistan',
+  'Albania',
+  'Cyprus',
+  'Iceland',
+  'Macedonia',
+  'Armenia',
+  'Belarus',
+  'Georgia',
+  'Liechtenstein',
+  'Lithuania',
+  'Algeria',
+  'Benin',
+  'Burkina Faso',
+  'Cape Verde',
+  'Congo',
+  'DR Congo',
+  'Egypt',
+  'Equatorial Guinea',
+  'Gabon',
+  'Gambia',
+  'Guinea',
+  'Guinea-Bissau',
+  'Kenya',
+  'Liberia',
+  'Libya',
+  'Mali',
+  'Morocco',
+  'Mozambique',
+  'Senegal',
+  'Sierra Leone',
+  'Zambia',
+  'Zimbabwe',
+  'Canada',
+  'Grenada',
+  'Guadeloupe',
+  'Martinique',
+  'Netherlands Antilles',
+  'Oman',
+  'New Zealand',
+  'Free Nationality',
+] as const;

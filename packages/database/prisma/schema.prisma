@@ -23,8 +23,12 @@ model User {
   status               String
   createdAt            DateTime
   updatedAt            DateTime              @updatedAt
-  identities           Identity[]
-  refreshTokenSessions RefreshTokenSession[]
+  identities               Identity[]
+  refreshTokenSessions     RefreshTokenSession[]
+  ownedFederations         Federation[]          @relation("FederationOwner")
+  federationMemberships    FederationMember[]
+  createdFederationInvites FederationInvite[]    @relation("InviteCreator")
+  uploadedOptSnapshots     OptionFileSnapshot[]  @relation("OptSnapshotUploader")
 
   @@map("users")
 }
@@ -103,4 +107,328 @@ model OutboxEvent {
   @@index([federationId, createdAt])
   @@index([aggregateType, aggregateId])
   @@map("outbox_events")
+}
+
+model OptionFileSnapshot {
+  id                 String   @id
+  sha256             String   @unique
+  name               String
+  fileName           String
+  platform           String
+  storageKey         String?
+  containerMeta      Json?
+  isOfficialTemplate Boolean  @default(false)
+  isDefaultTemplate  Boolean  @default(false)
+  clubsCount         Int
+  playersCount       Int
+  clubsJson          Json
+  playersJson        Json
+  squadsJson         Json
+  warningsJson       Json
+  uploadedByUserId   String?
+  createdAt          DateTime
+  updatedAt          DateTime @updatedAt
+
+  uploadedBy User?    @relation("OptSnapshotUploader", fields: [uploadedByUserId], references: [id], onDelete: SetNull)
+  seasons    Season[]
+
+  @@index([isDefaultTemplate])
+  @@index([isOfficialTemplate])
+  @@index([uploadedByUserId])
+  @@map("option_file_snapshots")
+}
+
+model Federation {
+  id                   String   @id
+  ownerId              String
+  name                 String
+  slug                 String   @unique
+  description          String?
+  logoUrl              String?
+  coverImageUrl        String?
+  planTier             String   @default("free")
+  visibility           String
+  isPublic             Boolean
+  status               String
+  verified             Boolean  @default(false)
+  formatLabel          String?
+  connectionType       String?
+  economyModel         String?
+  scheduleCadence      String?
+  clubAssignmentMode   String
+  clubAssignmentPolicy Json
+  manifestFingerprint  String?
+  createdAt            DateTime
+  updatedAt            DateTime @updatedAt
+
+  owner              User                           @relation("FederationOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  members            FederationMember[]
+  invites            FederationInvite[]
+  seasons            Season[]
+  competitions       Competition[]
+  competitionStages  CompetitionStage[]
+  qualificationRules CompetitionQualificationRule[]
+  clubs              Club[]
+  players            Player[]
+  clubPlayers        ClubPlayer[]
+
+  @@index([ownerId])
+  @@index([isPublic, status])
+  @@map("federations")
+}
+
+model FederationMember {
+  id               String   @id
+  federationId     String
+  userId           String
+  clubId           String?
+  role             String
+  status           String
+  bindingOrigin    String?
+  waitlistPosition Int?
+  joinedAt         DateTime
+  updatedAt        DateTime @updatedAt
+
+  federation Federation @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  club       Club?      @relation(fields: [clubId], references: [id], onDelete: SetNull)
+
+  @@unique([federationId, userId])
+  @@unique([federationId, clubId])
+  @@index([userId])
+  @@index([federationId, clubId])
+  @@index([federationId, role])
+  @@map("federation_members")
+}
+
+model FederationInvite {
+  id              String    @id
+  federationId    String
+  createdByUserId String
+  kind            String
+  code            String    @unique
+  targetRole      String
+  targetClubId    String?
+  maxUses         Int?
+  usedCount       Int       @default(0)
+  expiresAt       DateTime?
+  revokedAt       DateTime?
+  version         Int       @default(1)
+  createdAt       DateTime
+  updatedAt       DateTime  @updatedAt
+
+  federation Federation @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  createdBy  User       @relation("InviteCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  targetClub Club?      @relation(fields: [targetClubId], references: [id], onDelete: SetNull)
+
+  @@index([federationId])
+  @@index([federationId, kind])
+  @@index([targetClubId])
+  @@map("federation_invites")
+}
+
+model Season {
+  id                   String   @id
+  federationId         String
+  number               Int
+  name                 String
+  status               String
+  launchMode           String
+  patchUsed            String
+  optSnapshotId        String?
+  baseOptPlatform      String?
+  baseOptStorageKey    String?
+  baseOptSha256        String?
+  baseOptContainerMeta Json?
+  currencySymbol       String   @default("€")
+  currencyPreset       String   @default("EUR")
+  rulesVersion         Int      @default(1)
+  setupConfig          Json
+  financesConfig       Json
+  operationsConfig     Json
+  draftConfig          Json
+  manifestSnapshot     Json?
+  manifestFingerprint  String?
+  createdAt            DateTime
+  updatedAt            DateTime @updatedAt
+
+  federation   Federation          @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  optSnapshot  OptionFileSnapshot? @relation(fields: [optSnapshotId], references: [id], onDelete: SetNull)
+  competitions Competition[]
+  clubs        Club[]
+  clubPlayers  ClubPlayer[]
+
+  @@unique([federationId, number])
+  @@index([federationId, status])
+  @@index([optSnapshotId])
+  @@map("seasons")
+}
+
+model Competition {
+  id                      String   @id
+  federationId            String
+  seasonId                String
+  sourceClientId          String?
+  kind                    String
+  category                String?
+  name                    String
+  acronym                 String
+  color                   String
+  divisionLevel           Int?
+  clubsCount              Int
+  format                  String
+  scheduleConfig          Json
+  promotionSlots          Int      @default(0)
+  relegationSlots         Int      @default(0)
+  promotionPlayoffSlots   Int      @default(0)
+  relegationPlayoffSlots  Int      @default(0)
+  promotionDestinationId  String?
+  relegationDestinationId String?
+  status                  String   @default("pending")
+  createdAt               DateTime
+  updatedAt               DateTime @updatedAt
+
+  federation           Federation                     @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season               Season                         @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  stages               CompetitionStage[]
+  targetQualifications CompetitionQualificationRule[] @relation("TargetCompetition")
+  sourceQualifications CompetitionQualificationRule[] @relation("SourceCompetition")
+  divisionClubs        Club[]                         @relation("ClubDivision")
+
+  @@index([federationId, seasonId])
+  @@index([seasonId, kind])
+  @@map("competitions")
+}
+
+model CompetitionStage {
+  id            String   @id
+  federationId  String
+  competitionId String
+  order         Int
+  name          String
+  type          String
+  status        String   @default("pending")
+  config        Json
+  createdAt     DateTime
+  updatedAt     DateTime @updatedAt
+
+  federation  Federation  @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  competition Competition @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+
+  @@unique([competitionId, order])
+  @@index([federationId, competitionId])
+  @@map("competition_stages")
+}
+
+model CompetitionQualificationRule {
+  id                  String   @id
+  federationId        String
+  targetCompetitionId String
+  sourceCompetitionId String?
+  sourceType          String
+  positionFrom        Int      @default(1)
+  slotsCount          Int
+  entryStage          String
+  targetStageOrder    Int      @default(1)
+  createdAt           DateTime
+
+  federation        Federation   @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  targetCompetition Competition  @relation("TargetCompetition", fields: [targetCompetitionId], references: [id], onDelete: Cascade)
+  sourceCompetition Competition? @relation("SourceCompetition", fields: [sourceCompetitionId], references: [id], onDelete: SetNull)
+
+  @@index([federationId, targetCompetitionId])
+  @@index([sourceCompetitionId])
+  @@map("competition_qualification_rules")
+}
+
+model Club {
+  id                    String   @id
+  federationId          String
+  seasonId              String
+  divisionCompetitionId String?
+  optClubIndex          Int?
+  name                  String
+  abbreviation          String
+  logoUrl               String?
+  primaryColor          String?
+  secondaryColor        String?
+  initialBudget         BigInt   @default(0)
+  isEconomyFrozen       Boolean  @default(true)
+  version               Int      @default(1)
+  createdAt             DateTime
+  updatedAt             DateTime @updatedAt
+
+  federation          Federation         @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season              Season             @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  divisionCompetition Competition?       @relation("ClubDivision", fields: [divisionCompetitionId], references: [id], onDelete: SetNull)
+  members             FederationMember[]
+  invites             FederationInvite[]
+  clubPlayers         ClubPlayer[]
+
+  @@unique([seasonId, optClubIndex])
+  @@index([federationId, seasonId])
+  @@index([divisionCompetitionId])
+  @@map("clubs")
+}
+
+model Player {
+  id                 String   @id
+  federationId       String
+  optPlayerId        Int?
+  name               String
+  shirtName          String?
+  originalClubName   String?
+  nationality        String
+  nationalityCode    Int?
+  age                Int
+  heightCm           Int?
+  weightKg           Int?
+  preferredFoot      String
+  favouredSide       String
+  injuryTolerance    String
+  registeredPosition String
+  playablePositions  String[]
+  overall            Int
+  attributes99       Json
+  attributes8        Json
+  specialSkills      String[]
+  isRetired          Boolean  @default(false)
+  createdAt          DateTime
+  updatedAt          DateTime @updatedAt
+
+  federation  Federation   @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  clubPlayers ClubPlayer[]
+
+  @@unique([federationId, optPlayerId])
+  @@index([federationId, registeredPosition])
+  @@index([federationId, overall])
+  @@map("players")
+}
+
+model ClubPlayer {
+  id             String   @id
+  federationId   String
+  seasonId       String
+  clubId         String
+  playerId       String
+  optSlotIndex   Int?
+  shirtNumber    Int
+  acquiredPrice  BigInt   @default(0)
+  salary         BigInt   @default(0)
+  isPreAllocated Boolean  @default(false)
+  isOnLoan       Boolean  @default(false)
+  loanFromClubId String?
+  releaseClause  BigInt?
+  createdAt      DateTime
+  updatedAt      DateTime @updatedAt
+
+  federation Federation @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season     Season     @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  club       Club       @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  player     Player     @relation(fields: [playerId], references: [id], onDelete: Cascade)
+
+  @@unique([seasonId, playerId])
+  @@unique([clubId, shirtNumber])
+  @@index([federationId, seasonId, clubId])
+  @@map("club_players")
 }

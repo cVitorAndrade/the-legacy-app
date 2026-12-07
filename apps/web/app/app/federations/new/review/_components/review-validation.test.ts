@@ -228,8 +228,30 @@ describe("buildDeployManifest & computeManifestFingerprint", () => {
 });
 
 describe("validateReviewAudit", () => {
-  it("blocks deploy until both sign-off confirmations are checked", () => {
+  it("blocks deploy until both sign-off confirmations are checked and divisions match selected clubs", () => {
     const snapshot = createDefaultReviewSnapshot(SAMPLE_PLAYERS);
+    // Alinha vagas das divisões e prêmios com os 6 clubes selecionados (1 liga de 6 clubes)
+    snapshot.step2.leagues = [
+      {
+        ...snapshot.step2.leagues[0]!,
+        clubsCount: 6,
+        relegationSlots: 0,
+        relegationDestinationId: "none",
+      },
+    ];
+    snapshot.step2.cups[0]!.totalSlots = 4;
+    snapshot.step2.cups[0]!.qualificationRules = [
+      {
+        ...snapshot.step2.cups[0]!.qualificationRules[0]!,
+        slotsCount: 4,
+      },
+    ];
+    snapshot.step3.positionPrizesByDivision = {
+      [snapshot.step2.leagues[0]!.id]: [
+        { id: "p-1", positionFrom: 1, positionTo: 1, amount: 5_000_000 },
+        { id: "p-2", positionFrom: 2, positionTo: 2, amount: 2_500_000 },
+      ],
+    };
     const identity = createInitialReviewIdentity();
     const draftSetup = buildDraftSetupContext(snapshot, SAMPLE_PLAYERS);
     const simulation = simulateBalancedDraft(draftSetup, snapshot.step5);
@@ -265,13 +287,14 @@ describe("validateReviewAudit", () => {
     );
   });
 
-  it("blocks deploy when identity fields are invalid", () => {
+  it("blocks deploy when identity fields or patchLabel exceed backend DTO limits", () => {
     const snapshot = createDefaultReviewSnapshot(SAMPLE_PLAYERS);
     const identity = {
       ...createInitialReviewIdentity(),
       federationName: "AB",
       slug: "INVALID SLUG!!",
       seasonName: "X",
+      patchLabel: "A".repeat(60),
       confirmRulesReviewed: true,
       confirmLedgerImmutability: true,
     };
@@ -289,6 +312,9 @@ describe("validateReviewAudit", () => {
     assert.ok(audit.items.some((item) => item.id === "review-name-missing"));
     assert.ok(audit.items.some((item) => item.id === "review-slug-invalid"));
     assert.ok(audit.items.some((item) => item.id === "review-season-invalid"));
+    assert.ok(
+      audit.items.some((item) => item.id === "review-patch-label-too-long"),
+    );
   });
 
   it("surfaces upstream blocking errors from Step 1 and Step 2", () => {
@@ -315,7 +341,7 @@ describe("validateReviewAudit", () => {
     assert.equal(audit.stepStatuses[1]?.status, "error");
   });
 
-  it("emits cross-step warnings for club/division capacity mismatch and unlocked active season launch", () => {
+  it("blocks deploy on club/division capacity mismatch and emits warning for unlocked active season launch", () => {
     const snapshot = createDefaultReviewSnapshot(SAMPLE_PLAYERS);
     const identity = {
       ...createInitialReviewIdentity(),
@@ -333,10 +359,12 @@ describe("validateReviewAudit", () => {
       simulation,
     });
 
-    assert.equal(audit.canDeploy, true);
-    assert.ok(
-      audit.items.some((item) => item.id === "cross-clubs-vs-divisions"),
+    assert.equal(audit.canDeploy, false);
+    const mismatchItem = audit.items.find(
+      (item) => item.id === "cross-clubs-vs-divisions",
     );
+    assert.ok(mismatchItem);
+    assert.equal(mismatchItem.severity, "error");
     assert.ok(
       audit.items.some(
         (item) => item.id === "cross-active-launch-unlocked-draw",

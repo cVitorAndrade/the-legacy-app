@@ -542,7 +542,7 @@ export function MyFederationsWorkspace() {
                                   className="h-8 gap-1 border-border/80 bg-background/70 px-2.5 font-heading text-[10px] font-bold uppercase tracking-wider text-foreground hover:border-primary/45 hover:text-primary"
                                 >
                                   <Link
-                                    href={`/app/league/${membership.federationId}/market`}
+                                    href={`/app/federations/${membership.federationId}/market`}
                                     onClick={() =>
                                       handleActivateContextOnly(
                                         membership.federationId,

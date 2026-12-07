@@ -117,7 +117,7 @@ Leia este arquivo ao tocar em regra de negócio, nomes de domínio ou fluxo de p
 ### Treino, Habilidades e Overall (OVR)
 - Os atributos dos jogadores seguem fielmente a estrutura binária do PES 6 (`docs/ai/opt-formato.md`): **26 atributos na escala `1–99`**, **4 atributos na escala `1–8`** (`condition`, `consistency`, `weakFootFrequency`, `weakFootAccuracy`), `injuryTolerance` (`A/B/C`), **12 posições jogáveis** e **23 estrelas especiais**.
 - Treinos evoluem atributos (`1–99` até `maxAttributeCap` e `1–8` até `8`) e desbloqueiam estrelas especiais consumindo ciclos/tempo (com aceleração opcional ligada a custo/regras configuradas na federação).
-- **Overall (OVR) nativo da plataforma:** como o PES 6 não grava OVR no arquivo `.opt`, o OVR é calculado deterministicamente pela plataforma por fórmula ponderada por posição registrada e recalculado automaticamente em importações e após cada treino concluído.
+- **Overall (OVR) nativo da plataforma:** como o PES 6 não grava OVR no arquivo `.opt`, o OVR é calculado deterministicamente em função pura no domínio (`calculatePes6Overall`) ponderada por cada uma das 12 posições registradas sobre os **26 atributos `1–99`**, com ajuste calibrado (`[-2, +2]`) pelos **4 atributos `1–8`** (`consistency`, `condition`, `weakFootAccuracy`, `weakFootFrequency`) e bônus discreto (`+0/+1`) para estrelas relevantes à posição, recalculado automaticamente em importações e após cada treino concluído.
 - Todas as evoluções de treino, transferências, camisas e formações/táticas (3 planos + batedores + estratégias) se refletem na **exportação do `.opt` atualizado** (PC e PS2).
 
 ### Gamificação
@@ -133,4 +133,3 @@ B2B2C: organizadores contratam/operam federações na plataforma (`planTier`: `f
 Se a tarefa depender de um item abaixo, pergunte ao desenvolvedor. Quando ele responder, mova a resposta para a seção certa e apague o item.
 
 - [ ] Modelo comercial detalhado dos planos B2B2C (`free | pro | club`: limites de federações, clubes ou recursos pagos).
-- [ ] Calibração final dos pesos da fórmula nativa de Overall (OVR) por posição específica (a ser proposta e validada na Fase 1/4).

@@ -1,4 +1,5 @@
 import { WIZARD_ROUTES } from "../../_shared/wizard-steps";
+import type { FederationClub } from "../../setup/_components/draft-setup-types";
 import type { Player as TablePlayer } from "../../setup/_components/player-selection-table/columns";
 import {
   validateDraftSetup,
@@ -26,6 +27,7 @@ import {
   MAX_FEDERATION_DESCRIPTION_LENGTH,
   MAX_FEDERATION_NAME_LENGTH,
   MAX_FEDERATION_SLUG_LENGTH,
+  MAX_PATCH_LABEL_LENGTH,
   MAX_SEASON_NAME_LENGTH,
   MIN_FEDERATION_NAME_LENGTH,
   MIN_FEDERATION_SLUG_LENGTH,
@@ -97,9 +99,10 @@ export function validateReviewAudit(params: {
   snapshot: ReviewHydratedSnapshot;
   identity: ReviewIdentityConfig;
   allPlayers: TablePlayer[];
+  catalogClubs?: readonly FederationClub[];
   simulation: DraftSimulationResult | null;
 }): ReviewAuditSummary {
-  const { snapshot, identity, allPlayers, simulation } = params;
+  const { snapshot, identity, allPlayers, catalogClubs, simulation } = params;
 
   // 1. Re-executa os 5 validadores puros dos passos anteriores
   const step1Validation = validateDraftSetup(snapshot.step1, allPlayers);
@@ -111,6 +114,7 @@ export function validateReviewAudit(params: {
   const { divisions, cups, clubs } = buildFinancesContexts(
     snapshot.step1,
     snapshot.step2,
+    catalogClubs,
   );
   const selectedPlayerSet = new Set(snapshot.step1.selectedPlayerIds);
   const poolOveralls = allPlayers
@@ -137,7 +141,11 @@ export function validateReviewAudit(params: {
     finances,
   });
 
-  const draftSetupContext = buildDraftSetupContext(snapshot, allPlayers);
+  const draftSetupContext = buildDraftSetupContext(
+    snapshot,
+    allPlayers,
+    catalogClubs,
+  );
   const currentDraftFingerprint = computeDraftSnapshotFingerprint(
     draftSetupContext,
     snapshot.step5,
@@ -236,6 +244,24 @@ export function validateReviewAudit(params: {
         {
           key: "edit-season",
           label: "Ajustar Temporada",
+          targetSection: "step6-identity",
+        },
+      ],
+    });
+  }
+
+  if (identity.patchLabel.trim().length > MAX_PATCH_LABEL_LENGTH) {
+    step6Errors += 1;
+    items.push({
+      id: "review-patch-label-too-long",
+      severity: "error",
+      stepId: 6,
+      title: "Rótulo do Patch Muito Longo",
+      description: `Mantenha o nome do patch/Option File em até ${MAX_PATCH_LABEL_LENGTH} caracteres.`,
+      actions: [
+        {
+          key: "edit-patch-label",
+          label: "Ajustar Patch",
           targetSection: "step6-identity",
         },
       ],
@@ -475,13 +501,13 @@ export function validateReviewAudit(params: {
     step2Validation.totalClubs > 0 &&
     step1Validation.clubsCount !== step2Validation.totalClubs
   ) {
-    step6Warnings += 1;
+    step6Errors += 1;
     items.push({
       id: "cross-clubs-vs-divisions",
-      severity: "warning",
+      severity: "error",
       stepId: 6,
-      title: "Clubes do Passo 01 vs Capacidade das Ligas",
-      description: `Você selecionou ${step1Validation.clubsCount} clube(s) no Passo 01, enquanto as ligas do Passo 02 somam ${step2Validation.totalClubs} vagas. Ajuste antes de abrir a temporada caso queira preenchimento exato.`,
+      title: "Clubes do Passo 01 Divergem das Vagas das Ligas",
+      description: `Você selecionou ${step1Validation.clubsCount} clube(s) no Passo 01, enquanto as ligas do Passo 02 somam ${step2Validation.totalClubs} vagas. Ajuste para que os dois números coincidam exatamente antes de publicar.`,
       actions: [
         {
           key: "cross-edit-step1",

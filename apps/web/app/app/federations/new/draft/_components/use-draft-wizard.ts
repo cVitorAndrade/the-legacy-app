@@ -3,18 +3,20 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { useRouter } from "next/navigation";
 import z from "zod";
+import type { OptionFileCatalogResponse } from "../../../../../../lib/option-file.api";
 import {
   WIZARD_ROUTES,
   WIZARD_STORAGE_KEYS,
 } from "../../_shared/wizard-steps";
-import { getDefaultSelectedPlayers } from "../../_shared/default-player-pool";
+import {
+  selectDefaultCatalogClubIds,
+  selectDefaultCatalogPlayerIds,
+} from "../../_shared/default-player-pool";
+import { useActiveOptCatalog } from "../../_shared/use-active-opt-catalog";
 import { INITIAL_LEAGUES } from "../../competitions/_components/types";
 import {
-  AVAILABLE_CLUBS,
   INITIAL_OVERALL_RULES,
   INITIAL_POSITION_COUNTS,
-  INITIAL_PRE_ALLOCATED_PLAYERS,
-  INITIAL_SELECTED_CLUB_IDS,
   MAX_PLAYERS_PER_CLUB,
   MIN_PLAYERS_PER_CLUB,
 } from "../../setup/_components/draft-setup-types";
@@ -39,7 +41,6 @@ import {
   type DraftConfig,
   type DraftDivisionContext,
   type DraftHistoryEntry,
-  type DraftPlayer,
   type DraftQuickFixAction,
   type DraftSectionId,
   type DraftSetupContext,
@@ -184,12 +185,18 @@ const persistedStep5Schema = z.object({
 });
 
 function createDefaultSetupContext(
-  allPlayers: readonly DraftPlayer[],
+  catalog: OptionFileCatalogResponse,
 ): DraftSetupContext {
-  const defaultClubs = AVAILABLE_CLUBS.filter((club) =>
-    INITIAL_SELECTED_CLUB_IDS.includes(club.id),
+  const defaultClubIdSet = new Set(selectDefaultCatalogClubIds(catalog.clubs));
+  const defaultClubs = catalog.clubs.filter((club) =>
+    defaultClubIdSet.has(club.id),
   );
-  const defaultPlayers = getDefaultSelectedPlayers(allPlayers);
+  const defaultPlayerIdSet = new Set(
+    selectDefaultCatalogPlayerIds(catalog.players),
+  );
+  const defaultPlayers = catalog.players.filter((player) =>
+    defaultPlayerIdSet.has(player.id),
+  );
   const defaultDivisions: DraftDivisionContext[] = INITIAL_LEAGUES.map(
     (league) => ({
       id: league.id,
@@ -202,7 +209,7 @@ function createDefaultSetupContext(
   );
 
   return {
-    optFileName: null,
+    optFileName: catalog.snapshot?.fileName ?? null,
     positionCounts: { ...INITIAL_POSITION_COUNTS },
     selectedClubs: defaultClubs,
     selectedPlayers: defaultPlayers,
@@ -210,10 +217,7 @@ function createDefaultSetupContext(
       ...rule,
       range: { ...rule.range },
     })),
-    preAllocatedPlayers: INITIAL_PRE_ALLOCATED_PLAYERS.map((item) => ({
-      ...item,
-      positions: [...item.positions],
-    })),
+    preAllocatedPlayers: [],
     divisions: defaultDivisions,
     marketWindowRegime: "fixed_windows",
     currencySymbol: "€",
@@ -296,9 +300,9 @@ export type DraftWizardAction =
   | { type: "SET_SUBMIT_ERROR"; message: string | null };
 
 export function createInitialWizardState(
-  allPlayers: readonly DraftPlayer[],
+  initialCatalog: OptionFileCatalogResponse,
 ): DraftWizardState {
-  const setup = createDefaultSetupContext(allPlayers);
+  const setup = createDefaultSetupContext(initialCatalog);
   const clubIds = setup.selectedClubs.map((club) => club.id);
   const config = createInitialDraftConfig(clubIds);
 
@@ -341,9 +345,10 @@ export function draftWizardReducer(
         action.lockedFingerprint !== null &&
         action.lockedFingerprint === currentFingerprint;
 
-      const sim = action.hasExecutedDraw
-        ? simulateBalancedDraft(action.setup, mergedConfig)
-        : null;
+      const sim =
+        action.hasExecutedDraw && action.setup.selectedClubs.length > 0
+          ? simulateBalancedDraft(action.setup, mergedConfig)
+          : null;
 
       const keepLocked =
         fingerprintStillMatches && Boolean(sim && !sim.hasHardRuleFailures);
@@ -639,21 +644,24 @@ export function scrollToDraftStepSection(sectionId: DraftSectionId) {
   element.focus({ preventScroll: true });
 }
 
-export function useDraftWizard(allPlayers: readonly DraftPlayer[]) {
+export function useDraftWizard(initialCatalog: OptionFileCatalogResponse) {
   const router = useRouter();
+  const { catalog, isSnapshotSettled } = useActiveOptCatalog(initialCatalog);
   const [state, dispatch] = useReducer(
     draftWizardReducer,
-    allPlayers,
+    initialCatalog,
     createInitialWizardState,
   );
-  const hasHydratedRef = useRef(false);
+  const hydratedSnapshotKeyRef = useRef<string | null>(null);
   const rerollCountRef = useRef(1);
 
   useEffect(() => {
-    if (hasHydratedRef.current) return;
-    hasHydratedRef.current = true;
+    if (!isSnapshotSettled) return;
+    const snapshotKey = catalog.snapshot?.id ?? "__empty__";
+    if (hydratedSnapshotKeyRef.current === snapshotKey) return;
+    hydratedSnapshotKeyRef.current = snapshotKey;
 
-    const setup = createDefaultSetupContext(allPlayers);
+    const setup = createDefaultSetupContext(catalog);
     let savedConfigPatch: Partial<DraftConfig> | undefined;
     let savedLocked = false;
     let savedLockedFingerprint: string | null = null;
@@ -676,21 +684,33 @@ export function useDraftWizard(allPlayers: readonly DraftPlayer[]) {
           }
           if (data.selectedClubIds) {
             const idSet = new Set(data.selectedClubIds);
-            setup.selectedClubs = AVAILABLE_CLUBS.filter((club) =>
+            const resolvedClubs = catalog.clubs.filter((club) =>
               idSet.has(club.id),
             );
+            if (resolvedClubs.length > 0) {
+              setup.selectedClubs = resolvedClubs;
+            }
           }
           if (data.selectedPlayerIds) {
             const playerSet = new Set(data.selectedPlayerIds);
-            setup.selectedPlayers = allPlayers.filter((player) =>
+            const resolvedPlayers = catalog.players.filter((player) =>
               playerSet.has(player.id),
             );
+            if (resolvedPlayers.length > 0) {
+              setup.selectedPlayers = resolvedPlayers;
+            }
           }
           if (data.overallRules) {
             setup.overallRules = data.overallRules;
           }
           if (data.preAllocatedPlayers) {
-            setup.preAllocatedPlayers = data.preAllocatedPlayers;
+            const validClubIds = new Set(catalog.clubs.map((c) => c.id));
+            const validPlayerIds = new Set(catalog.players.map((p) => p.id));
+            setup.preAllocatedPlayers = data.preAllocatedPlayers.filter(
+              (item) =>
+                validClubIds.has(item.allocatedClubId) &&
+                validPlayerIds.has(item.playerId),
+            );
           }
         }
       }
@@ -778,7 +798,7 @@ export function useDraftWizard(allPlayers: readonly DraftPlayer[]) {
       hasExecutedDraw: savedHasExecuted,
       hasSavedDraft,
     });
-  }, [allPlayers]);
+  }, [catalog, isSnapshotSettled]);
 
   const {
     configVersion,

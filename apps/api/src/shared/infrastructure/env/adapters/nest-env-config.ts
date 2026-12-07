@@ -44,4 +44,8 @@ export class NestEnvConfigAdapter implements EnvConfig {
   getWebUrl(): string {
     return this.configService.get('WEB_URL');
   }
+
+  getOptStorageDir(): string {
+    return this.configService.get('OPT_STORAGE_DIR', { infer: true });
+  }
 }

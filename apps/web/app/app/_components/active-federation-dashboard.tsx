@@ -2,10 +2,12 @@
 
 import Link from "next/link";
 import {
+  AlertTriangle,
   ArrowRight,
   Globe,
   LayoutGrid,
   Plus,
+  RefreshCw,
   Shield,
   Ticket,
 } from "lucide-react";
@@ -117,9 +119,59 @@ function NoFederationEmptyState({
   );
 }
 
+function DashboardErrorState({
+  message,
+  onRetry,
+}: {
+  message: string;
+  onRetry: () => void;
+}) {
+  return (
+    <div className="py-6">
+      <section
+        role="alert"
+        aria-label="Erro ao carregar painel da federação"
+        className="relative overflow-hidden rounded-2xl border border-destructive/40 bg-bento-card p-6 shadow-xl md:p-8"
+      >
+        <div
+          aria-hidden="true"
+          className="absolute inset-x-0 top-0 h-1 bg-destructive"
+        />
+        <div className="relative z-10 flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
+          <div className="flex items-start gap-3">
+            <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-destructive/35 bg-destructive/10 text-destructive">
+              <AlertTriangle className="size-5" aria-hidden="true" />
+            </div>
+            <div className="space-y-1">
+              <h1 className="font-heading text-lg font-black uppercase tracking-tight text-foreground">
+                Falha ao carregar o painel
+              </h1>
+              <p className="max-w-xl font-sans text-xs leading-relaxed text-muted-foreground">
+                {message}
+              </p>
+            </div>
+          </div>
+
+          <Button
+            type="button"
+            variant="outline"
+            onClick={onRetry}
+            className="h-10 cursor-pointer gap-2 border-destructive/40 bg-card px-4 font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <RefreshCw className="size-4" aria-hidden="true" />
+            <span>Tentar novamente</span>
+          </Button>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 export function ActiveFederationDashboard() {
   const {
     isHydrated,
+    dashboardError,
+    retryDashboard,
     memberships,
     activeMembership,
     scenario,
@@ -139,6 +191,12 @@ export function ActiveFederationDashboard() {
 
   if (!isHydrated) {
     return <DashboardLoadingSkeleton />;
+  }
+
+  if (dashboardError) {
+    return (
+      <DashboardErrorState message={dashboardError} onRetry={retryDashboard} />
+    );
   }
 
   if (!activeMembership || !scenario) {

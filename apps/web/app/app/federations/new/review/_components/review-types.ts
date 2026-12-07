@@ -3,13 +3,18 @@ import {
   type ClubAssignmentMode,
   type ClubAssignmentPolicy,
 } from "../../../_shared/club-assignment";
-import { getDefaultSelectedPlayerIds } from "../../_shared/default-player-pool";
+import {
+  getDefaultSelectedPlayerIds,
+  selectDefaultCatalogClubIds,
+  selectDefaultCatalogPlayerIds,
+} from "../../_shared/default-player-pool";
 import {
   AVAILABLE_CLUBS,
   INITIAL_OVERALL_RULES,
   INITIAL_POSITION_COUNTS,
   INITIAL_PRE_ALLOCATED_PLAYERS,
   INITIAL_SELECTED_CLUB_IDS,
+  type FederationClub,
   type OverallDistributionRule,
   type OptFileStatus,
   type PositionCounts,
@@ -87,6 +92,7 @@ export interface ReviewIdentityConfig {
 }
 
 export interface Step1ReviewSnapshot {
+  optSnapshotId?: string | null;
   optStatus: OptFileStatus;
   optFileName: string | null;
   positionCounts: PositionCounts;
@@ -221,6 +227,7 @@ export interface FederationDeployManifest extends FederationDeployManifestPayloa
 
 export interface DeployedFederationReceipt {
   federationId: string;
+  seasonId?: string;
   federationName: string;
   slug: string;
   seasonName: string;
@@ -278,7 +285,10 @@ export function createInitialReviewIdentity(
     slug: slugifyFederationName(defaultName),
     slugTouched: false,
     seasonName: "Temporada 01 — 2026",
-    patchLabel: optFileName?.trim() || "PES 6 Vanilla",
+    patchLabel: (optFileName?.trim() || "PES 6 Vanilla").slice(
+      0,
+      MAX_PATCH_LABEL_LENGTH,
+    ),
     description: "",
     visibility: "request",
     launchMode: "open_registrations",
@@ -290,8 +300,27 @@ export function createInitialReviewIdentity(
 
 export function createDefaultStep1Snapshot(
   allPlayers: readonly TablePlayer[],
+  catalogClubs?: readonly FederationClub[],
+  optSnapshotId?: string | null,
 ): Step1ReviewSnapshot {
+  if (catalogClubs) {
+    return {
+      optSnapshotId: optSnapshotId ?? null,
+      optStatus: "idle",
+      optFileName: null,
+      positionCounts: { ...INITIAL_POSITION_COUNTS },
+      selectedClubIds: selectDefaultCatalogClubIds(catalogClubs),
+      selectedPlayerIds: selectDefaultCatalogPlayerIds(allPlayers),
+      overallRules: INITIAL_OVERALL_RULES.map((rule) => ({
+        ...rule,
+        range: { ...rule.range },
+      })),
+      preAllocatedPlayers: [],
+    };
+  }
+
   return {
+    optSnapshotId: null,
     optStatus: "idle",
     optFileName: null,
     positionCounts: { ...INITIAL_POSITION_COUNTS },
@@ -311,20 +340,21 @@ export function createDefaultStep1Snapshot(
 export function buildFinancesContexts(
   step1: Step1ReviewSnapshot,
   step2: Step2ReviewSnapshot,
+  catalogClubs: readonly FederationClub[] = AVAILABLE_CLUBS,
 ): {
   divisions: WizardDivisionContext[];
   cups: WizardCupContext[];
   clubs: WizardClubContext[];
 } {
   const clubIdSet = new Set(step1.selectedClubIds);
-  const clubs: WizardClubContext[] = AVAILABLE_CLUBS.filter((club) =>
-    clubIdSet.has(club.id),
-  ).map((club) => ({
-    id: club.id,
-    name: club.name,
-    abbreviation: club.abbreviation,
-    logoUrl: club.logoUrl,
-  }));
+  const clubs: WizardClubContext[] = catalogClubs
+    .filter((club) => clubIdSet.has(club.id))
+    .map((club) => ({
+      id: club.id,
+      name: club.name,
+      abbreviation: club.abbreviation,
+      logoUrl: club.logoUrl,
+    }));
 
   const divisions: WizardDivisionContext[] = step2.leagues.map((league) => ({
     id: league.id,
@@ -409,6 +439,7 @@ export function buildOperationsContexts(
 export function buildDraftSetupContext(
   snapshot: Pick<ReviewHydratedSnapshot, "step1" | "step2" | "step3" | "step4">,
   allPlayers: readonly TablePlayer[],
+  catalogClubs: readonly FederationClub[] = AVAILABLE_CLUBS,
 ): DraftSetupContext {
   const clubSet = new Set(snapshot.step1.selectedClubIds);
   const playerSet = new Set(snapshot.step1.selectedPlayerIds);
@@ -416,7 +447,7 @@ export function buildDraftSetupContext(
   return {
     optFileName: snapshot.step1.optFileName,
     positionCounts: snapshot.step1.positionCounts,
-    selectedClubs: AVAILABLE_CLUBS.filter((club) => clubSet.has(club.id)),
+    selectedClubs: catalogClubs.filter((club) => clubSet.has(club.id)),
     selectedPlayers: allPlayers.filter((player) => playerSet.has(player.id)),
     overallRules: snapshot.step1.overallRules,
     preAllocatedPlayers: snapshot.step1.preAllocatedPlayers,
@@ -435,8 +466,14 @@ export function buildDraftSetupContext(
 
 export function createDefaultReviewSnapshot(
   allPlayers: readonly TablePlayer[],
+  catalogClubs?: readonly FederationClub[],
+  optSnapshotId?: string | null,
 ): ReviewHydratedSnapshot {
-  const step1 = createDefaultStep1Snapshot(allPlayers);
+  const step1 = createDefaultStep1Snapshot(
+    allPlayers,
+    catalogClubs,
+    optSnapshotId,
+  );
   const step2: Step2ReviewSnapshot = {
     leagues: INITIAL_LEAGUES.map((league) => ({
       ...league,
@@ -449,7 +486,11 @@ export function createDefaultReviewSnapshot(
     })),
   };
 
-  const { divisions, cups, clubs } = buildFinancesContexts(step1, step2);
+  const { divisions, cups, clubs } = buildFinancesContexts(
+    step1,
+    step2,
+    catalogClubs,
+  );
   const step3 = createInitialFinancesConfig(divisions, clubs, cups);
   const step4 = createInitialOperationsConfig(step2.leagues[0]?.id);
   const step5 = createInitialDraftConfig(step1.selectedClubIds);
@@ -533,7 +574,10 @@ export function buildDeployManifest(params: {
       name: identity.federationName.trim(),
       slug: identity.slug.trim(),
       seasonName: identity.seasonName.trim(),
-      patchLabel: identity.patchLabel.trim() || "PES 6 Vanilla",
+      patchLabel: (identity.patchLabel.trim() || "PES 6 Vanilla").slice(
+        0,
+        MAX_PATCH_LABEL_LENGTH,
+      ),
       description: identity.description.trim(),
       visibility: identity.visibility,
       launchMode: identity.launchMode,
