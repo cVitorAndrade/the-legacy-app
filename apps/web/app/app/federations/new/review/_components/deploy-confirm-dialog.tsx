@@ -223,6 +223,7 @@ export function DeployConfirmDialog({
             <Button
               type="button"
               disabled={isDeploying}
+              aria-busy={isDeploying}
               onClick={onConfirm}
               className="h-10 cursor-pointer gap-2 bg-primary px-5 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_35%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
             >

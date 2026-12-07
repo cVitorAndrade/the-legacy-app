@@ -646,7 +646,7 @@ export function scrollToDraftStepSection(sectionId: DraftSectionId) {
 
 export function useDraftWizard(initialCatalog: OptionFileCatalogResponse) {
   const router = useRouter();
-  const { catalog } = useActiveOptCatalog(initialCatalog);
+  const { catalog, isSnapshotSettled } = useActiveOptCatalog(initialCatalog);
   const [state, dispatch] = useReducer(
     draftWizardReducer,
     initialCatalog,
@@ -656,6 +656,7 @@ export function useDraftWizard(initialCatalog: OptionFileCatalogResponse) {
   const rerollCountRef = useRef(1);
 
   useEffect(() => {
+    if (!isSnapshotSettled) return;
     const snapshotKey = catalog.snapshot?.id ?? "__empty__";
     if (hydratedSnapshotKeyRef.current === snapshotKey) return;
     hydratedSnapshotKeyRef.current = snapshotKey;
@@ -797,7 +798,7 @@ export function useDraftWizard(initialCatalog: OptionFileCatalogResponse) {
       hasExecutedDraw: savedHasExecuted,
       hasSavedDraft,
     });
-  }, [catalog]);
+  }, [catalog, isSnapshotSettled]);
 
   const {
     configVersion,

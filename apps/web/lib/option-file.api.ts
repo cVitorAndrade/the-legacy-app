@@ -72,9 +72,11 @@ export async function fetchDefaultOptCatalogServer(): Promise<OptionFileCatalogR
 
 export async function getOptSnapshotClient(
   snapshotId: string,
+  signal?: AbortSignal,
 ): Promise<OptionFileCatalogResponse> {
   const { data } = await api.get<OptionFileCatalogResponse>(
     `/option-file/snapshots/${encodeURIComponent(snapshotId)}`,
+    { signal },
   );
   return data;
 }

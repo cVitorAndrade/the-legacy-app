@@ -19,6 +19,8 @@ interface ReviewWizardProps {
 export function ReviewWizard({ initialCatalog }: ReviewWizardProps) {
   const {
     catalog,
+    isLoadingSnapshot,
+    snapshotLoadError,
     snapshot,
     identity,
     simulation,
@@ -115,6 +117,8 @@ export function ReviewWizard({ initialCatalog }: ReviewWizardProps) {
             manifest={manifest}
             currencySymbol={snapshot.step3.currencySymbol}
             isDeploying={isDeploying}
+            isLoadingSnapshot={isLoadingSnapshot}
+            snapshotLoadError={snapshotLoadError}
             submitError={submitError}
             onJumpToSection={scrollToReviewSection}
             onDeployClick={openConfirmDeploy}

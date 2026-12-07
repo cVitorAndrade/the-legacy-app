@@ -947,7 +947,8 @@ function extractDeployErrorMessage(error: unknown): string {
 
 export function useReviewWizard(initialCatalog: OptionFileCatalogResponse) {
   const router = useRouter();
-  const { catalog } = useActiveOptCatalog(initialCatalog);
+  const { catalog, isLoadingSnapshot, isSnapshotSettled, snapshotLoadError } =
+    useActiveOptCatalog(initialCatalog);
   const [state, dispatch] = useReducer(
     reviewWizardReducer,
     initialCatalog,
@@ -955,6 +956,7 @@ export function useReviewWizard(initialCatalog: OptionFileCatalogResponse) {
   );
   const hydratedSnapshotKeyRef = useRef<string | null>(null);
   const isMountedRef = useRef(true);
+  const deployInFlightRef = useRef(false);
   const copyTimeoutRef = useRef<number | null>(null);
 
   const clearPendingTimers = useCallback(() => {
@@ -974,6 +976,7 @@ export function useReviewWizard(initialCatalog: OptionFileCatalogResponse) {
 
   // Hidrata os 5 passos anteriores + rascunho de identidade do Passo 06 com validação Zod e reconciliação
   useEffect(() => {
+    if (!isSnapshotSettled) return;
     const snapshotKey = catalog.snapshot?.id ?? "__empty__";
     if (hydratedSnapshotKeyRef.current === snapshotKey) return;
     hydratedSnapshotKeyRef.current = snapshotKey;
@@ -997,10 +1000,7 @@ export function useReviewWizard(initialCatalog: OptionFileCatalogResponse) {
         if (parsed.success) {
           snapshot.persistedSteps.step1 = true;
           const data = parsed.data;
-          if (data.optSnapshotId !== undefined) {
-            snapshot.step1.optSnapshotId =
-              data.optSnapshotId ?? catalog.snapshot?.id ?? null;
-          }
+          snapshot.step1.optSnapshotId = catalog.snapshot?.id ?? null;
           if (data.optStatus) snapshot.step1.optStatus = data.optStatus;
           if (data.optFileName !== undefined) {
             snapshot.step1.optFileName = data.optFileName;
@@ -1162,7 +1162,9 @@ export function useReviewWizard(initialCatalog: OptionFileCatalogResponse) {
     }
 
     // Rascunho do Passo 06 (identidade/publicação)
-    let identity = createInitialReviewIdentity(snapshot.step1.optFileName);
+    let identity = createInitialReviewIdentity(
+      snapshot.step1.optFileName ?? catalog.snapshot?.name ?? null,
+    );
     try {
       const rawStep6 = window.sessionStorage.getItem(
         WIZARD_STORAGE_KEYS.step6Review,
@@ -1238,7 +1240,7 @@ export function useReviewWizard(initialCatalog: OptionFileCatalogResponse) {
       deployedReceipt,
       deployedManifest,
     });
-  }, [catalog]);
+  }, [catalog, isSnapshotSettled]);
 
   // Persiste alterações de identidade SOMENTE após hidratação concluída (nunca no 1º mount nem pós-reset)
   useEffect(() => {
@@ -1352,7 +1354,19 @@ export function useReviewWizard(initialCatalog: OptionFileCatalogResponse) {
     [],
   );
 
+  const effectiveIsLoadingSnapshot = isLoadingSnapshot || !isSnapshotSettled;
+
   const openConfirmDeploy = useCallback(() => {
+    if (effectiveIsLoadingSnapshot || deployInFlightRef.current) {
+      return;
+    }
+    if (snapshotLoadError) {
+      dispatch({
+        type: "FAIL_DEPLOY",
+        message: snapshotLoadError,
+      });
+      return;
+    }
     if (!audit.canDeploy) {
       dispatch({
         type: "FAIL_DEPLOY",
@@ -1361,17 +1375,24 @@ export function useReviewWizard(initialCatalog: OptionFileCatalogResponse) {
       return;
     }
     dispatch({ type: "SET_CONFIRM_DIALOG_OPEN", open: true });
-  }, [audit.canDeploy]);
+  }, [audit.canDeploy, effectiveIsLoadingSnapshot, snapshotLoadError]);
 
   const setConfirmDialogOpen = useCallback((open: boolean) => {
     dispatch({ type: "SET_CONFIRM_DIALOG_OPEN", open });
   }, []);
 
   const executeDeploy = useCallback(async () => {
-    if (!audit.canDeploy || state.isDeploying) {
+    if (
+      !audit.canDeploy ||
+      state.isDeploying ||
+      effectiveIsLoadingSnapshot ||
+      Boolean(snapshotLoadError) ||
+      deployInFlightRef.current
+    ) {
       return;
     }
 
+    deployInFlightRef.current = true;
     dispatch({ type: "START_DEPLOY" });
 
     try {
@@ -1379,8 +1400,7 @@ export function useReviewWizard(initialCatalog: OptionFileCatalogResponse) {
         snapshot: state.snapshot,
         identity: state.identity,
         manifest,
-        optSnapshotId:
-          state.snapshot.step1.optSnapshotId ?? catalog.snapshot?.id ?? null,
+        optSnapshotId: catalog.snapshot?.id ?? null,
       });
 
       const receipt = await deployFederationClient(payload);
@@ -1407,11 +1427,15 @@ export function useReviewWizard(initialCatalog: OptionFileCatalogResponse) {
         type: "FAIL_DEPLOY",
         message: extractDeployErrorMessage(error),
       });
+    } finally {
+      deployInFlightRef.current = false;
     }
   }, [
     audit.canDeploy,
     catalog.snapshot?.id,
+    effectiveIsLoadingSnapshot,
     manifest,
+    snapshotLoadError,
     state.identity,
     state.isDeploying,
     state.snapshot,
@@ -1527,6 +1551,8 @@ export function useReviewWizard(initialCatalog: OptionFileCatalogResponse) {
 
   return {
     catalog,
+    isLoadingSnapshot: effectiveIsLoadingSnapshot,
+    snapshotLoadError,
     snapshot: state.snapshot,
     identity: state.identity,
     simulation,

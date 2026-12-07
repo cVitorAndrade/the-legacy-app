@@ -353,7 +353,8 @@ export function useDraftSetupWizard(initialCatalog: OptionFileCatalogResponse) {
   const hydratedSnapshotKeyRef = useRef<string | null>(null);
   const [filterResetNonce, setFilterResetNonce] = useState(0);
 
-  const { catalog, setCatalog } = useActiveOptCatalog(initialCatalog);
+  const { catalog, setCatalog, isSnapshotSettled } =
+    useActiveOptCatalog(initialCatalog);
 
   const [state, dispatch] = useReducer(
     draftSetupReducer,
@@ -373,6 +374,7 @@ export function useDraftSetupWizard(initialCatalog: OptionFileCatalogResponse) {
   );
 
   useEffect(() => {
+    if (!isSnapshotSettled) return;
     const snapshotKey = catalog.snapshot?.id ?? "__empty__";
     if (hydratedSnapshotKeyRef.current === snapshotKey) return;
     hydratedSnapshotKeyRef.current = snapshotKey;
@@ -410,8 +412,7 @@ export function useDraftSetupWizard(initialCatalog: OptionFileCatalogResponse) {
       dispatch({
         type: "HYDRATE",
         payload: {
-          optSnapshotId:
-            payload.optSnapshotId ?? catalog.snapshot?.id ?? null,
+          optSnapshotId: catalog.snapshot?.id ?? null,
           optStatus: payload.optStatus,
           optFileName: payload.optFileName,
           positionCounts: payload.positionCounts,
@@ -430,7 +431,7 @@ export function useDraftSetupWizard(initialCatalog: OptionFileCatalogResponse) {
     } catch {
       // Ignora erro de parse/storage indisponível
     }
-  }, [catalog]);
+  }, [catalog, isSnapshotSettled]);
 
   const {
     optSnapshotId,
@@ -663,7 +664,7 @@ export function useDraftSetupWizard(initialCatalog: OptionFileCatalogResponse) {
     if (!validation.isValid) return;
     try {
       const payload: PersistedDraftPayload = {
-        optSnapshotId: optSnapshotId ?? catalog.snapshot?.id ?? null,
+        optSnapshotId: catalog.snapshot?.id ?? optSnapshotId ?? null,
         optStatus,
         optFileName,
         positionCounts,

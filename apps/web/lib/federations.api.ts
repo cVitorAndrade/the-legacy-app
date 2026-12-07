@@ -18,6 +18,15 @@ import type {
   ReviewHydratedSnapshot,
   ReviewIdentityConfig,
 } from "../app/app/federations/new/review/_components/review-types";
+import type { OverallDistributionRule } from "../app/app/federations/new/setup/_components/draft-setup-types";
+import type {
+  CalendarGenerationMode,
+  RoundDateModel,
+  StartTrigger,
+} from "../app/app/federations/new/competitions/_components/types";
+import type { FinancesConfig } from "../app/app/federations/new/finances/_components/finances-types";
+import type { OperationsConfig } from "../app/app/federations/new/market/_components/operations-types";
+import type { DraftConfig } from "../app/app/federations/new/draft/_components/draft-types";
 import type { FederationCatalogMetadata } from "../app/app/_components/active-federation-dashboard-utils";
 
 export interface FederationDashboardApiResponse {
@@ -82,6 +91,23 @@ export interface FederationDashboardApiResponse {
   }>;
 }
 
+export interface DeployBaseScheduleConfigPayload {
+  startTrigger: StartTrigger;
+  startDateTime: string;
+  startReferenceCompetitionId: string;
+  startAfterRound: number;
+  roundDateModel: RoundDateModel;
+  roundDurationDays: number;
+  roundOpeningWeekday: string;
+  autoOpenNextRound: boolean;
+}
+
+export interface DeployLeagueScheduleConfigPayload
+  extends DeployBaseScheduleConfigPayload {
+  calendarMode: CalendarGenerationMode;
+  alternateHomeAway: boolean;
+}
+
 export interface DeployFederationApiPayload {
   identity: {
     name: string;
@@ -98,7 +124,7 @@ export interface DeployFederationApiPayload {
     positionCounts: ReviewHydratedSnapshot["step1"]["positionCounts"];
     selectedClubIds: string[];
     selectedPlayerIds: string[];
-    overallRules: Array<Record<string, unknown>>;
+    overallRules: OverallDistributionRule[];
     preAllocatedPlayers: Array<{
       playerId: string;
       allocatedClubId: string;
@@ -127,7 +153,7 @@ export interface DeployFederationApiPayload {
       relegationDestinationId: string;
       promotionPlayoffSlots: number;
       relegationPlayoffSlots: number;
-      scheduleConfig: Record<string, unknown>;
+      scheduleConfig: DeployLeagueScheduleConfigPayload;
     }>;
     cups: Array<{
       id: string;
@@ -158,12 +184,12 @@ export interface DeployFederationApiPayload {
           | "cup_champion"
           | "all_federation"
           | "manual_invite";
-        sourceCompetitionId: string;
+        sourceCompetitionId?: string;
         positionFrom: number;
         slotsCount: number;
         entryStage: "initial" | "knockout_bye";
       }>;
-      scheduleConfig: Record<string, unknown>;
+      scheduleConfig: DeployBaseScheduleConfigPayload;
     }>;
   };
   finances: {
@@ -173,10 +199,10 @@ export interface DeployFederationApiPayload {
     clubBudgets: Record<string, number>;
     currencyPreset: string;
     currencySymbol: string;
-    rawConfig: Record<string, unknown>;
+    rawConfig: FinancesConfig;
   };
   operations: {
-    rawConfig: Record<string, unknown>;
+    rawConfig: OperationsConfig;
   };
   draft: {
     engineVersion: string;
@@ -190,10 +216,10 @@ export interface DeployFederationApiPayload {
         playerIds: string[];
       }>;
     } | null;
-    rawConfig: Record<string, unknown>;
+    rawConfig: DraftConfig;
   };
   manifestFingerprint: string;
-  manifestSnapshot: Record<string, unknown>;
+  manifestSnapshot: FederationDeployManifest;
 }
 
 function getServerApiBaseUrl(): string {
@@ -251,13 +277,35 @@ export function buildDeployFederationApiPayload(params: {
   optSnapshotId: string | null;
 }): DeployFederationApiPayload {
   const { snapshot, identity, manifest, optSnapshotId } = params;
+  const selectedClubIdSet = new Set(snapshot.step1.selectedClubIds);
+  const selectedPlayerIdSet = new Set(snapshot.step1.selectedPlayerIds);
+  const seenPreAllocatedPlayerIds = new Set<string>();
+  const activePreAllocatedPlayers: Array<{
+    playerId: string;
+    allocatedClubId: string;
+  }> = [];
+
+  for (const alloc of snapshot.step1.preAllocatedPlayers) {
+    if (
+      !selectedClubIdSet.has(alloc.allocatedClubId) ||
+      !selectedPlayerIdSet.has(alloc.playerId) ||
+      seenPreAllocatedPlayerIds.has(alloc.playerId)
+    ) {
+      continue;
+    }
+    seenPreAllocatedPlayerIds.add(alloc.playerId);
+    activePreAllocatedPlayers.push({
+      playerId: alloc.playerId,
+      allocatedClubId: alloc.allocatedClubId,
+    });
+  }
 
   return {
     identity: {
       name: identity.federationName.trim(),
       slug: identity.slug.trim(),
       seasonName: identity.seasonName.trim(),
-      patchLabel: identity.patchLabel.trim() || "PES 6 Vanilla",
+      patchLabel: (identity.patchLabel.trim() || "PES 6 Vanilla").slice(0, 48),
       description: identity.description.trim(),
       visibility: identity.visibility,
       launchMode: identity.launchMode,
@@ -273,10 +321,7 @@ export function buildDeployFederationApiPayload(params: {
         range: { min: rule.range.min, max: rule.range.max },
         quantity: rule.quantity,
       })),
-      preAllocatedPlayers: snapshot.step1.preAllocatedPlayers.map((alloc) => ({
-        playerId: alloc.playerId,
-        allocatedClubId: alloc.allocatedClubId,
-      })),
+      preAllocatedPlayers: activePreAllocatedPlayers,
     },
     competitions: {
       leagues: snapshot.step2.leagues.map((league) => ({
@@ -336,13 +381,27 @@ export function buildDeployFederationApiPayload(params: {
         seedingMode: cup.seedingMode,
         thirdPlaceMatch: cup.thirdPlaceMatch,
         tiebreakers: cup.tiebreakers.map((item) => item.id),
-        qualificationRules: cup.qualificationRules.map((rule) => ({
-          sourceType: rule.sourceType,
-          sourceCompetitionId: rule.sourceCompetitionId,
-          positionFrom: rule.positionFrom,
-          slotsCount: rule.slotsCount,
-          entryStage: rule.entryStage,
-        })),
+        qualificationRules: cup.qualificationRules.map((rule) => {
+          const requiresCompetitionRef =
+            rule.sourceType === "league_positions" ||
+            rule.sourceType === "league_all" ||
+            rule.sourceType === "cup_champion";
+          const trimmedSourceId = rule.sourceCompetitionId.trim();
+          const hasValidCompetitionRef =
+            requiresCompetitionRef &&
+            trimmedSourceId.length > 0 &&
+            trimmedSourceId !== "none";
+
+          return {
+            sourceType: rule.sourceType,
+            ...(hasValidCompetitionRef
+              ? { sourceCompetitionId: trimmedSourceId }
+              : {}),
+            positionFrom: rule.positionFrom,
+            slotsCount: rule.slotsCount,
+            entryStage: rule.entryStage,
+          };
+        }),
         scheduleConfig: {
           startTrigger: cup.startTrigger,
           startDateTime: cup.startDateTime,
@@ -362,10 +421,10 @@ export function buildDeployFederationApiPayload(params: {
       clubBudgets: { ...snapshot.step3.clubBudgets },
       currencyPreset: snapshot.step3.currencyPreset,
       currencySymbol: snapshot.step3.currencySymbol.trim() || "€",
-      rawConfig: snapshot.step3 as unknown as Record<string, unknown>,
+      rawConfig: snapshot.step3,
     },
     operations: {
-      rawConfig: snapshot.step4 as unknown as Record<string, unknown>,
+      rawConfig: snapshot.step4,
     },
     draft: {
       engineVersion: manifest.draft.engineVersion,
@@ -381,10 +440,10 @@ export function buildDeployFederationApiPayload(params: {
             })),
           }
         : null,
-      rawConfig: snapshot.step5 as unknown as Record<string, unknown>,
+      rawConfig: snapshot.step5,
     },
     manifestFingerprint: manifest.fingerprint,
-    manifestSnapshot: manifest as unknown as Record<string, unknown>,
+    manifestSnapshot: manifest,
   };
 }
 

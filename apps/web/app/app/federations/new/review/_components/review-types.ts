@@ -227,6 +227,7 @@ export interface FederationDeployManifest extends FederationDeployManifestPayloa
 
 export interface DeployedFederationReceipt {
   federationId: string;
+  seasonId?: string;
   federationName: string;
   slug: string;
   seasonName: string;
@@ -284,7 +285,10 @@ export function createInitialReviewIdentity(
     slug: slugifyFederationName(defaultName),
     slugTouched: false,
     seasonName: "Temporada 01 — 2026",
-    patchLabel: optFileName?.trim() || "PES 6 Vanilla",
+    patchLabel: (optFileName?.trim() || "PES 6 Vanilla").slice(
+      0,
+      MAX_PATCH_LABEL_LENGTH,
+    ),
     description: "",
     visibility: "request",
     launchMode: "open_registrations",
@@ -570,7 +574,10 @@ export function buildDeployManifest(params: {
       name: identity.federationName.trim(),
       slug: identity.slug.trim(),
       seasonName: identity.seasonName.trim(),
-      patchLabel: identity.patchLabel.trim() || "PES 6 Vanilla",
+      patchLabel: (identity.patchLabel.trim() || "PES 6 Vanilla").slice(
+        0,
+        MAX_PATCH_LABEL_LENGTH,
+      ),
       description: identity.description.trim(),
       visibility: identity.visibility,
       launchMode: identity.launchMode,

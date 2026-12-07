@@ -138,4 +138,136 @@ describe("federations.api mappers", () => {
     assert.equal(payload.competitions.cups.length, snapshot.step2.cups.length);
     assert.equal(payload.finances.currencySymbol, snapshot.step3.currencySymbol);
   });
+
+  it("filters orphaned, unpooled and duplicate preAllocatedPlayers and caps patchLabel to 48 chars", () => {
+    const samplePlayers = Array.from({ length: 30 }, (_, idx) => ({
+      id: String(idx + 1),
+      name: `Player ${idx + 1}`,
+      nationality: "Brazil",
+      originalClub: "Arsenal",
+      overall: 80,
+      position: idx < 4 ? "GK" : "CF",
+    }));
+    const sampleClubs = [
+      { id: "20", name: "Arsenal", abbreviation: "ARS", logoUrl: "" },
+      { id: "21", name: "Chelsea", abbreviation: "CHE", logoUrl: "" },
+    ];
+    const snapshot = createDefaultReviewSnapshot(samplePlayers, sampleClubs, "snap-1");
+    snapshot.step1.selectedClubIds = ["20", "21"];
+    snapshot.step1.selectedPlayerIds = samplePlayers.slice(0, 24).map((p) => p.id);
+    snapshot.step1.preAllocatedPlayers = [
+      {
+        id: "a1",
+        playerId: "1",
+        name: "Player 1",
+        positions: ["GK"],
+        allocatedClubId: "20",
+        allocatedAt: "Arsenal",
+        overall: 80,
+      },
+      {
+        id: "a2-dup",
+        playerId: "1",
+        name: "Player 1",
+        positions: ["GK"],
+        allocatedClubId: "21",
+        allocatedAt: "Chelsea",
+        overall: 80,
+      },
+      {
+        id: "a3-orphan-club",
+        playerId: "2",
+        name: "Player 2",
+        positions: ["GK"],
+        allocatedClubId: "999",
+        allocatedAt: "Inactive",
+        overall: 80,
+      },
+      {
+        id: "a4-outside-pool",
+        playerId: "29",
+        name: "Player 29",
+        positions: ["CF"],
+        allocatedClubId: "21",
+        allocatedAt: "Chelsea",
+        overall: 80,
+      },
+    ];
+
+    const identity = {
+      ...createInitialReviewIdentity("X".repeat(80)),
+      patchLabel: "PATCH-MUITO-LONGO-QUE-ULTRAPASSA-QUARENTA-E-OITO-CARACTERES.opt",
+    };
+    const manifest = buildDeployManifest({
+      snapshot,
+      identity,
+      simulation: null,
+    });
+    const payload = buildDeployFederationApiPayload({
+      snapshot,
+      identity,
+      manifest,
+      optSnapshotId: "snap-1",
+    });
+
+    assert.deepEqual(payload.setup.preAllocatedPlayers, [
+      { playerId: "1", allocatedClubId: "20" },
+    ]);
+    assert.equal(payload.identity.patchLabel.length, 48);
+  });
+
+  it("omits sourceCompetitionId for all_federation and manual_invite cup qualification rules while keeping league refs", () => {
+    const samplePlayers = Array.from({ length: 30 }, (_, idx) => ({
+      id: String(idx + 1),
+      name: `Player ${idx + 1}`,
+      nationality: "Brazil",
+      originalClub: "Arsenal",
+      overall: 80,
+      position: idx < 4 ? "GK" : "CF",
+    }));
+    const snapshot = createDefaultReviewSnapshot(samplePlayers);
+    snapshot.step2.cups[0]!.qualificationRules = [
+      {
+        id: "r-all",
+        sourceType: "all_federation",
+        sourceCompetitionId: "all",
+        positionFrom: 1,
+        slotsCount: 8,
+        entryStage: "initial",
+      },
+      {
+        id: "r-manual",
+        sourceType: "manual_invite",
+        sourceCompetitionId: "manual",
+        positionFrom: 1,
+        slotsCount: 4,
+        entryStage: "initial",
+      },
+      {
+        id: "r-league",
+        sourceType: "league_positions",
+        sourceCompetitionId: "league-serie-a",
+        positionFrom: 1,
+        slotsCount: 4,
+        entryStage: "knockout_bye",
+      },
+    ];
+    const identity = createInitialReviewIdentity("KONAMI-WIN32PES6OPT");
+    const manifest = buildDeployManifest({
+      snapshot,
+      identity,
+      simulation: null,
+    });
+    const payload = buildDeployFederationApiPayload({
+      snapshot,
+      identity,
+      manifest,
+      optSnapshotId: "snap-1",
+    });
+
+    const rules = payload.competitions.cups[0]!.qualificationRules;
+    assert.equal("sourceCompetitionId" in rules[0]!, false);
+    assert.equal("sourceCompetitionId" in rules[1]!, false);
+    assert.equal(rules[2]!.sourceCompetitionId, "league-serie-a");
+  });
 });

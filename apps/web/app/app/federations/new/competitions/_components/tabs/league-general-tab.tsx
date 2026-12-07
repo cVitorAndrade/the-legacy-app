@@ -55,8 +55,11 @@ export function LeagueGeneralTab({
     league.format === "round_trip" ? roundTripRounds : singleRounds;
   const isOddClubs = league.clubsCount % 2 !== 0;
 
-  const isNameInvalid = league.name.trim().length < 2;
-  const isAcronymInvalid = league.acronym.trim().length < 2;
+  const trimmedNameLength = league.name.trim().length;
+  const trimmedAcronymLength = league.acronym.trim().length;
+  const isNameInvalid = trimmedNameLength < 2 || trimmedNameLength > 60;
+  const isAcronymInvalid =
+    trimmedAcronymLength < 2 || trimmedAcronymLength > 10;
 
   return (
     <div className="flex flex-col gap-5 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 duration-200">
@@ -76,6 +79,7 @@ export function LeagueGeneralTab({
             <Input
               id={`${league.id}-name`}
               value={league.name}
+              maxLength={60}
               onChange={(e) => onUpdate({ name: e.target.value })}
               placeholder="Ex.: Série A Elite"
               aria-invalid={isNameInvalid}
@@ -94,7 +98,7 @@ export function LeagueGeneralTab({
                 role="alert"
                 className="text-[11px] font-medium text-destructive"
               >
-                Informe pelo menos 2 caracteres para o nome da liga.
+                Informe de 2 a 60 caracteres para o nome da liga.
               </p>
             )}
           </div>
@@ -109,7 +113,7 @@ export function LeagueGeneralTab({
             <Input
               id={`${league.id}-acronym`}
               value={league.acronym}
-              maxLength={6}
+              maxLength={10}
               onChange={(e) =>
                 onUpdate({ acronym: e.target.value.toUpperCase() })
               }
@@ -130,7 +134,7 @@ export function LeagueGeneralTab({
                 role="alert"
                 className="text-[11px] font-medium text-destructive"
               >
-                Informe uma sigla com 2 a 6 caracteres.
+                Informe uma sigla com 2 a 10 caracteres.
               </p>
             )}
           </div>

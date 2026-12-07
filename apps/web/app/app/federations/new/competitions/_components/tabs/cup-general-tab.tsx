@@ -78,8 +78,11 @@ const SEEDING_OPTIONS: {
 ];
 
 export function CupGeneralTab({ cup, onUpdate, onRemove }: CupGeneralTabProps) {
-  const isNameInvalid = cup.name.trim().length < 2;
-  const isAcronymInvalid = cup.acronym.trim().length < 2;
+  const trimmedNameLength = cup.name.trim().length;
+  const trimmedAcronymLength = cup.acronym.trim().length;
+  const isNameInvalid = trimmedNameLength < 2 || trimmedNameLength > 60;
+  const isAcronymInvalid =
+    trimmedAcronymLength < 2 || trimmedAcronymLength > 10;
 
   const knockoutPhases = calculateKnockoutPhases(cup.totalSlots);
   const maxGroups = Math.max(2, Math.floor(cup.totalSlots / 2));
@@ -117,6 +120,7 @@ export function CupGeneralTab({ cup, onUpdate, onRemove }: CupGeneralTabProps) {
             <Input
               id={`${cup.id}-name`}
               value={cup.name}
+              maxLength={60}
               onChange={(e) => onUpdate({ name: e.target.value })}
               placeholder="Ex.: Copa Nacional"
               aria-invalid={isNameInvalid}
@@ -135,7 +139,7 @@ export function CupGeneralTab({ cup, onUpdate, onRemove }: CupGeneralTabProps) {
                 role="alert"
                 className="text-[11px] font-medium text-destructive"
               >
-                Informe pelo menos 2 caracteres.
+                Informe de 2 a 60 caracteres.
               </p>
             )}
           </div>
@@ -150,7 +154,7 @@ export function CupGeneralTab({ cup, onUpdate, onRemove }: CupGeneralTabProps) {
             <Input
               id={`${cup.id}-acronym`}
               value={cup.acronym}
-              maxLength={6}
+              maxLength={10}
               onChange={(e) =>
                 onUpdate({ acronym: e.target.value.toUpperCase() })
               }
@@ -171,7 +175,7 @@ export function CupGeneralTab({ cup, onUpdate, onRemove }: CupGeneralTabProps) {
                 role="alert"
                 className="text-[11px] font-medium text-destructive"
               >
-                Informe 2 a 6 caracteres.
+                Informe 2 a 10 caracteres.
               </p>
             )}
           </div>

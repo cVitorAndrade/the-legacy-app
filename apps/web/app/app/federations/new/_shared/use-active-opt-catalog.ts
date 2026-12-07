@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   getOptSnapshotClient,
   type OptionFileCatalogResponse,
@@ -31,44 +31,106 @@ function readPersistedOptSnapshotId(): string | null {
 
 export function useActiveOptCatalog(initialCatalog: OptionFileCatalogResponse) {
   const isAuthHydrated = useAuthStore((state) => state.isHydrated);
-  const accessToken = useAuthStore((state) => state.accessToken);
-  const [catalog, setCatalog] =
+  const hasAccessToken = useAuthStore((state) => Boolean(state.accessToken));
+
+  const [catalog, setCatalogState] =
     useState<OptionFileCatalogResponse>(initialCatalog);
   const [isLoadingSnapshot, setIsLoadingSnapshot] = useState(false);
+  const [isSnapshotSettled, setIsSnapshotSettled] = useState(false);
+  const [snapshotLoadError, setSnapshotLoadError] = useState<string | null>(
+    null,
+  );
+
+  const requestSeqRef = useRef(0);
+  const activeAbortRef = useRef<AbortController | null>(null);
+  const loadedSnapshotIdRef = useRef<string | null>(
+    initialCatalog.snapshot?.id ?? null,
+  );
+
+  const setCatalog = useCallback((nextCatalog: OptionFileCatalogResponse) => {
+    requestSeqRef.current += 1;
+    activeAbortRef.current?.abort();
+    activeAbortRef.current = null;
+    loadedSnapshotIdRef.current = nextCatalog.snapshot?.id ?? null;
+    setCatalogState(nextCatalog);
+    setSnapshotLoadError(null);
+    setIsLoadingSnapshot(false);
+    setIsSnapshotSettled(true);
+  }, []);
 
   useEffect(() => {
-    if (!isAuthHydrated || !accessToken) return;
-
     const persistedSnapshotId = readPersistedOptSnapshotId();
-    if (!persistedSnapshotId) return;
-    if (persistedSnapshotId === initialCatalog.snapshot?.id) return;
+
+    if (
+      !persistedSnapshotId ||
+      persistedSnapshotId === loadedSnapshotIdRef.current
+    ) {
+      setIsLoadingSnapshot(false);
+      setIsSnapshotSettled(true);
+      return;
+    }
+
+    if (!isAuthHydrated) {
+      setIsLoadingSnapshot(true);
+      setIsSnapshotSettled(false);
+      return;
+    }
+
+    if (!hasAccessToken) {
+      setIsLoadingSnapshot(false);
+      setIsSnapshotSettled(true);
+      setSnapshotLoadError(
+        "Sua sessão expirou ao carregar o Option File salvo. Faça login novamente ou importe o arquivo .opt no Passo 01.",
+      );
+      return;
+    }
+
+    const seq = ++requestSeqRef.current;
+    activeAbortRef.current?.abort();
+    const controller = new AbortController();
+    activeAbortRef.current = controller;
 
     let cancelled = false;
     setIsLoadingSnapshot(true);
+    setIsSnapshotSettled(false);
+    setSnapshotLoadError(null);
 
-    void getOptSnapshotClient(persistedSnapshotId)
+    void getOptSnapshotClient(persistedSnapshotId, controller.signal)
       .then((loaded) => {
-        if (!cancelled) {
-          setCatalog(loaded);
-        }
+        if (cancelled || requestSeqRef.current !== seq) return;
+        loadedSnapshotIdRef.current = loaded.snapshot?.id ?? null;
+        setCatalogState(loaded);
+        setSnapshotLoadError(null);
       })
       .catch(() => {
-        // Mantém o catálogo padrão se o snapshot salvo não existir mais
+        if (cancelled || requestSeqRef.current !== seq) return;
+        setSnapshotLoadError(
+          "Não foi possível carregar o Option File customizado desta sessão. Volte ao Passo 01 e reimporte o arquivo .opt antes de publicar.",
+        );
       })
       .finally(() => {
-        if (!cancelled) {
-          setIsLoadingSnapshot(false);
+        if (cancelled || requestSeqRef.current !== seq) return;
+        if (activeAbortRef.current === controller) {
+          activeAbortRef.current = null;
         }
+        setIsLoadingSnapshot(false);
+        setIsSnapshotSettled(true);
       });
 
     return () => {
       cancelled = true;
+      controller.abort();
+      if (activeAbortRef.current === controller) {
+        activeAbortRef.current = null;
+      }
     };
-  }, [initialCatalog.snapshot?.id, isAuthHydrated, accessToken]);
+  }, [initialCatalog.snapshot?.id, isAuthHydrated, hasAccessToken]);
 
   return {
     catalog,
     setCatalog,
     isLoadingSnapshot,
+    isSnapshotSettled,
+    snapshotLoadError,
   };
 }

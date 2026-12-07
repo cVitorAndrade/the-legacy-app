@@ -933,7 +933,7 @@ function extractMaxIdSuffix(ids: string[], fallback: number): number {
 
 export function useFinancesWizard(initialCatalog: OptionFileCatalogResponse) {
   const router = useRouter();
-  const { catalog } = useActiveOptCatalog(initialCatalog);
+  const { catalog, isSnapshotSettled } = useActiveOptCatalog(initialCatalog);
   const [state, dispatch] = useReducer(
     financesWizardReducer,
     initialCatalog,
@@ -943,6 +943,7 @@ export function useFinancesWizard(initialCatalog: OptionFileCatalogResponse) {
   const hydratedSnapshotKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
+    if (!isSnapshotSettled) return;
     const snapshotKey = catalog.snapshot?.id ?? "__empty__";
     if (hydratedSnapshotKeyRef.current === snapshotKey) return;
     hydratedSnapshotKeyRef.current = snapshotKey;
@@ -1093,7 +1094,7 @@ export function useFinancesWizard(initialCatalog: OptionFileCatalogResponse) {
       configPatch: savedConfigPatch,
       hasSavedDraft,
     });
-  }, [catalog]);
+  }, [catalog, isSnapshotSettled]);
 
   const validation = useMemo(
     () =>
