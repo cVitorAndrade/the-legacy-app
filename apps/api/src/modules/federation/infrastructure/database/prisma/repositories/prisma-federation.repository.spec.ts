@@ -1,3 +1,4 @@
+import { FederationSlugAlreadyExistsError } from 'src/modules/federation/application/errors/federation-slug-already-exists.error';
 import { FederationInvite } from 'src/modules/federation/domain/entities/federation-invite.entity';
 import { FederationMember } from 'src/modules/federation/domain/entities/federation-member.entity';
 import { Federation } from 'src/modules/federation/domain/entities/federation.entity';
@@ -125,5 +126,52 @@ describe('Prisma Federation Repositories', () => {
     expect(invFindUnique).toHaveBeenCalledWith({
       where: { code: 'LGCY-AAAA-BBBB' },
     });
+  });
+
+  it('traduz violação única P2002 em slug para FederationSlugAlreadyExistsError (meta.target e driverAdapterError) e propaga outros P2002', async () => {
+    const fed = new Federation({
+      ownerId: 'user-1',
+      name: 'Liga Concorrente',
+      slug: 'liga-concorrente',
+      visibility: 'public',
+      status: 'open',
+      clubAssignmentMode: 'self_pick',
+      clubAssignmentPolicy: {
+        mode: 'self_pick',
+        allowPreferenceList: true,
+        restrictNewcomersToLowestDivision: false,
+        hidePreDrawnRoster: true,
+        respectDivisionsOnDraw: true,
+        allowWaitlistWhenFull: true,
+        allowSpectatorOrAdminWithoutClub: true,
+      },
+    });
+
+    fedCreate.mockRejectedValueOnce({
+      code: 'P2002',
+      meta: { target: ['slug'] },
+    });
+    await expect(fedRepo.create(fed)).rejects.toBeInstanceOf(
+      FederationSlugAlreadyExistsError,
+    );
+
+    fedCreate.mockRejectedValueOnce({
+      code: 'P2002',
+      meta: {
+        driverAdapterError: {
+          cause: { constraint: { fields: ['slug'] } },
+        },
+      },
+    });
+    await expect(fedRepo.create(fed)).rejects.toBeInstanceOf(
+      FederationSlugAlreadyExistsError,
+    );
+
+    const otherUniqueError = {
+      code: 'P2002',
+      meta: { target: ['id'] },
+    };
+    fedCreate.mockRejectedValueOnce(otherUniqueError);
+    await expect(fedRepo.create(fed)).rejects.toBe(otherUniqueError);
   });
 });

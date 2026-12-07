@@ -98,4 +98,64 @@ describe('ProvisionSeasonCompetitionsUseCase', () => {
 
     expect(createComps).not.toHaveBeenCalled();
   });
+
+  it('resolve sourceCompetitionId como null para regras all_federation e manual_invite mesmo com placeholders "all"/"manual"', async () => {
+    const now = new Date('2026-12-07T00:00:00.000Z');
+
+    await useCase.execute({
+      federationId: 'fed-1',
+      seasonId: 'season-1',
+      leagues: [
+        {
+          id: 'league-1',
+          name: 'Série A',
+          acronym: 'SRA',
+          divisionLevel: 1,
+          clubsCount: 8,
+          color: '#9cff93',
+          leagueFormat: 'points',
+          format: 'round_trip',
+        },
+      ],
+      cups: [
+        {
+          id: 'cup-open',
+          name: 'Copa Geral',
+          acronym: 'CPG',
+          category: 'main',
+          color: '#00e3fd',
+          totalSlots: 8,
+          cupFormat: 'knockout',
+          qualificationRules: [
+            {
+              sourceType: 'all_federation',
+              sourceCompetitionId: 'all',
+              positionFrom: 1,
+              slotsCount: 6,
+              entryStage: 'initial',
+            },
+            {
+              sourceType: 'manual_invite',
+              sourceCompetitionId: 'manual',
+              positionFrom: 1,
+              slotsCount: 2,
+              entryStage: 'initial',
+            },
+          ],
+        },
+      ],
+      createdAt: now,
+    });
+
+    const persistedRules = (
+      createRules.mock.calls[0] as [
+        Array<{ sourceType: string; sourceCompetitionId: string | null }>,
+      ]
+    )[0];
+    expect(persistedRules).toHaveLength(2);
+    expect(persistedRules[0].sourceType).toBe('all_federation');
+    expect(persistedRules[0].sourceCompetitionId).toBeNull();
+    expect(persistedRules[1].sourceType).toBe('manual_invite');
+    expect(persistedRules[1].sourceCompetitionId).toBeNull();
+  });
 });

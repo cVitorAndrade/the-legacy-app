@@ -45,7 +45,7 @@ import { Clock } from 'src/shared/domain/protocols/clock.protocol';
 import { Random } from 'src/shared/domain/protocols/random.protocol';
 import { JsonObject } from 'src/shared/domain/types/json.type';
 
-const DEFAULT_PLATFORM_BUDGET = 50_000_000;
+const DEFAULT_PLATFORM_BUDGET = 100_000_000;
 const PES6_MAX_CLUB_SQUAD_SIZE = 32;
 const INVITE_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
@@ -108,6 +108,15 @@ export interface DeployCupInput {
   scheduleConfig?: JsonObject;
 }
 
+export interface DeployOverallRuleInput {
+  id: string;
+  range: {
+    min: number;
+    max: number;
+  };
+  quantity: number;
+}
+
 export interface DeployPreAllocationInput {
   playerId: string;
   allocatedClubId: string;
@@ -141,7 +150,7 @@ export interface DeployFederationRequest {
     };
     selectedClubIds: string[];
     selectedPlayerIds: string[];
-    overallRules: JsonObject[];
+    overallRules: DeployOverallRuleInput[];
     preAllocatedPlayers: DeployPreAllocationInput[];
   };
   competitions: {
@@ -287,25 +296,6 @@ function pickNextFreeShirtNumber(
   );
 }
 
-function isPrismaUniqueSlugViolation(error: unknown): boolean {
-  if (typeof error !== 'object' || error === null) {
-    return false;
-  }
-  const code = (error as { code?: unknown }).code;
-  if (code !== 'P2002') {
-    return false;
-  }
-  const meta = (error as { meta?: { target?: unknown } }).meta;
-  const target = meta?.target;
-  if (Array.isArray(target)) {
-    return target.includes('slug');
-  }
-  if (typeof target === 'string') {
-    return target.includes('slug');
-  }
-  return true;
-}
-
 @Injectable()
 export class DeployFederationUseCase {
   constructor(
@@ -355,6 +345,21 @@ export class DeployFederationUseCase {
       );
     }
 
+    const seenCompetitionIds = new Set<string>();
+    for (const comp of [
+      ...request.competitions.leagues,
+      ...request.competitions.cups,
+    ]) {
+      const normalizedCompId = comp.id.trim();
+      if (seenCompetitionIds.has(normalizedCompId)) {
+        throw new InvalidDeployManifestError(
+          `Identificador de competição duplicado: "${normalizedCompId}".`,
+          { competitionId: normalizedCompId },
+        );
+      }
+      seenCompetitionIds.add(normalizedCompId);
+    }
+
     const totalPerClub =
       request.setup.positionCounts.goalkeepers +
       request.setup.positionCounts.defenders +
@@ -364,6 +369,23 @@ export class DeployFederationUseCase {
     if (totalPerClub < 11 || totalPerClub > PES6_MAX_CLUB_SQUAD_SIZE) {
       throw new InvalidDeployManifestError(
         `O tamanho do elenco configurado (${totalPerClub}) deve estar entre 11 e ${PES6_MAX_CLUB_SQUAD_SIZE} jogadores.`,
+      );
+    }
+
+    let totalOverallRuleSlots = 0;
+    for (const rule of request.setup.overallRules) {
+      if (rule.range.min > rule.range.max) {
+        throw new InvalidDeployManifestError(
+          `Faixa de Overall inválida em "${rule.id}": o mínimo (${rule.range.min}) não pode ser maior que o máximo (${rule.range.max}).`,
+          { ruleId: rule.id },
+        );
+      }
+      totalOverallRuleSlots += rule.quantity;
+    }
+
+    if (totalOverallRuleSlots > totalPerClub) {
+      throw new InvalidDeployManifestError(
+        `A soma das cotas de Overall (${totalOverallRuleSlots}) excede o tamanho do elenco por clube (${totalPerClub}).`,
       );
     }
 
@@ -550,6 +572,39 @@ export class DeployFederationUseCase {
       registerAssignment(preAlloc.allocatedClubId, preAlloc.playerId);
     }
 
+    const positionLimitByCategory: Record<Pes6PositionCategory, number> = {
+      GK: request.setup.positionCounts.goalkeepers,
+      DEF: request.setup.positionCounts.defenders,
+      MID: request.setup.positionCounts.midfielders,
+      FWD: request.setup.positionCounts.forwards,
+    };
+
+    // Revalida cotas das pré-alocações por clube mesmo em modo post_deploy
+    for (const { sourceClubId, optClub } of selectedOptClubs) {
+      const preAssigned = playersBySourceClubId.get(sourceClubId) ?? [];
+      if (preAssigned.length > totalPerClub) {
+        throw new InvalidDeployManifestError(
+          `As pré-alocações de "${optClub.name}" (${preAssigned.length}) excedem o tamanho configurado do elenco (${totalPerClub}).`,
+        );
+      }
+      const preCounts: Record<Pes6PositionCategory, number> = {
+        GK: 0,
+        DEF: 0,
+        MID: 0,
+        FWD: 0,
+      };
+      for (const sourcePlayerId of preAssigned) {
+        const optPlayer = selectedPlayerBySourceId.get(sourcePlayerId)!;
+        const category = getPes6PositionCategory(optPlayer.registeredPosition);
+        preCounts[category] += 1;
+        if (preCounts[category] > positionLimitByCategory[category]) {
+          throw new InvalidDeployManifestError(
+            `As pré-alocações de "${optClub.name}" excedem o limite de ${positionLimitByCategory[category]} atleta(s) na categoria ${category}.`,
+          );
+        }
+      }
+    }
+
     const hasPreDeployAutoRoster =
       request.draft.draftMode === 'balanced_auto' &&
       request.draft.executionTiming === 'pre_deploy' &&
@@ -562,7 +617,7 @@ export class DeployFederationUseCase {
         }
       }
 
-      // Revalida cotas por clube (total e GK/DEF/MID/FWD) no backend
+      // Revalida cotas por clube (total, GK/DEF/MID/FWD e faixas de Overall) no backend
       for (const { sourceClubId, optClub } of selectedOptClubs) {
         const assignedSourcePlayers =
           playersBySourceClubId.get(sourceClubId) ?? [];
@@ -578,12 +633,14 @@ export class DeployFederationUseCase {
           MID: 0,
           FWD: 0,
         };
+        const clubOveralls: number[] = [];
         for (const sourcePlayerId of assignedSourcePlayers) {
           const optPlayer = selectedPlayerBySourceId.get(sourcePlayerId)!;
           const category = getPes6PositionCategory(
             optPlayer.registeredPosition,
           );
           countsByCategory[category] += 1;
+          clubOveralls.push(optPlayer.overall);
         }
 
         if (
@@ -595,6 +652,18 @@ export class DeployFederationUseCase {
           throw new InvalidDeployManifestError(
             `Elenco pré-sorteado de "${optClub.name}" não respeita a estrutura posicional configurada (${request.setup.positionCounts.goalkeepers} GK, ${request.setup.positionCounts.defenders} DEF, ${request.setup.positionCounts.midfielders} MID, ${request.setup.positionCounts.forwards} FWD).`,
           );
+        }
+
+        for (const rule of request.setup.overallRules) {
+          const matchedCount = clubOveralls.filter(
+            (ovr) => ovr >= rule.range.min && ovr <= rule.range.max,
+          ).length;
+          if (matchedCount < rule.quantity) {
+            throw new InvalidDeployManifestError(
+              `Elenco pré-sorteado de "${optClub.name}" não atende à faixa de Overall ${rule.range.min}–${rule.range.max} (esperado mínimo ${rule.quantity}, encontrado ${matchedCount}).`,
+              { ruleId: rule.id },
+            );
+          }
         }
       }
     }
@@ -679,195 +748,191 @@ export class DeployFederationUseCase {
     let seasonName = request.identity.seasonName.trim();
     let patchLabel = request.identity.patchLabel.trim() || snapshot.name;
 
-    try {
-      await this.transactionManagerService.execute(async () => {
-        await this.federationRepository.create(federation);
-        await this.federationMemberRepository.create(ownerMember);
+    await this.transactionManagerService.execute(async () => {
+      await this.federationRepository.create(federation);
+      await this.federationMemberRepository.create(ownerMember);
 
-        const createdSeason = await this.createSeasonUseCase.execute({
-          id: seasonId,
-          federationId,
-          number: 1,
-          name: request.identity.seasonName,
-          launchMode: request.identity.launchMode,
-          patchUsed: request.identity.patchLabel || snapshot.name,
+      const createdSeason = await this.createSeasonUseCase.execute({
+        id: seasonId,
+        federationId,
+        number: 1,
+        name: request.identity.seasonName,
+        launchMode: request.identity.launchMode,
+        patchUsed: request.identity.patchLabel || snapshot.name,
+        optSnapshotId: snapshot.id,
+        baseOptPlatform: snapshot.platform,
+        baseOptStorageKey: snapshot.storageKey,
+        baseOptSha256: snapshot.sha256,
+        baseOptContainerMeta: snapshot.containerMeta
+          ? (snapshot.containerMeta as unknown as JsonObject)
+          : null,
+        currencySymbol: request.finances.currencySymbol,
+        currencyPreset: request.finances.currencyPreset,
+        rulesVersion: 1,
+        setupConfig: {
           optSnapshotId: snapshot.id,
-          baseOptPlatform: snapshot.platform,
-          baseOptStorageKey: snapshot.storageKey,
-          baseOptSha256: snapshot.sha256,
-          baseOptContainerMeta: snapshot.containerMeta
-            ? (snapshot.containerMeta as unknown as JsonObject)
-            : null,
-          currencySymbol: request.finances.currencySymbol,
-          currencyPreset: request.finances.currencyPreset,
-          rulesVersion: 1,
-          setupConfig: {
-            optSnapshotId: snapshot.id,
-            positionCounts: request.setup.positionCounts,
-            overallRules: request.setup.overallRules,
-            preAllocatedPlayers: request.setup.preAllocatedPlayers.map(
-              (item) => ({
-                playerId: item.playerId,
-                allocatedClubId: item.allocatedClubId,
-              }),
-            ),
-          },
-          financesConfig: request.finances.rawConfig,
-          operationsConfig: request.operations.rawConfig,
-          draftConfig: {
-            ...request.draft.rawConfig,
-            engineVersion: request.draft.engineVersion,
-            draftMode: request.draft.draftMode,
-            executionTiming: request.draft.executionTiming,
-            seed: request.draft.seed,
-            isDrawLocked: request.draft.isDrawLocked,
-          },
-          manifestSnapshot: request.manifestSnapshot ?? null,
-          manifestFingerprint: request.manifestFingerprint,
-          createdAt: now,
-        });
-        seasonName = createdSeason.name;
-        patchLabel = createdSeason.patchUsed;
+          positionCounts: request.setup.positionCounts,
+          overallRules: request.setup.overallRules.map((rule) => ({
+            id: rule.id,
+            range: { min: rule.range.min, max: rule.range.max },
+            quantity: rule.quantity,
+          })),
+          preAllocatedPlayers: request.setup.preAllocatedPlayers.map(
+            (item) => ({
+              playerId: item.playerId,
+              allocatedClubId: item.allocatedClubId,
+            }),
+          ),
+        },
+        financesConfig: request.finances.rawConfig,
+        operationsConfig: request.operations.rawConfig,
+        draftConfig: {
+          ...request.draft.rawConfig,
+          engineVersion: request.draft.engineVersion,
+          draftMode: request.draft.draftMode,
+          executionTiming: request.draft.executionTiming,
+          seed: request.draft.seed,
+          isDrawLocked: request.draft.isDrawLocked,
+        },
+        manifestSnapshot: request.manifestSnapshot ?? null,
+        manifestFingerprint: request.manifestFingerprint,
+        createdAt: now,
+      });
+      seasonName = createdSeason.name;
+      patchLabel = createdSeason.patchUsed;
 
-        const provisionedCompetitions =
-          await this.provisionSeasonCompetitionsUseCase.execute({
-            federationId,
-            seasonId,
-            leagues: sortedLeagues,
-            cups: request.competitions.cups,
-            createdAt: now,
-          });
-
-        const provisionedPlayersByOptId =
-          await this.provisionFederationPlayersUseCase.execute({
-            federationId,
-            players: selectedOptPlayers.map(({ optPlayer }) => ({
-              optPlayerId: optPlayer.optPlayerId,
-              name: optPlayer.name,
-              shirtName: optPlayer.shirtName,
-              originalClubName: optPlayer.originalClubName,
-              nationality: optPlayer.nationality,
-              nationalityCode: optPlayer.nationalityCode,
-              age: optPlayer.age,
-              heightCm: optPlayer.heightCm,
-              weightKg: optPlayer.weightKg,
-              preferredFoot: optPlayer.preferredFoot,
-              favouredSide: optPlayer.favouredSide,
-              injuryTolerance: optPlayer.injuryTolerance,
-              registeredPosition: optPlayer.registeredPosition,
-              playablePositions: optPlayer.playablePositions,
-              attributes99: optPlayer.attributes99,
-              attributes8: optPlayer.attributes8,
-              specialSkills: optPlayer.specialSkills,
-            })),
-            createdAt: now,
-          });
-
-        const clubsInput: ProvisionClubInput[] = selectedOptClubs.map(
-          ({ sourceClubId, optClub }) => {
-            const tempDivisionId =
-              clubDivisionTempIdBySourceClubId.get(sourceClubId)!;
-            const divisionCompetitionId =
-              provisionedCompetitions.competitionIdByTempId.get(
-                tempDivisionId,
-              ) ?? null;
-
-            return {
-              optClubIndex: optClub.optClubIndex,
-              name: optClub.name,
-              abbreviation: optClub.abbreviation,
-              primaryColor: optClub.primaryColorHex,
-              secondaryColor: optClub.secondaryColorHex,
-              divisionCompetitionId,
-              initialBudget: clubBudgetBySourceClubId.get(sourceClubId)!,
-              isEconomyFrozen: true,
-            };
-          },
-        );
-
-        const clubPlayersInput: ProvisionClubPlayerInput[] = [];
-        for (const { sourceClubId, optClub } of selectedOptClubs) {
-          const assignedSourcePlayers =
-            playersBySourceClubId.get(sourceClubId) ?? [];
-          const usedShirts = new Set<number>();
-
-          assignedSourcePlayers.forEach((sourcePlayerId, slotIndex) => {
-            const optPlayer = selectedPlayerBySourceId.get(sourcePlayerId)!;
-            const persistedPlayer = provisionedPlayersByOptId.get(
-              optPlayer.optPlayerId,
-            )!;
-            const preferredShirt = originalShirtByClubAndPlayer.get(
-              `${optClub.optClubIndex}:${optPlayer.optPlayerId}`,
-            );
-            const shirtNumber = pickNextFreeShirtNumber(
-              preferredShirt,
-              usedShirts,
-            );
-
-            clubPlayersInput.push({
-              optClubIndex: optClub.optClubIndex,
-              playerId: persistedPlayer.id,
-              optSlotIndex: slotIndex,
-              shirtNumber,
-              isPreAllocated: preAllocatedSet.has(
-                `${sourceClubId}:${sourcePlayerId}`,
-              ),
-            });
-          });
-        }
-
-        await this.provisionSeasonClubsUseCase.execute({
+      const provisionedCompetitions =
+        await this.provisionSeasonCompetitionsUseCase.execute({
           federationId,
           seasonId,
-          clubs: clubsInput,
-          clubPlayers: clubPlayersInput,
+          leagues: sortedLeagues,
+          cups: request.competitions.cups,
           createdAt: now,
         });
 
-        await this.federationInviteRepository.create(invite);
-
-        await this.recordAuditLogUseCase.execute({
+      const provisionedPlayersByOptId =
+        await this.provisionFederationPlayersUseCase.execute({
           federationId,
-          actorUserId: request.ownerUserId,
-          actorRole: FederationMemberRole.OWNER,
-          action: 'FEDERATION_DEPLOYED',
-          entityType: 'Federation',
-          entityId: federationId,
-          after: {
-            slug: federation.slug,
-            seasonId,
-            clubsCount: selectedOptClubs.length,
-            playersCount: selectedOptPlayers.length,
-            competitionsCount:
-              provisionedCompetitions.leaguesCount +
-              provisionedCompetitions.cupsCount,
-            inviteCode: invite.code,
-            manifestFingerprint: request.manifestFingerprint,
-          },
-          ipAddress: request.ipAddress ?? null,
+          players: selectedOptPlayers.map(({ optPlayer }) => ({
+            optPlayerId: optPlayer.optPlayerId,
+            name: optPlayer.name,
+            shirtName: optPlayer.shirtName,
+            originalClubName: optPlayer.originalClubName,
+            nationality: optPlayer.nationality,
+            nationalityCode: optPlayer.nationalityCode,
+            age: optPlayer.age,
+            heightCm: optPlayer.heightCm,
+            weightKg: optPlayer.weightKg,
+            preferredFoot: optPlayer.preferredFoot,
+            favouredSide: optPlayer.favouredSide,
+            injuryTolerance: optPlayer.injuryTolerance,
+            registeredPosition: optPlayer.registeredPosition,
+            playablePositions: optPlayer.playablePositions,
+            attributes99: optPlayer.attributes99,
+            attributes8: optPlayer.attributes8,
+            specialSkills: optPlayer.specialSkills,
+          })),
+          createdAt: now,
         });
 
-        await this.enqueueOutboxEventUseCase.execute({
-          federationId,
-          aggregateType: 'Federation',
-          aggregateId: federationId,
-          eventType: 'FederationDeployed',
-          payload: {
-            federationId,
-            seasonId,
-            slug: federation.slug,
-            ownerUserId: request.ownerUserId,
-            clubsCount: selectedOptClubs.length,
-            playersCount: selectedOptPlayers.length,
-          },
+      const clubsInput: ProvisionClubInput[] = selectedOptClubs.map(
+        ({ sourceClubId, optClub }) => {
+          const tempDivisionId =
+            clubDivisionTempIdBySourceClubId.get(sourceClubId)!;
+          const divisionCompetitionId =
+            provisionedCompetitions.competitionIdByTempId.get(tempDivisionId) ??
+            null;
+
+          return {
+            optClubIndex: optClub.optClubIndex,
+            name: optClub.name,
+            abbreviation: optClub.abbreviation,
+            primaryColor: optClub.primaryColorHex,
+            secondaryColor: optClub.secondaryColorHex,
+            divisionCompetitionId,
+            initialBudget: clubBudgetBySourceClubId.get(sourceClubId)!,
+            isEconomyFrozen: true,
+          };
+        },
+      );
+
+      const clubPlayersInput: ProvisionClubPlayerInput[] = [];
+      for (const { sourceClubId, optClub } of selectedOptClubs) {
+        const assignedSourcePlayers =
+          playersBySourceClubId.get(sourceClubId) ?? [];
+        const usedShirts = new Set<number>();
+
+        assignedSourcePlayers.forEach((sourcePlayerId, slotIndex) => {
+          const optPlayer = selectedPlayerBySourceId.get(sourcePlayerId)!;
+          const persistedPlayer = provisionedPlayersByOptId.get(
+            optPlayer.optPlayerId,
+          )!;
+          const preferredShirt = originalShirtByClubAndPlayer.get(
+            `${optClub.optClubIndex}:${optPlayer.optPlayerId}`,
+          );
+          const shirtNumber = pickNextFreeShirtNumber(
+            preferredShirt,
+            usedShirts,
+          );
+
+          clubPlayersInput.push({
+            optClubIndex: optClub.optClubIndex,
+            playerId: persistedPlayer.id,
+            optSlotIndex: slotIndex,
+            shirtNumber,
+            isPreAllocated: preAllocatedSet.has(
+              `${sourceClubId}:${sourcePlayerId}`,
+            ),
+          });
         });
-      });
-    } catch (error) {
-      if (isPrismaUniqueSlugViolation(error)) {
-        throw new FederationSlugAlreadyExistsError(normalizedSlug);
       }
-      throw error;
-    }
+
+      await this.provisionSeasonClubsUseCase.execute({
+        federationId,
+        seasonId,
+        clubs: clubsInput,
+        clubPlayers: clubPlayersInput,
+        createdAt: now,
+      });
+
+      await this.federationInviteRepository.create(invite);
+
+      await this.recordAuditLogUseCase.execute({
+        federationId,
+        actorUserId: request.ownerUserId,
+        actorRole: FederationMemberRole.OWNER,
+        action: 'FEDERATION_DEPLOYED',
+        entityType: 'Federation',
+        entityId: federationId,
+        after: {
+          slug: federation.slug,
+          seasonId,
+          clubsCount: selectedOptClubs.length,
+          playersCount: selectedOptPlayers.length,
+          competitionsCount:
+            provisionedCompetitions.leaguesCount +
+            provisionedCompetitions.cupsCount,
+          inviteCode: invite.code,
+          manifestFingerprint: request.manifestFingerprint,
+        },
+        ipAddress: request.ipAddress ?? null,
+      });
+
+      await this.enqueueOutboxEventUseCase.execute({
+        federationId,
+        aggregateType: 'Federation',
+        aggregateId: federationId,
+        eventType: 'FederationDeployed',
+        payload: {
+          federationId,
+          seasonId,
+          slug: federation.slug,
+          ownerUserId: request.ownerUserId,
+          clubsCount: selectedOptClubs.length,
+          playersCount: selectedOptPlayers.length,
+        },
+      });
+    });
 
     return {
       federationId,

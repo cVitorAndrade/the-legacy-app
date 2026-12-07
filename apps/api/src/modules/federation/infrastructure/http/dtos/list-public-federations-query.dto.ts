@@ -8,7 +8,7 @@ export class ListPublicFederationsQueryDto {
   search?: string;
 
   @IsOptional()
-  @IsIn(FEDERATION_STATUSES)
+  @IsIn([...FEDERATION_STATUSES, 'all'])
   status?: string;
 
   @IsOptional()

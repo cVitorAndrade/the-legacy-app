@@ -3,6 +3,7 @@ import {
   ArrayMinSize,
   IsArray,
   IsBoolean,
+  IsDefined,
   IsIn,
   IsInt,
   IsNotEmpty,
@@ -166,6 +167,35 @@ export class DeployPositionCountsDto {
   forwards!: number;
 }
 
+export class DeployOverallRangeDto {
+  @IsInt()
+  @Min(1)
+  @Max(99)
+  min!: number;
+
+  @IsInt()
+  @Min(1)
+  @Max(99)
+  max!: number;
+}
+
+export class DeployOverallRuleDto {
+  @IsString()
+  @IsNotEmpty()
+  id!: string;
+
+  @IsDefined()
+  @IsObject()
+  @ValidateNested()
+  @Type(() => DeployOverallRangeDto)
+  range!: DeployOverallRangeDto;
+
+  @IsInt()
+  @Min(1)
+  @Max(32)
+  quantity!: number;
+}
+
 export class DeployPreAllocationDto {
   @IsString()
   @IsNotEmpty()
@@ -181,6 +211,8 @@ export class DeploySetupDto {
   @IsString()
   optSnapshotId?: string | null;
 
+  @IsDefined()
+  @IsObject()
   @ValidateNested()
   @Type(() => DeployPositionCountsDto)
   positionCounts!: DeployPositionCountsDto;
@@ -196,8 +228,9 @@ export class DeploySetupDto {
   selectedPlayerIds!: string[];
 
   @IsArray()
-  @IsObject({ each: true })
-  overallRules!: JsonObject[];
+  @ValidateNested({ each: true })
+  @Type(() => DeployOverallRuleDto)
+  overallRules!: DeployOverallRuleDto[];
 
   @IsArray()
   @ValidateNested({ each: true })
@@ -495,6 +528,7 @@ export class DeployDraftDto {
   isDrawLocked!: boolean;
 
   @IsOptional()
+  @IsObject()
   @ValidateNested()
   @Type(() => DeployRosterSnapshotDto)
   rosterSnapshot?: DeployRosterSnapshotDto | null;
@@ -504,30 +538,44 @@ export class DeployDraftDto {
 }
 
 export class DeployFederationRequestDto {
+  @IsDefined()
+  @IsObject()
   @ValidateNested()
   @Type(() => DeployIdentityDto)
   identity!: DeployIdentityDto;
 
+  @IsDefined()
+  @IsObject()
   @ValidateNested()
   @Type(() => DeployClubAssignmentDto)
   clubAssignment!: DeployClubAssignmentDto;
 
+  @IsDefined()
+  @IsObject()
   @ValidateNested()
   @Type(() => DeploySetupDto)
   setup!: DeploySetupDto;
 
+  @IsDefined()
+  @IsObject()
   @ValidateNested()
   @Type(() => DeployCompetitionsDto)
   competitions!: DeployCompetitionsDto;
 
+  @IsDefined()
+  @IsObject()
   @ValidateNested()
   @Type(() => DeployFinancesDto)
   finances!: DeployFinancesDto;
 
+  @IsDefined()
+  @IsObject()
   @ValidateNested()
   @Type(() => DeployOperationsDto)
   operations!: DeployOperationsDto;
 
+  @IsDefined()
+  @IsObject()
   @ValidateNested()
   @Type(() => DeployDraftDto)
   draft!: DeployDraftDto;

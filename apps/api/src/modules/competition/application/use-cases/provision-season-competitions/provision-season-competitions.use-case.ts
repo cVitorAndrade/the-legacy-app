@@ -256,7 +256,10 @@ export class ProvisionSeasonCompetitionsUseCase {
 
       for (const rule of cup.qualificationRules ?? []) {
         let sourceCompetitionId: string | null = null;
-        if (!isEmptyRef(rule.sourceCompetitionId)) {
+        const requiresCompetitionRef =
+          rule.sourceType !== 'all_federation' &&
+          rule.sourceType !== 'manual_invite';
+        if (requiresCompetitionRef && !isEmptyRef(rule.sourceCompetitionId)) {
           const resolved = competitionIdByTempId.get(rule.sourceCompetitionId!);
           if (!resolved) {
             throw new DomainError(

@@ -424,17 +424,18 @@ describe('DeployFederationUseCase', () => {
     );
     expect(txExecute).not.toHaveBeenCalled();
 
-    // Corrida TOCTOU: slug não existia na leitura mas colide com P2002 dentro da transação
+    // Corrida TOCTOU: repositório traduz P2002 de slug para FederationSlugAlreadyExistsError dentro da transação
     fedFindBySlug.mockResolvedValueOnce(null);
     snapGetById.mockResolvedValueOnce(makeSnapshot());
-    fedCreate.mockRejectedValueOnce({
-      code: 'P2002',
-      meta: { target: ['slug'] },
-    });
+    fedCreate.mockRejectedValueOnce(
+      new FederationSlugAlreadyExistsError('liga-legacy-pes-6'),
+    );
 
     await expect(useCase.execute(makeRequest())).rejects.toBeInstanceOf(
       FederationSlugAlreadyExistsError,
     );
+    expect(auditExecute).not.toHaveBeenCalled();
+    expect(outboxExecute).not.toHaveBeenCalled();
   });
 
   it('rejeita snapshot ausente, soma de vagas de divisões divergente, orçamento inválido em divisionBudgets, pool insuficiente e rosterSnapshot fora das cotas posicionais', async () => {
@@ -500,5 +501,79 @@ describe('DeployFederationUseCase', () => {
     expect(receipt.clubsCount).toBe(2);
     expect(snapGetDefault).toHaveBeenCalledTimes(1);
     expect(snapGetById).not.toHaveBeenCalled();
+  });
+
+  it('valida e persiste overallRules, rejeita faixa inválida/overflow/violação no roster, IDs de competição duplicados e excesso de pré-alocação em post_deploy', async () => {
+    fedFindBySlug.mockResolvedValue(null);
+
+    // min > max
+    const invalidRuleReq = makeRequest();
+    invalidRuleReq.setup.overallRules = [
+      { id: 'ovr-broken', range: { min: 95, max: 80 }, quantity: 2 },
+    ];
+    await expect(useCase.execute(invalidRuleReq)).rejects.toBeInstanceOf(
+      InvalidDeployManifestError,
+    );
+
+    // soma das cotas de OVR > totalPerClub (11)
+    const overflowRuleReq = makeRequest();
+    overflowRuleReq.setup.overallRules = [
+      { id: 'ovr-a', range: { min: 70, max: 99 }, quantity: 12 },
+    ];
+    await expect(useCase.execute(overflowRuleReq)).rejects.toBeInstanceOf(
+      InvalidDeployManifestError,
+    );
+
+    // ID de competição duplicado entre liga e copa
+    const dupCompReq = makeRequest();
+    dupCompReq.competitions.cups[0].id = dupCompReq.competitions.leagues[0].id;
+    await expect(useCase.execute(dupCompReq)).rejects.toBeInstanceOf(
+      InvalidDeployManifestError,
+    );
+
+    // Pré-alocações excedendo cota posicional (2 GKs para limite 1 GK) em post_deploy
+    snapGetById.mockResolvedValueOnce(makeSnapshot());
+    const badPreAllocPostDeploy = makeRequest();
+    badPreAllocPostDeploy.draft.executionTiming = 'post_deploy';
+    badPreAllocPostDeploy.draft.rosterSnapshot = null;
+    badPreAllocPostDeploy.setup.preAllocatedPlayers = [
+      { playerId: '1', allocatedClubId: '0' }, // GK
+      { playerId: '12', allocatedClubId: '0' }, // GK
+    ];
+    await expect(useCase.execute(badPreAllocPostDeploy)).rejects.toBeInstanceOf(
+      InvalidDeployManifestError,
+    );
+
+    // rosterSnapshot violando cota de faixa de OVR (jogadores do fixture têm overall 50)
+    snapGetById.mockResolvedValueOnce(makeSnapshot());
+    const rosterMissesOvr = makeRequest();
+    rosterMissesOvr.setup.overallRules = [
+      { id: 'ovr-elite', range: { min: 90, max: 99 }, quantity: 2 },
+    ];
+    await expect(useCase.execute(rosterMissesOvr)).rejects.toBeInstanceOf(
+      InvalidDeployManifestError,
+    );
+    expect(txExecute).not.toHaveBeenCalled();
+
+    // Caminho feliz: overallRules válidas atendidas + orçamento platform_default = 100_000_000n
+    snapGetById.mockResolvedValueOnce(makeSnapshot());
+    const validRuleReq = makeRequest();
+    validRuleReq.finances.budgetMode = 'platform_default';
+    validRuleReq.finances.singleBudget = undefined;
+    validRuleReq.setup.overallRules = [
+      { id: 'ovr-base', range: { min: 45, max: 60 }, quantity: 2 },
+    ];
+
+    await useCase.execute(validRuleReq);
+    const createdSeasonArg = (
+      seasonCreate.mock.calls[0] as [{ setupConfig: Record<string, unknown> }]
+    )[0];
+    expect(createdSeasonArg.setupConfig['overallRules']).toEqual([
+      { id: 'ovr-base', range: { min: 45, max: 60 }, quantity: 2 },
+    ]);
+    const createdClubsArg = (
+      clubCreateMany.mock.calls[0] as [Array<{ initialBudget: bigint }>]
+    )[0];
+    expect(createdClubsArg[0].initialBudget).toBe(100_000_000n);
   });
 });
