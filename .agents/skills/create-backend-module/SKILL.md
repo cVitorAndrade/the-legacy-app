@@ -14,20 +14,28 @@ Siga este procedimento passo a passo para criar novos módulos ou casos de uso e
 ```text
 apps/api/src/modules/<module-name>/
 ├── <module-name>.module.ts
+├── <module-name>.module.spec.ts
 ├── domain/
 │   ├── entities/<entity>.entity.ts
+│   ├── entities/<entity>.entity.spec.ts
 │   ├── enums/<enum>.enum.ts
 │   └── repositories/<entity>.repository.ts
 ├── application/
 │   ├── errors/<error-name>.error.ts
-│   └── use-cases/<use-case-name>/<use-case-name>.use-case.ts
+│   └── use-cases/<use-case-name>/
+│       ├── <use-case-name>.use-case.ts
+│       └── <use-case-name>.use-case.spec.ts
 └── infrastructure/
     ├── database/prisma/
     │   ├── mappers/prisma-<entity>.mapper.ts
-    │   └── repositories/prisma-<entity>.repository.ts
+    │   ├── mappers/prisma-<entity>.mapper.spec.ts
+    │   ├── repositories/prisma-<entity>.repository.ts
+    │   └── repositories/prisma-<entity>.repository.spec.ts
     └── http/
         ├── controllers/<module-name>.controller.ts
-        └── dtos/<action>-request.dto.ts
+        ├── controllers/<module-name>.controller.spec.ts
+        ├── dtos/<action>-request.dto.ts
+        └── dtos/<action>-request.dto.spec.ts
 ```
 
 ## Passo a Passo
@@ -50,17 +58,20 @@ apps/api/src/modules/<module-name>/
   ```
 
 ### 3. Erros de Aplicação (`application/errors/<error>.error.ts`)
-- Estenda `ApplicationError` de `'src/shared/domain/errors/application.error'` com mensagem em Português:
+- Estenda `ApplicationError` de `'src/shared/domain/errors/application.error'` (ou `DomainError` para violações de regra de domínio) informando `code` estável, `kind` (`BAD_INPUT | DOMAIN_RULE | UNAUTHENTICATED | FORBIDDEN | NOT_FOUND | CONFLICT`) e mensagem em Português:
   ```ts
   import { ApplicationError } from 'src/shared/domain/errors/application.error';
 
   export class ClubAlreadyExistsError extends ApplicationError {
     constructor(name: string) {
-      super(`O clube "${name}" já existe nesta federação.`);
+      super(`O clube "${name}" já existe nesta federação.`, {
+        code: 'CLUB_ALREADY_EXISTS',
+        kind: 'CONFLICT',
+      });
     }
   }
   ```
-- Registre o status HTTP correspondente em `apps/api/src/shared/infrastructure/http/filters/application-error.filter.ts` (`errorToHttpMap`).
+- O `ApplicationErrorFilter` (`apps/api/src/shared/infrastructure/http/filters/application-error.filter.ts`) traduz `kind` automaticamente para o status HTTP correspondente (`400`, `422`, `401`, `403`, `404`, `409`).
 
 ### 4. Use Case (`application/use-cases/<action>/<action>.use-case.ts`)
 - Crie uma pasta dedicada para cada Use Case.
@@ -79,3 +90,12 @@ apps/api/src/modules/<module-name>/
 ### 7. Registro no Módulo (`<module-name>.module.ts` e `app.module.ts`)
 - No `<module-name>.module.ts`, importe `DatabaseModule` (e outros módulos necessários), faça o bind `{ provide: <Entity>Repository, useClass: Prisma<Entity>Repository }`, registre os Use Cases em `providers` e exporte os Use Cases que outros módulos precisarem consumir.
 - Importe o novo módulo em `apps/api/src/app.module.ts`.
+
+### 8. Testes Obrigatórios (`*.spec.ts`) — Bloqueante
+Nenhum módulo ou caso de uso está concluído sem a suíte completa de testes colocalizados (consulte `docs/ai/politica-de-testes.md`):
+- **Entidade (`<entity>.entity.spec.ts`)**: defaults, reconstituição, invariantes, `DomainError` (`code`/`kind`), transições de estado e getters/setters.
+- **Cada Use Case (`<action>.use-case.spec.ts`)**: caminho feliz, **todos** os erros de negócio (`ApplicationError`/`DomainError`), ordem de chamadas/transações, `Clock`/`Random` falsos, propagação de erros e casos de borda.
+- **Mapper e Repositório (`prisma-<entity>.mapper.spec.ts` e `prisma-<entity>.repository.spec.ts`)**: round-trip `toPersistence` ↔ `toDomain`, nulos/`Prisma.DbNull`, dados corrompidos, filtros multi-tenant (`federationId`) e retorno `null`.
+- **DTOs e Controller (`<action>-request.dto.spec.ts` e `<module-name>.controller.spec.ts`)**: limites exatos de validação `class-validator`, delegação, cookies de segurança e projeção segura.
+- **Módulo DI (`<module-name>.module.spec.ts`)**: compilação com `Test.createTestingModule` (substituindo `PrismaService`/`PRISMA_REAL_CLIENT` e `EnvConfig` por stubs) confirmando resolução de repositórios, casos de uso, controllers e exports.
+- Execute `pnpm --filter api test:cov`, `pnpm --filter api lint` e `pnpm --filter api build` antes de concluir.

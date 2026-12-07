@@ -21,3 +21,6 @@ description: "Invariantes globais de arquitetura, segurança, isolamento multi-t
 5. **Qualidade & Tipagem:**
    - Não introduza `console.log` em código de produção.
    - Não faça imports relativos para dentro de `packages/ui/dist` ou `packages/ui/src`; use sempre o alias do pacote `@repo/ui/*`.
+6. **Testes Automatizados Obrigatórios (Definition of Done):**
+   - Todo módulo, entidade, caso de uso, mapper, repositório, DTO, controller, guard, filter, adapter ou correção de bug **DEVE** ser entregue com testes automatizados cobrindo caminho feliz, erros esperados e casos de borda.
+   - Consulte a matriz completa de obrigatoriedade e checklists em `docs/ai/politica-de-testes.md` e `.agents/rules/testing-mandatory.md`. Nenhum código sem testes pode ser considerado concluído.

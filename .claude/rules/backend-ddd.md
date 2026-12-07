@@ -29,7 +29,9 @@ paths:
 - Sem `Date.now()` nem `Math.random()` em domínio e aplicação: use `Clock` e `Random` injetados.
 - Validação de entrada na borda com `class-validator` (`ValidationPipe` global com `whitelist: true` e `forbidNonWhitelisted: true`); o domínio protege seus invariantes mesmo assim.
 
-## Testes
+## Testes (obrigatórios — política completa em `docs/ai/politica-de-testes.md`)
 
-- Domínio: unitário puro, sem `Test.createTestingModule` e sem banco.
-- Caso de uso: fakes ou implementações in-memory das portas com `Clock` e `Random` falsos.
+- **Nenhum módulo, caso de uso, entidade, mapper, repositório, DTO, controller, guard ou adapter pode ser entregue sem `*.spec.ts` cobrindo caminho feliz, erros tipados e casos de borda.**
+- Domínio: unitário puro (`*.entity.spec.ts`), sem `Test.createTestingModule` e sem banco, validando todos os invariantes e transições.
+- Casos de uso: `*.use-case.spec.ts` com fakes tipados das portas e `Clock`/`Random` falsos, cobrindo atomicidade transacional, efeitos pós-commit e ausência de vazamento de dados sensíveis.
+- Infraestrutura Prisma e HTTP: `*.mapper.spec.ts` (round-trip e dados corrompidos), `*.repository.spec.ts` (filtros `federationId` e atomicidade), `*.dto.spec.ts` (limites exatos), `*.controller.spec.ts` e `*.module.spec.ts` (validação do grafo DI sem banco real nem `.env`).

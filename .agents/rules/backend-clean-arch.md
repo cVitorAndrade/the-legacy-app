@@ -33,4 +33,14 @@ Ao criar ou modificar arquivos em `apps/api`:
 - O `PrismaService` usa um `Proxy` ligado ao `nestjs-cls` (`TransactionHost`), portanto todos os repositórios chamados dentro do callback participarão automaticamente da mesma transação.
 
 ## 3. Mapeamento HTTP de Erros
-- Sempre que criar uma nova subclasse de `ApplicationError`, verifique `src/shared/infrastructure/http/filters/application-error.filter.ts` e adicione o mapeamento em `errorToHttpMap` (ex.: `HttpStatus.CONFLICT`, `HttpStatus.UNAUTHORIZED`, `HttpStatus.NOT_FOUND`, `HttpStatus.FORBIDDEN`).
+- Toda subclasse de `ApplicationError` / `DomainError` deve declarar `code` estável e `kind` (`BAD_INPUT | DOMAIN_RULE | UNAUTHENTICATED | FORBIDDEN | NOT_FOUND | CONFLICT`), traduzidos automaticamente pelo `ApplicationErrorFilter` (`src/shared/infrastructure/http/filters/application-error.filter.ts`).
+
+## 4. Testes Obrigatórios por Camada (`docs/ai/politica-de-testes.md`)
+- **É proibido entregar código em `apps/api` sem testes automatizados colocalizados (`*.spec.ts`).**
+- Todo módulo novo ou alterado deve conter testes para:
+  - `domain/entities/*.entity.spec.ts` (defaults, invariantes, transições e `DomainError`);
+  - `application/use-cases/<acao>/<acao>.use-case.spec.ts` (caminho feliz, todos os erros tipados, transações, ordem crítica e casos de borda com `Clock`/`Random` falsos);
+  - `infrastructure/database/prisma/mappers/prisma-*.mapper.spec.ts` (round-trip, nulos/`Prisma.DbNull` e dados inválidos);
+  - `infrastructure/database/prisma/repositories/prisma-*.repository.spec.ts` (filtros multi-tenant `federationId`, updates atômicos e retornos `null`);
+  - `infrastructure/http/dtos/*-request.dto.spec.ts` (limites exatos `class-validator`) e `controllers/*.controller.spec.ts` (delegação, cookies e projeções seguras);
+  - `<module>.module.spec.ts` (compilação DI via `Test.createTestingModule` com stubs de infra).
