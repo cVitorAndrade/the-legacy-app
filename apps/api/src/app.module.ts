@@ -7,17 +7,34 @@ import { AuditModule } from './modules/audit/audit.module';
 import { OutboxModule } from './modules/outbox/outbox.module';
 import { UserModule } from './modules/user/user.module';
 import { AuthModule } from './modules/auth/auth.module';
+import { OptionFileModule } from './modules/option-file/option-file.module';
+import { PlayerModule } from './modules/player/player.module';
+import { SeasonModule } from './modules/season/season.module';
+import { CompetitionModule } from './modules/competition/competition.module';
+import { ClubModule } from './modules/club/club.module';
+import { FederationModule } from './modules/federation/federation.module';
+import { FederationAccessModule } from './modules/federation/infrastructure/authorization/federation-access.module';
+import { PrismaFederationAccessChecker } from './modules/federation/infrastructure/authorization/prisma-federation-access-checker.adapter';
 
 @Module({
   imports: [
     EnvModule.forRoot(),
     SharedKernelModule,
     DatabaseModule,
-    SecurityModule.forRoot(),
+    SecurityModule.forRoot({
+      imports: [FederationAccessModule],
+      federationAccessChecker: PrismaFederationAccessChecker,
+    }),
     AuditModule,
     OutboxModule,
     UserModule,
     AuthModule,
+    OptionFileModule,
+    PlayerModule,
+    SeasonModule,
+    CompetitionModule,
+    ClubModule,
+    FederationModule,
   ],
   controllers: [],
   providers: [],

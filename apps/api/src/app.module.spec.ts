@@ -2,8 +2,13 @@ import { Test } from '@nestjs/testing';
 import { AppModule } from './app.module';
 import { AuthController } from './modules/auth/infrastructure/http/controllers/auth.controller';
 import { RecordAuditLogUseCase } from './modules/audit/application/use-cases/record-audit-log/record-audit-log.use-case';
+import { ListFederationAuditLogsUseCase } from './modules/audit/application/use-cases/list-federation-audit-logs/list-federation-audit-logs.use-case';
 import { EnqueueOutboxEventUseCase } from './modules/outbox/application/use-cases/enqueue-outbox-event/enqueue-outbox-event.use-case';
 import { CreateUserUseCase } from './modules/user/application/use-cases/create-user/create-user.use-case';
+import { OptionFileController } from './modules/option-file/infrastructure/http/controllers/option-file.controller';
+import { FederationController } from './modules/federation/infrastructure/http/controllers/federation.controller';
+import { MeFederationsController } from './modules/federation/infrastructure/http/controllers/me-federations.controller';
+import { PrismaFederationAccessChecker } from './modules/federation/infrastructure/authorization/prisma-federation-access-checker.adapter';
 import { Clock } from './shared/domain/protocols/clock.protocol';
 import { Random } from './shared/domain/protocols/random.protocol';
 import { TransactionManagerService } from './shared/application/database/protocols/transaction-manager.protocol';
@@ -34,7 +39,7 @@ describe('AppModule', () => {
     process.env = originalEnv;
   });
 
-  it('compila o grafo raiz completo da aplicação sem depender de conexão real com o banco', async () => {
+  it('compila o grafo raiz completo da aplicação com módulos da Fase 1 e PrismaFederationAccessChecker real', async () => {
     const prismaStub = { $connect: jest.fn() };
 
     const moduleRef = await Test.createTestingModule({
@@ -47,8 +52,20 @@ describe('AppModule', () => {
       .compile();
 
     expect(moduleRef.get(AuthController)).toBeInstanceOf(AuthController);
+    expect(moduleRef.get(OptionFileController)).toBeInstanceOf(
+      OptionFileController,
+    );
+    expect(moduleRef.get(FederationController)).toBeInstanceOf(
+      FederationController,
+    );
+    expect(moduleRef.get(MeFederationsController)).toBeInstanceOf(
+      MeFederationsController,
+    );
     expect(moduleRef.get(RecordAuditLogUseCase)).toBeInstanceOf(
       RecordAuditLogUseCase,
+    );
+    expect(moduleRef.get(ListFederationAuditLogsUseCase)).toBeInstanceOf(
+      ListFederationAuditLogsUseCase,
     );
     expect(moduleRef.get(EnqueueOutboxEventUseCase)).toBeInstanceOf(
       EnqueueOutboxEventUseCase,
@@ -62,7 +79,9 @@ describe('AppModule', () => {
     expect(moduleRef.get(FederationRoleGuard)).toBeInstanceOf(
       FederationRoleGuard,
     );
-    expect(moduleRef.get(FederationAccessChecker)).toBeDefined();
+    expect(moduleRef.get(FederationAccessChecker)).toBeInstanceOf(
+      PrismaFederationAccessChecker,
+    );
 
     await moduleRef.close();
   });

@@ -3,6 +3,7 @@ import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.
 import { SharedKernelModule } from 'src/shared/infrastructure/shared-kernel.module';
 import { AuditLogRepository } from './domain/repositories/audit-log.repository';
 import { PrismaAuditLogRepository } from './infrastructure/database/prisma/repositories/prisma-audit-log.repository';
+import { ListFederationAuditLogsUseCase } from './application/use-cases/list-federation-audit-logs/list-federation-audit-logs.use-case';
 import { RecordAuditLogUseCase } from './application/use-cases/record-audit-log/record-audit-log.use-case';
 import { AuditModule } from './audit.module';
 
@@ -24,6 +25,9 @@ describe('AuditModule', () => {
     );
     expect(moduleRef.get(RecordAuditLogUseCase)).toBeInstanceOf(
       RecordAuditLogUseCase,
+    );
+    expect(moduleRef.get(ListFederationAuditLogsUseCase)).toBeInstanceOf(
+      ListFederationAuditLogsUseCase,
     );
 
     await moduleRef.close();

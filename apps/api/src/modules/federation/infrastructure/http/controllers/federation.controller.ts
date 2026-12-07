@@ -1,0 +1,75 @@
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Ip,
+  Post,
+  Query,
+} from '@nestjs/common';
+import { DeployFederationUseCase } from 'src/modules/federation/application/use-cases/deploy-federation/deploy-federation.use-case';
+import { GetFederationDashboardUseCase } from 'src/modules/federation/application/use-cases/get-federation-dashboard/get-federation-dashboard.use-case';
+import { ListPublicFederationsUseCase } from 'src/modules/federation/application/use-cases/list-public-federations/list-public-federations.use-case';
+import type { FederationAccessContext } from 'src/shared/application/authorization/protocols/federation-access-checker.protocol';
+import type { AuthenticatedUser } from 'src/shared/application/authorization/types/authenticated-user.type';
+import { CurrentFederationAccess } from 'src/shared/infrastructure/http/decorators/current-federation-access.decorator';
+import { CurrentUser } from 'src/shared/infrastructure/http/decorators/current-user.decorator';
+import { RequireFederationMember } from 'src/shared/infrastructure/http/decorators/federation-roles.decorator';
+import { Public } from 'src/shared/infrastructure/http/decorators/public.decorator';
+import { DeployFederationRequestDto } from '../dtos/deploy-federation-request.dto';
+import { ListPublicFederationsQueryDto } from '../dtos/list-public-federations-query.dto';
+
+@Controller('federations')
+export class FederationController {
+  constructor(
+    private readonly deployFederationUseCase: DeployFederationUseCase,
+    private readonly listPublicFederationsUseCase: ListPublicFederationsUseCase,
+    private readonly getFederationDashboardUseCase: GetFederationDashboardUseCase,
+  ) {}
+
+  @Public()
+  @Get()
+  @HttpCode(HttpStatus.OK)
+  async listPublic(@Query() query: ListPublicFederationsQueryDto) {
+    const federations = await this.listPublicFederationsUseCase.execute(query);
+    return { federations };
+  }
+
+  @Post('deploy')
+  @HttpCode(HttpStatus.CREATED)
+  async deploy(
+    @Body() body: DeployFederationRequestDto,
+    @CurrentUser() user: AuthenticatedUser,
+    @Ip() ipAddress: string,
+  ) {
+    const receipt = await this.deployFederationUseCase.execute({
+      ownerUserId: user.id,
+      ipAddress,
+      identity: body.identity,
+      clubAssignment: body.clubAssignment,
+      setup: body.setup,
+      competitions: body.competitions,
+      finances: body.finances,
+      operations: body.operations,
+      draft: body.draft,
+      manifestFingerprint: body.manifestFingerprint,
+      manifestSnapshot: body.manifestSnapshot ?? null,
+    });
+
+    return { receipt };
+  }
+
+  @RequireFederationMember()
+  @Get(':federationId/dashboard')
+  @HttpCode(HttpStatus.OK)
+  async getDashboard(
+    @CurrentFederationAccess() access: FederationAccessContext,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.getFederationDashboardUseCase.execute({
+      federationId: access.federationId,
+      userId: user.id,
+    });
+  }
+}

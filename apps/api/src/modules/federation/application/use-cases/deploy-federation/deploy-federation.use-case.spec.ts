@@ -1,0 +1,504 @@
+import { RecordAuditLogUseCase } from 'src/modules/audit/application/use-cases/record-audit-log/record-audit-log.use-case';
+import { ProvisionSeasonClubsUseCase } from 'src/modules/club/application/use-cases/provision-season-clubs/provision-season-clubs.use-case';
+import { ClubPlayerRepository } from 'src/modules/club/domain/repositories/club-player.repository';
+import { ClubRepository } from 'src/modules/club/domain/repositories/club.repository';
+import { ProvisionSeasonCompetitionsUseCase } from 'src/modules/competition/application/use-cases/provision-season-competitions/provision-season-competitions.use-case';
+import { CompetitionRepository } from 'src/modules/competition/domain/repositories/competition.repository';
+import { FederationSlugAlreadyExistsError } from 'src/modules/federation/application/errors/federation-slug-already-exists.error';
+import { InvalidDeployManifestError } from 'src/modules/federation/application/errors/invalid-deploy-manifest.error';
+import { Federation } from 'src/modules/federation/domain/entities/federation.entity';
+import { FederationInviteRepository } from 'src/modules/federation/domain/repositories/federation-invite.repository';
+import { FederationMemberRepository } from 'src/modules/federation/domain/repositories/federation-member.repository';
+import { FederationRepository } from 'src/modules/federation/domain/repositories/federation.repository';
+import { OptionFileSnapshotNotFoundError } from 'src/modules/option-file/application/errors/option-file-snapshot-not-found.error';
+import { GetDefaultOptionFileCatalogUseCase } from 'src/modules/option-file/application/use-cases/get-default-option-file-catalog/get-default-option-file-catalog.use-case';
+import { GetOptionFileSnapshotUseCase } from 'src/modules/option-file/application/use-cases/get-option-file-snapshot/get-option-file-snapshot.use-case';
+import { OptionFileSnapshot } from 'src/modules/option-file/domain/entities/option-file-snapshot.entity';
+import { ParsedOptPlayer } from 'src/modules/option-file/domain/types/opt-snapshot.types';
+import { EnqueueOutboxEventUseCase } from 'src/modules/outbox/application/use-cases/enqueue-outbox-event/enqueue-outbox-event.use-case';
+import { ProvisionFederationPlayersUseCase } from 'src/modules/player/application/use-cases/provision-federation-players/provision-federation-players.use-case';
+import { PlayerRepository } from 'src/modules/player/domain/repositories/player.repository';
+import { CreateSeasonUseCase } from 'src/modules/season/application/use-cases/create-season/create-season.use-case';
+import { SeasonRepository } from 'src/modules/season/domain/repositories/season.repository';
+import { TransactionManagerService } from 'src/shared/application/database/protocols/transaction-manager.protocol';
+import {
+  PES6_ATTRIBUTE_99_KEYS,
+  Pes6Attributes99,
+  Pes6Position,
+} from 'src/shared/domain/pes6/pes6-player.constants';
+import { Clock } from 'src/shared/domain/protocols/clock.protocol';
+import { Random } from 'src/shared/domain/protocols/random.protocol';
+import {
+  DeployFederationRequest,
+  DeployFederationUseCase,
+} from './deploy-federation.use-case';
+
+/**
+ * Posições distribuídas de forma que:
+ * - Club 0 (ids 1..11): 1 GK (1), 4 DEF (2..5), 4 MID (6..9), 2 FWD (10..11)
+ * - Club 1 (ids 12..22): 1 GK (12), 4 DEF (13..16), 4 MID (17..20), 2 FWD (21..22)
+ * - Extras (23..40): CM / CF
+ */
+function positionForPlayerId(id: number): Pes6Position {
+  const slot = ((id - 1) % 11) + 1;
+  if (slot === 1) return 'GK';
+  if (slot <= 5) return 'CB';
+  if (slot <= 9) return 'CM';
+  return 'CF';
+}
+
+function makeOptPlayer(id: number): ParsedOptPlayer {
+  const attributes99 = {} as Pes6Attributes99;
+  for (const key of PES6_ATTRIBUTE_99_KEYS) attributes99[key] = 80;
+  const pos = positionForPlayerId(id);
+  return {
+    optPlayerId: id,
+    name: `Player ${id}`,
+    shirtName: `P${id}`,
+    originalClubIndex: id <= 11 ? 0 : 1,
+    originalClubName: id <= 11 ? 'Arsenal' : 'Chelsea',
+    nationalityCode: 45,
+    nationality: 'Brazil',
+    age: 25,
+    heightCm: 180,
+    weightKg: 75,
+    preferredFoot: 'R',
+    favouredSide: 'S',
+    injuryTolerance: 'B',
+    registeredPosition: pos,
+    playablePositions: [pos],
+    attributes99,
+    attributes8: {
+      condition: 6,
+      consistency: 6,
+      weakFootFrequency: 5,
+      weakFootAccuracy: 5,
+    },
+    specialSkills: [],
+    overall: 50, // propositalmente desatualizado para provar recálculo no domínio Player
+  };
+}
+
+function makeSnapshot(): OptionFileSnapshot {
+  const players = Array.from({ length: 40 }, (_, i) => makeOptPlayer(i + 1));
+  return new OptionFileSnapshot(
+    {
+      sha256: 'a'.repeat(64),
+      name: 'PES 6 Vanilla',
+      fileName: 'KONAMI-WIN32PES6OPT',
+      platform: 'pc_raw',
+      storageKey: `${'a'.repeat(64)}.opt.bin`,
+      isDefaultTemplate: true,
+      isOfficialTemplate: true,
+      clubs: [
+        {
+          optClubIndex: 0,
+          name: 'Arsenal',
+          abbreviation: 'ASN',
+          primaryColorHex: '#ff0000',
+          secondaryColorHex: '#ffffff',
+          stadiumIndex: 1,
+          emblemId: 115,
+        },
+        {
+          optClubIndex: 1,
+          name: 'Chelsea',
+          abbreviation: 'CHE',
+          primaryColorHex: '#0000ff',
+          secondaryColorHex: '#ffffff',
+          stadiumIndex: 2,
+          emblemId: 116,
+        },
+      ],
+      players,
+      squads: [
+        {
+          optClubIndex: 0,
+          slots: [{ slotIndex: 0, optPlayerId: 1, shirtNumber: 1 }],
+        },
+        {
+          optClubIndex: 1,
+          slots: [{ slotIndex: 0, optPlayerId: 12, shirtNumber: 1 }],
+        },
+      ],
+    },
+    'snap-1',
+  );
+}
+
+describe('DeployFederationUseCase', () => {
+  const now = new Date('2026-12-07T12:00:00.000Z');
+  let idSeq = 0;
+
+  const fedCreate = jest.fn();
+  const fedFindBySlug = jest.fn();
+  const memCreate = jest.fn();
+  const invCreate = jest.fn();
+  const seasonCreate = jest.fn();
+  const compCreateMany = jest.fn();
+  const stageCreateMany = jest.fn();
+  const ruleCreateMany = jest.fn();
+  const clubCreateMany = jest.fn();
+  const clubPlayerCreateMany = jest.fn();
+  const playerCreateMany = jest.fn();
+  const snapGetById = jest.fn();
+  const snapGetDefault = jest.fn();
+  const auditExecute = jest.fn();
+  const outboxExecute = jest.fn();
+  const txExecute = jest.fn(async <T>(cb: () => Promise<T>) => cb());
+
+  const randomStub: Random = {
+    uuid: () => `uuid-${++idSeq}`,
+    next: () => 0,
+    nextInt: (min: number) => min,
+    createSeeded: jest.fn(),
+  };
+
+  const createSeasonUseCase = new CreateSeasonUseCase({
+    create: seasonCreate,
+    findLatestByFederation: jest.fn(),
+    findLatestByFederationIds: jest.fn(),
+  } as SeasonRepository);
+
+  const provisionCompetitionsUseCase = new ProvisionSeasonCompetitionsUseCase(
+    {
+      createManyCompetitions: compCreateMany,
+      createManyStages: stageCreateMany,
+      createManyQualificationRules: ruleCreateMany,
+      findManyBySeason: jest.fn(),
+      findManyBySeasonIds: jest.fn(),
+    } as CompetitionRepository,
+    randomStub,
+  );
+
+  const provisionClubsUseCase = new ProvisionSeasonClubsUseCase(
+    {
+      createMany: clubCreateMany,
+      findManyBySeason: jest.fn(),
+      findByIds: jest.fn(),
+      countBySeasonIds: jest.fn(),
+    } as ClubRepository,
+    {
+      createMany: clubPlayerCreateMany,
+      getRosterStatsByClubIds: jest.fn(),
+    } as ClubPlayerRepository,
+    randomStub,
+  );
+
+  const provisionPlayersUseCase = new ProvisionFederationPlayersUseCase(
+    {
+      createMany: playerCreateMany,
+      findById: jest.fn(),
+      findManyByFederation: jest.fn(),
+      countByFederation: jest.fn(),
+    } as PlayerRepository,
+    randomStub,
+  );
+
+  const useCase = new DeployFederationUseCase(
+    {
+      create: fedCreate,
+      findById: jest.fn(),
+      findByIdWithOwner: jest.fn(),
+      findBySlug: fedFindBySlug,
+      findPublicFederations: jest.fn(),
+    } as FederationRepository,
+    {
+      create: memCreate,
+      findByUserAndFederation: jest.fn(),
+      findManyByUser: jest.fn(),
+      findManyByFederation: jest.fn(),
+      countOccupiedClubsByFederationIds: jest.fn(),
+    } as FederationMemberRepository,
+    { create: invCreate, findByCode: jest.fn() } as FederationInviteRepository,
+    createSeasonUseCase,
+    provisionCompetitionsUseCase,
+    provisionClubsUseCase,
+    provisionPlayersUseCase,
+    { execute: snapGetById } as unknown as GetOptionFileSnapshotUseCase,
+    {
+      execute: snapGetDefault,
+    } as unknown as GetDefaultOptionFileCatalogUseCase,
+    { execute: auditExecute } as unknown as RecordAuditLogUseCase,
+    { execute: outboxExecute } as unknown as EnqueueOutboxEventUseCase,
+    { execute: txExecute } as TransactionManagerService,
+    { now: () => now } as Clock,
+    randomStub,
+  );
+
+  const makeRequest = (): DeployFederationRequest => ({
+    ownerUserId: 'user-owner-1',
+    ipAddress: '127.0.0.1',
+    identity: {
+      name: 'Liga Legacy PES 6',
+      slug: 'liga-legacy-pes-6',
+      seasonName: 'Temporada 01',
+      patchLabel: 'PES 6 Vanilla',
+      description: 'Liga oficial.',
+      visibility: 'public',
+      launchMode: 'open_registrations',
+    },
+    clubAssignment: {
+      mode: 'self_pick',
+      allowPreferenceList: true,
+      restrictNewcomersToLowestDivision: false,
+      hidePreDrawnRoster: true,
+      respectDivisionsOnDraw: true,
+      allowWaitlistWhenFull: true,
+      allowSpectatorOrAdminWithoutClub: true,
+    },
+    setup: {
+      optSnapshotId: 'snap-1',
+      positionCounts: {
+        goalkeepers: 1,
+        defenders: 4,
+        midfielders: 4,
+        forwards: 2,
+      },
+      selectedClubIds: ['0', '1'],
+      selectedPlayerIds: Array.from({ length: 24 }, (_, i) => String(i + 1)),
+      overallRules: [],
+      preAllocatedPlayers: [{ playerId: '1', allocatedClubId: '0' }],
+    },
+    competitions: {
+      leagues: [
+        {
+          id: 'league-a',
+          name: 'Série A',
+          acronym: 'SRA',
+          divisionLevel: 1,
+          clubsCount: 2,
+          color: '#9cff93',
+          leagueFormat: 'points_knockout',
+          format: 'round_trip',
+          playoffQualifiers: 2,
+          pointsWin: 3,
+          pointsDraw: 1,
+          pointsLoss: 0,
+          tiebreakers: ['wins', 'goal_diff'],
+          promotionSlots: 0,
+          relegationSlots: 0,
+        },
+      ],
+      cups: [
+        {
+          id: 'cup-1',
+          name: 'Copa Nacional',
+          acronym: 'CPN',
+          category: 'main',
+          color: '#00e3fd',
+          totalSlots: 2,
+          cupFormat: 'groups_knockout',
+          groupsCount: 1,
+          advancePerGroup: 2,
+          knockoutLegs: 'two_legs',
+          finalLegs: 'single_leg',
+          knockoutTiebreak: 'extra_time_penalties',
+          awayGoalsRule: false,
+          seedingMode: 'seeded_ranking',
+          thirdPlaceMatch: false,
+          qualificationRules: [
+            {
+              sourceType: 'league_all',
+              sourceCompetitionId: 'league-a',
+              positionFrom: 1,
+              slotsCount: 2,
+              entryStage: 'initial',
+            },
+          ],
+        },
+      ],
+    },
+    finances: {
+      budgetMode: 'single_value',
+      singleBudget: 75_000_000,
+      currencyPreset: 'EUR',
+      currencySymbol: '€',
+      rawConfig: { salariesEnabled: true },
+    },
+    operations: {
+      rawConfig: { windowRegime: 'always_open' },
+    },
+    draft: {
+      engineVersion: '1.0.0',
+      draftMode: 'balanced_auto',
+      executionTiming: 'pre_deploy',
+      seed: 'SEED-2026',
+      isDrawLocked: true,
+      rosterSnapshot: {
+        clubs: [
+          {
+            clubId: '0',
+            playerIds: Array.from({ length: 11 }, (_, i) => String(i + 1)),
+          },
+          {
+            clubId: '1',
+            playerIds: Array.from({ length: 11 }, (_, i) => String(i + 12)),
+          },
+        ],
+      },
+      rawConfig: {},
+    },
+    manifestFingerprint: 'ABCD-1234-EFGH-5678',
+  });
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    idSeq = 0;
+  });
+
+  it('provisiona atomicamente federação, membro owner, temporada, competições+stages+regras, clubes, pool de atletas (recalculando OVR), clubPlayers, convite, auditoria e outbox', async () => {
+    fedFindBySlug.mockResolvedValueOnce(null);
+    snapGetById.mockResolvedValueOnce(makeSnapshot());
+
+    const receipt = await useCase.execute(makeRequest());
+
+    expect(receipt).toMatchObject({
+      federationName: 'Liga Legacy PES 6',
+      slug: 'liga-legacy-pes-6',
+      seasonName: 'Temporada 01',
+      clubsCount: 2,
+      playersPoolCount: 24,
+      leaguesCount: 1,
+      cupsCount: 1,
+      inviteCode: 'LGCY-AAAA-AAAA',
+      manifestHash: 'ABCD-1234-EFGH-5678',
+      deployedAtIso: now.toISOString(),
+    });
+
+    expect(txExecute).toHaveBeenCalledTimes(1);
+    expect(fedCreate).toHaveBeenCalledTimes(1);
+    expect(memCreate).toHaveBeenCalledTimes(1);
+    expect(seasonCreate).toHaveBeenCalledTimes(1);
+    expect(compCreateMany).toHaveBeenCalledWith(
+      expect.arrayContaining([
+        expect.objectContaining({ kind: 'league' }),
+        expect.objectContaining({ kind: 'cup' }),
+      ]),
+    );
+    const stagesArg = (stageCreateMany.mock.calls[0] as [unknown[]])[0];
+    const rulesArg = (ruleCreateMany.mock.calls[0] as [unknown[]])[0];
+    const clubsArg = (clubCreateMany.mock.calls[0] as [unknown[]])[0];
+    const playersArg = (
+      playerCreateMany.mock.calls[0] as [Array<{ overall: number }>]
+    )[0];
+    const clubPlayersArg = (
+      clubPlayerCreateMany.mock.calls[0] as [unknown[]]
+    )[0];
+    expect(stagesArg).toHaveLength(4);
+    expect(rulesArg).toHaveLength(1);
+    expect(clubsArg).toHaveLength(2);
+    expect(playersArg).toHaveLength(24);
+    // OVR deve ter sido recalculado a partir dos atributos 80 (não o 50 obsoleto do snapshot)
+    expect(playersArg[0].overall).toBeGreaterThanOrEqual(79);
+    expect(clubPlayersArg).toHaveLength(22);
+    expect(invCreate).toHaveBeenCalledTimes(1);
+    expect(auditExecute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        action: 'FEDERATION_DEPLOYED',
+        actorUserId: 'user-owner-1',
+      }),
+    );
+    expect(outboxExecute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        eventType: 'FederationDeployed',
+      }),
+    );
+  });
+
+  it('rejeita slug duplicado com FederationSlugAlreadyExistsError (409) antes da transação e também em colisão P2002 concorrente', async () => {
+    fedFindBySlug.mockResolvedValueOnce(
+      new Federation({
+        ownerId: 'other',
+        name: 'Existente',
+        slug: 'liga-legacy-pes-6',
+        visibility: 'public',
+        status: 'open',
+        clubAssignmentMode: 'self_pick',
+        clubAssignmentPolicy: makeRequest().clubAssignment,
+      }),
+    );
+
+    await expect(useCase.execute(makeRequest())).rejects.toBeInstanceOf(
+      FederationSlugAlreadyExistsError,
+    );
+    expect(txExecute).not.toHaveBeenCalled();
+
+    // Corrida TOCTOU: slug não existia na leitura mas colide com P2002 dentro da transação
+    fedFindBySlug.mockResolvedValueOnce(null);
+    snapGetById.mockResolvedValueOnce(makeSnapshot());
+    fedCreate.mockRejectedValueOnce({
+      code: 'P2002',
+      meta: { target: ['slug'] },
+    });
+
+    await expect(useCase.execute(makeRequest())).rejects.toBeInstanceOf(
+      FederationSlugAlreadyExistsError,
+    );
+  });
+
+  it('rejeita snapshot ausente, soma de vagas de divisões divergente, orçamento inválido em divisionBudgets, pool insuficiente e rosterSnapshot fora das cotas posicionais', async () => {
+    fedFindBySlug.mockResolvedValue(null);
+
+    // Snapshot não encontrado
+    snapGetById.mockRejectedValueOnce(
+      new OptionFileSnapshotNotFoundError('snap-1'),
+    );
+    await expect(useCase.execute(makeRequest())).rejects.toBeInstanceOf(
+      InvalidDeployManifestError,
+    );
+
+    // Soma de vagas nas ligas !== clubes selecionados
+    snapGetById.mockResolvedValueOnce(makeSnapshot());
+    const mismatchDivisions = makeRequest();
+    mismatchDivisions.competitions.leagues[0].clubsCount = 4;
+    await expect(useCase.execute(mismatchDivisions)).rejects.toBeInstanceOf(
+      InvalidDeployManifestError,
+    );
+
+    // Orçamento inválido em divisionBudgets (nunca deve disparar RangeError 500)
+    snapGetById.mockResolvedValueOnce(makeSnapshot());
+    const badBudget = makeRequest();
+    badBudget.finances.budgetMode = 'by_division';
+    badBudget.finances.divisionBudgets = { 'league-a': Number.NaN };
+    await expect(useCase.execute(badBudget)).rejects.toBeInstanceOf(
+      InvalidDeployManifestError,
+    );
+
+    // Pool insuficiente
+    snapGetById.mockResolvedValueOnce(makeSnapshot());
+    const smallPool = makeRequest();
+    smallPool.setup.selectedPlayerIds = ['1', '2', '3'];
+    await expect(useCase.execute(smallPool)).rejects.toBeInstanceOf(
+      InvalidDeployManifestError,
+    );
+
+    // Roster pré-sorteado desrespeitando cotas posicionais (Invariante 3)
+    snapGetById.mockResolvedValueOnce(makeSnapshot());
+    const badRoster = makeRequest();
+    badRoster.draft.rosterSnapshot = {
+      clubs: [
+        { clubId: '0', playerIds: ['1', '3', '5'] },
+        { clubId: '1', playerIds: ['2', '4', '6'] },
+      ],
+    };
+    await expect(useCase.execute(badRoster)).rejects.toBeInstanceOf(
+      InvalidDeployManifestError,
+    );
+
+    expect(txExecute).not.toHaveBeenCalled();
+  });
+
+  it('utiliza fallback para template padrão quando optSnapshotId não é enviado', async () => {
+    fedFindBySlug.mockResolvedValueOnce(null);
+    snapGetDefault.mockResolvedValueOnce(makeSnapshot());
+
+    const req = makeRequest();
+    req.setup.optSnapshotId = null;
+
+    const receipt = await useCase.execute(req);
+    expect(receipt.clubsCount).toBe(2);
+    expect(snapGetDefault).toHaveBeenCalledTimes(1);
+    expect(snapGetById).not.toHaveBeenCalled();
+  });
+});

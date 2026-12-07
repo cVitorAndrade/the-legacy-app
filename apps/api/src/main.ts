@@ -7,6 +7,7 @@ import cookieParser from 'cookie-parser';
 
 async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  app.useBodyParser('json', { limit: '5mb' });
   app.useGlobalFilters(new ApplicationErrorFilter());
 
   app.useGlobalPipes(

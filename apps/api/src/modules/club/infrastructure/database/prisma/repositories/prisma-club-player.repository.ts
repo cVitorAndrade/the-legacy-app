@@ -1,0 +1,100 @@
+import { Injectable } from '@nestjs/common';
+import { ClubPlayer } from 'src/modules/club/domain/entities/club-player.entity';
+import {
+  ClubPlayerRepository,
+  ClubRosterHighlight,
+  ClubRosterStats,
+} from 'src/modules/club/domain/repositories/club-player.repository';
+import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
+import { PrismaClubPlayerMapper } from '../mappers/prisma-club-player.mapper';
+
+const CREATE_MANY_CHUNK_SIZE = 500;
+const HIGHLIGHT_PLAYERS_LIMIT = 3;
+
+@Injectable()
+export class PrismaClubPlayerRepository implements ClubPlayerRepository {
+  constructor(private readonly prismaService: PrismaService) {}
+
+  async createMany(clubPlayers: ClubPlayer[]): Promise<void> {
+    if (clubPlayers.length === 0) return;
+
+    const rows = clubPlayers.map((item) =>
+      PrismaClubPlayerMapper.toPersistence(item),
+    );
+
+    for (let i = 0; i < rows.length; i += CREATE_MANY_CHUNK_SIZE) {
+      await this.prismaService.clubPlayer.createMany({
+        data: rows.slice(i, i + CREATE_MANY_CHUNK_SIZE),
+      });
+    }
+  }
+
+  async getRosterStatsByClubIds(
+    federationIds: string[],
+    clubIds: string[],
+  ): Promise<Map<string, ClubRosterStats>> {
+    const statsMap = new Map<string, ClubRosterStats>();
+    if (federationIds.length === 0 || clubIds.length === 0) return statsMap;
+
+    const rows = await this.prismaService.clubPlayer.findMany({
+      where: {
+        federationId: { in: federationIds },
+        clubId: { in: clubIds },
+      },
+      include: {
+        player: {
+          select: {
+            id: true,
+            name: true,
+            registeredPosition: true,
+            overall: true,
+          },
+        },
+      },
+      orderBy: [{ player: { overall: 'desc' } }, { player: { name: 'asc' } }],
+    });
+
+    const grouped = new Map<
+      string,
+      Array<{
+        playerId: string;
+        name: string;
+        position: string;
+        overall: number;
+        isPreAllocated: boolean;
+      }>
+    >();
+
+    for (const row of rows) {
+      const list = grouped.get(row.clubId) ?? [];
+      list.push({
+        playerId: row.player.id,
+        name: row.player.name,
+        position: row.player.registeredPosition,
+        overall: row.player.overall,
+        isPreAllocated: row.isPreAllocated,
+      });
+      grouped.set(row.clubId, list);
+    }
+
+    for (const [clubId, players] of grouped.entries()) {
+      const squadCount = players.length;
+      const ovrSum = players.reduce((acc, p) => acc + p.overall, 0);
+      const averageOvr =
+        squadCount > 0 ? Number((ovrSum / squadCount).toFixed(1)) : null;
+      const highlightPlayers: ClubRosterHighlight[] = players.slice(
+        0,
+        HIGHLIGHT_PLAYERS_LIMIT,
+      );
+
+      statsMap.set(clubId, {
+        clubId,
+        squadCount,
+        averageOvr,
+        highlightPlayers,
+      });
+    }
+
+    return statsMap;
+  }
+}

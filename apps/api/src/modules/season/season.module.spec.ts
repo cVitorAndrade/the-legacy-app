@@ -1,0 +1,45 @@
+import { Global, Module } from '@nestjs/common';
+import { Test } from '@nestjs/testing';
+import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
+import { EnvConfig } from 'src/shared/infrastructure/env/protocols/env-config.protocol';
+import { SeasonModule } from './season.module';
+import { SeasonRepository } from './domain/repositories/season.repository';
+import { PrismaSeasonRepository } from './infrastructure/database/prisma/repositories/prisma-season.repository';
+
+const envConfigStub: EnvConfig = {
+  getAppPort: jest.fn(),
+  getNodeEnv: jest.fn().mockReturnValue('test'),
+  getDatabaseUrl: jest.fn().mockReturnValue('postgresql://test'),
+  getAccessTokenSecret: jest.fn().mockReturnValue('access-secret'),
+  getRefreshTokenSecret: jest.fn().mockReturnValue('refresh-secret'),
+  getAccessTokenExpiresInMs: jest.fn().mockReturnValue(900_000),
+  getRefreshTokenExpiresInMs: jest.fn().mockReturnValue(604_800_000),
+  getWebUrl: jest.fn().mockReturnValue('http://localhost:3000'),
+  getOptStorageDir: jest.fn().mockReturnValue('./uploads/opt'),
+};
+
+@Global()
+@Module({
+  providers: [{ provide: EnvConfig, useValue: envConfigStub }],
+  exports: [EnvConfig],
+})
+class TestEnvModule {}
+
+describe('SeasonModule', () => {
+  it('resolve SeasonRepository para PrismaSeasonRepository', async () => {
+    const prismaStub = { $connect: jest.fn() };
+    const moduleRef = await Test.createTestingModule({
+      imports: [TestEnvModule, SeasonModule],
+    })
+      .overrideProvider('PRISMA_REAL_CLIENT')
+      .useValue(prismaStub)
+      .overrideProvider(PrismaService)
+      .useValue(prismaStub)
+      .compile();
+
+    expect(moduleRef.get(SeasonRepository)).toBeInstanceOf(
+      PrismaSeasonRepository,
+    );
+    await moduleRef.close();
+  });
+});
