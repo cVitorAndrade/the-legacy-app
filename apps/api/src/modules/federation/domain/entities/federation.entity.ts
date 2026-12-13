@@ -1,5 +1,6 @@
 import { randomUUID } from 'crypto';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
+import { JsonObject } from 'src/shared/domain/types/json.type';
 import { Replace } from 'src/utils/replace';
 import {
   CLUB_ASSIGNMENT_MODES,
@@ -43,6 +44,14 @@ export interface FederationProps {
   scheduleCadence: string | null;
   clubAssignmentMode: ClubAssignmentMode;
   clubAssignmentPolicy: ClubAssignmentPolicy;
+  patchUsed: string;
+  optSnapshotId: string | null;
+  baseOptPlatform: string | null;
+  baseOptStorageKey: string | null;
+  baseOptSha256: string | null;
+  baseOptContainerMeta: JsonObject | null;
+  currencySymbol: string;
+  currencyPreset: string;
   manifestFingerprint: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -66,6 +75,14 @@ export class Federation {
         connectionType?: string | null;
         economyModel?: string | null;
         scheduleCadence?: string | null;
+        patchUsed?: string;
+        optSnapshotId?: string | null;
+        baseOptPlatform?: string | null;
+        baseOptStorageKey?: string | null;
+        baseOptSha256?: string | null;
+        baseOptContainerMeta?: JsonObject | null;
+        currencySymbol?: string;
+        currencyPreset?: string;
         manifestFingerprint?: string | null;
         createdAt?: Date;
         updatedAt?: Date;
@@ -136,6 +153,38 @@ export class Federation {
       });
     }
 
+    // Regra: FED-OPT-01, FIN-MOE-01 — patch base e moeda imutáveis na federação
+    const patchUsed =
+      props.patchUsed === undefined ? 'PES 6 Vanilla' : props.patchUsed.trim();
+    if (!patchUsed) {
+      throw new DomainError(
+        'O nome do patch/OPT base da federação não pode ser vazio.',
+        { code: 'INVALID_FEDERATION' },
+      );
+    }
+
+    const currencySymbol =
+      props.currencySymbol === undefined ? '€' : props.currencySymbol.trim();
+    if (!currencySymbol) {
+      throw new DomainError(
+        'O símbolo da moeda da federação não pode ser vazio.',
+        {
+          code: 'INVALID_FEDERATION',
+        },
+      );
+    }
+
+    const currencyPreset =
+      props.currencyPreset === undefined ? 'EUR' : props.currencyPreset.trim();
+    if (!currencyPreset) {
+      throw new DomainError(
+        'O código da moeda da federação não pode ser vazio.',
+        {
+          code: 'INVALID_FEDERATION',
+        },
+      );
+    }
+
     const now = props.createdAt ?? new Date();
     this._id = id ?? randomUUID();
     this.props = {
@@ -156,6 +205,14 @@ export class Federation {
       scheduleCadence: props.scheduleCadence?.trim() || null,
       clubAssignmentMode: props.clubAssignmentMode,
       clubAssignmentPolicy: { ...props.clubAssignmentPolicy },
+      patchUsed,
+      optSnapshotId: props.optSnapshotId?.trim() || null,
+      baseOptPlatform: props.baseOptPlatform?.trim() || null,
+      baseOptStorageKey: props.baseOptStorageKey?.trim() || null,
+      baseOptSha256: props.baseOptSha256?.trim().toLowerCase() || null,
+      baseOptContainerMeta: props.baseOptContainerMeta ?? null,
+      currencySymbol,
+      currencyPreset,
       manifestFingerprint: props.manifestFingerprint?.trim() || null,
       createdAt: now,
       updatedAt: props.updatedAt ?? now,
@@ -215,6 +272,30 @@ export class Federation {
   }
   get clubAssignmentPolicy(): ClubAssignmentPolicy {
     return { ...this.props.clubAssignmentPolicy };
+  }
+  get patchUsed(): string {
+    return this.props.patchUsed;
+  }
+  get optSnapshotId(): string | null {
+    return this.props.optSnapshotId;
+  }
+  get baseOptPlatform(): string | null {
+    return this.props.baseOptPlatform;
+  }
+  get baseOptStorageKey(): string | null {
+    return this.props.baseOptStorageKey;
+  }
+  get baseOptSha256(): string | null {
+    return this.props.baseOptSha256;
+  }
+  get baseOptContainerMeta(): JsonObject | null {
+    return this.props.baseOptContainerMeta;
+  }
+  get currencySymbol(): string {
+    return this.props.currencySymbol;
+  }
+  get currencyPreset(): string {
+    return this.props.currencyPreset;
   }
   get manifestFingerprint(): string | null {
     return this.props.manifestFingerprint;

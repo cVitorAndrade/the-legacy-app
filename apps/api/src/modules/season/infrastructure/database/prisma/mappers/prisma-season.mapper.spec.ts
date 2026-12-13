@@ -13,17 +13,11 @@ describe('PrismaSeasonMapper', () => {
         number: 1,
         name: 'Temporada 01',
         launchMode: 'active_season',
-        patchUsed: 'PES 6 Vanilla',
-        optSnapshotId: 'snap-1',
-        baseOptPlatform: 'pc_raw',
-        baseOptStorageKey: 'abc.opt.bin',
-        baseOptSha256: 'a'.repeat(64),
-        baseOptContainerMeta: null,
         setupConfig: { minClubs: 2 },
         financesConfig: { currencySymbol: '€' },
         operationsConfig: { trainingEnabled: true },
         draftConfig: { draftMode: 'balanced_auto' },
-        manifestSnapshot: { fingerprint: 'ABCD-1234' },
+        manifestSnapshot: null,
         manifestFingerprint: 'ABCD-1234',
         createdAt: now,
         updatedAt: now,
@@ -32,16 +26,15 @@ describe('PrismaSeasonMapper', () => {
     );
 
     const persisted = PrismaSeasonMapper.toPersistence(season);
-    expect(persisted.baseOptContainerMeta).toBe(Prisma.DbNull);
+    expect(persisted.manifestSnapshot).toBe(Prisma.DbNull);
 
     const domain = PrismaSeasonMapper.toDomain({
       ...persisted,
-      baseOptContainerMeta: null,
+      manifestSnapshot: null,
       setupConfig: persisted.setupConfig as Prisma.JsonValue,
       financesConfig: persisted.financesConfig as Prisma.JsonValue,
       operationsConfig: persisted.operationsConfig as Prisma.JsonValue,
       draftConfig: persisted.draftConfig as Prisma.JsonValue,
-      manifestSnapshot: persisted.manifestSnapshot as Prisma.JsonValue,
     } as PrismaSeason);
 
     expect(domain.id).toBe('season-1');
@@ -57,14 +50,6 @@ describe('PrismaSeasonMapper', () => {
       name: 'Temporada 01',
       status: 'draft',
       launchMode: 'open_registrations',
-      patchUsed: 'PES 6 Vanilla',
-      optSnapshotId: null,
-      baseOptPlatform: null,
-      baseOptStorageKey: null,
-      baseOptSha256: null,
-      baseOptContainerMeta: null,
-      currencySymbol: '€',
-      currencyPreset: 'EUR',
       rulesVersion: 1,
       setupConfig: {},
       financesConfig: {},

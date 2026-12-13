@@ -161,7 +161,6 @@ function createSampleScenario(
       id: "current-user",
       name: "Você (Técnico)",
       username: "voce",
-      isNewcomer: false,
     },
     initialMemberClubId: "mil",
     initialBindingOrigin: "club_draw",

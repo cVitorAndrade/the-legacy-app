@@ -7,7 +7,6 @@ describe('Season Entity', () => {
     number: 1,
     name: 'Temporada 01 — 2026',
     launchMode: 'open_registrations' as const,
-    patchUsed: 'PES 6 Vanilla',
     setupConfig: {},
     financesConfig: {},
     operationsConfig: {},
@@ -18,7 +17,6 @@ describe('Season Entity', () => {
     const s1 = new Season(baseProps, 'season-1');
     expect(s1.id).toBe('season-1');
     expect(s1.status).toBe('draft');
-    expect(s1.currencySymbol).toBe('€');
     expect(s1.rulesVersion).toBe(1);
 
     const s2 = new Season({ ...baseProps, launchMode: 'active_season' });

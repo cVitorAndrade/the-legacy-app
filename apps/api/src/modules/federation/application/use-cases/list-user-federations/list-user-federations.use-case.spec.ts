@@ -53,7 +53,6 @@ describe('ListUserFederationsUseCase', () => {
     const policy = {
       mode: 'self_pick' as const,
       allowPreferenceList: true,
-      restrictNewcomersToLowestDivision: false,
       hidePreDrawnRoster: true,
       respectDivisionsOnDraw: true,
       allowWaitlistWhenFull: true,
@@ -92,10 +91,6 @@ describe('ListUserFederationsUseCase', () => {
       name: 'Temp 01',
       status: 'active',
       launchMode: 'active_season',
-      patchUsed: 'PES 6 Vanilla',
-      optSnapshotId: null,
-      currencySymbol: '€',
-      currencyPreset: 'EUR',
       rulesVersion: 1,
       setupConfig: {},
       financesConfig: {},
@@ -111,6 +106,7 @@ describe('ListUserFederationsUseCase', () => {
       id: 'div-1',
       federationId: 'fed-2',
       seasonId: 'season-2',
+      seriesId: 'series-1',
       sourceClientId: null,
       kind: 'league',
       category: null,
@@ -201,10 +197,15 @@ describe('ListUserFederationsUseCase', () => {
     expect(res[0].marketStatus).toBe('open');
     expect(res[1].federationId).toBe('fed-1');
     expect(res[1].status).toBe('staff');
-    expect(findClubsMock).toHaveBeenCalledWith(['fed-1', 'fed-2'], ['club-1']);
+    expect(findClubsMock).toHaveBeenCalledWith(
+      ['fed-1', 'fed-2'],
+      ['club-1'],
+      ['season-2'],
+    );
     expect(getRosterStatsMock).toHaveBeenCalledWith(
       ['fed-1', 'fed-2'],
       ['club-1'],
+      ['season-2'],
     );
     expect(listCompsMock).toHaveBeenCalledWith(
       ['fed-1', 'fed-2'],

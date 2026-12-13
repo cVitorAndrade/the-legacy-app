@@ -13,6 +13,7 @@ export class PrismaUserMapper {
     avatarUrl,
     role,
     status,
+    deletedAt,
     createdAt,
     updatedAt,
   }: User): PrismaUser {
@@ -25,6 +26,7 @@ export class PrismaUserMapper {
       avatarUrl,
       role,
       status,
+      deletedAt,
       createdAt,
       updatedAt,
     };
@@ -39,6 +41,7 @@ export class PrismaUserMapper {
     avatarUrl,
     role,
     status,
+    deletedAt,
     createdAt,
     updatedAt,
   }: PrismaUser): User {
@@ -51,6 +54,7 @@ export class PrismaUserMapper {
         avatarUrl,
         role: role as UserRole,
         status: status as UserStatus,
+        deletedAt,
         createdAt,
         updatedAt,
       },

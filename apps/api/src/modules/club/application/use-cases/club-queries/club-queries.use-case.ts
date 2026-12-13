@@ -17,11 +17,13 @@ export class ListSeasonClubsUseCase {
     federationId: string,
     seasonId: string,
   ): Promise<ClubSummaryDto[]> {
-    const clubs = await this.clubRepository.findManyBySeason(
+    const entries = await this.clubRepository.findManyBySeason(
       federationId,
       seasonId,
     );
-    return clubs.map((club) => toClubSummaryDto(club));
+    return entries.map(({ club, seasonClub }) =>
+      toClubSummaryDto(club, seasonClub),
+    );
   }
 }
 
@@ -32,9 +34,24 @@ export class FindClubsByIdsUseCase {
   async execute(
     federationIds: string[],
     clubIds: string[],
+    seasonIds?: string[],
   ): Promise<ClubSummaryDto[]> {
     const clubs = await this.clubRepository.findByIds(federationIds, clubIds);
-    return clubs.map((club) => toClubSummaryDto(club));
+    if (!seasonIds || seasonIds.length === 0) {
+      return clubs.map((club) => toClubSummaryDto(club));
+    }
+
+    const seasonClubs = await this.clubRepository.findSeasonClubsByClubIds(
+      federationIds,
+      seasonIds,
+      clubIds,
+    );
+    const seasonClubByClubId = new Map(
+      seasonClubs.map((entry) => [entry.clubId, entry]),
+    );
+    return clubs.map((club) =>
+      toClubSummaryDto(club, seasonClubByClubId.get(club.id) ?? null),
+    );
   }
 }
 
@@ -57,10 +74,12 @@ export class GetClubsRosterStatsUseCase {
   async execute(
     federationIds: string[],
     clubIds: string[],
+    seasonIds: string[],
   ): Promise<Map<string, ClubRosterStats>> {
     return this.clubPlayerRepository.getRosterStatsByClubIds(
       federationIds,
       clubIds,
+      seasonIds,
     );
   }
 }

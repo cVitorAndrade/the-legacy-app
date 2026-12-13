@@ -102,5 +102,15 @@ describe('PrismaOptionFileSnapshotRepository', () => {
         updatedAt: now,
       },
     });
+
+    await repository.updateStorageKey({
+      id: 'snap-1',
+      storageKey: `${sha}.opt.bin`,
+      updatedAt: now,
+    });
+    expect(updateMock).toHaveBeenCalledWith({
+      where: { id: 'snap-1' },
+      data: { storageKey: `${sha}.opt.bin`, updatedAt: now },
+    });
   });
 });

@@ -74,7 +74,7 @@ const REGIME_OPTIONS: ReadonlyArray<{
     value: "closed",
     title: "Fechado",
     description:
-      "Trava todo o mercado durante a temporada (propostas, leilões, empréstimos e cláusulas).",
+      "Trava todo o mercado durante a temporada (propostas, leilões e empréstimos).",
   },
 ];
 
@@ -294,7 +294,7 @@ export function TransferWindowsSection({
             </p>
             <p className="text-xs text-muted-foreground leading-relaxed">
               Com o regime <strong className="text-foreground">Fechado</strong>,
-              propostas diretas, leilões, empréstimos e cláusulas de rescisão
+              propostas diretas, leilões e empréstimos
               ficam bloqueados para todos os clubes — salvo se o admin abrir uma
               janela de emergência abaixo.
             </p>
@@ -535,7 +535,7 @@ export function TransferWindowsSection({
               <ToggleSettingRow
                 id="step4-window-scope-proposals"
                 title="Propostas entre Clubes"
-                description="Controla propostas diretas, trocas, empréstimos e acionamento de cláusula de rescisão."
+                description="Controla propostas diretas, trocas e empréstimos entre clubes."
                 icon={<Handshake className="size-5" />}
                 checked={config.windowAppliesToDirectProposals}
                 onCheckedChange={(windowAppliesToDirectProposals) =>

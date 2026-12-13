@@ -30,6 +30,7 @@ describe('PrismaUserRepository', () => {
     avatarUrl: null,
     role: 'USER',
     status: 'ACTIVE',
+    deletedAt: null,
     createdAt,
     updatedAt,
   };

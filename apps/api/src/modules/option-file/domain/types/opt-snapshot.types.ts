@@ -59,6 +59,7 @@ export interface ParsedRawOptPlayer {
   attributes99: Pes6Attributes99;
   attributes8: Pes6Attributes8;
   specialSkills: Pes6SpecialSkill[];
+  growthType?: number | null;
 }
 
 /**

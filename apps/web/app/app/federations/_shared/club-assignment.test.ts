@@ -13,27 +13,7 @@ import {
   validatePreferenceRequest,
   type ClubDrawParticipant,
   type OnboardingClub,
-  type OnboardingDivision,
 } from "./club-assignment";
-
-const SAMPLE_DIVISIONS: OnboardingDivision[] = [
-  {
-    id: "div-a",
-    name: "Série A Elite",
-    acronym: "SAE",
-    divisionLevel: 1,
-    color: "#9cff93",
-    clubsCount: 4,
-  },
-  {
-    id: "div-b",
-    name: "Série B Acesso",
-    acronym: "SRB",
-    divisionLevel: 2,
-    color: "#00e3fd",
-    clubsCount: 4,
-  },
-];
 
 function createSampleClubs(): OnboardingClub[] {
   return [
@@ -121,42 +101,34 @@ function createSampleClubs(): OnboardingClub[] {
 }
 
 describe("evaluateClubEligibility & shouldMaskClubRoster", () => {
-  it("restricts newcomers to lowest division when multi-division restriction is enabled", () => {
+  it("FED-MEM-12 (ADR 0004): permite escolher qualquer clube vago em qualquer divisão e bloqueia ocupados ou quem já possui clube", () => {
     const clubs = createSampleClubs();
-    const policy = createDefaultClubAssignmentPolicy({
-      restrictNewcomersToLowestDivision: true,
-    });
 
-    const topDivForNewcomer = evaluateClubEligibility({
+    const topDivVacant = evaluateClubEligibility({
       club: clubs[0]!,
-      policy,
-      divisions: SAMPLE_DIVISIONS,
-      isNewcomer: true,
       currentMemberClubId: null,
     });
-    assert.equal(topDivForNewcomer.eligible, false);
-    assert.equal(
-      topDivForNewcomer.reasonCode,
-      "RESTRICTED_TO_LOWEST_DIVISION",
-    );
+    assert.equal(topDivVacant.eligible, true);
 
-    const lowestDivForNewcomer = evaluateClubEligibility({
+    const lowestDivVacant = evaluateClubEligibility({
       club: clubs[2]!,
-      policy,
-      divisions: SAMPLE_DIVISIONS,
-      isNewcomer: true,
       currentMemberClubId: null,
     });
-    assert.equal(lowestDivForNewcomer.eligible, true);
+    assert.equal(lowestDivVacant.eligible, true);
 
-    const topDivForVeteran = evaluateClubEligibility({
-      club: clubs[0]!,
-      policy,
-      divisions: SAMPLE_DIVISIONS,
-      isNewcomer: false,
+    const occupied = evaluateClubEligibility({
+      club: clubs[1]!,
       currentMemberClubId: null,
     });
-    assert.equal(topDivForVeteran.eligible, true);
+    assert.equal(occupied.eligible, false);
+    assert.equal(occupied.reasonCode, "CLUB_OCCUPIED");
+
+    const alreadyHasClub = evaluateClubEligibility({
+      club: clubs[0]!,
+      currentMemberClubId: "mil",
+    });
+    assert.equal(alreadyHasClub.eligible, false);
+    assert.equal(alreadyHasClub.reasonCode, "ALREADY_HAS_CLUB");
   });
 
   it("masks pre-drawn rosters in blind self_pick mode until assigned or viewed by admin", () => {
@@ -211,7 +183,6 @@ describe("tryClaimClub (atomic self-pick)", () => {
 
     const result = tryClaimClub({
       clubs,
-      divisions: SAMPLE_DIVISIONS,
       policy,
       clubId: "mil",
       expectedVersion: 1,
@@ -219,7 +190,6 @@ describe("tryClaimClub (atomic self-pick)", () => {
         id: "user-current",
         name: "Rafael Costa",
         username: "rafacosta",
-        isNewcomer: true,
         currentClubId: null,
       },
       nowIso: "2026-11-28T15:30:00.000Z",
@@ -241,7 +211,6 @@ describe("tryClaimClub (atomic self-pick)", () => {
 
     const staleAttempt = tryClaimClub({
       clubs,
-      divisions: SAMPLE_DIVISIONS,
       policy,
       clubId: "mil",
       expectedVersion: 99,
@@ -249,7 +218,6 @@ describe("tryClaimClub (atomic self-pick)", () => {
         id: "user-current",
         name: "Rafael Costa",
         username: "rafacosta",
-        isNewcomer: true,
         currentClubId: null,
       },
       nowIso: "2026-11-28T15:30:00.000Z",
@@ -261,14 +229,12 @@ describe("tryClaimClub (atomic self-pick)", () => {
 
     const occupiedAttempt = tryClaimClub({
       clubs,
-      divisions: SAMPLE_DIVISIONS,
       policy,
       clubId: "bar",
       member: {
         id: "user-current",
         name: "Rafael Costa",
         username: "rafacosta",
-        isNewcomer: false,
         currentClubId: null,
       },
       nowIso: "2026-11-28T15:30:00.000Z",
@@ -281,22 +247,19 @@ describe("tryClaimClub (atomic self-pick)", () => {
 });
 
 describe("validatePreferenceRequest & assignClubByAdmin", () => {
-  it("returns all violations for duplicate, occupied, restricted, and over-limit preferences", () => {
+  it("returns all violations for duplicate, occupied, and over-limit preferences", () => {
     const clubs = createSampleClubs();
     const policy = createDefaultClubAssignmentPolicy({
       mode: "admin_assign",
       allowPreferenceList: true,
-      restrictNewcomersToLowestDivision: true,
     });
 
     const invalid = validatePreferenceRequest({
       policy,
       clubs,
-      divisions: SAMPLE_DIVISIONS,
       preferredClubIds: ["rma", "bar", "mil", "mil"],
       anyAvailableClub: false,
       note: "x".repeat(250),
-      isNewcomer: true,
       currentMemberClubId: null,
     });
 
@@ -310,11 +273,9 @@ describe("validatePreferenceRequest & assignClubByAdmin", () => {
     const validAny = validatePreferenceRequest({
       policy,
       clubs,
-      divisions: SAMPLE_DIVISIONS,
       preferredClubIds: [],
       anyAvailableClub: true,
       note: "Posso jogar à noite",
-      isNewcomer: true,
       currentMemberClubId: null,
     });
     assert.equal(validAny.isValid, true);
@@ -353,7 +314,6 @@ describe("simulateClubDraw (deterministic seeded draw)", () => {
       memberId: "m-3",
       memberName: "Bruno",
       memberUsername: "bruno",
-      isNewcomer: false,
       checkedIn: true,
       checkedInAtIso: "2026-11-28T10:00:00.000Z",
     },
@@ -361,7 +321,6 @@ describe("simulateClubDraw (deterministic seeded draw)", () => {
       memberId: "m-1",
       memberName: "Ana",
       memberUsername: "ana",
-      isNewcomer: true,
       checkedIn: true,
       checkedInAtIso: "2026-11-28T10:01:00.000Z",
     },
@@ -369,7 +328,6 @@ describe("simulateClubDraw (deterministic seeded draw)", () => {
       memberId: "m-2",
       memberName: "Diego",
       memberUsername: "diego",
-      isNewcomer: false,
       checkedIn: true,
       checkedInAtIso: "2026-11-28T10:02:00.000Z",
     },
@@ -377,7 +335,6 @@ describe("simulateClubDraw (deterministic seeded draw)", () => {
       memberId: "m-4",
       memberName: "Não Confirmado",
       memberUsername: "pending",
-      isNewcomer: true,
       checkedIn: false,
       checkedInAtIso: null,
     },

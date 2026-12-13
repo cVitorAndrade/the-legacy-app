@@ -3,7 +3,6 @@
 import {
   AlertTriangle,
   ArrowLeftRight,
-  FileCheck2,
   FileSignature,
   Undo2,
 } from "lucide-react";
@@ -32,13 +31,15 @@ export function LoansClauseSection({
     validation.maxLeagueRounds !== null &&
     config.loanMaxDurationRounds > validation.maxLeagueRounds;
 
-  const badgeText = `${config.loansEnabled ? `Emp. ≤${config.loanMaxDurationRounds}r` : "Emp. Off"} • ${config.releaseClauseEnabled ? (config.releaseClauseMandatory ? "Cláusula Obrig." : "Cláusula Opc.") : "Cláusula Off"}`;
+  const badgeText = config.loansEnabled
+    ? `Emp. ≤${config.loanMaxDurationRounds}r`
+    : "Emp. Off";
 
   return (
     <SectionCard
       id="step4-loans-clause"
-      title="8. Empréstimos e Cláusula"
-      description="Configure empréstimos temporários entre clubes (sincronizados com a regra salarial do Passo 03) e a política de cláusula de rescisão contratual."
+      title="8. Empréstimos entre Clubes"
+      description="Configure empréstimos temporários entre clubes (sincronizados com a regra salarial do Passo 03 e com retorno automático ao clube de origem na virada de temporada)."
       icon={<FileSignature className="w-4 h-4" />}
       headingLevel="h2"
       badge={
@@ -50,8 +51,8 @@ export function LoansClauseSection({
       {validation.isMarketLocked && (
         <MarketLockedNotice
           emergencyWindowEnabled={config.emergencyWindowEnabled}
-          emergencyMessage="empréstimos e acionamento de cláusulas ficam disponíveis apenas em janela de emergência."
-          closedMessage="com o regime Fechado e sem janela de emergência, empréstimos e cláusulas ficam bloqueados."
+          emergencyMessage="empréstimos ficam disponíveis apenas em janela de emergência."
+          closedMessage="com o regime Fechado e sem janela de emergência, empréstimos ficam bloqueados."
         />
       )}
 
@@ -121,37 +122,6 @@ export function LoansClauseSection({
               checked={config.loanOriginCanRecall}
               onCheckedChange={(loanOriginCanRecall) =>
                 onUpdateConfig({ loanOriginCanRecall })
-              }
-            />
-          </div>
-        )}
-      </div>
-
-      {/* Cláusula de rescisão */}
-      <div className="pt-4 border-t border-border/40 flex flex-col gap-3">
-        <ToggleSettingRow
-          id="step4-release-clause-toggle"
-          title="Cláusula de Rescisão"
-          description="Permite estipular multa rescisória em contrato. Ao pagar o valor com a janela de propostas aberta, a transferência ocorre sem depender do aceite do vendedor."
-          icon={<FileSignature className="size-5" />}
-          accent="secondary"
-          checked={config.releaseClauseEnabled}
-          onCheckedChange={(releaseClauseEnabled) =>
-            onUpdateConfig({ releaseClauseEnabled })
-          }
-        />
-
-        {config.releaseClauseEnabled && (
-          <div className="pl-4 border-l-2 border-secondary/40 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-1 duration-150">
-            <ToggleSettingRow
-              id="step4-release-clause-mandatory-toggle"
-              title="Obrigatória em Todo Contrato"
-              description="Exige que todo jogador do elenco tenha um valor de cláusula de rescisão definido."
-              icon={<FileCheck2 className="size-5" />}
-              accent="secondary"
-              checked={config.releaseClauseMandatory}
-              onCheckedChange={(releaseClauseMandatory) =>
-                onUpdateConfig({ releaseClauseMandatory })
               }
             />
           </div>

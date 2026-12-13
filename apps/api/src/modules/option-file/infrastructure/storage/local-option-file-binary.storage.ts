@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { access, mkdir, writeFile } from 'fs/promises';
+import { access, mkdir, readFile, writeFile } from 'fs/promises';
 import { join, resolve, sep } from 'path';
 import {
   OptionFileBinaryStorage,
@@ -17,6 +17,15 @@ function isAlreadyExistsError(error: unknown): boolean {
     error !== null &&
     'code' in error &&
     (error as { code?: unknown }).code === 'EEXIST'
+  );
+}
+
+function isNotFoundError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    'code' in error &&
+    (error as { code?: unknown }).code === 'ENOENT'
   );
 }
 
@@ -78,6 +87,36 @@ export class LocalOptionFileBinaryStorage implements OptionFileBinaryStorage {
       return true;
     } catch {
       return false;
+    }
+  }
+
+  async read(storageKey: string): Promise<Uint8Array> {
+    if (!SAFE_STORAGE_KEY_REGEX.test(storageKey)) {
+      throw new OptParseError(
+        'Chave de armazenamento OPT inválida (formato ou path traversal bloqueado).',
+        {
+          code: 'OPT_SNAPSHOT_INVALID',
+          field: 'storageKey',
+        },
+      );
+    }
+
+    const targetPath = this.resolveSafePath(storageKey);
+    try {
+      const content = await readFile(targetPath);
+      return Uint8Array.from(content);
+    } catch (error) {
+      if (isNotFoundError(error)) {
+        throw new OptParseError(
+          'Arquivo binário Option File não encontrado no armazenamento.',
+          {
+            code: 'OPT_BINARY_NOT_FOUND',
+            field: 'storageKey',
+            details: { storageKey },
+          },
+        );
+      }
+      throw error;
     }
   }
 }

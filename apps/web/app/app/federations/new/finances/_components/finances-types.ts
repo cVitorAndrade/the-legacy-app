@@ -11,7 +11,8 @@ export type BudgetMode =
 
 export type CurrencyPresetId = "EUR" | "BRL" | "USD" | "GBP" | "LC" | "CUSTOM";
 
-export type SeasonRolloverMode = "accumulate" | "reset";
+// Regra: FIN-ROL-01 (ADR 0006) — saldo entre temporadas é sempre contínuo/acumulativo.
+export type SeasonRolloverMode = "accumulate";
 
 export type NegativeBalanceMode = "block" | "allow_up_to_limit";
 

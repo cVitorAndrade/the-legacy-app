@@ -10,4 +10,9 @@ export abstract class OptionFileSnapshotRepository {
     name: string;
     updatedAt: Date;
   }): Promise<void>;
+  abstract updateStorageKey(params: {
+    id: string;
+    storageKey: string;
+    updatedAt: Date;
+  }): Promise<void>;
 }

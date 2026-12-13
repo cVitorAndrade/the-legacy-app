@@ -1,9 +1,6 @@
 // This is your Prisma schema file,
 // learn more about it in the docs: https://pris.ly/d/prisma-schema
 
-// Looking for ways to speed up your queries, or scale easily with your serverless or edge functions?
-// Try Prisma Accelerate: https://pris.ly/cli/accelerate-init
-
 generator client {
   provider = "prisma-client-js"
 }
@@ -13,22 +10,25 @@ datasource db {
 }
 
 model User {
-  id                   String                @id
-  name                 String
-  email                String                @unique
-  username             String                @unique
-  password             String
-  avatarUrl            String?
-  role                 String
-  status               String
-  createdAt            DateTime
-  updatedAt            DateTime              @updatedAt
-  identities               Identity[]
-  refreshTokenSessions     RefreshTokenSession[]
-  ownedFederations         Federation[]          @relation("FederationOwner")
-  federationMemberships    FederationMember[]
-  createdFederationInvites FederationInvite[]    @relation("InviteCreator")
-  uploadedOptSnapshots     OptionFileSnapshot[]  @relation("OptSnapshotUploader")
+  id                        String                       @id
+  name                      String
+  email                     String                       @unique
+  username                  String                       @unique
+  password                  String
+  avatarUrl                 String?
+  role                      String
+  status                    String
+  deletedAt                 DateTime?                    @db.Timestamptz(3)
+  createdAt                 DateTime                     @db.Timestamptz(3)
+  updatedAt                 DateTime                     @updatedAt @db.Timestamptz(3)
+  identities                Identity[]
+  refreshTokenSessions      RefreshTokenSession[]
+  ownedFederations          Federation[]                 @relation("FederationOwner")
+  federationMemberships     FederationMember[]
+  createdFederationInvites  FederationInvite[]           @relation("InviteCreator")
+  revokedFederationInvites  FederationInvite[]           @relation("InviteRevoker")
+  redeemedFederationInvites FederationInviteRedemption[]
+  uploadedOptSnapshots      OptionFileSnapshot[]         @relation("OptSnapshotUploader")
 
   @@map("users")
 }
@@ -38,8 +38,8 @@ model Identity {
   userId     String
   provider   String
   providerId String
-  createdAt  DateTime
-  updatedAt  DateTime @updatedAt
+  createdAt  DateTime @db.Timestamptz(3)
+  updatedAt  DateTime @updatedAt @db.Timestamptz(3)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -55,9 +55,9 @@ model RefreshTokenSession {
   familyId  String
   device    String
   ipAddress String
-  createdAt DateTime
-  expiresAt DateTime
-  revokedAt DateTime?
+  createdAt DateTime  @db.Timestamptz(3)
+  expiresAt DateTime  @db.Timestamptz(3)
+  revokedAt DateTime? @db.Timestamptz(3)
 
   user User @relation(fields: [userId], references: [id], onDelete: Cascade)
 
@@ -80,7 +80,7 @@ model AuditLog {
   metadata      Json?
   ipAddress     String?
   correlationId String?
-  createdAt     DateTime
+  createdAt     DateTime @db.Timestamptz(3)
 
   @@index([federationId, createdAt])
   @@index([entityType, entityId])
@@ -98,10 +98,10 @@ model OutboxEvent {
   correlationId String?
   status        String    @default("PENDING")
   attempts      Int       @default(0)
-  availableAt   DateTime
-  processedAt   DateTime?
+  availableAt   DateTime  @db.Timestamptz(3)
+  processedAt   DateTime? @db.Timestamptz(3)
   lastError     String?
-  createdAt     DateTime
+  createdAt     DateTime  @db.Timestamptz(3)
 
   @@index([status, availableAt])
   @@index([federationId, createdAt])
@@ -126,11 +126,11 @@ model OptionFileSnapshot {
   squadsJson         Json
   warningsJson       Json
   uploadedByUserId   String?
-  createdAt          DateTime
-  updatedAt          DateTime @updatedAt
+  createdAt          DateTime @db.Timestamptz(3)
+  updatedAt          DateTime @updatedAt @db.Timestamptz(3)
 
-  uploadedBy User?    @relation("OptSnapshotUploader", fields: [uploadedByUserId], references: [id], onDelete: SetNull)
-  seasons    Season[]
+  uploadedBy  User?        @relation("OptSnapshotUploader", fields: [uploadedByUserId], references: [id], onDelete: SetNull)
+  federations Federation[]
 
   @@index([isDefaultTemplate])
   @@index([isOfficialTemplate])
@@ -157,22 +157,36 @@ model Federation {
   scheduleCadence      String?
   clubAssignmentMode   String
   clubAssignmentPolicy Json
+  patchUsed            String   @default("PES 6 Vanilla")
+  optSnapshotId        String?
+  baseOptPlatform      String?
+  baseOptStorageKey    String?
+  baseOptSha256        String?
+  baseOptContainerMeta Json?
+  currencySymbol       String   @default("€")
+  currencyPreset       String   @default("EUR")
   manifestFingerprint  String?
-  createdAt            DateTime
-  updatedAt            DateTime @updatedAt
+  createdAt            DateTime @db.Timestamptz(3)
+  updatedAt            DateTime @updatedAt @db.Timestamptz(3)
 
   owner              User                           @relation("FederationOwner", fields: [ownerId], references: [id], onDelete: Restrict)
+  optSnapshot        OptionFileSnapshot?            @relation(fields: [optSnapshotId], references: [id], onDelete: SetNull)
   members            FederationMember[]
+  managerTenures     ClubManagerTenure[]
   invites            FederationInvite[]
+  inviteRedemptions  FederationInviteRedemption[]
   seasons            Season[]
+  competitionSeries  CompetitionSeries[]
   competitions       Competition[]
   competitionStages  CompetitionStage[]
   qualificationRules CompetitionQualificationRule[]
   clubs              Club[]
+  seasonClubs        SeasonClub[]
   players            Player[]
   clubPlayers        ClubPlayer[]
 
   @@index([ownerId])
+  @@index([optSnapshotId])
   @@index([isPublic, status])
   @@map("federations")
 }
@@ -186,12 +200,14 @@ model FederationMember {
   status           String
   bindingOrigin    String?
   waitlistPosition Int?
-  joinedAt         DateTime
-  updatedAt        DateTime @updatedAt
+  joinedAt         DateTime @db.Timestamptz(3)
+  updatedAt        DateTime @updatedAt @db.Timestamptz(3)
 
-  federation Federation @relation(fields: [federationId], references: [id], onDelete: Cascade)
-  user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
-  club       Club?      @relation(fields: [clubId], references: [id], onDelete: SetNull)
+  federation        Federation                   @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  user              User                         @relation(fields: [userId], references: [id], onDelete: Restrict)
+  club              Club?                        @relation(fields: [clubId], references: [id], onDelete: SetNull)
+  managerTenures    ClubManagerTenure[]
+  inviteRedemptions FederationInviteRedemption[]
 
   @@unique([federationId, userId])
   @@unique([federationId, clubId])
@@ -201,25 +217,53 @@ model FederationMember {
   @@map("federation_members")
 }
 
+model ClubManagerTenure {
+  id              String    @id
+  federationId    String
+  clubId          String
+  memberId        String
+  startedSeasonId String
+  endedSeasonId   String?
+  bindingOrigin   String
+  startedAt       DateTime  @db.Timestamptz(3)
+  endedAt         DateTime? @db.Timestamptz(3)
+  endReason       String?
+
+  federation    Federation       @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  club          Club             @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  member        FederationMember @relation(fields: [memberId], references: [id], onDelete: Restrict)
+  startedSeason Season           @relation("TenureStartedSeason", fields: [startedSeasonId], references: [id], onDelete: Restrict)
+  endedSeason   Season?          @relation("TenureEndedSeason", fields: [endedSeasonId], references: [id], onDelete: SetNull)
+
+  @@index([federationId, clubId])
+  @@index([federationId, memberId])
+  @@index([startedSeasonId])
+  @@map("club_manager_tenures")
+}
+
 model FederationInvite {
   id              String    @id
   federationId    String
   createdByUserId String
+  revokedByUserId String?
   kind            String
   code            String    @unique
+  label           String    @default("Convite")
   targetRole      String
   targetClubId    String?
   maxUses         Int?
   usedCount       Int       @default(0)
-  expiresAt       DateTime?
-  revokedAt       DateTime?
+  expiresAt       DateTime? @db.Timestamptz(3)
+  revokedAt       DateTime? @db.Timestamptz(3)
   version         Int       @default(1)
-  createdAt       DateTime
-  updatedAt       DateTime  @updatedAt
+  createdAt       DateTime  @db.Timestamptz(3)
+  updatedAt       DateTime  @updatedAt @db.Timestamptz(3)
 
-  federation Federation @relation(fields: [federationId], references: [id], onDelete: Cascade)
-  createdBy  User       @relation("InviteCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
-  targetClub Club?      @relation(fields: [targetClubId], references: [id], onDelete: SetNull)
+  federation  Federation                   @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  createdBy   User                         @relation("InviteCreator", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  revokedBy   User?                        @relation("InviteRevoker", fields: [revokedByUserId], references: [id], onDelete: SetNull)
+  targetClub  Club?                        @relation(fields: [targetClubId], references: [id], onDelete: SetNull)
+  redemptions FederationInviteRedemption[]
 
   @@index([federationId])
   @@index([federationId, kind])
@@ -227,47 +271,86 @@ model FederationInvite {
   @@map("federation_invites")
 }
 
-model Season {
-  id                   String   @id
-  federationId         String
-  number               Int
-  name                 String
-  status               String
-  launchMode           String
-  patchUsed            String
-  optSnapshotId        String?
-  baseOptPlatform      String?
-  baseOptStorageKey    String?
-  baseOptSha256        String?
-  baseOptContainerMeta Json?
-  currencySymbol       String   @default("€")
-  currencyPreset       String   @default("EUR")
-  rulesVersion         Int      @default(1)
-  setupConfig          Json
-  financesConfig       Json
-  operationsConfig     Json
-  draftConfig          Json
-  manifestSnapshot     Json?
-  manifestFingerprint  String?
-  createdAt            DateTime
-  updatedAt            DateTime @updatedAt
+model FederationInviteRedemption {
+  id             String   @id
+  federationId   String
+  inviteId       String
+  userId         String
+  memberId       String
+  assignedClubId String?
+  assignedRole   String
+  redeemedAt     DateTime @db.Timestamptz(3)
 
-  federation   Federation          @relation(fields: [federationId], references: [id], onDelete: Cascade)
-  optSnapshot  OptionFileSnapshot? @relation(fields: [optSnapshotId], references: [id], onDelete: SetNull)
-  competitions Competition[]
-  clubs        Club[]
-  clubPlayers  ClubPlayer[]
+  federation   Federation       @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  invite       FederationInvite @relation(fields: [inviteId], references: [id], onDelete: Cascade)
+  user         User             @relation(fields: [userId], references: [id], onDelete: Restrict)
+  member       FederationMember @relation(fields: [memberId], references: [id], onDelete: Restrict)
+  assignedClub Club?            @relation(fields: [assignedClubId], references: [id], onDelete: SetNull)
+
+  @@index([federationId, inviteId])
+  @@index([userId])
+  @@index([memberId])
+  @@map("federation_invite_redemptions")
+}
+
+model Season {
+  id                  String   @id
+  federationId        String
+  number              Int
+  name                String
+  status              String
+  launchMode          String
+  rulesVersion        Int      @default(1)
+  setupConfig         Json
+  financesConfig      Json
+  operationsConfig    Json
+  draftConfig         Json
+  manifestSnapshot    Json?
+  manifestFingerprint String?
+  createdAt           DateTime @db.Timestamptz(3)
+  updatedAt           DateTime @updatedAt @db.Timestamptz(3)
+
+  federation     Federation          @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  competitions   Competition[]
+  seasonClubs    SeasonClub[]
+  clubPlayers    ClubPlayer[]
+  startedTenures ClubManagerTenure[] @relation("TenureStartedSeason")
+  endedTenures   ClubManagerTenure[] @relation("TenureEndedSeason")
 
   @@unique([federationId, number])
   @@index([federationId, status])
-  @@index([optSnapshotId])
   @@map("seasons")
+}
+
+model CompetitionSeries {
+  id             String   @id
+  federationId   String
+  kind           String
+  category       String?
+  name           String
+  acronym        String
+  color          String
+  divisionLevel  Int?
+  trophyName     String?
+  trophyAssetUrl String?
+  isActive       Boolean  @default(true)
+  createdAt      DateTime @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
+
+  federation           Federation                     @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  competitions         Competition[]
+  sourceQualifications CompetitionQualificationRule[] @relation("SourceSeries")
+
+  @@index([federationId, kind])
+  @@index([federationId, divisionLevel])
+  @@map("competition_series")
 }
 
 model Competition {
   id                      String   @id
   federationId            String
   seasonId                String
+  seriesId                String
   sourceClientId          String?
   kind                    String
   category                String?
@@ -285,18 +368,25 @@ model Competition {
   promotionDestinationId  String?
   relegationDestinationId String?
   status                  String   @default("pending")
-  createdAt               DateTime
-  updatedAt               DateTime @updatedAt
+  createdAt               DateTime @db.Timestamptz(3)
+  updatedAt               DateTime @updatedAt @db.Timestamptz(3)
 
-  federation           Federation                     @relation(fields: [federationId], references: [id], onDelete: Cascade)
-  season               Season                         @relation(fields: [seasonId], references: [id], onDelete: Cascade)
-  stages               CompetitionStage[]
-  targetQualifications CompetitionQualificationRule[] @relation("TargetCompetition")
-  sourceQualifications CompetitionQualificationRule[] @relation("SourceCompetition")
-  divisionClubs        Club[]                         @relation("ClubDivision")
+  federation               Federation                     @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season                   Season                         @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  series                   CompetitionSeries              @relation(fields: [seriesId], references: [id], onDelete: Restrict)
+  promotionDestination     Competition?                   @relation("CompetitionPromotionDest", fields: [promotionDestinationId], references: [id], onDelete: SetNull)
+  promotedFromCompetitions Competition[]                  @relation("CompetitionPromotionDest")
+  relegationDestination    Competition?                   @relation("CompetitionRelegationDest", fields: [relegationDestinationId], references: [id], onDelete: SetNull)
+  relegatedFromCompetitions Competition[]                 @relation("CompetitionRelegationDest")
+  stages                   CompetitionStage[]
+  targetQualifications     CompetitionQualificationRule[] @relation("TargetCompetition")
+  sourceQualifications     CompetitionQualificationRule[] @relation("SourceCompetition")
+  divisionSeasonClubs      SeasonClub[]                   @relation("SeasonClubDivision")
 
+  @@unique([seasonId, seriesId])
   @@index([federationId, seasonId])
   @@index([seasonId, kind])
+  @@index([seriesId])
   @@map("competitions")
 }
 
@@ -309,8 +399,8 @@ model CompetitionStage {
   type          String
   status        String   @default("pending")
   config        Json
-  createdAt     DateTime
-  updatedAt     DateTime @updatedAt
+  createdAt     DateTime @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
 
   federation  Federation  @relation(fields: [federationId], references: [id], onDelete: Cascade)
   competition Competition @relation(fields: [competitionId], references: [id], onDelete: Cascade)
@@ -325,50 +415,72 @@ model CompetitionQualificationRule {
   federationId        String
   targetCompetitionId String
   sourceCompetitionId String?
+  sourceSeriesId      String?
   sourceType          String
   positionFrom        Int      @default(1)
   slotsCount          Int
   entryStage          String
   targetStageOrder    Int      @default(1)
-  createdAt           DateTime
+  createdAt           DateTime @db.Timestamptz(3)
 
-  federation        Federation   @relation(fields: [federationId], references: [id], onDelete: Cascade)
-  targetCompetition Competition  @relation("TargetCompetition", fields: [targetCompetitionId], references: [id], onDelete: Cascade)
-  sourceCompetition Competition? @relation("SourceCompetition", fields: [sourceCompetitionId], references: [id], onDelete: SetNull)
+  federation        Federation         @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  targetCompetition Competition        @relation("TargetCompetition", fields: [targetCompetitionId], references: [id], onDelete: Cascade)
+  sourceCompetition Competition?       @relation("SourceCompetition", fields: [sourceCompetitionId], references: [id], onDelete: SetNull)
+  sourceSeries      CompetitionSeries? @relation("SourceSeries", fields: [sourceSeriesId], references: [id], onDelete: SetNull)
 
   @@index([federationId, targetCompetitionId])
   @@index([sourceCompetitionId])
+  @@index([sourceSeriesId])
   @@map("competition_qualification_rules")
 }
 
 model Club {
+  id              String   @id
+  federationId    String
+  optClubIndex    Int?
+  name            String
+  abbreviation    String
+  logoUrl         String?
+  primaryColor    String?
+  secondaryColor  String?
+  isEconomyFrozen Boolean  @default(true)
+  version         Int      @default(1)
+  createdAt       DateTime @db.Timestamptz(3)
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
+
+  federation        Federation                   @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  seasonClubs       SeasonClub[]
+  members           FederationMember[]
+  managerTenures    ClubManagerTenure[]
+  invites           FederationInvite[]
+  inviteRedemptions FederationInviteRedemption[]
+  clubPlayers       ClubPlayer[]                 @relation("ClubSquadPlayers")
+  loanedOutPlayers  ClubPlayer[]                 @relation("ClubLoanedOutPlayers")
+
+  @@unique([federationId, optClubIndex])
+  @@index([federationId])
+  @@map("clubs")
+}
+
+model SeasonClub {
   id                    String   @id
   federationId          String
   seasonId              String
+  clubId                String
   divisionCompetitionId String?
-  optClubIndex          Int?
-  name                  String
-  abbreviation          String
-  logoUrl               String?
-  primaryColor          String?
-  secondaryColor        String?
   initialBudget         BigInt   @default(0)
-  isEconomyFrozen       Boolean  @default(true)
-  version               Int      @default(1)
-  createdAt             DateTime
-  updatedAt             DateTime @updatedAt
+  createdAt             DateTime @db.Timestamptz(3)
+  updatedAt             DateTime @updatedAt @db.Timestamptz(3)
 
-  federation          Federation         @relation(fields: [federationId], references: [id], onDelete: Cascade)
-  season              Season             @relation(fields: [seasonId], references: [id], onDelete: Cascade)
-  divisionCompetition Competition?       @relation("ClubDivision", fields: [divisionCompetitionId], references: [id], onDelete: SetNull)
-  members             FederationMember[]
-  invites             FederationInvite[]
-  clubPlayers         ClubPlayer[]
+  federation          Federation   @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season              Season       @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  club                Club         @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  divisionCompetition Competition? @relation("SeasonClubDivision", fields: [divisionCompetitionId], references: [id], onDelete: SetNull)
 
-  @@unique([seasonId, optClubIndex])
+  @@unique([seasonId, clubId])
   @@index([federationId, seasonId])
   @@index([divisionCompetitionId])
-  @@map("clubs")
+  @@map("season_clubs")
 }
 
 model Player {
@@ -389,12 +501,17 @@ model Player {
   registeredPosition String
   playablePositions  String[]
   overall            Int
+  baseOverall        Int
   attributes99       Json
+  baseAttributes99   Json
   attributes8        Json
+  baseAttributes8    Json
   specialSkills      String[]
+  baseSpecialSkills  String[]
+  growthType         Int?
   isRetired          Boolean  @default(false)
-  createdAt          DateTime
-  updatedAt          DateTime @updatedAt
+  createdAt          DateTime @db.Timestamptz(3)
+  updatedAt          DateTime @updatedAt @db.Timestamptz(3)
 
   federation  Federation   @relation(fields: [federationId], references: [id], onDelete: Cascade)
   clubPlayers ClubPlayer[]
@@ -419,16 +536,20 @@ model ClubPlayer {
   isOnLoan       Boolean  @default(false)
   loanFromClubId String?
   releaseClause  BigInt?
-  createdAt      DateTime
-  updatedAt      DateTime @updatedAt
+  closingOverall Int?
+  closingAge     Int?
+  createdAt      DateTime @db.Timestamptz(3)
+  updatedAt      DateTime @updatedAt @db.Timestamptz(3)
 
-  federation Federation @relation(fields: [federationId], references: [id], onDelete: Cascade)
-  season     Season     @relation(fields: [seasonId], references: [id], onDelete: Cascade)
-  club       Club       @relation(fields: [clubId], references: [id], onDelete: Cascade)
-  player     Player     @relation(fields: [playerId], references: [id], onDelete: Cascade)
+  federation   Federation @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season       Season     @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  club         Club       @relation("ClubSquadPlayers", fields: [clubId], references: [id], onDelete: Cascade)
+  loanFromClub Club?      @relation("ClubLoanedOutPlayers", fields: [loanFromClubId], references: [id], onDelete: Restrict)
+  player       Player     @relation(fields: [playerId], references: [id], onDelete: Cascade)
 
   @@unique([seasonId, playerId])
-  @@unique([clubId, shirtNumber])
+  @@unique([seasonId, clubId, shirtNumber])
   @@index([federationId, seasonId, clubId])
+  @@index([loanFromClubId])
   @@map("club_players")
 }

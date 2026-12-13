@@ -521,7 +521,6 @@ const step5StorageSchema = z.object({
 const clubAssignmentPolicyStorageSchema = z.object({
   mode: z.enum(["self_pick", "admin_assign", "club_draw"]).optional(),
   allowPreferenceList: z.boolean().optional(),
-  restrictNewcomersToLowestDivision: z.boolean().optional(),
   hidePreDrawnRoster: z.boolean().optional(),
   respectDivisionsOnDraw: z.boolean().optional(),
   allowWaitlistWhenFull: z.boolean().optional(),
@@ -1081,6 +1080,8 @@ export function useReviewWizard(initialCatalog: OptionFileCatalogResponse) {
             {
               ...defaultFinances,
               ...(parsed.data.config as Partial<FinancesConfig>),
+              // Regra: FIN-ROL-01 (ADR 0006) — normaliza rascunho legado ("reset") para acumulação contínua
+              seasonRolloverMode: "accumulate",
             },
             divisions,
             clubs,
@@ -1118,6 +1119,9 @@ export function useReviewWizard(initialCatalog: OptionFileCatalogResponse) {
               ...defaultOperations,
               ...(parsed.data.config as Partial<OperationsConfig> | undefined),
               loansEnabled: resolvedLoansEnabled,
+              // Regra: MKT-TRF-02 (ADR 0006) — multa rescisória desabilitada por ora
+              releaseClauseEnabled: false,
+              releaseClauseMandatory: false,
             },
             snapshot.step2.leagues,
             snapshot.step2.cups,

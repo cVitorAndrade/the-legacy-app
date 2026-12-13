@@ -17,8 +17,10 @@ export interface ClubRosterStats {
 
 export abstract class ClubPlayerRepository {
   abstract createMany(clubPlayers: ClubPlayer[]): Promise<void>;
+  /** Regra: SQD-ELE-03 — `seasonIds` obrigatório para não agregar elencos de múltiplas temporadas. */
   abstract getRosterStatsByClubIds(
     federationIds: string[],
     clubIds: string[],
+    seasonIds: string[],
   ): Promise<Map<string, ClubRosterStats>>;
 }

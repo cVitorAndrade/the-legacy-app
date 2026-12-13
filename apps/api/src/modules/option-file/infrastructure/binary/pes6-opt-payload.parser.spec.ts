@@ -67,6 +67,7 @@ describe('parsePes6OptionFile (PC + PS2 .psu/.xps)', () => {
             weakFootAccuracy: 7,
           },
           specialSkills: ['drible', 'passe_de_primeira', 'arremesso_longo'],
+          growthType: 42,
           extraCel2Bits: 0x3b, // valida leitura isolada de Long Throw bit 7
           extraByte113LowHighBits: 0xc1, // valida leitura isolada de age bits 1..5
         },
@@ -162,6 +163,7 @@ describe('parsePes6OptionFile (PC + PS2 .psu/.xps)', () => {
         weakFootAccuracy: 7,
       },
       specialSkills: ['drible', 'passe_de_primeira', 'arremesso_longo'],
+      growthType: 42,
     });
     expect(kaka?.attributes99.technique).toBe(95);
     expect('overall' in (kaka ?? {})).toBe(false);

@@ -33,6 +33,7 @@ describe('PrismaUserMapper', () => {
       avatarUrl: 'https://cdn.thelegacy.gg/castolo.png',
       role: UserRole.ADMIN,
       status: UserStatus.SUSPENDED,
+      deletedAt: null,
       createdAt,
       updatedAt,
     });
@@ -48,6 +49,7 @@ describe('PrismaUserMapper', () => {
       avatarUrl: null,
       role: 'USER',
       status: 'ACTIVE',
+      deletedAt: null,
       createdAt,
       updatedAt,
     };
@@ -67,7 +69,8 @@ describe('PrismaUserMapper', () => {
     expect(user.updatedAt).toBe(updatedAt);
   });
 
-  it('preserva fidelidade completa em round-trip toPersistence -> toDomain', () => {
+  it('IDN-DEL-01: preserva fidelidade completa em round-trip toPersistence -> toDomain incluindo soft-delete (deletedAt)', () => {
+    const deletedAt = new Date('2026-03-05T12:00:00.000Z');
     const original = new User(
       {
         name: 'Ximelez',
@@ -77,6 +80,7 @@ describe('PrismaUserMapper', () => {
         avatarUrl: 'https://cdn.thelegacy.gg/ximelez.png',
         role: UserRole.USER,
         status: UserStatus.DELETED,
+        deletedAt,
         createdAt,
         updatedAt,
       },

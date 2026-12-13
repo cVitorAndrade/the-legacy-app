@@ -1,17 +1,16 @@
 import { DomainError } from 'src/shared/domain/errors/domain.error';
 import { ClubPlayer } from './club-player.entity';
 import { Club } from './club.entity';
+import { SeasonClub } from './season-club.entity';
 
-describe('Club & ClubPlayer Entities', () => {
-  it('cria Club válido com defaults e rejeita invariantes inválidos', () => {
+describe('Club, SeasonClub & ClubPlayer Entities', () => {
+  it('FED-CLB-01: cria Club permanente válido e SeasonClub por temporada, rejeitando invariantes inválidos', () => {
     const club = new Club(
       {
         federationId: 'fed-1',
-        seasonId: 'season-1',
         optClubIndex: 0,
         name: '  Arsenal  ',
         abbreviation: 'asn',
-        initialBudget: 50_000_000n,
       },
       'club-1',
     );
@@ -21,11 +20,24 @@ describe('Club & ClubPlayer Entities', () => {
     expect(club.isEconomyFrozen).toBe(true);
     expect(club.version).toBe(1);
 
+    const seasonClub = new SeasonClub(
+      {
+        federationId: 'fed-1',
+        seasonId: 'season-1',
+        clubId: club.id,
+        divisionCompetitionId: 'comp-1',
+        initialBudget: 50_000_000n,
+      },
+      'sc-1',
+    );
+    expect(seasonClub.id).toBe('sc-1');
+    expect(seasonClub.initialBudget).toBe(50_000_000n);
+    expect(seasonClub.divisionCompetitionId).toBe('comp-1');
+
     expect(
       () =>
         new Club({
           federationId: 'fed-1',
-          seasonId: 'season-1',
           optClubIndex: 140,
           name: 'Bad',
           abbreviation: 'BAD',
@@ -36,7 +48,6 @@ describe('Club & ClubPlayer Entities', () => {
       () =>
         new Club({
           federationId: 'fed-1',
-          seasonId: 'season-1',
           name: 'Bad',
           abbreviation: 'B',
         }),
@@ -44,17 +55,16 @@ describe('Club & ClubPlayer Entities', () => {
 
     expect(
       () =>
-        new Club({
+        new SeasonClub({
           federationId: 'fed-1',
           seasonId: 'season-1',
-          name: 'Bad',
-          abbreviation: 'BAD',
+          clubId: 'club-1',
           initialBudget: -1n,
         }),
     ).toThrow(DomainError);
   });
 
-  it('valida limites de ClubPlayer (optSlotIndex 0..31, shirtNumber 1..99, valores não negativos)', () => {
+  it('SQD-ELE-02 / SQD-ELE-03: valida limites de ClubPlayer, empréstimo com origem obrigatória e retrato de encerramento', () => {
     const cp = new ClubPlayer({
       federationId: 'fed-1',
       seasonId: 'season-1',
@@ -63,9 +73,30 @@ describe('Club & ClubPlayer Entities', () => {
       optSlotIndex: 0,
       shirtNumber: 10,
       isPreAllocated: true,
+      isOnLoan: true,
+      loanFromClubId: 'club-origin',
+      closingOverall: 88,
+      closingAge: 26,
     });
     expect(cp.shirtNumber).toBe(10);
     expect(cp.isPreAllocated).toBe(true);
+    expect(cp.isOnLoan).toBe(true);
+    expect(cp.loanFromClubId).toBe('club-origin');
+    expect(cp.closingOverall).toBe(88);
+    expect(cp.closingAge).toBe(26);
+
+    expect(
+      () =>
+        new ClubPlayer({
+          federationId: 'fed-1',
+          seasonId: 'season-1',
+          clubId: 'club-1',
+          playerId: 'player-1',
+          shirtNumber: 10,
+          isOnLoan: true,
+          loanFromClubId: null,
+        }),
+    ).toThrow(DomainError);
 
     expect(
       () =>
@@ -98,6 +129,30 @@ describe('Club & ClubPlayer Entities', () => {
           clubId: 'club-1',
           playerId: 'player-1',
           shirtNumber: 100,
+        }),
+    ).toThrow(DomainError);
+
+    expect(
+      () =>
+        new ClubPlayer({
+          federationId: 'fed-1',
+          seasonId: 'season-1',
+          clubId: 'club-1',
+          playerId: 'player-1',
+          shirtNumber: 10,
+          closingOverall: 100,
+        }),
+    ).toThrow(DomainError);
+
+    expect(
+      () =>
+        new ClubPlayer({
+          federationId: 'fed-1',
+          seasonId: 'season-1',
+          clubId: 'club-1',
+          playerId: 'player-1',
+          shirtNumber: 10,
+          closingAge: 14,
         }),
     ).toThrow(DomainError);
   });

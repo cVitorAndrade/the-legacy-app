@@ -98,7 +98,7 @@ A descoberta mais importante para suportar múltiplas plataformas é que **a pay
 ### 3.3 Pipeline Exato de Escrita / Finalização (Exportação Segura)
 
 1. Clonar o buffer descriptografado base (ou descriptografar uma cópia do arquivo base da temporada).
-2. Aplicar mutações (`OptMutationPatch`: atributos/estrelas de treino, transferências/elencos, números de camisa, formações/táticas).
+2. Aplicar mutações (`OptMutationPatch`: atributos/estrelas/posições jogáveis/idade de treino, transferências/elencos, números de camisa, formações/táticas).
 3. Gravar as **4 flags de salvamento** obrigatórias do jogo:
    ```ts
    payload[45] = 1;
@@ -386,38 +386,49 @@ Relação matemática exata entre endereço do slot e da camisa:
 
 ## 7. Contratos de Domínio & Preparação do Schema Prisma
 
-### 7.1 Campos nativos de OPT a incluir no Schema desde a Fase 1
+### 7.1 Campos nativos de OPT no Schema (alinhado ao ADR 0003)
 
-- **`Season` (ou `FederationOptionFile`):**
+- **`Federation`** *(fonte imutável por toda a vida da federação — uma federação por `.opt`)*:
+  - `optSnapshotId`: `String?` (FK para `OptionFileSnapshot`)
   - `baseOptPlatform`: `'pc_raw' | 'ps2_psu' | 'ps2_xps' | 'ps2_max' | null`
   - `baseOptStorageKey`: `string | null` (chave no object storage do arquivo original imutável)
   - `baseOptSha256`: `string | null`
   - `baseOptContainerMeta`: `Json | null` (`gameID`, `headerDataBase64`, `gameName`, `saveName`, `notes`, `fileCount`)
   - `patchUsed`: `string | null`
-- **`Club`:**
-  - `optClubIndex`: `Int?` (`0..139`, único por `federationId`/`seasonId` quando vinculado a OPT)
+  - *(Nota de migração pendente antes da Fase 3: atualmente esses campos ainda residem em `Season` na migração da Fase 1 e serão movidos para `Federation` conforme ADR 0003.)*
+- **`Club`** *(permanente na federação; participação/divisão por temporada em `SeasonClub`)*:
+  - `optClubIndex`: `Int?` (`0..139`, único por `federationId` quando vinculado a OPT, com `CHECK` no PostgreSQL)
   - `abbreviation`: `String` (3 chars)
-- **`Player`:**
+- **`Player`** *(permanente na federação)*:
   - `optPlayerId`: `Int?` (`1..4999` ou `32768..32951`, único por `federationId` quando oriundo de OPT)
   - `shirtName`: `String?` (máx. 15 chars ASCII)
   - `nationalityCode`: `Int?` (`0..105`)
-  - `age`: `Int` (`15..46`)
+  - `age`: `Int` (`15..46`, com `CHECK` no PostgreSQL)
   - `heightCm`: `Int?` (`148..211`)
   - `weightKg`: `Int?` (`1..127`)
   - `preferredFoot`: `'R' | 'L'`
   - `favouredSide`: `'S' | 'O' | 'B'`
   - `injuryTolerance`: `'A' | 'B' | 'C'`
   - `registeredPosition`: enum das 12 posições PES 6 (`GK | SW | CB | SB | DM | WB | CM | SM | AM | WF | SS | CF`)
-  - `playablePositions`: array das 12 posições aptas
-  - **`attributes99`** (26 inteiros `1..99`)
-  - **`attributes8`** (4 inteiros `1..8`: `condition`, `consistency`, `weakFootFrequency`, `weakFootAccuracy`)
-  - **`specialSkills`** (subconjunto das 23 estrelas especiais)
-  - `overall`: `Int` (calculado nativamente pela plataforma ponderado por posição; recalculado em import/treino)
-- **`ClubPlayer`:**
-  - `optSlotIndex`: `Int?` (`0..31`)
-  - `shirtNumber`: `Int` (`1..99`, único por clube)
-- **`SquadGamePlan`:**
+  - `playablePositions`: array das 12 posições aptas e `basePlayablePositions` (linha de base original do `.opt`, adicionada na Fase 5/Treinos — `TRN-POS-01`)
+  - **`attributes99`** (26 inteiros `1..99`) e **`baseAttributes99`** (linha de base original do `.opt`)
+  - **`attributes8`** (4 inteiros `1..8`: `condition`, `consistency`, `weakFootFrequency`, `weakFootAccuracy`) e **`baseAttributes8`**
+  - **`specialSkills`** (subconjunto das 23 estrelas especiais) e **`baseSpecialSkills`**
+  - `growthType`: `Int?` (byte `86` do `.opt`, curva de evolução nativa)
+  - `overall`: `Int` (calculado nativamente pela plataforma ponderado por posição; recalculado em import/treino) e `baseOverall`: `Int`
+- **`ClubPlayer`** *(por temporada — copiado na virada T → T+1 preservando histórico)*:
+  - `optSlotIndex`: `Int?` (`0..31`, com `CHECK` no PostgreSQL)
+  - `shirtNumber`: `Int` (`1..99`, único por `(seasonId, clubId)`, com `CHECK` no PostgreSQL)
+  - `closingOverall` / `closingAge`: `Int?` (retrato gravado no encerramento da temporada)
+- **`SquadGamePlan`** *(escopado por `(seasonId, clubId)`, 100% fiel ao layout de 364 bytes do PES 6)*:
   - 3 planos por clube (`plan_a` → Normal, `plan_b` → Strategy A, `plan_c` → Strategy B), 11 slots (`role`, `x`, `y`, `attackArrows`, `defenseMentality`), `setPieces` (6 cobradores/capitão), `teamSettings` (`backLine`, `pressure`, `offsideTrap`, `counterAttack` em `A/B/C`), `quickStrategies` (até 4 códigos `0..11` + `cbOverlapStarterIndex`).
+- **`OptionFileExport`** *(cache versionado de exportações por temporada — ADR 0006)*:
+  - `federationId`, `seasonId`, `versionNumber` (`@@unique([seasonId, versionNumber])`), `label`, `platform` (`pc_raw | ps2_psu | ps2_xps | ps2_max`), `status` (`queued | processing | ready | failed`), `storageKey` (`exports/<federationId>/<seasonId>/v<N>.opt.bin`), `sha256`, `changesSummaryJson`, `requestedByUserId`, `createdAt`, `completedAt`. Download entrega o nome de arquivo esperado pelo PES 6 (ex.: `KONAMI-WIN32PES6OPT` no PC).
+
+### 7.1.1 Pendências Técnicas Mapeadas no Storage/Parser Atual
+- **`cacheHit` sem validação de existência do binário:** em `ParseAndStoreOptionFileUseCase`, quando o `sha256` já existe em `option_file_snapshots`, verificar `!existing.storageKey || !(await optionFileBinaryStorage.exists(existing.storageKey))` e regravar o binário recebido se ausente no disco (atualizando `storageKey` quando `null`).
+- **Leitura do binário no storage:** adicionar `read(storageKey): Promise<Uint8Array>` na porta `OptionFileBinaryStorage` e em `LocalOptionFileBinaryStorage` antes de implementar o exporter.
+- **Diretório padrão local (`OPT_STORAGE_DIR`):** padronizar resolução para evitar dependência do `cwd` (hoje `./uploads/opt` resolve em `apps/api/uploads/opt` via Turborepo) e separar arquivos base (`base/`) de futuros artefatos exportados (`exports/<federationId>/<seasonId>/`).
 
 ### 7.2 Contrato das Portas do Módulo `option-file`
 
@@ -441,7 +452,10 @@ export interface OptMutationPatch {
     attributes99?: Partial<Pes6Attributes99>;
     attributes8?: Partial<Pes6Attributes8>;
     injuryTolerance?: 'A' | 'B' | 'C';
+    /** Atualiza apenas as flags bit 7 dos bytes 54..65 (sem alterar regPos nem bits 0..6). */
+    playablePositions?: Pes6PositionCode[];
     specialSkills?: Partial<Record<Pes6SpecialSkillId, boolean>>;
+    age?: number;
   }>;
   clubSquadSyncs: Array<{
     optClubIndex: number;
@@ -477,5 +491,5 @@ Estes 8 bugs foram encontrados diretamente nos códigos de referência e nos pro
 
 - **Golden files sintéticos** (pequenos, versionados em `fixtures/opt/` — nunca `.opt` reais de usuários):
   - Round-trip sem mutação: `export(parse(buf))` produz exatamente os mesmos bytes de payload e checksums válidos (tanto para `pc_raw` quanto para `ps2_psu`, `ps2_xps` e `ps2_max`).
-  - Mutação isolada: alterar 1 atributo (`1–99`), 1 atributo (`1–8`), 1 estrela (inclusive **`Long Throw`**!), `age`, 1 transferência com camisa e 1 formação, verificando que **zero bits vizinhos** (como `CEL2`, `skinColor`, bits `0/6/7` do byte `113` ou outros clubes) foram corrompidos.
+  - Mutação isolada: alterar 1 atributo (`1–99`), 1 atributo (`1–8`), 1 posição jogável (bit `7` de `54..65` preservando bits `0..6` e `regPos`), 1 estrela (inclusive **`Long Throw`**!), `age`, 1 transferência com camisa e 1 formação, verificando que **zero bits vizinhos** (como `CEL2`, `skinColor`, bits `0/6/7` do byte `113` ou outros clubes) foram corrompidos.
   - Casos de erro tipados (`OptParseError { code, offset, field }`): arquivo truncado, tamanho errado, magic inválido, checksum de bloco corrompido, CRC32 `.max` inválido, clube com > 32 jogadores, formação violando limites (`DEF/MID/ATT` ou coordenadas fora do setor).

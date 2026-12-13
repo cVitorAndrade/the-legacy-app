@@ -8,7 +8,6 @@ import { GetDefaultOptionFileCatalogUseCase } from 'src/modules/option-file/appl
 import { ParseAndStoreOptionFileUseCase } from 'src/modules/option-file/application/use-cases/parse-and-store-option-file/parse-and-store-option-file.use-case';
 import { CreateUserUseCase } from 'src/modules/user/application/use-cases/create-user/create-user.use-case';
 import { FindUserByEmailUseCase } from 'src/modules/user/application/use-cases/find-user-by-email/find-user-by-email.use-case';
-import { HasheProvider } from 'src/shared/application/cryptography/protocols/hasher.protocol';
 
 const DEMO_OWNER_EMAIL = 'comissao@thelegacy.gg';
 
@@ -35,19 +34,17 @@ async function runSeed(): Promise<void> {
   try {
     const findUserByEmail = app.get(FindUserByEmailUseCase);
     const createUser = app.get(CreateUserUseCase);
-    const hasher = app.get(HasheProvider);
     const getDefaultCatalog = app.get(GetDefaultOptionFileCatalogUseCase);
     const parseAndStoreOpt = app.get(ParseAndStoreOptionFileUseCase);
     const deployFederation = app.get(DeployFederationUseCase);
 
     let owner = await findUserByEmail.execute({ email: DEMO_OWNER_EMAIL });
     if (!owner) {
-      const passwordHash = await hasher.hash('LegacyDev#2026');
       owner = await createUser.execute({
         name: 'Comissão The Legacy',
         email: DEMO_OWNER_EMAIL,
         username: 'comissao_legacy',
-        password: passwordHash,
+        password: 'LegacyDev#2026',
       });
     }
 
@@ -146,7 +143,6 @@ async function runSeed(): Promise<void> {
           clubAssignment: {
             mode: demo.clubAssignmentMode,
             allowPreferenceList: true,
-            restrictNewcomersToLowestDivision: false,
             hidePreDrawnRoster: true,
             respectDivisionsOnDraw: true,
             allowWaitlistWhenFull: true,

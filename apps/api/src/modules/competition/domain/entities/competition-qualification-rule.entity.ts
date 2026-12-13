@@ -15,6 +15,7 @@ export interface CompetitionQualificationRuleProps {
   federationId: string;
   targetCompetitionId: string;
   sourceCompetitionId: string | null;
+  sourceSeriesId: string | null;
   sourceType: QualificationSourceType;
   positionFrom: number;
   slotsCount: number;
@@ -32,6 +33,7 @@ export class CompetitionQualificationRule {
       CompetitionQualificationRuleProps,
       {
         sourceCompetitionId?: string | null;
+        sourceSeriesId?: string | null;
         positionFrom?: number;
         targetStageOrder?: number;
         createdAt?: Date;
@@ -83,6 +85,7 @@ export class CompetitionQualificationRule {
       federationId: props.federationId.trim(),
       targetCompetitionId: props.targetCompetitionId.trim(),
       sourceCompetitionId: props.sourceCompetitionId?.trim() || null,
+      sourceSeriesId: props.sourceSeriesId?.trim() || null,
       sourceType: props.sourceType,
       positionFrom,
       slotsCount: props.slotsCount,
@@ -103,6 +106,9 @@ export class CompetitionQualificationRule {
   }
   get sourceCompetitionId(): string | null {
     return this.props.sourceCompetitionId;
+  }
+  get sourceSeriesId(): string | null {
+    return this.props.sourceSeriesId;
   }
   get sourceType(): QualificationSourceType {
     return this.props.sourceType;

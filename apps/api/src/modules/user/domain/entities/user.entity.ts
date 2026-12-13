@@ -11,6 +11,8 @@ interface UserProps {
   role: UserRole;
   status: UserStatus;
   avatarUrl: string | null;
+  // Regra: IDN-DEL-01 — soft-delete obrigatório para preservar histórico/auditoria
+  deletedAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -24,6 +26,7 @@ export class User {
       UserProps,
       {
         avatarUrl?: string | null;
+        deletedAt?: Date | null;
         createdAt?: Date;
         updatedAt?: Date;
         role?: UserRole;
@@ -38,6 +41,7 @@ export class User {
       role: props.role ?? UserRole.USER,
       status: props.status ?? UserStatus.ACTIVE,
       avatarUrl: props.avatarUrl ?? null,
+      deletedAt: props.deletedAt ?? null,
       createdAt: props.createdAt ?? new Date(),
       updatedAt: props.updatedAt ?? new Date(),
     };
@@ -69,6 +73,14 @@ export class User {
 
   get avatarUrl(): string | null {
     return this.props.avatarUrl;
+  }
+
+  get deletedAt(): Date | null {
+    return this.props.deletedAt;
+  }
+
+  set deletedAt(deletedAt: Date | null) {
+    this.props.deletedAt = deletedAt;
   }
 
   get createdAt(): Date {

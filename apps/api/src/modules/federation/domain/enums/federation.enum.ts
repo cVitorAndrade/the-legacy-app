@@ -1,4 +1,11 @@
+import {
+  CLUB_BINDING_ORIGINS,
+  ClubBindingOrigin,
+} from 'src/shared/domain/enums/club-binding-origin.enum';
 import { FederationLaunchMode } from 'src/shared/domain/enums/federation-launch-mode.enum';
+
+export { CLUB_BINDING_ORIGINS };
+export type { ClubBindingOrigin };
 
 export const FEDERATION_VISIBILITIES = [
   'public',
@@ -25,10 +32,10 @@ export const CLUB_ASSIGNMENT_MODES = [
 ] as const;
 export type ClubAssignmentMode = (typeof CLUB_ASSIGNMENT_MODES)[number];
 
+// Regra: FED-MEM-12 (sem restrição de divisão para novatos)
 export interface ClubAssignmentPolicy {
   mode: ClubAssignmentMode;
   allowPreferenceList: boolean;
-  restrictNewcomersToLowestDivision: boolean;
   hidePreDrawnRoster: boolean;
   respectDivisionsOnDraw: boolean;
   allowWaitlistWhenFull: boolean;
@@ -44,14 +51,6 @@ export const FEDERATION_MEMBER_STATUSES = [
 ] as const;
 export type FederationMemberStatus =
   (typeof FEDERATION_MEMBER_STATUSES)[number];
-
-export const CLUB_BINDING_ORIGINS = [
-  'self_pick',
-  'admin_assign',
-  'club_draw',
-  'club_invite',
-] as const;
-export type ClubBindingOrigin = (typeof CLUB_BINDING_ORIGINS)[number];
 
 export const FEDERATION_INVITE_KINDS = [
   'general',

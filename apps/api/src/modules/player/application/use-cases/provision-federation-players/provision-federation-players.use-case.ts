@@ -31,6 +31,7 @@ export interface ProvisionPlayerInputItem {
   attributes99: Pes6Attributes99;
   attributes8: Pes6Attributes8;
   specialSkills: Pes6SpecialSkill[];
+  growthType?: number | null;
 }
 
 export interface ProvisionedPlayerSummary {
@@ -81,9 +82,14 @@ export class ProvisionFederationPlayersUseCase {
           registeredPosition: raw.registeredPosition,
           playablePositions: raw.playablePositions,
           attributes99: raw.attributes99,
+          baseAttributes99: raw.attributes99,
           attributes8: raw.attributes8,
+          baseAttributes8: raw.attributes8,
           specialSkills: raw.specialSkills,
+          baseSpecialSkills: raw.specialSkills,
+          growthType: raw.growthType ?? null,
           overall,
+          baseOverall: overall,
           createdAt: params.createdAt,
           updatedAt: params.createdAt,
         },

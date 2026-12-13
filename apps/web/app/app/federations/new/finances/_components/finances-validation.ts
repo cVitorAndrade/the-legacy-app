@@ -73,7 +73,17 @@ export type ClubEconomicProjection = {
   squadSize: number;
   estimatedClubRoundSalary: number;
   estimatedClubSeasonSalary: number;
+  /** Cobertura conservadora (unidade mais exposta frente à meta de rodadas). */
   payrollCoverageRounds: number | null;
+  minPayrollCoverageRounds: number | null;
+  maxPayrollCoverageRounds: number | null;
+  averagePayrollCoverageRounds: number | null;
+  worstCoverageRounds: number | null;
+  uncoveredClubsCount: number;
+  uncoveredDivisionsCount: number;
+  lowestCoverageLabel: string | null;
+  lowestCoverageBudget: number | null;
+  lowestCoverageRequiredRounds: number;
   expectedMatchBonusesPerSeason: number;
   expectedFixedRevenuePerSeason: number;
   expectedAveragePrizePerClub: number;
@@ -692,10 +702,132 @@ export function validateFinancesConfig(params: {
     : 0;
   const estimatedClubSeasonSalary = estimatedClubRoundSalary * seasonRounds;
 
-  const payrollCoverageRounds =
+  const maxRequiredRounds =
+    divisions.length > 0
+      ? Math.max(...divisions.map((div) => Math.max(1, div.roundsCount)))
+      : seasonRounds;
+
+  // Cobertura real da folha: avalia cada clube ou divisão individualmente para evitar que
+  // um caixa alto (ex.: 200M) mascare um caixa baixo (ex.: 20M) via média simples,
+  // e seleciona a unidade crítica pelo pior índice relativo (rounds / requiredRounds).
+  const averagePayrollCoverageRounds =
     config.salariesEnabled && estimatedClubRoundSalary > 0
       ? Math.floor(budgetMetrics.averagePerClub / estimatedClubRoundSalary)
       : null;
+
+  let minPayrollCoverageRounds: number | null = averagePayrollCoverageRounds;
+  let maxPayrollCoverageRounds: number | null = averagePayrollCoverageRounds;
+  let worstCoverageRounds: number | null = averagePayrollCoverageRounds;
+  let uncoveredClubsCount = 0;
+  let uncoveredDivisionsCount = 0;
+  let lowestCoverageLabel: string | null = null;
+  let lowestCoverageBudget: number | null = null;
+  let lowestCoverageRequiredRounds = maxRequiredRounds;
+  const uncoveredEntityNames: string[] = [];
+
+  if (config.salariesEnabled && estimatedClubRoundSalary > 0) {
+    if (config.budgetMode === "by_division" && divisions.length > 0) {
+      let minRounds = Number.POSITIVE_INFINITY;
+      let maxRounds = 0;
+      let worstIsUncovered = false;
+      let worstRatio = Number.POSITIVE_INFINITY;
+      let worstDeficit = Number.NEGATIVE_INFINITY;
+      let worstRounds = Number.POSITIVE_INFINITY;
+
+      for (const division of divisions) {
+        const budget = Math.max(
+          0,
+          Math.trunc(config.divisionBudgets[division.id] ?? 0),
+        );
+        const rounds = Math.floor(budget / estimatedClubRoundSalary);
+        const requiredRounds = Math.max(1, division.roundsCount);
+        const isUncovered = rounds < requiredRounds;
+        const ratio = rounds / requiredRounds;
+        const deficit = requiredRounds - rounds;
+
+        minRounds = Math.min(minRounds, rounds);
+        maxRounds = Math.max(maxRounds, rounds);
+
+        const isWorse =
+          (isUncovered && !worstIsUncovered) ||
+          (isUncovered === worstIsUncovered &&
+            (ratio < worstRatio ||
+              (ratio === worstRatio && deficit > worstDeficit) ||
+              (ratio === worstRatio &&
+                deficit === worstDeficit &&
+                rounds < worstRounds)));
+
+        if (isWorse) {
+          worstIsUncovered = isUncovered;
+          worstRatio = ratio;
+          worstDeficit = deficit;
+          worstRounds = rounds;
+          lowestCoverageLabel = division.name;
+          lowestCoverageBudget = budget;
+          lowestCoverageRequiredRounds = requiredRounds;
+        }
+
+        if (isUncovered) {
+          uncoveredDivisionsCount += 1;
+          uncoveredClubsCount += division.clubsCount;
+          uncoveredEntityNames.push(division.name);
+        }
+      }
+
+      minPayrollCoverageRounds = Number.isFinite(minRounds) ? minRounds : 0;
+      maxPayrollCoverageRounds = maxRounds;
+      worstCoverageRounds = Number.isFinite(worstRounds) ? worstRounds : 0;
+    } else if (config.budgetMode === "by_club" && clubs.length > 0) {
+      let minRounds = Number.POSITIVE_INFINITY;
+      let maxRounds = 0;
+
+      for (const club of clubs) {
+        const budget = Math.max(0, Math.trunc(config.clubBudgets[club.id] ?? 0));
+        const rounds = Math.floor(budget / estimatedClubRoundSalary);
+
+        if (rounds < minRounds) {
+          minRounds = rounds;
+          lowestCoverageLabel = club.name;
+          lowestCoverageBudget = budget;
+          lowestCoverageRequiredRounds = maxRequiredRounds;
+        }
+        maxRounds = Math.max(maxRounds, rounds);
+
+        if (rounds < maxRequiredRounds) {
+          uncoveredClubsCount += 1;
+          uncoveredEntityNames.push(club.name);
+        }
+      }
+
+      minPayrollCoverageRounds = Number.isFinite(minRounds) ? minRounds : 0;
+      maxPayrollCoverageRounds = maxRounds;
+      worstCoverageRounds = minPayrollCoverageRounds;
+    } else {
+      // platform_default ou single_value: mesmo caixa para todos, comparado contra a divisão mais longa
+      const uniformBudget = budgetMetrics.minPerClub;
+      const rounds = Math.floor(uniformBudget / estimatedClubRoundSalary);
+      minPayrollCoverageRounds = rounds;
+      maxPayrollCoverageRounds = rounds;
+      worstCoverageRounds = rounds;
+      lowestCoverageBudget = uniformBudget;
+      lowestCoverageRequiredRounds = maxRequiredRounds;
+
+      if (divisions.length > 0) {
+        for (const division of divisions) {
+          const requiredRounds = Math.max(1, division.roundsCount);
+          if (rounds < requiredRounds) {
+            uncoveredDivisionsCount += 1;
+            uncoveredClubsCount += division.clubsCount;
+            uncoveredEntityNames.push(division.name);
+          }
+        }
+      } else if (rounds < seasonRounds) {
+        uncoveredClubsCount = Math.max(1, clubs.length);
+      }
+    }
+  }
+
+  const payrollCoverageRounds = worstCoverageRounds;
 
   // Bônus por partida esperado (considerando sobrescritas por divisão)
   const globalLeagueExpectedPerMatch = config.matchBonusAppliesTo.leagues
@@ -763,6 +895,15 @@ export function validateFinancesConfig(params: {
     estimatedClubRoundSalary,
     estimatedClubSeasonSalary,
     payrollCoverageRounds,
+    minPayrollCoverageRounds,
+    maxPayrollCoverageRounds,
+    averagePayrollCoverageRounds,
+    worstCoverageRounds,
+    uncoveredClubsCount,
+    uncoveredDivisionsCount,
+    lowestCoverageLabel,
+    lowestCoverageBudget,
+    lowestCoverageRequiredRounds,
     expectedMatchBonusesPerSeason,
     expectedFixedRevenuePerSeason,
     expectedAveragePrizePerClub,
@@ -840,43 +981,42 @@ export function validateFinancesConfig(params: {
     });
   }
 
-  if (config.seasonRolloverMode === "accumulate") {
-    if (config.balanceCap !== null && config.balanceCap <= 0) {
-      items.push({
-        id: "rollover-cap-zero",
-        severity: "error",
-        title: "Teto de Saldo Inválido",
-        description:
-          "O teto de saldo ao virar a temporada deve ser maior que zero ou ficar em branco (sem teto).",
-        targetSection: "step3-rollover",
-        actionLabel: "Ajustar Teto",
-      });
-    } else if (
-      config.balanceCap !== null &&
-      config.seasonInjection !== null &&
-      config.seasonInjection > config.balanceCap
-    ) {
-      items.push({
-        id: "rollover-injection-above-cap",
-        severity: "warning",
-        title: "Aporte Acima do Teto de Saldo",
-        description: `O aporte por temporada (${formatCurrencyAmount(config.seasonInjection, symbol)}) supera o teto de saldo (${formatCurrencyAmount(config.balanceCap, symbol)}) e será limitado automaticamente na virada.`,
-        targetSection: "step3-rollover",
-        actionLabel: "Revisar Virada",
-      });
-    } else if (
-      config.balanceCap !== null &&
-      budgetMetrics.maxPerClub > config.balanceCap
-    ) {
-      items.push({
-        id: "rollover-cap-below-initial",
-        severity: "warning",
-        title: "Teto Menor que o Orçamento Inicial",
-        description: `O teto de acúmulo (${formatCurrencyAmount(config.balanceCap, symbol)}) é menor que o maior orçamento inicial (${formatCurrencyAmount(budgetMetrics.maxPerClub, symbol)}).`,
-        targetSection: "step3-rollover",
-        actionLabel: "Ajustar Teto",
-      });
-    }
+  // Regra: FIN-ROL-01 (ADR 0006) — saldo entre temporadas é sempre contínuo/acumulativo
+  if (config.balanceCap !== null && config.balanceCap <= 0) {
+    items.push({
+      id: "rollover-cap-zero",
+      severity: "error",
+      title: "Teto de Saldo Inválido",
+      description:
+        "O teto de saldo ao virar a temporada deve ser maior que zero ou ficar em branco (sem teto).",
+      targetSection: "step3-rollover",
+      actionLabel: "Ajustar Teto",
+    });
+  } else if (
+    config.balanceCap !== null &&
+    config.seasonInjection !== null &&
+    config.seasonInjection > config.balanceCap
+  ) {
+    items.push({
+      id: "rollover-injection-above-cap",
+      severity: "warning",
+      title: "Aporte Acima do Teto de Saldo",
+      description: `O aporte por temporada (${formatCurrencyAmount(config.seasonInjection, symbol)}) supera o teto de saldo (${formatCurrencyAmount(config.balanceCap, symbol)}) e será limitado automaticamente na virada.`,
+      targetSection: "step3-rollover",
+      actionLabel: "Revisar Virada",
+    });
+  } else if (
+    config.balanceCap !== null &&
+    budgetMetrics.maxPerClub > config.balanceCap
+  ) {
+    items.push({
+      id: "rollover-cap-below-initial",
+      severity: "warning",
+      title: "Teto Menor que o Orçamento Inicial",
+      description: `O teto de acúmulo (${formatCurrencyAmount(config.balanceCap, symbol)}) é menor que o maior orçamento inicial (${formatCurrencyAmount(budgetMetrics.maxPerClub, symbol)}).`,
+      targetSection: "step3-rollover",
+      actionLabel: "Ajustar Teto",
+    });
   }
 
   if (config.divisionMovementAdjustmentEnabled) {
@@ -995,15 +1135,45 @@ export function validateFinancesConfig(params: {
     }
 
     if (
-      estimatedClubSeasonSalary > 0 &&
-      budgetMetrics.averagePerClub < estimatedClubSeasonSalary &&
-      payrollCoverageRounds !== null
+      estimatedClubRoundSalary > 0 &&
+      worstCoverageRounds !== null &&
+      minPayrollCoverageRounds !== null &&
+      (uncoveredClubsCount > 0 || uncoveredDivisionsCount > 0)
     ) {
+      const hasRange =
+        maxPayrollCoverageRounds !== null &&
+        minPayrollCoverageRounds !== maxPayrollCoverageRounds;
+      const sampleNames = uncoveredEntityNames.slice(0, 3).join(", ");
+      const extraNames =
+        uncoveredEntityNames.length > 3
+          ? ` e mais ${uncoveredEntityNames.length - 3}`
+          : "";
+      const worstBudgetText = formatCompactCurrencyAmount(
+        lowestCoverageBudget ?? budgetMetrics.minPerClub,
+        symbol,
+      );
+      const requiredSeasonPayroll =
+        estimatedClubRoundSalary * lowestCoverageRequiredRounds;
+      const requiredRoundsUnit =
+        lowestCoverageRequiredRounds === 1 ? "rodada" : "rodadas";
+
+      let description: string;
+      if (config.budgetMode === "by_club" && clubs.length > 0) {
+        const clubVerb = uncoveredClubsCount === 1 ? "não cobre" : "não cobrem";
+        description = `${uncoveredClubsCount} de ${clubs.length} ${clubs.length === 1 ? "clube" : "clubes"} ${clubVerb} 1 temporada de folha (${sampleNames}${extraNames}). Menor cobertura: ${lowestCoverageLabel ?? "clube"} (${worstBudgetText}), cobrindo ~${worstCoverageRounds} de ${lowestCoverageRequiredRounds} ${requiredRoundsUnit}${hasRange ? ` (faixa geral: ~${minPayrollCoverageRounds}–${maxPayrollCoverageRounds} rodadas)` : ""}.`;
+      } else if (config.budgetMode === "by_division" && divisions.length > 0) {
+        const divVerb =
+          uncoveredDivisionsCount === 1 ? "não cobre" : "não cobrem";
+        description = `${uncoveredDivisionsCount} de ${divisions.length} ${divisions.length === 1 ? "divisão" : "divisões"} ${divVerb} 1 temporada de folha (${sampleNames}${extraNames}). Menor cobertura: ${lowestCoverageLabel ?? "divisão"} (${worstBudgetText}), cobrindo ~${worstCoverageRounds} de ${lowestCoverageRequiredRounds} ${requiredRoundsUnit}${hasRange ? ` (faixa geral: ~${minPayrollCoverageRounds}–${maxPayrollCoverageRounds} rodadas)` : ""}.`;
+      } else {
+        description = `O caixa inicial (${worstBudgetText}) cobre ~${worstCoverageRounds} de ${lowestCoverageRequiredRounds} ${requiredRoundsUnit} estimadas de folha (${formatCompactCurrencyAmount(requiredSeasonPayroll, symbol)}/temporada).`;
+      }
+
       items.push({
         id: "budget-below-season-payroll",
         severity: "warning",
         title: "Orçamento Não Cobre 1 Temporada de Folha",
-        description: `O caixa médio (${formatCompactCurrencyAmount(budgetMetrics.averagePerClub, symbol)}) cobre ~${payrollCoverageRounds} de ${seasonRounds} rodadas estimadas de folha (${formatCompactCurrencyAmount(estimatedClubSeasonSalary, symbol)}/temporada).`,
+        description,
         targetSection: "step3-budget-mode",
         actionLabel: "Revisar Orçamento",
       });

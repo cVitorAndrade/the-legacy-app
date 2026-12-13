@@ -1,4 +1,6 @@
 ---
+trigger: model_decision
+description: "Use ao projetar, implementar ou alterar o módulo finance, ledger financeiro append-only, estornos, escrow de lances, cálculos monetários (Money/bigint) ou migrações/triggers de imutabilidade financeira."
 paths:
   # ajuste os globs à estrutura real do repositório
   - "**/finance/**"
@@ -24,13 +26,14 @@ paths:
 
 ## Estrutura mínima de um lançamento
 
-`id`, tenant (`federationId`), `clubId`, `sequence` monotônico por clube, `amount` (positivo) e `direction` (`credit | debit`), `escrowDelta`, `category`, **causa** (`causeRef` referenciando leilão, draft, partida, treino ou salário), ator, `idempotencyKey` **única**, `reversedEntryId?`, `createdAt` do servidor e `metadata` imutáveis.
+`id`, tenant (`federationId`), `clubId`, `seasonId` (para filtro de extrato por temporada sem perder continuidade entre temporadas), `sequence` monotônico por clube, `amount` (positivo) e `direction` (`credit | debit`), `escrowDelta`, `category`, **causa** (`causeRef` referenciando leilão, draft, partida, treino, salário ou virada de temporada), ator, `idempotencyKey` **única**, `reversedEntryId?`, `createdAt` do servidor (`TIMESTAMPTZ`) e `metadata` imutáveis.
 
 ## Operações
 
 - Todo fato econômico grava seus lançamentos **juntos, em uma transação** (`TransactionManagerService.execute`).
 - Toda operação financeira é **idempotente**: reenviar a mesma `idempotencyKey` não duplica nada.
-- Saldo (`accountingBalance`, `escrowReserved`, `availableBalance`) é derivado dos lançamentos. Se existir projeção/cache materializado, ele é reconciliável e nunca é editado direto.
+- Saldo (`accountingBalance`, `escrowReserved`, `availableBalance`) é derivado dos lançamentos e mantido em projeção transacional reconciliável (`club_financial_accounts`, atualizada na mesma transação do ledger e nunca editada diretamente).
+- **Continuidade entre temporadas (sem reset — `FIN-ROL-01` / ADR 0006):** saldos acumulam de temporada para temporada; entradas ou saídas da virada de temporada (premiações, injeções, ajustes) entram exclusivamente como lançamentos append-only, nunca zerando ou descartando histórico.
 - Reserva de saldo para lances (`escrow`, configurável por federação via `reserveBalanceOnBid`) também é lançamento (`escrowDelta`); a liberação ao ser superado/encerrado é outro lançamento.
 
 ## Migrações em geral

@@ -1036,7 +1036,7 @@ export function validateOperationsConfig(
       title: "Mercado travado durante a temporada",
       description: config.emergencyWindowEnabled
         ? "Regime definido como Fechado: todo o mercado fica bloqueado, exceto se o admin abrir uma janela de emergência."
-        : "Regime definido como Fechado: propostas, leilões, empréstimos e cláusulas permanecem bloqueados durante toda a temporada.",
+        : "Regime definido como Fechado: propostas, leilões e empréstimos permanecem bloqueados durante toda a temporada.",
     });
   }
 

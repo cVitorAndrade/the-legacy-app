@@ -59,7 +59,6 @@ describe('GetFederationDashboardUseCase', () => {
         clubAssignmentPolicy: {
           mode: 'self_pick',
           allowPreferenceList: true,
-          restrictNewcomersToLowestDivision: false,
           hidePreDrawnRoster: true,
           respectDivisionsOnDraw: true,
           allowWaitlistWhenFull: true,
@@ -89,11 +88,13 @@ describe('GetFederationDashboardUseCase', () => {
         slug: 'liga-legacy',
         visibility: 'public',
         status: 'open',
+        patchUsed: 'PES 6 Vanilla',
+        currencySymbol: '€',
+        currencyPreset: 'EUR',
         clubAssignmentMode: 'self_pick',
         clubAssignmentPolicy: {
           mode: 'self_pick',
           allowPreferenceList: true,
-          restrictNewcomersToLowestDivision: false,
           hidePreDrawnRoster: true,
           respectDivisionsOnDraw: true,
           allowWaitlistWhenFull: true,
@@ -109,10 +110,6 @@ describe('GetFederationDashboardUseCase', () => {
       name: 'Temporada 01',
       status: 'active',
       launchMode: 'active_season',
-      patchUsed: 'PES 6 Vanilla',
-      optSnapshotId: null,
-      currencySymbol: '€',
-      currencyPreset: 'EUR',
       rulesVersion: 1,
       setupConfig: {},
       financesConfig: {},
@@ -124,6 +121,7 @@ describe('GetFederationDashboardUseCase', () => {
       id: 'div-1',
       federationId: 'fed-1',
       seasonId: 'season-1',
+      seriesId: 'series-1',
       sourceClientId: null,
       kind: 'league',
       category: null,
@@ -198,6 +196,12 @@ describe('GetFederationDashboardUseCase', () => {
     });
     expect(res.recentAuditLogs).toHaveLength(1);
     expect(res.recentAuditLogs[0].actorName).toBe('Alex');
-    expect(getRosterStats).toHaveBeenCalledWith(['fed-1'], ['club-1']);
+    expect(res.season?.patchLabel).toBe('PES 6 Vanilla');
+    expect(res.season?.currencySymbol).toBe('€');
+    expect(getRosterStats).toHaveBeenCalledWith(
+      ['fed-1'],
+      ['club-1'],
+      ['season-1'],
+    );
   });
 });

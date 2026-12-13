@@ -1,14 +1,58 @@
 import { DomainError } from 'src/shared/domain/errors/domain.error';
 import { CompetitionQualificationRule } from './competition-qualification-rule.entity';
+import { CompetitionSeries } from './competition-series.entity';
 import { CompetitionStage } from './competition-stage.entity';
 import { Competition } from './competition.entity';
 
-describe('Competition, CompetitionStage & CompetitionQualificationRule Entities', () => {
-  it('cria Competition válida normalizando sigla e rejeita invariantes quebrados', () => {
+describe('CompetitionSeries, Competition, CompetitionStage & CompetitionQualificationRule Entities', () => {
+  it('CMP-SER-01: cria CompetitionSeries válida com troféu opcional e rejeita campos inválidos', () => {
+    const series = new CompetitionSeries(
+      {
+        federationId: 'fed-1',
+        kind: 'league',
+        name: 'Série A Elite',
+        acronym: 'sae',
+        color: '#9cff93',
+        divisionLevel: 1,
+        trophyName: 'Taça Elite',
+      },
+      'series-1',
+    );
+    expect(series.id).toBe('series-1');
+    expect(series.acronym).toBe('SAE');
+    expect(series.trophyName).toBe('Taça Elite');
+    expect(series.isActive).toBe(true);
+
+    expect(
+      () =>
+        new CompetitionSeries({
+          federationId: '  ',
+          kind: 'league',
+          name: 'Série A',
+          acronym: 'SA',
+          color: '#fff',
+        }),
+    ).toThrow(DomainError);
+
+    expect(
+      () =>
+        new CompetitionSeries({
+          federationId: 'fed-1',
+          kind: 'league',
+          name: 'Série A',
+          acronym: 'SA',
+          color: '#fff',
+          divisionLevel: 0,
+        }),
+    ).toThrow(DomainError);
+  });
+
+  it('CMP-SER-01: cria Competition válida com seriesId obrigatório e rejeita invariantes quebrados', () => {
     const comp = new Competition(
       {
         federationId: 'fed-1',
         seasonId: 'season-1',
+        seriesId: 'series-1',
         kind: 'league',
         name: 'Série A Elite',
         acronym: 'sae',
@@ -21,6 +65,7 @@ describe('Competition, CompetitionStage & CompetitionQualificationRule Entities'
       'comp-1',
     );
     expect(comp.id).toBe('comp-1');
+    expect(comp.seriesId).toBe('series-1');
     expect(comp.acronym).toBe('SAE');
     expect(comp.status).toBe('pending');
 
@@ -29,6 +74,7 @@ describe('Competition, CompetitionStage & CompetitionQualificationRule Entities'
         new Competition({
           federationId: '',
           seasonId: 'season-1',
+          seriesId: 'series-1',
           kind: 'league',
           name: 'Série A',
           acronym: 'SA',
@@ -44,6 +90,23 @@ describe('Competition, CompetitionStage & CompetitionQualificationRule Entities'
         new Competition({
           federationId: 'fed-1',
           seasonId: 'season-1',
+          seriesId: '  ',
+          kind: 'league',
+          name: 'Série A',
+          acronym: 'SA',
+          color: '#fff',
+          clubsCount: 2,
+          format: 'points',
+          scheduleConfig: {},
+        }),
+    ).toThrow(DomainError);
+
+    expect(
+      () =>
+        new Competition({
+          federationId: 'fed-1',
+          seasonId: 'season-1',
+          seriesId: 'series-1',
           kind: 'league',
           name: 'A',
           acronym: 'SA',
@@ -59,6 +122,7 @@ describe('Competition, CompetitionStage & CompetitionQualificationRule Entities'
         new Competition({
           federationId: 'fed-1',
           seasonId: 'season-1',
+          seriesId: 'series-1',
           kind: 'league',
           name: 'Série A',
           acronym: 'SA',

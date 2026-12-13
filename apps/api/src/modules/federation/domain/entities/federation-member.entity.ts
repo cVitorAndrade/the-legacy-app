@@ -68,10 +68,29 @@ export class FederationMember {
       });
     }
 
+    // Regra: FED-MEM-09 — role administrativo (owner/admin/commissioner) é independente de comandar clube;
+    // qualquer membro com clubId tem status "bound", e "staff" é exclusivo para staff sem clube.
     const clubId = props.clubId?.trim() || null;
     if (props.status === 'bound' && !clubId) {
       throw new DomainError(
         'Membro com status "bound" deve possuir um clubId vinculado.',
+        { code: 'INVALID_FEDERATION_MEMBER' },
+      );
+    }
+
+    if (props.status !== 'bound' && clubId !== null) {
+      throw new DomainError(
+        'Membro vinculado a um clube deve possuir status "bound", mantendo seu role administrativo.',
+        { code: 'INVALID_FEDERATION_MEMBER' },
+      );
+    }
+
+    if (
+      props.status === 'staff' &&
+      props.role === FederationMemberRole.MEMBER
+    ) {
+      throw new DomainError(
+        'Status "staff" é exclusivo para papéis administrativos (owner, admin ou commissioner).',
         { code: 'INVALID_FEDERATION_MEMBER' },
       );
     }

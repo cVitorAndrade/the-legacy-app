@@ -1,3 +1,14 @@
 {
-  "entries": [{ "path": ".claude/rules" }]
+  "entries": [
+    {
+      "path": ".claude/rules",
+      "include_only": [
+        "draft-engine.md",
+        "frontend.md",
+        "ledger-financeiro.md",
+        "leilao-tempo-real.md",
+        "opt-parser.md"
+      ]
+    }
+  ]
 }

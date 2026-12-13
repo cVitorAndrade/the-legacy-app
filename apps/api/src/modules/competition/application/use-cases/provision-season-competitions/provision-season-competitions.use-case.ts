@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { CompetitionQualificationRule } from 'src/modules/competition/domain/entities/competition-qualification-rule.entity';
+import { CompetitionSeries } from 'src/modules/competition/domain/entities/competition-series.entity';
 import { CompetitionStage } from 'src/modules/competition/domain/entities/competition-stage.entity';
 import { Competition } from 'src/modules/competition/domain/entities/competition.entity';
 import {
@@ -109,17 +110,20 @@ export class ProvisionSeasonCompetitionsUseCase {
     createdAt: Date;
   }): Promise<ProvisionSeasonCompetitionsResult> {
     const competitionIdByTempId = new Map<string, string>();
+    const seriesIdByTempId = new Map<string, string>();
     const leagueTempIds = new Set<string>();
 
     for (const league of params.leagues) {
-      const id = this.random.uuid();
-      competitionIdByTempId.set(league.id, id);
+      competitionIdByTempId.set(league.id, this.random.uuid());
+      seriesIdByTempId.set(league.id, this.random.uuid());
       leagueTempIds.add(league.id);
     }
     for (const cup of params.cups) {
       competitionIdByTempId.set(cup.id, this.random.uuid());
+      seriesIdByTempId.set(cup.id, this.random.uuid());
     }
 
+    const seriesList: CompetitionSeries[] = [];
     const competitions: Competition[] = [];
     const stages: CompetitionStage[] = [];
     const qualificationRules: CompetitionQualificationRule[] = [];
@@ -127,6 +131,24 @@ export class ProvisionSeasonCompetitionsUseCase {
 
     for (const league of params.leagues) {
       const compId = competitionIdByTempId.get(league.id)!;
+      const seriesId = seriesIdByTempId.get(league.id)!;
+
+      // Regra: CMP-SER-01
+      seriesList.push(
+        new CompetitionSeries(
+          {
+            federationId: params.federationId,
+            kind: 'league',
+            name: league.name,
+            acronym: league.acronym,
+            color: league.color,
+            divisionLevel: league.divisionLevel,
+            createdAt: params.createdAt,
+            updatedAt: params.createdAt,
+          },
+          seriesId,
+        ),
+      );
 
       let promotionDestinationId: string | null = null;
       if (!isEmptyRef(league.promotionDestinationId)) {
@@ -160,6 +182,7 @@ export class ProvisionSeasonCompetitionsUseCase {
         {
           federationId: params.federationId,
           seasonId: params.seasonId,
+          seriesId,
           sourceClientId: league.id,
           kind: 'league',
           name: league.name,
@@ -209,11 +232,30 @@ export class ProvisionSeasonCompetitionsUseCase {
 
     for (const cup of params.cups) {
       const compId = competitionIdByTempId.get(cup.id)!;
+      const seriesId = seriesIdByTempId.get(cup.id)!;
+
+      // Regra: CMP-SER-01
+      seriesList.push(
+        new CompetitionSeries(
+          {
+            federationId: params.federationId,
+            kind: 'cup',
+            category: cup.category,
+            name: cup.name,
+            acronym: cup.acronym,
+            color: cup.color,
+            createdAt: params.createdAt,
+            updatedAt: params.createdAt,
+          },
+          seriesId,
+        ),
+      );
 
       const entity = new Competition(
         {
           federationId: params.federationId,
           seasonId: params.seasonId,
+          seriesId,
           sourceClientId: cup.id,
           kind: 'cup',
           category: cup.category,
@@ -256,6 +298,7 @@ export class ProvisionSeasonCompetitionsUseCase {
 
       for (const rule of cup.qualificationRules ?? []) {
         let sourceCompetitionId: string | null = null;
+        let sourceSeriesId: string | null = null;
         const requiresCompetitionRef =
           rule.sourceType !== 'all_federation' &&
           rule.sourceType !== 'manual_invite';
@@ -268,6 +311,8 @@ export class ProvisionSeasonCompetitionsUseCase {
             );
           }
           sourceCompetitionId = resolved;
+          sourceSeriesId =
+            seriesIdByTempId.get(rule.sourceCompetitionId!) ?? null;
         }
 
         const targetStageOrder = resolveQualificationTargetStageOrder(
@@ -282,6 +327,7 @@ export class ProvisionSeasonCompetitionsUseCase {
               targetCompetitionId: entity.id,
               sourceType: rule.sourceType,
               sourceCompetitionId,
+              sourceSeriesId,
               positionFrom: rule.positionFrom,
               slotsCount: rule.slotsCount,
               entryStage: rule.entryStage,
@@ -294,6 +340,7 @@ export class ProvisionSeasonCompetitionsUseCase {
       }
     }
 
+    await this.competitionRepository.createManySeries(seriesList);
     await this.competitionRepository.createManyCompetitions(competitions);
     await this.competitionRepository.createManyStages(stages);
     await this.competitionRepository.createManyQualificationRules(

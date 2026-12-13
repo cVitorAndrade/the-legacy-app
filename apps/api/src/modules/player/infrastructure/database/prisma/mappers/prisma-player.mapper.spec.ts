@@ -47,8 +47,13 @@ describe('PrismaPlayerMapper', () => {
         registeredPosition: 'SS',
         playablePositions: ['SS', 'AM', 'WF'],
         attributes99: makeAttributes99(92),
+        baseAttributes99: makeAttributes99(89),
         attributes8: makeAttributes8(7),
+        baseAttributes8: makeAttributes8(6),
         specialSkills: ['drible', 'passe_de_primeira'],
+        baseSpecialSkills: ['drible'],
+        growthType: 14,
+        baseOverall: 90,
         createdAt,
         updatedAt: createdAt,
       },
@@ -65,12 +70,17 @@ describe('PrismaPlayerMapper', () => {
     expect(reconstituted.optPlayerId).toBe(1500);
     expect(reconstituted.name).toBe('Ronaldinho');
     expect(reconstituted.attributes99).toEqual(player.attributes99);
+    expect(reconstituted.baseAttributes99).toEqual(player.baseAttributes99);
     expect(reconstituted.attributes8).toEqual(player.attributes8);
+    expect(reconstituted.baseAttributes8).toEqual(player.baseAttributes8);
     expect(reconstituted.specialSkills).toEqual([
       'drible',
       'passe_de_primeira',
     ]);
+    expect(reconstituted.baseSpecialSkills).toEqual(['drible']);
+    expect(reconstituted.growthType).toBe(14);
     expect(reconstituted.overall).toBe(player.overall);
+    expect(reconstituted.baseOverall).toBe(90);
   });
 
   it('rejeita dados corrompidos de attributes99, attributes8, posição ou estrela', () => {
@@ -92,9 +102,14 @@ describe('PrismaPlayerMapper', () => {
       registeredPosition: 'CF',
       playablePositions: ['CF'],
       overall: 80,
+      baseOverall: 80,
       attributes99: makeAttributes99(80) as unknown as Prisma.JsonValue,
+      baseAttributes99: makeAttributes99(80) as unknown as Prisma.JsonValue,
       attributes8: makeAttributes8(5) as unknown as Prisma.JsonValue,
+      baseAttributes8: makeAttributes8(5) as unknown as Prisma.JsonValue,
       specialSkills: [],
+      baseSpecialSkills: [],
+      growthType: null,
       isRetired: false,
       createdAt,
       updatedAt: createdAt,

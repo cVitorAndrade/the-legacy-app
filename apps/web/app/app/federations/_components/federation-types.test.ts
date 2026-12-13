@@ -194,7 +194,6 @@ describe("getFederationSpecs", () => {
       clubAssignment: {
         mode: "club_draw",
         allowPreferenceList: true,
-        restrictNewcomersToLowestDivision: false,
         hidePreDrawnRoster: true,
         respectDivisionsOnDraw: true,
         allowWaitlistWhenFull: true,

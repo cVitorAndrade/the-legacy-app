@@ -82,6 +82,7 @@ Antes de encerrar os testes de qualquer funcionalidade, verifique sistematicamen
 ## 5. Padrões de Qualidade dos Testes
 
 - **Um comportamento claro por teste**: o título (`it(...)`) deve descrever o comportamento esperado e a condição testada em pt-BR.
+- **ID da regra no título**: teste de regra de negócio começa com o ID de `docs/ai/catalogo-de-regras.md` (ex.: `it('AUC-BID-02: rejeita lance abaixo do incremento mínimo', ...)`; regressão: `'FIN-LED-04 [regressão #123]: ...'`). Detalhes em `.agents/rules/rastreabilidade-de-regras.md` e `.agents/rules/padroes-de-teste.md`.
 - **Testes tabulares (`it.each`)**: use para regras com múltiplos cenários equivalentes (status de erro, limites de validação, provedores, `ErrorKind` → HTTP status).
 - **Tipagem estrita (`strict`, sem `any`)**: declare mocks tipados (`jest.fn<Promise<T>, [Args]>()`) e implemente explicitamente as portas abstratas (`abstract class`).
 - **Independência total**: nenhum teste pode depender da ordem de execução, estado global mutável, rede externa, `.env` local ou banco de dados real em testes unitários.

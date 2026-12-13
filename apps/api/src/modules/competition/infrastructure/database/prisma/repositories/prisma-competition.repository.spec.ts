@@ -1,18 +1,27 @@
 import { CompetitionQualificationRule } from 'src/modules/competition/domain/entities/competition-qualification-rule.entity';
+import { CompetitionSeries } from 'src/modules/competition/domain/entities/competition-series.entity';
 import { CompetitionStage } from 'src/modules/competition/domain/entities/competition-stage.entity';
 import { Competition } from 'src/modules/competition/domain/entities/competition.entity';
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
 import { PrismaCompetitionRepository } from './prisma-competition.repository';
 
 describe('PrismaCompetitionRepository', () => {
+  const createManySeries = jest.fn();
+  const findManySeries = jest.fn();
   const createManyComp = jest.fn();
+  const updateManyComp = jest.fn();
   const findManyComp = jest.fn();
   const createManyStages = jest.fn();
   const createManyRules = jest.fn();
 
   const prismaService = {
+    competitionSeries: {
+      createMany: createManySeries,
+      findMany: findManySeries,
+    },
     competition: {
       createMany: createManyComp,
+      updateMany: updateManyComp,
       findMany: findManyComp,
     },
     competitionStage: {
@@ -29,19 +38,35 @@ describe('PrismaCompetitionRepository', () => {
     jest.clearAllMocks();
   });
 
-  it('persiste competições, stages e regras e filtra por federationId e seasonId na leitura', async () => {
-    const comp = new Competition({
-      federationId: 'fed-1',
-      seasonId: 'season-1',
-      kind: 'league',
-      name: 'Série A',
-      acronym: 'SAE',
-      color: '#9cff93',
-      divisionLevel: 1,
-      clubsCount: 16,
-      format: 'points',
-      scheduleConfig: {},
-    });
+  it('CMP-SER-01: persiste séries, competições (com atualização segura de destinos cíclicos), stages e regras filtrando por federationId e seasonId', async () => {
+    const seriesA = new CompetitionSeries(
+      {
+        federationId: 'fed-1',
+        kind: 'league',
+        name: 'Série A',
+        acronym: 'SAE',
+        color: '#9cff93',
+        divisionLevel: 1,
+      },
+      'series-a',
+    );
+    const comp = new Competition(
+      {
+        federationId: 'fed-1',
+        seasonId: 'season-1',
+        seriesId: 'series-a',
+        kind: 'league',
+        name: 'Série A',
+        acronym: 'SAE',
+        color: '#9cff93',
+        divisionLevel: 1,
+        clubsCount: 16,
+        format: 'points',
+        relegationDestinationId: 'comp-b',
+        scheduleConfig: {},
+      },
+      'comp-a',
+    );
     const stage = new CompetitionStage({
       federationId: 'fed-1',
       competitionId: comp.id,
@@ -58,17 +83,36 @@ describe('PrismaCompetitionRepository', () => {
       entryStage: 'initial',
     });
 
+    await repository.createManySeries([]);
     await repository.createManyCompetitions([]);
     await repository.createManyStages([]);
     await repository.createManyQualificationRules([]);
+    expect(createManySeries).not.toHaveBeenCalled();
     expect(createManyComp).not.toHaveBeenCalled();
 
+    await repository.createManySeries([seriesA]);
     await repository.createManyCompetitions([comp]);
     await repository.createManyStages([stage]);
     await repository.createManyQualificationRules([rule]);
+    expect(createManySeries).toHaveBeenCalledTimes(1);
     expect(createManyComp).toHaveBeenCalledTimes(1);
+    expect(updateManyComp).toHaveBeenCalledWith({
+      where: { id: 'comp-a', federationId: 'fed-1' },
+      data: {
+        promotionDestinationId: null,
+        relegationDestinationId: 'comp-b',
+      },
+    });
     expect(createManyStages).toHaveBeenCalledTimes(1);
     expect(createManyRules).toHaveBeenCalledTimes(1);
+
+    findManySeries.mockResolvedValueOnce([]);
+    await repository.findSeriesByFederation('fed-1');
+    expect(findManySeries).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { federationId: 'fed-1' },
+      }),
+    );
 
     findManyComp.mockResolvedValueOnce([]);
     await repository.findManyBySeason('fed-1', 'season-1');

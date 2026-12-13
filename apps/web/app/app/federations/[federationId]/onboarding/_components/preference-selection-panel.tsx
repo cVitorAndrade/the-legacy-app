@@ -7,7 +7,6 @@ import {
   ArrowUp,
   CheckCircle2,
   Clock,
-  Layers,
   ListOrdered,
   Lock,
   Send,
@@ -30,19 +29,15 @@ import {
   MAX_CLUB_PREFERENCES,
   MAX_PREFERENCE_NOTE_LENGTH,
   evaluateClubEligibility,
-  getLowestDivisionLevel,
   type ClubAssignmentPolicy,
   type ClubPreferenceRequest,
   type OnboardingClub,
-  type OnboardingDivision,
 } from "../../../_shared/club-assignment";
 
 interface PreferenceSelectionPanelProps {
   federationId: string;
   clubs: readonly OnboardingClub[];
-  divisions: readonly OnboardingDivision[];
   policy: ClubAssignmentPolicy;
-  isNewcomer: boolean;
   pendingRequest: ClubPreferenceRequest | null;
   onSubmitRequest: (params: {
     preferredClubIds: string[];
@@ -55,9 +50,7 @@ interface PreferenceSelectionPanelProps {
 export function PreferenceSelectionPanel({
   federationId,
   clubs,
-  divisions,
   policy,
-  isNewcomer,
   pendingRequest,
   onSubmitRequest,
   onCancelRequest,
@@ -70,18 +63,11 @@ export function PreferenceSelectionPanel({
   const [note, setNote] = useState("");
 
   const clubMap = new Map(clubs.map((club) => [club.id, club]));
-  const lowestDivisionLevel = getLowestDivisionLevel(divisions);
-  const lowestDivisionName =
-    divisions.find((div) => div.divisionLevel === lowestDivisionLevel)?.name ??
-    "Última Divisão";
 
   const eligibleVacantClubs = clubs.filter(
     (club) =>
       evaluateClubEligibility({
         club,
-        policy,
-        divisions,
-        isNewcomer,
         currentMemberClubId: null,
       }).eligible,
   );
@@ -282,19 +268,6 @@ export function PreferenceSelectionPanel({
           )}
         </div>
 
-        {policy.restrictNewcomersToLowestDivision &&
-          divisions.length > 1 &&
-          isNewcomer && (
-            <div className="flex items-start gap-2.5 rounded-md border border-secondary/35 bg-secondary/10 px-3.5 py-2.5 text-xs text-secondary">
-              <Layers className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              <p className="font-sans leading-relaxed">
-                Novatos podem indicar preferências apenas na divisão de acesso (
-                <strong className="text-foreground">{lowestDivisionName}</strong>
-                ).
-              </p>
-            </div>
-          )}
-
         {policy.allowPreferenceList && (
           <>
             {/* Lista ordenada de preferências */}
@@ -448,9 +421,6 @@ export function PreferenceSelectionPanel({
           {clubs.map((club) => {
             const eligibility = evaluateClubEligibility({
               club,
-              policy,
-              divisions,
-              isNewcomer,
               currentMemberClubId: null,
             });
             const rankIndex = preferredClubIds.indexOf(club.id);
@@ -512,7 +482,7 @@ export function PreferenceSelectionPanel({
                   <span className="inline-flex shrink-0 items-center gap-1 rounded-sm border border-border bg-muted/60 px-2 py-0.5 font-heading text-[9px] font-bold uppercase tracking-widest text-muted-foreground">
                     <Lock className="size-3" aria-hidden="true" />
                     <span>
-                      {club.managerId !== null ? "Ocupado" : "Veteranos"}
+                      {club.managerId !== null ? "Ocupado" : "Indisponível"}
                     </span>
                   </span>
                 ) : (

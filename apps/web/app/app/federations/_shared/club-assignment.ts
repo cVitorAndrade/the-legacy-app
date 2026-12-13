@@ -3,7 +3,6 @@ export type ClubAssignmentMode = "self_pick" | "admin_assign" | "club_draw";
 export interface ClubAssignmentPolicy {
   mode: ClubAssignmentMode;
   allowPreferenceList: boolean;
-  restrictNewcomersToLowestDivision: boolean;
   hidePreDrawnRoster: boolean;
   respectDivisionsOnDraw: boolean;
   allowWaitlistWhenFull: boolean;
@@ -49,7 +48,6 @@ export function createDefaultClubAssignmentPolicy(
   return {
     mode: "self_pick",
     allowPreferenceList: true,
-    restrictNewcomersToLowestDivision: false,
     hidePreDrawnRoster: true,
     respectDivisionsOnDraw: true,
     allowWaitlistWhenFull: true,
@@ -122,7 +120,6 @@ export interface ClubPreferenceRequest {
   memberId: string;
   memberName: string;
   memberUsername: string;
-  isNewcomer: boolean;
   preferredClubIds: string[];
   anyAvailableClub: boolean;
   note: string;
@@ -137,7 +134,6 @@ export interface ClubDrawParticipant {
   memberId: string;
   memberName: string;
   memberUsername: string;
-  isNewcomer: boolean;
   checkedIn: boolean;
   checkedInAtIso: string | null;
 }
@@ -198,10 +194,7 @@ export interface ClubBindingAuditEntry {
   seed?: string | null;
 }
 
-export type ClubEligibilityReasonCode =
-  | "CLUB_OCCUPIED"
-  | "RESTRICTED_TO_LOWEST_DIVISION"
-  | "ALREADY_HAS_CLUB";
+export type ClubEligibilityReasonCode = "CLUB_OCCUPIED" | "ALREADY_HAS_CLUB";
 
 export interface ClubEligibilityResult {
   eligible: boolean;
@@ -209,30 +202,12 @@ export interface ClubEligibilityResult {
   reasonLabel?: string;
 }
 
-export function getLowestDivisionLevel(
-  divisions: readonly Pick<OnboardingDivision, "divisionLevel">[],
-): number | null {
-  if (divisions.length === 0) {
-    return null;
-  }
-
-  let lowest = divisions[0]!.divisionLevel;
-  for (const division of divisions) {
-    if (division.divisionLevel > lowest) {
-      lowest = division.divisionLevel;
-    }
-  }
-  return lowest;
-}
-
+// Regra: FED-MEM-12 (ADR 0004) — sem restrição de "novatos" por divisão; qualquer membro elegível pode assumir qualquer clube vago.
 export function evaluateClubEligibility(params: {
-  club: Pick<OnboardingClub, "id" | "managerId" | "divisionLevel">;
-  policy: Pick<ClubAssignmentPolicy, "restrictNewcomersToLowestDivision">;
-  divisions: readonly Pick<OnboardingDivision, "divisionLevel" | "name">[];
-  isNewcomer: boolean;
+  club: Pick<OnboardingClub, "id" | "managerId">;
   currentMemberClubId: string | null;
 }): ClubEligibilityResult {
-  const { club, policy, divisions, isNewcomer, currentMemberClubId } = params;
+  const { club, currentMemberClubId } = params;
 
   if (currentMemberClubId !== null) {
     return {
@@ -247,24 +222,6 @@ export function evaluateClubEligibility(params: {
       eligible: false,
       reasonCode: "CLUB_OCCUPIED",
       reasonLabel: "Clube já comandado por outro técnico.",
-    };
-  }
-
-  const lowestDivisionLevel = getLowestDivisionLevel(divisions);
-  if (
-    policy.restrictNewcomersToLowestDivision &&
-    divisions.length > 1 &&
-    isNewcomer &&
-    lowestDivisionLevel !== null &&
-    club.divisionLevel < lowestDivisionLevel
-  ) {
-    const lowestDivisionName =
-      divisions.find((div) => div.divisionLevel === lowestDivisionLevel)?.name ??
-      `${lowestDivisionLevel}ª Divisão`;
-    return {
-      eligible: false,
-      reasonCode: "RESTRICTED_TO_LOWEST_DIVISION",
-      reasonLabel: `Novatos iniciam apenas na divisão de acesso (${lowestDivisionName}).`,
     };
   }
 
@@ -292,7 +249,6 @@ export type ClaimClubErrorCode =
   | "CLUB_NOT_FOUND"
   | "CLUB_ALREADY_CLAIMED"
   | "VERSION_CONFLICT"
-  | "RESTRICTED_TO_LOWEST_DIVISION"
   | "ALREADY_HAS_CLUB";
 
 export type ClaimClubResult =
@@ -310,7 +266,6 @@ export type ClaimClubResult =
 
 export function tryClaimClub(params: {
   clubs: readonly OnboardingClub[];
-  divisions: readonly OnboardingDivision[];
   policy: ClubAssignmentPolicy;
   clubId: string;
   expectedVersion?: number;
@@ -318,13 +273,11 @@ export function tryClaimClub(params: {
     id: string;
     name: string;
     username: string;
-    isNewcomer: boolean;
     currentClubId: string | null;
   };
   nowIso: string;
 }): ClaimClubResult {
-  const { clubs, divisions, policy, clubId, expectedVersion, member, nowIso } =
-    params;
+  const { clubs, policy, clubId, expectedVersion, member, nowIso } = params;
 
   if (policy.mode !== "self_pick") {
     return {
@@ -374,19 +327,13 @@ export function tryClaimClub(params: {
 
   const eligibility = evaluateClubEligibility({
     club: targetClub,
-    policy,
-    divisions,
-    isNewcomer: member.isNewcomer,
     currentMemberClubId: member.currentClubId,
   });
 
   if (!eligibility.eligible) {
     return {
       ok: false,
-      code:
-        eligibility.reasonCode === "RESTRICTED_TO_LOWEST_DIVISION"
-          ? "RESTRICTED_TO_LOWEST_DIVISION"
-          : "CLUB_ALREADY_CLAIMED",
+      code: "CLUB_ALREADY_CLAIMED",
       message:
         eligibility.reasonLabel ??
         "Este clube não está elegível para vínculo no momento.",
@@ -447,21 +394,17 @@ export interface PreferenceValidationResult {
 export function validatePreferenceRequest(params: {
   policy: ClubAssignmentPolicy;
   clubs: readonly OnboardingClub[];
-  divisions: readonly OnboardingDivision[];
   preferredClubIds: readonly string[];
   anyAvailableClub: boolean;
   note: string;
-  isNewcomer: boolean;
   currentMemberClubId: string | null;
 }): PreferenceValidationResult {
   const {
     policy,
     clubs,
-    divisions,
     preferredClubIds,
     anyAvailableClub,
     note,
-    isNewcomer,
     currentMemberClubId,
   } = params;
 
@@ -537,9 +480,6 @@ export function validatePreferenceRequest(params: {
 
     const eligibility = evaluateClubEligibility({
       club,
-      policy,
-      divisions,
-      isNewcomer,
       currentMemberClubId: null,
     });
 

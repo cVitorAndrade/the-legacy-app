@@ -8,7 +8,6 @@ import { Federation } from './federation.entity';
 const DEFAULT_POLICY = {
   mode: 'self_pick' as const,
   allowPreferenceList: true,
-  restrictNewcomersToLowestDivision: false,
   hidePreDrawnRoster: true,
   respectDivisionsOnDraw: true,
   allowWaitlistWhenFull: true,
@@ -76,14 +75,108 @@ describe('Federation, FederationMember & FederationInvite Entities', () => {
     ).toThrow(DomainError);
   });
 
-  it('valida invariantes de FederationMember e FederationInvite (incluindo club_locked uso único)', () => {
-    const member = new FederationMember({
+  it('FED-OPT-01 & FIN-MOE-01: persiste metadados imutáveis do .opt base e moeda na Federation com defaults válidos', () => {
+    const fed = new Federation(
+      {
+        ownerId: 'user-1',
+        name: 'Liga Multi-Temporada',
+        slug: 'liga-multi-temporada',
+        visibility: 'public',
+        status: 'open',
+        patchUsed: '  PES 6 Patch 2026  ',
+        optSnapshotId: 'snap-1',
+        baseOptPlatform: 'ps2_psu',
+        baseOptStorageKey: `${'a'.repeat(64)}.opt.bin`,
+        baseOptSha256: 'A'.repeat(64),
+        baseOptContainerMeta: { gameId: 'BESLES-54203PES6OPT' },
+        currencySymbol: 'R$',
+        currencyPreset: 'BRL',
+        clubAssignmentMode: 'self_pick',
+        clubAssignmentPolicy: DEFAULT_POLICY,
+      },
+      'fed-opt-1',
+    );
+
+    expect(fed.patchUsed).toBe('PES 6 Patch 2026');
+    expect(fed.optSnapshotId).toBe('snap-1');
+    expect(fed.baseOptPlatform).toBe('ps2_psu');
+    expect(fed.baseOptSha256).toBe('a'.repeat(64));
+    expect(fed.currencySymbol).toBe('R$');
+    expect(fed.currencyPreset).toBe('BRL');
+
+    expect(
+      () =>
+        new Federation({
+          ownerId: 'user-1',
+          name: 'Liga Moeda Vazia',
+          slug: 'liga-moeda-vazia',
+          visibility: 'public',
+          status: 'open',
+          currencySymbol: '   ',
+          clubAssignmentMode: 'self_pick',
+          clubAssignmentPolicy: DEFAULT_POLICY,
+        }),
+    ).toThrow(DomainError);
+
+    expect(
+      () =>
+        new Federation({
+          ownerId: 'user-1',
+          name: 'Liga Patch Vazio',
+          slug: 'liga-patch-vazio',
+          visibility: 'public',
+          status: 'open',
+          patchUsed: '   ',
+          clubAssignmentMode: 'self_pick',
+          clubAssignmentPolicy: DEFAULT_POLICY,
+        }),
+    ).toThrow(DomainError);
+  });
+
+  it('FED-MEM-09 & FED-INV-06: desacopla role administrativo de clubId em FederationMember e valida label/club_locked em FederationInvite', () => {
+    const staffOwner = new FederationMember({
       federationId: 'fed-1',
       userId: 'user-1',
       role: FederationMemberRole.OWNER,
       status: 'staff',
     });
-    expect(member.clubId).toBeNull();
+    expect(staffOwner.clubId).toBeNull();
+
+    // FED-MEM-09: owner/admin/commissioner podem comandar clube mantendo seu role
+    const boundOwner = new FederationMember({
+      federationId: 'fed-1',
+      userId: 'user-1',
+      role: FederationMemberRole.OWNER,
+      status: 'bound',
+      clubId: 'club-1',
+      bindingOrigin: 'self_pick',
+    });
+    expect(boundOwner.role).toBe(FederationMemberRole.OWNER);
+    expect(boundOwner.clubId).toBe('club-1');
+    expect(boundOwner.status).toBe('bound');
+
+    // Rejeita clubId preenchido com status diferente de bound
+    expect(
+      () =>
+        new FederationMember({
+          federationId: 'fed-1',
+          userId: 'user-1',
+          role: FederationMemberRole.ADMIN,
+          status: 'staff',
+          clubId: 'club-1',
+        }),
+    ).toThrow(DomainError);
+
+    // Rejeita MEMBER com status staff
+    expect(
+      () =>
+        new FederationMember({
+          federationId: 'fed-1',
+          userId: 'user-2',
+          role: FederationMemberRole.MEMBER,
+          status: 'staff',
+        }),
+    ).toThrow(DomainError);
 
     expect(
       () =>
@@ -96,15 +189,76 @@ describe('Federation, FederationMember & FederationInvite Entities', () => {
         }),
     ).toThrow(DomainError);
 
+    const revokedAt = new Date('2026-12-13T18:00:00.000Z');
     const invite = new FederationInvite({
       federationId: 'fed-1',
       createdByUserId: 'user-1',
       kind: 'general',
       code: 'lgcy-abcd-1234',
+      label: '  Convite Geral T1  ',
       targetRole: FederationMemberRole.MEMBER,
+      revokedAt,
+      revokedByUserId: 'user-admin-1',
     });
     expect(invite.code).toBe('LGCY-ABCD-1234');
+    expect(invite.label).toBe('Convite Geral T1');
+    expect(invite.revokedAt).toEqual(revokedAt);
+    expect(invite.revokedByUserId).toBe('user-admin-1');
     expect(invite.maxUses).toBeNull();
+
+    // FED-INV-06: rejeita revokedByUserId sem revokedAt
+    expect(
+      () =>
+        new FederationInvite({
+          federationId: 'fed-1',
+          createdByUserId: 'user-1',
+          kind: 'general',
+          code: 'LGCY-REV-ERR1',
+          label: 'Convite Inválido',
+          targetRole: FederationMemberRole.MEMBER,
+          revokedByUserId: 'user-admin-1',
+        }),
+    ).toThrow(DomainError);
+
+    // FED-INV-05: rejeita usedCount > maxUses
+    expect(
+      () =>
+        new FederationInvite({
+          federationId: 'fed-1',
+          createdByUserId: 'user-1',
+          kind: 'general',
+          code: 'LGCY-MAX-ERR1',
+          label: 'Convite Esgotado',
+          targetRole: FederationMemberRole.MEMBER,
+          maxUses: 2,
+          usedCount: 3,
+        }),
+    ).toThrow(DomainError);
+
+    // FED-INV-06: label fora da faixa 3..60 chars
+    expect(
+      () =>
+        new FederationInvite({
+          federationId: 'fed-1',
+          createdByUserId: 'user-1',
+          kind: 'general',
+          code: 'LGCY-SHORT-1',
+          label: 'AB',
+          targetRole: FederationMemberRole.MEMBER,
+        }),
+    ).toThrow(DomainError);
+
+    expect(
+      () =>
+        new FederationInvite({
+          federationId: 'fed-1',
+          createdByUserId: 'user-1',
+          kind: 'general',
+          code: 'LGCY-LONG-1',
+          label: 'A'.repeat(61),
+          targetRole: FederationMemberRole.MEMBER,
+        }),
+    ).toThrow(DomainError);
 
     expect(
       () =>

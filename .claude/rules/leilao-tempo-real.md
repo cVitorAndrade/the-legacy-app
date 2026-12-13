@@ -1,4 +1,6 @@
 ---
+trigger: model_decision
+description: "Use ao projetar, implementar ou alterar leilões em tempo real (auction), validação de lances, locks de concorrência, anti-sniping, fechamento/liquidação via BullMQ ou gateways Socket.IO."
 paths:
   # ajuste os globs à estrutura real do repositório
   - "**/auction/**"

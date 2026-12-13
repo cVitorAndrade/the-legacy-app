@@ -825,8 +825,7 @@ export function buildFederationFinancePolicy(params: {
     currencySymbol,
     budgetMode: wizardConfigOverride?.budgetMode ?? "by_division",
     initialClubBudget: Math.trunc(club?.budget ?? 120_000_000),
-    seasonRolloverMode:
-      wizardConfigOverride?.seasonRolloverMode ?? "accumulate",
+    seasonRolloverMode: "accumulate",
     balanceCap: wizardConfigOverride?.balanceCap ?? null,
     reserveBalanceOnBid:
       wizardConfigOverride?.reserveBalanceOnBid ?? true,

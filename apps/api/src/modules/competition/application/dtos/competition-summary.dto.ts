@@ -10,6 +10,7 @@ export interface CompetitionSummaryDto {
   id: string;
   federationId: string;
   seasonId: string;
+  seriesId: string;
   sourceClientId: string | null;
   kind: CompetitionKind;
   category: CupCategory | null;
@@ -29,6 +30,7 @@ export function toCompetitionSummaryDto(
     id: competition.id,
     federationId: competition.federationId,
     seasonId: competition.seasonId,
+    seriesId: competition.seriesId,
     sourceClientId: competition.sourceClientId,
     kind: competition.kind,
     category: competition.category,

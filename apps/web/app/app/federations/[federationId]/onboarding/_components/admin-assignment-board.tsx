@@ -117,16 +117,6 @@ export function AdminAssignmentBoard({
                         <span className="font-mono text-[11px] text-muted-foreground">
                           @{req.memberUsername}
                         </span>
-                        <span
-                          className={cn(
-                            "rounded-sm border px-1.5 py-0.5 font-heading text-[9px] font-bold uppercase tracking-widest",
-                            req.isNewcomer
-                              ? "border-secondary/35 bg-secondary/10 text-secondary"
-                              : "border-primary/35 bg-primary/10 text-primary",
-                          )}
-                        >
-                          {req.isNewcomer ? "Novato" : "Veterano"}
-                        </span>
                       </div>
                       {req.note && (
                         <p className="mt-1 font-sans text-xs text-muted-foreground">

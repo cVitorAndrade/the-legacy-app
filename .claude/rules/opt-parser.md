@@ -1,4 +1,6 @@
 ---
+trigger: model_decision
+description: "Use ao projetar, implementar ou alterar o parser/exporter binário de Option Files do PES 6 (.opt — PC e PS2: pc_raw, ps2_psu, ps2_xps, ps2_max), checksums, criptografia, bit-packing ou workers de importação/exportação OPT."
 paths:
   # ajuste os globs à estrutura real do repositório
   - "**/opt/**"

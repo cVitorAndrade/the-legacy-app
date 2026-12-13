@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { ClubPlayer } from 'src/modules/club/domain/entities/club-player.entity';
 import { Club } from 'src/modules/club/domain/entities/club.entity';
+import { SeasonClub } from 'src/modules/club/domain/entities/season-club.entity';
 import { ClubPlayerRepository } from 'src/modules/club/domain/repositories/club-player.repository';
 import { ClubRepository } from 'src/modules/club/domain/repositories/club.repository';
 import { Random } from 'src/shared/domain/protocols/random.protocol';
@@ -47,20 +48,19 @@ export class ProvisionSeasonClubsUseCase {
   }): Promise<ProvisionSeasonClubsResult> {
     const clubIdByOptIndex = new Map<number, string>();
     const clubEntities: Club[] = [];
+    const seasonClubEntities: SeasonClub[] = [];
 
     for (const item of params.clubs) {
+      // Regra: FED-CLB-01
       const club = new Club(
         {
           federationId: params.federationId,
-          seasonId: params.seasonId,
-          divisionCompetitionId: item.divisionCompetitionId,
           optClubIndex: item.optClubIndex,
           name: item.name,
           abbreviation: item.abbreviation,
           logoUrl: item.logoUrl ?? null,
           primaryColor: item.primaryColor ?? null,
           secondaryColor: item.secondaryColor ?? null,
-          initialBudget: item.initialBudget,
           isEconomyFrozen: item.isEconomyFrozen,
           version: 1,
           createdAt: params.createdAt,
@@ -69,6 +69,22 @@ export class ProvisionSeasonClubsUseCase {
         this.random.uuid(),
       );
       clubEntities.push(club);
+
+      seasonClubEntities.push(
+        new SeasonClub(
+          {
+            federationId: params.federationId,
+            seasonId: params.seasonId,
+            clubId: club.id,
+            divisionCompetitionId: item.divisionCompetitionId,
+            initialBudget: item.initialBudget,
+            createdAt: params.createdAt,
+            updatedAt: params.createdAt,
+          },
+          this.random.uuid(),
+        ),
+      );
+
       if (club.optClubIndex !== null) {
         clubIdByOptIndex.set(club.optClubIndex, club.id);
       }
@@ -98,6 +114,7 @@ export class ProvisionSeasonClubsUseCase {
     }
 
     await this.clubRepository.createMany(clubEntities);
+    await this.clubRepository.createManySeasonClubs(seasonClubEntities);
     await this.clubPlayerRepository.createMany(clubPlayerEntities);
 
     return {

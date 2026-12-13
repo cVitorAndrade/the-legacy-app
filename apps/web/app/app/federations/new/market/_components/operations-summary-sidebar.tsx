@@ -116,15 +116,9 @@ export function OperationsSummarySidebar({
       : `+${config.auctionMinIncrementPct}%`
   }${config.auctionAntiSnipingEnabled ? ` • +${config.auctionAntiSnipingExtensionMinutes}m` : ""}`;
 
-  const loansClauseSummary = `${
-    config.loansEnabled ? `Emp ≤${config.loanMaxDurationRounds}r` : "Emp Off"
-  } • ${
-    config.releaseClauseEnabled
-      ? config.releaseClauseMandatory
-        ? "Cláus. obrig."
-        : "Cláus. opc."
-      : "Cláus. Off"
-  }`;
+  const loansSummary = config.loansEnabled
+    ? `Ativo (≤${config.loanMaxDurationRounds}r)`
+    : "Desativado";
 
   const trainingSummary = !config.trainingEnabled
     ? "Desabilitado"
@@ -335,10 +329,10 @@ export function OperationsSummarySidebar({
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-2 px-3 py-2">
-                <dt className="text-muted-foreground">Emp. / Cláusula</dt>
+                <dt className="text-muted-foreground">Empréstimos</dt>
                 <dd className="font-heading font-bold text-foreground text-right">
                   {validation.isMarketEffectivelyActive
-                    ? loansClauseSummary
+                    ? loansSummary
                     : "Bloqueado"}
                 </dd>
               </div>

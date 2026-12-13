@@ -21,14 +21,12 @@ import {
   CLUB_ASSIGNMENT_MODE_SHORT_LABELS,
   type ClubAssignmentPolicy,
   type ClubBindingAuditEntry,
-  type OnboardingDivision,
   type WaitlistEntry,
 } from "../../../_shared/club-assignment";
 
 interface OnboardingStatusSidebarProps {
   federationId: string;
   policy: ClubAssignmentPolicy;
-  divisions: readonly OnboardingDivision[];
   isPreDrawnRoster: boolean;
   stats: {
     totalClubs: number;
@@ -66,7 +64,6 @@ function formatAuditTime(iso: string): string {
 export function OnboardingStatusSidebar({
   federationId,
   policy,
-  divisions,
   isPreDrawnRoster,
   stats,
   currentMemberClubId,
@@ -78,7 +75,6 @@ export function OnboardingStatusSidebar({
   onEnterWithoutClub,
   onExitWithoutClub,
 }: OnboardingStatusSidebarProps) {
-  const hasMultipleDivisions = divisions.length > 1;
   const allOccupied = stats.vacantClubs === 0;
   const showWaitlistCard =
     policy.allowWaitlistWhenFull &&
@@ -160,16 +156,6 @@ export function OnboardingStatusSidebar({
                   {CLUB_ASSIGNMENT_MODE_SHORT_LABELS[policy.mode]}
                 </dd>
               </div>
-              {hasMultipleDivisions && (
-                <div className="flex items-center justify-between gap-2 px-3 py-2">
-                  <dt className="text-muted-foreground">Regra de Novatos</dt>
-                  <dd className="text-right font-heading font-bold text-foreground">
-                    {policy.restrictNewcomersToLowestDivision
-                      ? "Última divisão"
-                      : "Todas as divisões"}
-                  </dd>
-                </div>
-              )}
               {policy.mode === "self_pick" && isPreDrawnRoster && (
                 <div className="flex items-center justify-between gap-2 px-3 py-2">
                   <dt className="text-muted-foreground">Elenco Pré-Sorteado</dt>

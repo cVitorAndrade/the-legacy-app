@@ -44,6 +44,7 @@ import {
   OPT_FORMATION_SLOT_PERM_OFFSET,
   OPT_PAYLOAD_LENGTH,
   OPT_PLAYER_ATTR99_BYTE_ORDER,
+  OPT_PLAYER_GROWTH_TYPE_OFFSET,
   OPT_PLAYER_POSITION_BIT7_ORDER,
   OPT_PLAYER_RECORD_SIZE,
   OPT_PLAYER_SKILLS_BYTES_66_79,
@@ -394,6 +395,7 @@ function parseSinglePlayer(params: {
     specialSkills.push(OPT_PLAYER_SKILL_BYTE_84_BIT7);
   }
 
+  const growthType = payload[address + OPT_PLAYER_GROWTH_TYPE_OFFSET] & 0xff;
   const heightCm = clamp((payload[address + 88] & 0x3f) + 148, 148, 211);
   const weightKg = clamp(payload[address + 89] & 0x7f, 1, 127);
 
@@ -431,6 +433,7 @@ function parseSinglePlayer(params: {
     attributes99,
     attributes8,
     specialSkills,
+    growthType,
   };
 }
 

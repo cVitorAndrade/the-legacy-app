@@ -240,4 +240,56 @@ describe('Player Entity', () => {
     expect(player.overall).toBe(90);
     expect(player.updatedAt).toBe(updatedAt);
   });
+
+  it('TRN-EVO-03: inicializa linha de base a partir dos atributos atuais e valida baseOverall/growthType', () => {
+    const player = new Player({
+      federationId: 'fed-1',
+      name: 'Kaka',
+      nationality: 'Brazil',
+      age: 24,
+      registeredPosition: 'AM',
+      attributes99: makeAttributes99(88),
+      attributes8: makeAttributes8(6),
+      specialSkills: ['drible'],
+      growthType: 12,
+    });
+
+    expect(player.baseOverall).toBe(player.overall);
+    expect(player.baseAttributes99).toEqual(player.attributes99);
+    expect(player.baseAttributes8).toEqual(player.attributes8);
+    expect(player.baseSpecialSkills).toEqual(['drible']);
+    expect(player.growthType).toBe(12);
+
+    const baseCopy = player.baseAttributes99;
+    baseCopy.attack = 1;
+    expect(player.baseAttributes99.attack).toBe(88);
+
+    expect(
+      () =>
+        new Player({
+          federationId: 'fed-1',
+          name: 'Invalid Base',
+          nationality: 'Brazil',
+          age: 24,
+          registeredPosition: 'AM',
+          attributes99: makeAttributes99(80),
+          attributes8: makeAttributes8(5),
+          baseOverall: 0,
+        }),
+    ).toThrow(InvalidPlayerAttributeError);
+
+    expect(
+      () =>
+        new Player({
+          federationId: 'fed-1',
+          name: 'Invalid Growth',
+          nationality: 'Brazil',
+          age: 24,
+          registeredPosition: 'AM',
+          attributes99: makeAttributes99(80),
+          attributes8: makeAttributes8(5),
+          growthType: 256,
+        }),
+    ).toThrow(InvalidPlayerAttributeError);
+  });
 });

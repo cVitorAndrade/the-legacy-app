@@ -1,4 +1,5 @@
 import { Season as PrismaSeason } from '@repo/database';
+import { SeasonConflictError } from 'src/modules/season/application/errors/season-conflict.error';
 import { Season } from 'src/modules/season/domain/entities/season.entity';
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
 import { PrismaSeasonRepository } from './prisma-season.repository';
@@ -30,7 +31,6 @@ describe('PrismaSeasonRepository', () => {
         number: 1,
         name: 'Temporada 01',
         launchMode: 'open_registrations',
-        patchUsed: 'PES 6 Vanilla',
         setupConfig: {},
         financesConfig: {},
         operationsConfig: {},
@@ -57,14 +57,6 @@ describe('PrismaSeasonRepository', () => {
       name: 'Temporada 02',
       status: 'active',
       launchMode: 'active_season',
-      patchUsed: 'PES 6 Vanilla',
-      optSnapshotId: null,
-      baseOptPlatform: null,
-      baseOptStorageKey: null,
-      baseOptSha256: null,
-      baseOptContainerMeta: null,
-      currencySymbol: '€',
-      currencyPreset: 'EUR',
       rulesVersion: 1,
       setupConfig: {},
       financesConfig: {},
@@ -84,5 +76,11 @@ describe('PrismaSeasonRepository', () => {
     expect(map.get('fed-1')?.number).toBe(2);
 
     expect((await repository.findLatestByFederationIds([])).size).toBe(0);
+
+    // CMP-TEM-01: traduz P2002 (temporada ativa duplicada ou número repetido) para SeasonConflictError
+    createMock.mockRejectedValueOnce({ code: 'P2002' });
+    await expect(repository.create(season)).rejects.toBeInstanceOf(
+      SeasonConflictError,
+    );
   });
 });

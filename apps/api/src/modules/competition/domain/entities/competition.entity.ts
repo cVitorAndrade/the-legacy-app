@@ -21,6 +21,7 @@ const VALID_STATUSES = new Set<string>(COMPETITION_STATUSES);
 export interface CompetitionProps {
   federationId: string;
   seasonId: string;
+  seriesId: string;
   sourceClientId: string | null;
   kind: CompetitionKind;
   category: CupCategory | null;
@@ -66,9 +67,14 @@ export class Competition {
     >,
     id?: string,
   ) {
-    if (!props.federationId.trim() || !props.seasonId.trim()) {
+    // Regra: CMP-SER-01
+    if (
+      !props.federationId.trim() ||
+      !props.seasonId.trim() ||
+      !props.seriesId.trim()
+    ) {
       throw new DomainError(
-        'federationId e seasonId são obrigatórios para criar uma competição.',
+        'federationId, seasonId e seriesId são obrigatórios para criar uma competição.',
         { code: 'INVALID_COMPETITION' },
       );
     }
@@ -175,6 +181,7 @@ export class Competition {
     this.props = {
       federationId: props.federationId.trim(),
       seasonId: props.seasonId.trim(),
+      seriesId: props.seriesId.trim(),
       sourceClientId: props.sourceClientId?.trim() || null,
       kind: props.kind,
       category,
@@ -205,6 +212,9 @@ export class Competition {
   }
   get seasonId(): string {
     return this.props.seasonId;
+  }
+  get seriesId(): string {
+    return this.props.seriesId;
   }
   get sourceClientId(): string | null {
     return this.props.sourceClientId;

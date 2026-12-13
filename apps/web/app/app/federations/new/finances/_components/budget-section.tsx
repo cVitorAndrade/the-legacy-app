@@ -57,7 +57,6 @@ import {
   type BudgetMode,
   type CurrencyPresetId,
   type FinancesConfig,
-  type SeasonRolloverMode,
   type WizardClubContext,
   type WizardDivisionContext,
 } from "./finances-types";
@@ -109,25 +108,6 @@ const BUDGET_MODES: ReadonlyArray<{
     description:
       "Define o caixa inicial individualmente para cada clube participante.",
     icon: Building2,
-  },
-];
-
-const ROLLOVER_OPTIONS: ReadonlyArray<{
-  value: SeasonRolloverMode;
-  title: string;
-  description: string;
-}> = [
-  {
-    value: "accumulate",
-    title: "Acumula",
-    description:
-      "Cada clube carrega o saldo restante de uma temporada para a seguinte, com aporte e teto opcionais.",
-  },
-  {
-    value: "reset",
-    title: "Reseta",
-    description:
-      "Ao virar a temporada, o caixa de todos os clubes volta ao orçamento inicial configurado.",
   },
 ];
 
@@ -568,92 +548,96 @@ export function BudgetSection({
         </div>
       </div>
 
-      {/* Saldo ao virar a temporada */}
+      {/* Saldo contínuo ao virar a temporada (ADR 0006 — FIN-ROL-01) */}
       <div
         id="step3-rollover"
         className="pt-4 border-t border-border/40 flex flex-col gap-4 scroll-mt-4"
       >
-        <SelectableOptionGroup
-          id="step3-rollover-mode-label"
-          label="Saldo ao Virar a Temporada"
-          labelIcon={<RefreshCcw className="w-3.5 h-3.5" />}
-          gridClassName="grid-cols-1 md:grid-cols-2 gap-3"
-        >
-          {ROLLOVER_OPTIONS.map((option) => (
-            <SelectableOptionCard
-              key={option.value}
-              compact
-              selected={config.seasonRolloverMode === option.value}
-              onSelect={() =>
-                onUpdateConfig({ seasonRolloverMode: option.value })
-              }
-              title={option.title}
-              description={option.description}
-            />
-          ))}
-        </SelectableOptionGroup>
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center gap-2 text-[10px] font-bold text-muted-foreground uppercase tracking-widest">
+            <RefreshCcw className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+            Saldo Contínuo Entre Temporadas
+          </div>
+          <p className="text-xs text-muted-foreground leading-relaxed">
+            O saldo de cada clube é acumulado no ledger financeiro de forma
+            contínua entre temporadas, sem reset automático. Configure abaixo
+            aporte ou teto opcionais para a virada.
+          </p>
+        </div>
 
-        {config.seasonRolloverMode === "accumulate" && (
-          <div className="pl-4 border-l-2 border-primary/30 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-1 duration-150">
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-2">
-                  <Label
-                    htmlFor="step3-season-injection"
-                    className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
-                  >
-                    Aporte por Temporada
-                  </Label>
-                  <span className="font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
-                    Opcional
-                  </span>
-                </div>
-                <OptionalCurrencyAmountInput
-                  id="step3-season-injection"
-                  value={config.seasonInjection}
-                  onChange={(seasonInjection) =>
-                    onUpdateConfig({ seasonInjection })
-                  }
-                  currencySymbol={activeSymbol}
-                  prefixSign="+"
-                  placeholder="Sem aporte adicional"
-                  clearLabel="Limpar aporte por temporada"
-                />
-                <p className="text-[11px] text-muted-foreground">
-                  Crédito extra concedido a cada clube na abertura de uma nova
-                  temporada.
-                </p>
+        <div className="pl-4 border-l-2 border-primary/30 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-1 duration-150">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label
+                  htmlFor="step3-season-injection"
+                  className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
+                >
+                  Aporte por Temporada
+                </Label>
+                <span className="font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
+                  Opcional
+                </span>
               </div>
+              <OptionalCurrencyAmountInput
+                id="step3-season-injection"
+                value={config.seasonInjection}
+                onChange={(seasonInjection) =>
+                  onUpdateConfig({ seasonInjection })
+                }
+                currencySymbol={activeSymbol}
+                prefixSign="+"
+                placeholder="Sem aporte adicional"
+                clearLabel="Limpar aporte por temporada"
+              />
+              <p className="text-[11px] text-muted-foreground">
+                Crédito extra concedido a cada clube na abertura de uma nova
+                temporada.
+              </p>
+            </div>
 
-              <div className="flex flex-col gap-2">
-                <div className="flex items-center justify-between gap-2">
-                  <Label
-                    htmlFor="step3-balance-cap"
-                    className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
-                  >
-                    Teto de Saldo Acumulado
-                  </Label>
-                  <span className="font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
-                    Opcional
-                  </span>
-                </div>
-                <OptionalCurrencyAmountInput
-                  id="step3-balance-cap"
-                  value={config.balanceCap}
-                  onChange={(balanceCap) => onUpdateConfig({ balanceCap })}
-                  currencySymbol={activeSymbol}
-                  placeholder="Sem limite de acúmulo"
-                  invalid={config.balanceCap !== null && config.balanceCap <= 0}
-                  clearLabel="Limpar teto de saldo"
-                />
-                <p className="text-[11px] text-muted-foreground">
-                  Limita o saldo máximo que um clube pode carregar para a
-                  próxima temporada.
-                </p>
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
+                <Label
+                  htmlFor="step3-balance-cap"
+                  className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
+                >
+                  Teto de Saldo Acumulado
+                </Label>
+                <span className="font-mono text-[9px] uppercase tracking-wider text-muted-foreground">
+                  Opcional
+                </span>
               </div>
+              <OptionalCurrencyAmountInput
+                id="step3-balance-cap"
+                value={config.balanceCap}
+                onChange={(balanceCap) => onUpdateConfig({ balanceCap })}
+                currencySymbol={activeSymbol}
+                placeholder="Sem limite de acúmulo"
+                invalid={config.balanceCap !== null && config.balanceCap <= 0}
+                describedBy={
+                  config.balanceCap !== null && config.balanceCap <= 0
+                    ? "step3-balance-cap-error"
+                    : undefined
+                }
+                clearLabel="Limpar teto de saldo"
+              />
+              {config.balanceCap !== null && config.balanceCap <= 0 && (
+                <p
+                  id="step3-balance-cap-error"
+                  role="alert"
+                  className="text-[11px] font-medium text-destructive"
+                >
+                  Informe um valor maior que zero ou deixe em branco (sem teto).
+                </p>
+              )}
+              <p className="text-[11px] text-muted-foreground">
+                Limita o saldo máximo que um clube pode carregar para a próxima
+                temporada.
+              </p>
             </div>
           </div>
-        )}
+        </div>
       </div>
 
       {/* Ajuste por movimento de divisão */}

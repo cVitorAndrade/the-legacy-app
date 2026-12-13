@@ -384,11 +384,11 @@ export function createInitialOperationsConfig(
     auctionAntiSnipingWindowMinutes: 5,
     auctionAntiSnipingExtensionMinutes: 5,
 
-    // 7. Empréstimos e Cláusula
+    // 8. Empréstimos (Regra: MKT-TRF-02 / ADR 0006 — multa rescisória desabilitada por ora)
     loansEnabled: true,
     loanMaxDurationRounds: 10,
     loanOriginCanRecall: false,
-    releaseClauseEnabled: true,
+    releaseClauseEnabled: false,
     releaseClauseMandatory: false,
   };
 }

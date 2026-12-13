@@ -12,10 +12,6 @@ export interface SeasonSummaryDto {
   name: string;
   status: SeasonStatus;
   launchMode: FederationLaunchMode;
-  patchUsed: string;
-  optSnapshotId: string | null;
-  currencySymbol: string;
-  currencyPreset: string;
   rulesVersion: number;
   setupConfig: JsonObject;
   financesConfig: JsonObject;
@@ -32,10 +28,6 @@ export function toSeasonSummaryDto(season: Season): SeasonSummaryDto {
     name: season.name,
     status: season.status,
     launchMode: season.launchMode,
-    patchUsed: season.patchUsed,
-    optSnapshotId: season.optSnapshotId,
-    currencySymbol: season.currencySymbol,
-    currencyPreset: season.currencyPreset,
     rulesVersion: season.rulesVersion,
     setupConfig: season.setupConfig,
     financesConfig: season.financesConfig,

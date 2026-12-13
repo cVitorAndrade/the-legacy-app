@@ -73,7 +73,6 @@ export function ClubOnboardingShell({
     isHydrated,
     scenario,
     perspective,
-    isNewcomerPreview,
     policy,
     clubs,
     currentMemberClub,
@@ -93,7 +92,6 @@ export function ClubOnboardingShell({
     feedbackMessage,
     stats,
     setPerspective,
-    setNewcomerPreview,
     setPreviewMode,
     openClaimDialog,
     confirmClaimClub,
@@ -226,17 +224,6 @@ export function ClubOnboardingShell({
               Organizador
             </button>
           </div>
-
-          {perspective === "member" && scenario.divisions.length > 1 && (
-            <button
-              type="button"
-              aria-pressed={!isNewcomerPreview}
-              onClick={() => setNewcomerPreview(!isNewcomerPreview)}
-              className="cursor-pointer rounded-sm border border-border/70 bg-background/70 px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider text-foreground hover:border-secondary/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              Perfil: {isNewcomerPreview ? "Novato" : "Veterano"}
-            </button>
-          )}
 
           <div
             role="group"
@@ -612,7 +599,6 @@ export function ClubOnboardingShell({
               clubs={clubs}
               divisions={scenario.divisions}
               policy={policy}
-              isNewcomer={isNewcomerPreview}
               isPreDrawnRoster={scenario.isPreDrawnRoster}
               isAdminViewer={isAdminViewer}
               currentMemberClubId={currentMemberClub?.id ?? null}
@@ -631,9 +617,7 @@ export function ClubOnboardingShell({
               <PreferenceSelectionPanel
                 federationId={federationId}
                 clubs={clubs}
-                divisions={scenario.divisions}
                 policy={policy}
-                isNewcomer={isNewcomerPreview}
                 pendingRequest={currentUserPendingRequest}
                 onSubmitRequest={submitPreferenceRequest}
                 onCancelRequest={cancelCurrentUserRequest}
@@ -661,7 +645,6 @@ export function ClubOnboardingShell({
         <OnboardingStatusSidebar
           federationId={federationId}
           policy={policy}
-          divisions={scenario.divisions}
           isPreDrawnRoster={scenario.isPreDrawnRoster}
           stats={stats}
           currentMemberClubId={currentMemberClub?.id ?? null}
