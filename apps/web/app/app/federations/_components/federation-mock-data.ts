@@ -20,7 +20,6 @@ export const FEDERATIONS_MOCK_DATA: Federation[] = [
     patch: "MLB Patch",
     clubAssignment: createDefaultClubAssignmentPolicy({
       mode: "self_pick",
-      restrictNewcomersToLowestDivision: true,
       hidePreDrawnRoster: false,
     }),
     details: {
@@ -59,7 +58,6 @@ export const FEDERATIONS_MOCK_DATA: Federation[] = [
     clubAssignment: createDefaultClubAssignmentPolicy({
       mode: "admin_assign",
       allowPreferenceList: true,
-      restrictNewcomersToLowestDivision: true,
     }),
     details: {
       seasonLabel: "Split 06",
@@ -164,7 +162,6 @@ export const FEDERATIONS_MOCK_DATA: Federation[] = [
     clubAssignment: createDefaultClubAssignmentPolicy({
       mode: "self_pick",
       hidePreDrawnRoster: true,
-      restrictNewcomersToLowestDivision: false,
     }),
     details: {
       seasonLabel: "Temporada 05",
@@ -569,7 +566,6 @@ export const FEDERATIONS_MOCK_DATA: Federation[] = [
     patch: "MLB Patch",
     clubAssignment: createDefaultClubAssignmentPolicy({
       mode: "self_pick",
-      restrictNewcomersToLowestDivision: true,
       hidePreDrawnRoster: false,
     }),
     details: {

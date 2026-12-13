@@ -339,4 +339,198 @@ describe("validateFinancesConfig", () => {
     assert.equal(ids.has("budget-below-season-payroll"), true);
     assert.equal(ids.has("prizes-high-vs-budget"), true);
   });
+
+  it("FIN-FOL-COV-01: calcula cobertura da folha por clube sem mascarar clube de 20M com clube de 200M pela média", () => {
+    const twoClubs: WizardClubContext[] = [
+      { id: "rma", name: "Real Madrid", abbreviation: "RMA", logoUrl: "" },
+      { id: "che", name: "Chelsea", abbreviation: "CHE", logoUrl: "" },
+    ];
+    const base = createInitialFinancesConfig(
+      SAMPLE_DIVISIONS,
+      twoClubs,
+      SAMPLE_CUPS,
+    );
+
+    const result = validateFinancesConfig({
+      config: {
+        ...base,
+        budgetMode: "by_club",
+        clubBudgets: {
+          rma: 200_000_000,
+          che: 20_000_000,
+        },
+      },
+      divisions: SAMPLE_DIVISIONS,
+      clubs: twoClubs,
+      cups: SAMPLE_CUPS,
+      loansEnabled: false,
+      poolOveralls: SAMPLE_POOL_OVERALLS,
+      squadSize: 20,
+    });
+
+    // Média = 110M cobriria > 38 rodadas, mas Chelsea (20M) não cobre 1 temporada!
+    assert.equal(result.budgetMetrics.averagePerClub, 110_000_000);
+    assert.ok(
+      result.projection.averagePayrollCoverageRounds !== null &&
+        result.projection.averagePayrollCoverageRounds >=
+          result.projection.seasonRounds,
+    );
+    assert.ok(
+      result.projection.minPayrollCoverageRounds !== null &&
+        result.projection.minPayrollCoverageRounds <
+          result.projection.seasonRounds,
+    );
+    assert.ok(
+      result.projection.maxPayrollCoverageRounds !== null &&
+        result.projection.maxPayrollCoverageRounds >
+          result.projection.seasonRounds,
+    );
+    assert.equal(
+      result.projection.payrollCoverageRounds,
+      result.projection.minPayrollCoverageRounds,
+    );
+    assert.equal(result.projection.uncoveredClubsCount, 1);
+    assert.equal(result.projection.lowestCoverageLabel, "Chelsea");
+    assert.equal(result.projection.lowestCoverageBudget, 20_000_000);
+
+    const payrollWarning = result.items.find(
+      (item) => item.id === "budget-below-season-payroll",
+    );
+    assert.ok(payrollWarning, "deve disparar aviso de folha para o clube de 20M");
+    assert.equal(payrollWarning.severity, "warning");
+    assert.match(payrollWarning.description, /1 de 2 clubes/i);
+    assert.match(payrollWarning.description, /Chelsea/);
+  });
+
+  it("FIN-FOL-COV-02: calcula cobertura por divisão comparando cada divisão contra suas próprias rodadas (200M vs 20M)", () => {
+    const mixedDivisions: WizardDivisionContext[] = [
+      {
+        id: "div-a",
+        name: "Série A Elite",
+        acronym: "SAE",
+        divisionLevel: 1,
+        clubsCount: 10,
+        color: "#9cff93",
+        roundsCount: 18,
+      },
+      {
+        id: "div-b",
+        name: "Série B",
+        acronym: "SRB",
+        divisionLevel: 2,
+        clubsCount: 20,
+        color: "#00e3fd",
+        roundsCount: 38,
+      },
+    ];
+    const base = createInitialFinancesConfig(
+      mixedDivisions,
+      SAMPLE_CLUBS,
+      SAMPLE_CUPS,
+    );
+
+    const result = validateFinancesConfig({
+      config: {
+        ...base,
+        budgetMode: "by_division",
+        divisionBudgets: {
+          "div-a": 200_000_000,
+          "div-b": 20_000_000,
+        },
+      },
+      divisions: mixedDivisions,
+      clubs: SAMPLE_CLUBS,
+      cups: SAMPLE_CUPS,
+      loansEnabled: false,
+      poolOveralls: SAMPLE_POOL_OVERALLS,
+      squadSize: 20,
+    });
+
+    assert.equal(result.projection.uncoveredDivisionsCount, 1);
+    assert.equal(result.projection.uncoveredClubsCount, 20);
+    assert.equal(result.projection.lowestCoverageLabel, "Série B");
+    assert.equal(result.projection.lowestCoverageRequiredRounds, 38);
+    assert.ok(
+      result.projection.minPayrollCoverageRounds !== null &&
+        result.projection.minPayrollCoverageRounds < 38,
+    );
+    assert.ok(
+      result.projection.maxPayrollCoverageRounds !== null &&
+        result.projection.maxPayrollCoverageRounds > 38,
+    );
+
+    const payrollWarning = result.items.find(
+      (item) => item.id === "budget-below-season-payroll",
+    );
+    assert.ok(
+      payrollWarning,
+      "deve disparar aviso de folha quando Série B (20M) não cobre suas 38 rodadas",
+    );
+    assert.match(payrollWarning.description, /1 de 2 divisões/i);
+    assert.match(payrollWarning.description, /Série B/);
+  });
+
+  it("FIN-FOL-COV-03: em by_division com durações diferentes, prioriza divisão descoberta (30/38) sobre divisão coberta de menor caixa absoluto (25/18)", () => {
+    const asymmetricDivisions: WizardDivisionContext[] = [
+      {
+        id: "div-a",
+        name: "Série A Elite",
+        acronym: "SAE",
+        divisionLevel: 1,
+        clubsCount: 20,
+        color: "#9cff93",
+        roundsCount: 38,
+      },
+      {
+        id: "div-b",
+        name: "Série B",
+        acronym: "SRB",
+        divisionLevel: 2,
+        clubsCount: 10,
+        color: "#00e3fd",
+        roundsCount: 18,
+      },
+    ];
+    const base = createInitialFinancesConfig(
+      asymmetricDivisions,
+      SAMPLE_CLUBS,
+      SAMPLE_CUPS,
+    );
+
+    // Folha fixa de 1M/rod. (20 atletas × 50K/rod.)
+    const result = validateFinancesConfig({
+      config: {
+        ...base,
+        budgetMode: "by_division",
+        ovrSalaryTiers: [
+          { id: "flat", minOverall: 60, maxOverall: 99, salaryPerRound: 50_000 },
+        ],
+        divisionBudgets: {
+          "div-a": 30_000_000, // cobre 30 de 38 rodadas (DESCOBERTA!)
+          "div-b": 25_000_000, // cobre 25 de 18 rodadas (COBERTA!)
+        },
+      },
+      divisions: asymmetricDivisions,
+      clubs: SAMPLE_CLUBS,
+      cups: SAMPLE_CUPS,
+      loansEnabled: false,
+      poolOveralls: SAMPLE_POOL_OVERALLS,
+      squadSize: 20,
+    });
+
+    assert.equal(result.projection.minPayrollCoverageRounds, 25);
+    assert.equal(result.projection.maxPayrollCoverageRounds, 30);
+    assert.equal(result.projection.worstCoverageRounds, 30);
+    assert.equal(result.projection.lowestCoverageLabel, "Série A Elite");
+    assert.equal(result.projection.lowestCoverageBudget, 30_000_000);
+    assert.equal(result.projection.lowestCoverageRequiredRounds, 38);
+    assert.equal(result.projection.uncoveredDivisionsCount, 1);
+
+    const payrollWarning = result.items.find(
+      (item) => item.id === "budget-below-season-payroll",
+    );
+    assert.ok(payrollWarning);
+    assert.match(payrollWarning.description, /Série A Elite/);
+    assert.match(payrollWarning.description, /30 de 38 rodadas/);
+  });
 });

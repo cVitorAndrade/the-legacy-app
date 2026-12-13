@@ -45,7 +45,6 @@ interface ClubOnboardingState {
   isHydrated: boolean;
   scenario: FederationOnboardingScenario | null;
   perspective: OnboardingPerspective;
-  isNewcomerPreview: boolean;
   policy: ClubAssignmentPolicy;
   clubs: OnboardingClub[];
   currentMemberClubId: string | null;
@@ -74,7 +73,6 @@ type ClubOnboardingAction =
       persisted?: PersistedOnboardingPatch | null;
     }
   | { type: "SET_PERSPECTIVE"; perspective: OnboardingPerspective }
-  | { type: "SET_NEWCOMER_PREVIEW"; isNewcomer: boolean }
   | { type: "SET_PREVIEW_MODE"; mode: ClubAssignmentMode }
   | { type: "OPEN_CLAIM_DIALOG"; clubId: string | null }
   | {
@@ -192,11 +190,9 @@ function createInitialState(
       isHydrated: false,
       scenario: null,
       perspective: "member",
-      isNewcomerPreview: true,
       policy: {
         mode: "self_pick",
         allowPreferenceList: true,
-        restrictNewcomersToLowestDivision: false,
         hidePreDrawnRoster: true,
         respectDivisionsOnDraw: true,
         allowWaitlistWhenFull: true,
@@ -224,7 +220,6 @@ function createInitialState(
     isHydrated: false,
     scenario: initialScenario,
     perspective: "member",
-    isNewcomerPreview: initialScenario.currentUser.isNewcomer,
     policy: initialScenario.policy,
     clubs: initialScenario.clubs,
     currentMemberClubId: initialScenario.initialMemberClubId,
@@ -285,13 +280,6 @@ function clubOnboardingReducer(
       return {
         ...state,
         perspective: action.perspective,
-        feedbackMessage: null,
-      };
-
-    case "SET_NEWCOMER_PREVIEW":
-      return {
-        ...state,
-        isNewcomerPreview: action.isNewcomer,
         feedbackMessage: null,
       };
 
@@ -744,7 +732,6 @@ export function useClubOnboarding(
   ]);
 
   const stats = useMemo(() => {
-    const divisions = state.scenario?.divisions ?? [];
     const totalClubs = state.clubs.length;
     const occupiedClubs = state.clubs.filter(
       (club) => club.managerId !== null,
@@ -754,9 +741,6 @@ export function useClubOnboarding(
       (club) =>
         evaluateClubEligibility({
           club,
-          policy: state.policy,
-          divisions,
-          isNewcomer: state.isNewcomerPreview,
           currentMemberClubId: state.currentMemberClubId,
         }).eligible,
     ).length;
@@ -774,10 +758,7 @@ export function useClubOnboarding(
         .length,
     };
   }, [
-    state.scenario?.divisions,
     state.clubs,
-    state.policy,
-    state.isNewcomerPreview,
     state.currentMemberClubId,
     state.waitlist.length,
     state.preferenceRequests,
@@ -786,10 +767,6 @@ export function useClubOnboarding(
 
   const setPerspective = useCallback((perspective: OnboardingPerspective) => {
     dispatch({ type: "SET_PERSPECTIVE", perspective });
-  }, []);
-
-  const setNewcomerPreview = useCallback((isNewcomer: boolean) => {
-    dispatch({ type: "SET_NEWCOMER_PREVIEW", isNewcomer });
   }, []);
 
   const setPreviewMode = useCallback((mode: ClubAssignmentMode) => {
@@ -806,7 +783,6 @@ export function useClubOnboarding(
 
       const result = tryClaimClub({
         clubs: state.clubs,
-        divisions: state.scenario.divisions,
         policy: state.policy,
         clubId: pendingClaimClub.id,
         expectedVersion: simulateConcurrentConflict
@@ -816,7 +792,6 @@ export function useClubOnboarding(
           id: state.scenario.currentUser.id,
           name: state.scenario.currentUser.name,
           username: state.scenario.currentUser.username,
-          isNewcomer: state.isNewcomerPreview,
           currentClubId: state.currentMemberClubId,
         },
         nowIso: new Date().toISOString(),
@@ -846,7 +821,6 @@ export function useClubOnboarding(
       pendingClaimClub,
       state.clubs,
       state.policy,
-      state.isNewcomerPreview,
       state.currentMemberClubId,
     ],
   );
@@ -862,11 +836,9 @@ export function useClubOnboarding(
       const validation = validatePreferenceRequest({
         policy: state.policy,
         clubs: state.clubs,
-        divisions: state.scenario.divisions,
         preferredClubIds: params.preferredClubIds,
         anyAvailableClub: params.anyAvailableClub,
         note: params.note,
-        isNewcomer: state.isNewcomerPreview,
         currentMemberClubId: state.currentMemberClubId,
       });
 
@@ -889,7 +861,6 @@ export function useClubOnboarding(
         memberId: state.scenario.currentUser.id,
         memberName: state.scenario.currentUser.name,
         memberUsername: state.scenario.currentUser.username,
-        isNewcomer: state.isNewcomerPreview,
         preferredClubIds: params.anyAvailableClub
           ? []
           : [...params.preferredClubIds],
@@ -919,7 +890,6 @@ export function useClubOnboarding(
       state.scenario,
       state.policy,
       state.clubs,
-      state.isNewcomerPreview,
       state.currentMemberClubId,
     ],
   );
@@ -1169,7 +1139,6 @@ export function useClubOnboarding(
     isHydrated: state.isHydrated,
     scenario: state.scenario,
     perspective: state.perspective,
-    isNewcomerPreview: state.isNewcomerPreview,
     policy: state.policy,
     clubs: state.clubs,
     currentMemberClub,
@@ -1189,7 +1158,6 @@ export function useClubOnboarding(
     feedbackMessage: state.feedbackMessage,
     stats,
     setPerspective,
-    setNewcomerPreview,
     setPreviewMode,
     openClaimDialog,
     confirmClaimClub,

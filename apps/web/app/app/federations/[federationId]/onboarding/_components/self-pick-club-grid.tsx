@@ -4,7 +4,6 @@ import { useMemo, useState } from "react";
 import {
   Coins,
   EyeOff,
-  Layers,
   Lock,
   Search,
   Shield,
@@ -30,7 +29,6 @@ import {
 import { formatCompactCurrencyAmount } from "../../../new/finances/_components/finances-types";
 import {
   evaluateClubEligibility,
-  getLowestDivisionLevel,
   shouldMaskClubRoster,
   type ClubAssignmentPolicy,
   type OnboardingClub,
@@ -41,7 +39,6 @@ interface SelfPickClubGridProps {
   clubs: readonly OnboardingClub[];
   divisions: readonly OnboardingDivision[];
   policy: ClubAssignmentPolicy;
-  isNewcomer: boolean;
   isPreDrawnRoster: boolean;
   isAdminViewer: boolean;
   currentMemberClubId: string | null;
@@ -52,7 +49,6 @@ export function SelfPickClubGrid({
   clubs,
   divisions,
   policy,
-  isNewcomer,
   isPreDrawnRoster,
   isAdminViewer,
   currentMemberClubId,
@@ -62,14 +58,6 @@ export function SelfPickClubGrid({
   const [searchQuery, setSearchQuery] = useState("");
   const [onlyAvailable, setOnlyAvailable] = useState(true);
 
-  const lowestDivisionLevel = getLowestDivisionLevel(divisions);
-  const lowestDivisionName =
-    divisions.find((div) => div.divisionLevel === lowestDivisionLevel)?.name ??
-    "Última Divisão";
-  const showNewcomerNotice =
-    policy.restrictNewcomersToLowestDivision &&
-    divisions.length > 1 &&
-    isNewcomer;
   const isBlindModeActive = shouldMaskClubRoster({
     policy,
     isPreDrawnRoster,
@@ -104,42 +92,21 @@ export function SelfPickClubGrid({
       aria-label="Escolha livre de clube"
       className="flex flex-col gap-4"
     >
-      {/* Avisos de política ativa */}
-      {(isBlindModeActive || showNewcomerNotice) && (
-        <div className="flex flex-col gap-2.5">
-          {isBlindModeActive && (
-            <div className="flex items-start gap-2.5 rounded-lg border border-quaternary/40 bg-quaternary/10 px-4 py-3 text-xs text-quaternary">
-              <EyeOff
-                className="mt-0.5 size-4 shrink-0"
-                aria-hidden="true"
-              />
-              <p className="font-sans leading-relaxed">
-                <strong className="font-heading uppercase">
-                  Escolha às cegas ativa:
-                </strong>{" "}
-                os elencos já foram pré-sorteados pela federação. Para garantir
-                justiça competitiva, a média de OVR e os jogadores ficam ocultos
-                até você confirmar o comando do clube.
-              </p>
-            </div>
-          )}
-
-          {showNewcomerNotice && (
-            <div className="flex items-start gap-2.5 rounded-lg border border-secondary/35 bg-secondary/10 px-4 py-3 text-xs text-secondary">
-              <Layers
-                className="mt-0.5 size-4 shrink-0"
-                aria-hidden="true"
-              />
-              <p className="font-sans leading-relaxed">
-                <strong className="font-heading uppercase">
-                  Pirâmide de acesso ativa:
-                </strong>{" "}
-                técnicos novatos iniciam pela divisão de acesso (
-                <strong className="text-foreground">{lowestDivisionName}</strong>
-                ). Clubes de divisões superiores aparecem apenas para consulta.
-              </p>
-            </div>
-          )}
+      {/* Aviso de política ativa */}
+      {isBlindModeActive && (
+        <div className="flex items-start gap-2.5 rounded-lg border border-quaternary/40 bg-quaternary/10 px-4 py-3 text-xs text-quaternary">
+          <EyeOff
+            className="mt-0.5 size-4 shrink-0"
+            aria-hidden="true"
+          />
+          <p className="font-sans leading-relaxed">
+            <strong className="font-heading uppercase">
+              Escolha às cegas ativa:
+            </strong>{" "}
+            os elencos já foram pré-sorteados pela federação. Para garantir
+            justiça competitiva, a média de OVR e os jogadores ficam ocultos até
+            você confirmar o comando do clube.
+          </p>
         </div>
       )}
 
@@ -242,14 +209,9 @@ export function SelfPickClubGrid({
           {filteredClubs.map((club) => {
             const eligibility = evaluateClubEligibility({
               club,
-              policy,
-              divisions,
-              isNewcomer,
               currentMemberClubId,
             });
             const isOccupied = club.managerId !== null;
-            const isRestricted =
-              eligibility.reasonCode === "RESTRICTED_TO_LOWEST_DIVISION";
             const maskRoster = shouldMaskClubRoster({
               policy,
               isPreDrawnRoster,
@@ -273,9 +235,7 @@ export function SelfPickClubGrid({
                     "h-0.5 w-full",
                     eligibility.eligible
                       ? "bg-linear-to-r from-primary via-primary/60 to-transparent"
-                      : isRestricted
-                        ? "bg-linear-to-r from-quaternary/70 to-transparent"
-                        : "bg-border/60",
+                      : "bg-border/60",
                   )}
                 />
 
@@ -323,20 +283,13 @@ export function SelfPickClubGrid({
                         "inline-flex shrink-0 items-center gap-1 rounded-sm border px-2 py-0.5 font-heading text-[9px] font-bold uppercase tracking-widest",
                         isOccupied
                           ? "border-border bg-muted/60 text-muted-foreground"
-                          : isRestricted
-                            ? "border-quaternary/40 bg-quaternary/10 text-quaternary"
-                            : "border-primary/40 bg-primary/15 text-primary",
+                          : "border-primary/40 bg-primary/15 text-primary",
                       )}
                     >
                       {isOccupied ? (
                         <>
                           <UserCheck className="size-3" aria-hidden="true" />
                           <span>Ocupado</span>
-                        </>
-                      ) : isRestricted ? (
-                        <>
-                          <Lock className="size-3" aria-hidden="true" />
-                          <span>Veteranos</span>
                         </>
                       ) : (
                         <>
@@ -454,12 +407,6 @@ export function SelfPickClubGrid({
                       </span>
                     </p>
                   )}
-
-                  {isRestricted && eligibility.reasonLabel && (
-                    <p className="text-[11px] text-quaternary">
-                      {eligibility.reasonLabel}
-                    </p>
-                  )}
                 </div>
 
                 <footer className="border-t border-border/50 bg-card/30 px-4 py-3">
@@ -487,7 +434,11 @@ export function SelfPickClubGrid({
                     ) : (
                       <>
                         <Lock className="size-3.5" aria-hidden="true" />
-                        <span>Restrito a Veteranos</span>
+                        <span>
+                          {eligibility.reasonCode === "ALREADY_HAS_CLUB"
+                            ? "Você já tem clube"
+                            : "Indisponível"}
+                        </span>
                       </>
                     )}
                   </Button>

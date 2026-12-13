@@ -1065,7 +1065,13 @@ export function useFinancesWizard(initialCatalog: OptionFileCatalogResponse) {
       if (rawStep3) {
         const parsed = persistedFinancesSchema.safeParse(JSON.parse(rawStep3));
         if (parsed.success) {
-          savedConfigPatch = parsed.data.config;
+          savedConfigPatch = parsed.data.config
+            ? {
+                ...parsed.data.config,
+                // Regra: FIN-ROL-01 (ADR 0006) — normaliza rascunhos legados ("reset") para acumulação contínua
+                seasonRolloverMode: "accumulate",
+              }
+            : undefined;
           hasSavedDraft = true;
 
           const allIds: string[] = [

@@ -9,7 +9,7 @@ export default function FederationOperationsStepPage() {
         badgeLabel="Operação & Mercado"
         title="Operação &"
         highlight="Mercado"
-        description="Centralize as regras operacionais e de mercado da federação: registro de resultados, prazos e W.O., disciplina, treinos, propostas e listagens, janelas de transferências, padrões de leilão, empréstimos e cláusula de rescisão."
+        description="Centralize as regras operacionais e de mercado da federação: registro de resultados, prazos e W.O., disciplina, treinos, propostas e listagens, janelas de transferências, padrões de leilão e empréstimos."
       />
       <OperationsWizard />
     </div>

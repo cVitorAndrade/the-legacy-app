@@ -30,7 +30,6 @@ describe("federations.api mappers", () => {
         policy: {
           mode: "self_pick",
           allowPreferenceList: true,
-          restrictNewcomersToLowestDivision: false,
           hidePreDrawnRoster: true,
           respectDivisionsOnDraw: true,
           allowWaitlistWhenFull: true,

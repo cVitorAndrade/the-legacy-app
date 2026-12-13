@@ -341,9 +341,7 @@ export function FinancesLeagueView({
             <div className="flex items-center justify-between gap-3 py-3">
               <dt className="text-muted-foreground">Virada de Temporada</dt>
               <dd className="font-heading font-bold uppercase text-foreground">
-                {policy.seasonRolloverMode === "accumulate"
-                  ? "Acumula saldo"
-                  : "Reseta orçamento"}
+                Contínuo (acumula saldo)
               </dd>
             </div>
           </dl>

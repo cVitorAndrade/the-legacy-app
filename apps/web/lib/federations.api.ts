@@ -499,7 +499,6 @@ export function mapDashboardApiToScenarioAndMetadata(
       id: currentUser.id,
       name: currentUser.name,
       username: currentUser.username,
-      isNewcomer: false,
     },
     initialMemberClubId: dashboard.membership.clubId,
     initialBindingOrigin: dashboard.membership.bindingOrigin,

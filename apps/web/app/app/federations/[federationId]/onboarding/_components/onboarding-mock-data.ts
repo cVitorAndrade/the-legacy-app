@@ -29,7 +29,6 @@ export interface CurrentOnboardingUser {
   id: string;
   name: string;
   username: string;
-  isNewcomer: boolean;
 }
 
 export interface OnboardingCup {
@@ -178,7 +177,6 @@ const DEFAULT_CURRENT_USER: CurrentOnboardingUser = {
   id: "current-user",
   name: "Você (Técnico)",
   username: "tecnico_legacy",
-  isNewcomer: true,
 };
 
 function buildDivisionsFromFederation(
@@ -522,7 +520,6 @@ export function buildOnboardingScenarioFromCatalogFederation(
         memberId: "cand-01",
         memberName: "Henrique Duarte",
         memberUsername: "hduarte_pes",
-        isNewcomer: true,
         preferredClubIds: vacantClubs.slice(0, 2).map((c) => c.id),
         anyAvailableClub: false,
         note: "Jogo todos os dias após 20h no PES6J, conexão cabeada 30ms.",
@@ -537,7 +534,6 @@ export function buildOnboardingScenarioFromCatalogFederation(
         memberId: "cand-02",
         memberName: "Pedro Vasconcelos",
         memberUsername: "pvasco_ml",
-        isNewcomer: false,
         preferredClubIds: [],
         anyAvailableClub: true,
         note: "Veterano de Master Liga, aceito qualquer clube disponível.",
@@ -557,7 +553,6 @@ export function buildOnboardingScenarioFromCatalogFederation(
       memberId: DEFAULT_CURRENT_USER.id,
       memberName: DEFAULT_CURRENT_USER.name,
       memberUsername: DEFAULT_CURRENT_USER.username,
-      isNewcomer: DEFAULT_CURRENT_USER.isNewcomer,
       preferredClubIds: vacantClubs.slice(0, 2).map((c) => c.id),
       anyAvailableClub: false,
       note: "Solicitação enviada pelo catálogo de federações aguardando avaliação da diretoria.",
@@ -574,7 +569,6 @@ export function buildOnboardingScenarioFromCatalogFederation(
       memberId: DEFAULT_CURRENT_USER.id,
       memberName: DEFAULT_CURRENT_USER.name,
       memberUsername: DEFAULT_CURRENT_USER.username,
-      isNewcomer: DEFAULT_CURRENT_USER.isNewcomer,
       checkedIn: false,
       checkedInAtIso: null,
     },
@@ -582,7 +576,6 @@ export function buildOnboardingScenarioFromCatalogFederation(
       memberId: "lobby-01",
       memberName: "Henrique Duarte",
       memberUsername: "hduarte_pes",
-      isNewcomer: true,
       checkedIn: true,
       checkedInAtIso: "2026-11-28T12:10:00.000Z",
     },
@@ -590,7 +583,6 @@ export function buildOnboardingScenarioFromCatalogFederation(
       memberId: "lobby-02",
       memberName: "Pedro Vasconcelos",
       memberUsername: "pvasco_ml",
-      isNewcomer: false,
       checkedIn: true,
       checkedInAtIso: "2026-11-28T12:18:00.000Z",
     },
@@ -598,7 +590,6 @@ export function buildOnboardingScenarioFromCatalogFederation(
       memberId: "lobby-03",
       memberName: "Gustavo Nery",
       memberUsername: "gnery_06",
-      isNewcomer: false,
       checkedIn: true,
       checkedInAtIso: "2026-11-28T12:25:00.000Z",
     },
@@ -606,7 +597,6 @@ export function buildOnboardingScenarioFromCatalogFederation(
       memberId: "lobby-04",
       memberName: "Igor Teixeira",
       memberUsername: "igorteixeira",
-      isNewcomer: true,
       checkedIn: true,
       checkedInAtIso: "2026-11-28T12:42:00.000Z",
     },
@@ -614,7 +604,6 @@ export function buildOnboardingScenarioFromCatalogFederation(
       memberId: "lobby-05",
       memberName: "Danilo Braga",
       memberUsername: "dbraga_br",
-      isNewcomer: true,
       checkedIn: true,
       checkedInAtIso: "2026-11-28T13:02:00.000Z",
     },
@@ -803,20 +792,16 @@ export function buildOnboardingScenarioFromDeployManifest(
       memberId: DEFAULT_CURRENT_USER.id,
       memberName: DEFAULT_CURRENT_USER.name,
       memberUsername: DEFAULT_CURRENT_USER.username,
-      isNewcomer: DEFAULT_CURRENT_USER.isNewcomer,
       checkedIn: false,
       checkedInAtIso: null,
     },
-    ...MOCK_MANAGERS.slice(0, Math.max(0, clubs.length - 1)).map(
-      (mgr, idx) => ({
-        memberId: mgr.id,
-        memberName: mgr.name,
-        memberUsername: mgr.username,
-        isNewcomer: idx % 2 === 0,
-        checkedIn: true,
-        checkedInAtIso: "2026-11-28T14:00:00.000Z",
-      }),
-    ),
+    ...MOCK_MANAGERS.slice(0, Math.max(0, clubs.length - 1)).map((mgr) => ({
+      memberId: mgr.id,
+      memberName: mgr.name,
+      memberUsername: mgr.username,
+      checkedIn: true,
+      checkedInAtIso: "2026-11-28T14:00:00.000Z",
+    })),
   ];
 
   return {

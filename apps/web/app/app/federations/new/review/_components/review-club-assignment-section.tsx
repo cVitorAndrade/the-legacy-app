@@ -44,18 +44,6 @@ export function ReviewClubAssignmentSection({
 }: ReviewClubAssignmentSectionProps) {
   const baseId = useId();
   const hasMultipleDivisions = leagues.length > 1;
-  const lowestDivision = leagues.reduce<LeagueConfig | null>(
-    (lowest, current) => {
-      if (!lowest || current.divisionLevel > lowest.divisionLevel) {
-        return current;
-      }
-      return lowest;
-    },
-    null,
-  );
-  const lowestDivisionLabel =
-    lowestDivision?.name.trim() ||
-    (lowestDivision ? `${lowestDivision.divisionLevel}ª Divisão` : "Última Divisão");
 
   const isPreDeployAutoDraw =
     draftMode === "balanced_auto" && executionTiming === "pre_deploy";
@@ -118,85 +106,45 @@ export function ReviewClubAssignmentSection({
       {/* Regras específicas do modo selecionado */}
       <div className="space-y-3">
         {policy.mode === "self_pick" && (
-          <>
-            <ToggleSettingRow
-              id={`${baseId}-blind-roster`}
-              title="Escolha às cegas (ocultar elenco pré-sorteado)"
-              description={
-                isPreDeployAutoDraw
-                  ? "Como o Passo 05 já pré-sorteou os elencos, esconde atletas e média de OVR até o técnico confirmar o clube — evitando caça ao melhor elenco."
-                  : "Quando houver elenco pré-sorteado antes da abertura, mantém os atletas ocultos até a confirmação do vínculo."
-              }
-              icon={<EyeOff className="size-4" />}
-              checked={policy.hidePreDrawnRoster}
-              onCheckedChange={(checked) =>
-                onUpdatePolicy({ hidePreDrawnRoster: checked })
-              }
-              badge={
-                isPreDeployAutoDraw ? (
-                  <span className="rounded-sm border border-primary/35 bg-primary/10 px-1.5 py-0.5 font-heading text-[9px] font-bold uppercase tracking-widest text-primary">
-                    Recomendado p/ Pré-Deploy
-                  </span>
-                ) : undefined
-              }
-            />
-
-            <ToggleSettingRow
-              id={`${baseId}-newcomer-division-self`}
-              title="Restringir novatos à última divisão"
-              description={
-                hasMultipleDivisions
-                  ? `Novos técnicos escolhem apenas clubes da divisão de acesso (${lowestDivisionLabel}), preservando a pirâmide de mérito.`
-                  : "Disponível quando a federação possui 2 ou mais divisões configuradas no Passo 02."
-              }
-              icon={<Layers className="size-4" />}
-              checked={
-                hasMultipleDivisions && policy.restrictNewcomersToLowestDivision
-              }
-              disabled={!hasMultipleDivisions}
-              onCheckedChange={(checked) =>
-                onUpdatePolicy({ restrictNewcomersToLowestDivision: checked })
-              }
-            />
-          </>
+          <ToggleSettingRow
+            id={`${baseId}-blind-roster`}
+            title="Escolha às cegas (ocultar elenco pré-sorteado)"
+            description={
+              isPreDeployAutoDraw
+                ? "Como o Passo 05 já pré-sorteou os elencos, esconde atletas e média de OVR até o técnico confirmar o clube — evitando caça ao melhor elenco."
+                : "Quando houver elenco pré-sorteado antes da abertura, mantém os atletas ocultos até a confirmação do vínculo."
+            }
+            icon={<EyeOff className="size-4" />}
+            checked={policy.hidePreDrawnRoster}
+            onCheckedChange={(checked) =>
+              onUpdatePolicy({ hidePreDrawnRoster: checked })
+            }
+            badge={
+              isPreDeployAutoDraw ? (
+                <span className="rounded-sm border border-primary/35 bg-primary/10 px-1.5 py-0.5 font-heading text-[9px] font-bold uppercase tracking-widest text-primary">
+                  Recomendado p/ Pré-Deploy
+                </span>
+              ) : undefined
+            }
+          />
         )}
 
         {policy.mode === "admin_assign" && (
-          <>
-            <ToggleSettingRow
-              id={`${baseId}-allow-preferences`}
-              title="Permitir lista de até 3 clubes preferidos"
-              description="Na tela intermediária, o técnico ordena 1ª, 2ª e 3ª opção (ou marca 'Qualquer clube disponível') antes de enviar o pedido à comissão."
-              icon={<ListOrdered className="size-4" />}
-              checked={policy.allowPreferenceList}
-              onCheckedChange={(checked) =>
-                onUpdatePolicy({ allowPreferenceList: checked })
-              }
-              badge={
-                <span className="rounded-sm border border-secondary/35 bg-secondary/10 px-1.5 py-0.5 font-heading text-[9px] font-bold uppercase tracking-widest text-secondary">
-                  Até 3 opções
-                </span>
-              }
-            />
-
-            <ToggleSettingRow
-              id={`${baseId}-newcomer-division-admin`}
-              title="Restringir preferências de novatos à última divisão"
-              description={
-                hasMultipleDivisions
-                  ? `Limita as escolhas de preferência de novatos à divisão de acesso (${lowestDivisionLabel}); o admin continua livre para aprovar qualquer vaga.`
-                  : "Disponível quando a federação possui 2 ou mais divisões configuradas no Passo 02."
-              }
-              icon={<Layers className="size-4" />}
-              checked={
-                hasMultipleDivisions && policy.restrictNewcomersToLowestDivision
-              }
-              disabled={!hasMultipleDivisions}
-              onCheckedChange={(checked) =>
-                onUpdatePolicy({ restrictNewcomersToLowestDivision: checked })
-              }
-            />
-          </>
+          <ToggleSettingRow
+            id={`${baseId}-allow-preferences`}
+            title="Permitir lista de até 3 clubes preferidos"
+            description="Na tela intermediária, o técnico ordena 1ª, 2ª e 3ª opção (ou marca 'Qualquer clube disponível') antes de enviar o pedido à comissão."
+            icon={<ListOrdered className="size-4" />}
+            checked={policy.allowPreferenceList}
+            onCheckedChange={(checked) =>
+              onUpdatePolicy({ allowPreferenceList: checked })
+            }
+            badge={
+              <span className="rounded-sm border border-secondary/35 bg-secondary/10 px-1.5 py-0.5 font-heading text-[9px] font-bold uppercase tracking-widest text-secondary">
+                Até 3 opções
+              </span>
+            }
+          />
         )}
 
         {policy.mode === "club_draw" && (

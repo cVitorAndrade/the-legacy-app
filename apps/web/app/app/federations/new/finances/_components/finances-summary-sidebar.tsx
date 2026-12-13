@@ -2,6 +2,7 @@
 
 import Link from "next/link";
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Banknote,
@@ -62,21 +63,42 @@ export function FinancesSummarySidebar({
   const symbol = config.currencySymbol.trim() || "€";
   const { budgetMetrics, projection } = validation;
 
+  const minCoverage = projection.minPayrollCoverageRounds;
+  const maxCoverage = projection.maxPayrollCoverageRounds;
+  const worstCoverage = projection.worstCoverageRounds ?? minCoverage;
+  const hasHeterogeneousCoverage =
+    minCoverage !== null && maxCoverage !== null && minCoverage !== maxCoverage;
+  const coverageTargetRounds =
+    projection.lowestCoverageRequiredRounds > 0
+      ? projection.lowestCoverageRequiredRounds
+      : projection.seasonRounds;
+
   const coversFullSeason =
-    projection.payrollCoverageRounds === null ||
-    projection.payrollCoverageRounds >= projection.seasonRounds;
+    worstCoverage === null ||
+    (projection.uncoveredClubsCount === 0 &&
+      projection.uncoveredDivisionsCount === 0);
 
   const coveragePct =
-    projection.payrollCoverageRounds === null
+    worstCoverage === null
       ? 100
-      : projection.seasonRounds > 0
-        ? Math.min(
-            100,
-            Math.round(
-              (projection.payrollCoverageRounds / projection.seasonRounds) * 100,
-            ),
-          )
+      : coverageTargetRounds > 0
+        ? Math.min(100, Math.round((worstCoverage / coverageTargetRounds) * 100))
         : 100;
+
+  const payrollKpiLabel =
+    minCoverage === null
+      ? "Off"
+      : hasHeterogeneousCoverage
+        ? `~${minCoverage}–${maxCoverage} rod.`
+        : `~${minCoverage} rod.`;
+
+  const payrollCoverageDescription = !config.salariesEnabled
+    ? "Sem salários"
+    : minCoverage === null
+      ? "Folha zerada"
+      : hasHeterogeneousCoverage
+        ? `Cobre ~${minCoverage}–${maxCoverage} rodadas`
+        : `Cobre ~${minCoverage} ${minCoverage === 1 ? "rodada" : "rodadas"} de salário`;
 
   const sortedItems = [...validation.items].sort(
     (a, b) => SEVERITY_PRIORITY[a.severity] - SEVERITY_PRIORITY[b.severity],
@@ -97,10 +119,7 @@ export function FinancesSummarySidebar({
               <h2 className="font-heading font-black text-xl tracking-tight uppercase text-foreground leading-none">
                 Painel Financeiro
               </h2>
-              <p
-                aria-live="polite"
-                className="mt-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground tabular-nums"
-              >
+              <p className="mt-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground tabular-nums">
                 {validation.isValid
                   ? validation.warningCount > 0
                     ? `${validation.warningCount} ${validation.warningCount === 1 ? "aviso" : "avisos"}`
@@ -158,7 +177,7 @@ export function FinancesSummarySidebar({
               </div>
               <div
                 className={cn(
-                  "text-sm font-heading font-black truncate max-w-full",
+                  "text-sm font-heading font-black truncate max-w-full inline-flex items-center gap-1",
                   !config.salariesEnabled
                     ? "text-muted-foreground"
                     : coversFullSeason
@@ -166,9 +185,16 @@ export function FinancesSummarySidebar({
                       : "text-quaternary",
                 )}
               >
-                {projection.payrollCoverageRounds === null
-                  ? "Off"
-                  : `~${projection.payrollCoverageRounds} rod.`}
+                {config.salariesEnabled && !coversFullSeason && (
+                  <AlertTriangle
+                    className="w-3.5 h-3.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                )}
+                <span>{payrollKpiLabel}</span>
+                {config.salariesEnabled && !coversFullSeason && (
+                  <span className="sr-only">Abaixo da meta da temporada</span>
+                )}
               </div>
             </div>
 
@@ -203,7 +229,12 @@ export function FinancesSummarySidebar({
           </div>
         </CardHeader>
 
-        <CardContent className="flex-1 overflow-y-auto p-4 space-y-6 scrollbar-thin">
+        <CardContent
+          tabIndex={0}
+          role="region"
+          aria-label="Resumo financeiro e alertas de validação"
+          className="flex-1 overflow-y-auto p-4 space-y-6 scrollbar-thin focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        >
           {/* Total em circulação + Cobertura da folha */}
           <section className="space-y-3" aria-label="Cobertura da folha">
             <h3 className="font-heading font-semibold text-xs uppercase tracking-widest flex items-center gap-2 text-muted-foreground">
@@ -231,7 +262,7 @@ export function FinancesSummarySidebar({
                   </span>
                   <span
                     className={cn(
-                      "font-heading text-xs font-black uppercase tracking-wider",
+                      "font-heading text-xs font-black uppercase tracking-wider inline-flex items-center gap-1",
                       !config.salariesEnabled
                         ? "text-muted-foreground"
                         : coversFullSeason
@@ -239,42 +270,67 @@ export function FinancesSummarySidebar({
                           : "text-quaternary",
                     )}
                   >
-                    {!config.salariesEnabled
-                      ? "Sem salários"
-                      : projection.payrollCoverageRounds === null
-                        ? "Folha zerada"
-                        : `Cobre ~${projection.payrollCoverageRounds} ${projection.payrollCoverageRounds === 1 ? "rodada" : "rodadas"} de salário`}
+                    {config.salariesEnabled && !coversFullSeason && (
+                      <AlertTriangle
+                        className="w-3.5 h-3.5 shrink-0"
+                        aria-hidden="true"
+                      />
+                    )}
+                    <span>{payrollCoverageDescription}</span>
                   </span>
                 </div>
 
-                {config.salariesEnabled &&
-                  projection.payrollCoverageRounds !== null && (
-                    <>
+                {config.salariesEnabled && worstCoverage !== null && (
+                  <>
+                    <div
+                      aria-hidden="true"
+                      className="h-1.5 w-full rounded-full bg-muted/70 overflow-hidden"
+                    >
                       <div
-                        aria-hidden="true"
-                        className="h-1.5 w-full rounded-full bg-muted/70 overflow-hidden"
-                      >
-                        <div
-                          className={cn(
-                            "h-full rounded-full transition-all motion-reduce:transition-none duration-300",
-                            coversFullSeason ? "bg-primary" : "bg-quaternary",
-                          )}
-                          style={{ width: `${coveragePct}%` }}
-                        />
-                      </div>
-                      <div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground">
-                        <span>
-                          Folha est.:{" "}
-                          {formatCompactCurrencyAmount(
-                            projection.estimatedClubRoundSalary,
-                            symbol,
-                          )}
-                          /rod.
-                        </span>
-                        <span>Meta: {projection.seasonRounds} rodadas</span>
-                      </div>
-                    </>
-                  )}
+                        className={cn(
+                          "h-full w-full origin-left rounded-full transition-transform motion-reduce:transition-none duration-300",
+                          coversFullSeason ? "bg-primary" : "bg-quaternary",
+                        )}
+                        style={{ transform: `scaleX(${coveragePct / 100})` }}
+                      />
+                    </div>
+                    <div className="flex items-center justify-between text-[10px] font-mono text-muted-foreground">
+                      <span>
+                        Folha est.:{" "}
+                        {formatCompactCurrencyAmount(
+                          projection.estimatedClubRoundSalary,
+                          symbol,
+                        )}
+                        /rod.
+                      </span>
+                      <span>
+                        Meta: {coverageTargetRounds}{" "}
+                        {coverageTargetRounds === 1 ? "rodada" : "rodadas"}
+                      </span>
+                    </div>
+                    {(hasHeterogeneousCoverage || !coversFullSeason) &&
+                      projection.lowestCoverageLabel && (
+                        <div className="flex items-center justify-between gap-2 text-[10px] font-mono text-muted-foreground">
+                          <span className="truncate">
+                            Menor cobertura: {projection.lowestCoverageLabel}
+                          </span>
+                          <span
+                            className={cn(
+                              "shrink-0 font-bold",
+                              coversFullSeason
+                                ? "text-primary"
+                                : "text-quaternary",
+                            )}
+                          >
+                            ~{worstCoverage}/{coverageTargetRounds} rod.
+                            {projection.lowestCoverageBudget !== null
+                              ? ` (${formatCompactCurrencyAmount(projection.lowestCoverageBudget, symbol)})`
+                              : ""}
+                          </span>
+                        </div>
+                      )}
+                  </>
+                )}
               </div>
             </div>
           </section>

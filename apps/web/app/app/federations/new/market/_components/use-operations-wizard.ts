@@ -737,7 +737,12 @@ export function useOperationsWizard() {
             loansEnabledOverride = parsed.data.loansEnabled;
           }
           if (parsed.data.config) {
-            savedConfigPatch = parsed.data.config;
+            savedConfigPatch = {
+              ...parsed.data.config,
+              // Regra: MKT-TRF-02 (ADR 0006) — multa rescisória desabilitada por ora
+              releaseClauseEnabled: false,
+              releaseClauseMandatory: false,
+            };
             hasSavedDraft = true;
             if (parsed.data.config.transferWindows) {
               nextWindowSeqRef.current = extractMaxWindowSeq(

@@ -204,7 +204,10 @@ const wizardStep3PartialSchema = z
       .enum(["platform_default", "single_value", "by_division", "by_club"])
       .optional(),
     currencySymbol: z.string().min(1).max(8).optional(),
-    seasonRolloverMode: z.enum(["accumulate", "reset"]).optional(),
+    seasonRolloverMode: z
+      .enum(["accumulate", "reset"])
+      .transform((): "accumulate" => "accumulate")
+      .optional(),
     balanceCap: z.number().int().positive().nullable().optional(),
     reserveBalanceOnBid: z.boolean().optional(),
     negativeBalanceMode: z.enum(["block", "allow_up_to_limit"]).optional(),
