@@ -98,7 +98,7 @@ A descoberta mais importante para suportar múltiplas plataformas é que **a pay
 ### 3.3 Pipeline Exato de Escrita / Finalização (Exportação Segura)
 
 1. Clonar o buffer descriptografado base (ou descriptografar uma cópia do arquivo base da temporada).
-2. Aplicar mutações (`OptMutationPatch`: atributos/estrelas de treino, transferências/elencos, números de camisa, formações/táticas).
+2. Aplicar mutações (`OptMutationPatch`: atributos/estrelas/posições jogáveis/idade de treino, transferências/elencos, números de camisa, formações/táticas).
 3. Gravar as **4 flags de salvamento** obrigatórias do jogo:
    ```ts
    payload[45] = 1;
@@ -410,7 +410,7 @@ Relação matemática exata entre endereço do slot e da camisa:
   - `favouredSide`: `'S' | 'O' | 'B'`
   - `injuryTolerance`: `'A' | 'B' | 'C'`
   - `registeredPosition`: enum das 12 posições PES 6 (`GK | SW | CB | SB | DM | WB | CM | SM | AM | WF | SS | CF`)
-  - `playablePositions`: array das 12 posições aptas
+  - `playablePositions`: array das 12 posições aptas e `basePlayablePositions` (linha de base original do `.opt`, adicionada na Fase 5/Treinos — `TRN-POS-01`)
   - **`attributes99`** (26 inteiros `1..99`) e **`baseAttributes99`** (linha de base original do `.opt`)
   - **`attributes8`** (4 inteiros `1..8`: `condition`, `consistency`, `weakFootFrequency`, `weakFootAccuracy`) e **`baseAttributes8`**
   - **`specialSkills`** (subconjunto das 23 estrelas especiais) e **`baseSpecialSkills`**
@@ -452,7 +452,10 @@ export interface OptMutationPatch {
     attributes99?: Partial<Pes6Attributes99>;
     attributes8?: Partial<Pes6Attributes8>;
     injuryTolerance?: 'A' | 'B' | 'C';
+    /** Atualiza apenas as flags bit 7 dos bytes 54..65 (sem alterar regPos nem bits 0..6). */
+    playablePositions?: Pes6PositionCode[];
     specialSkills?: Partial<Record<Pes6SpecialSkillId, boolean>>;
+    age?: number;
   }>;
   clubSquadSyncs: Array<{
     optClubIndex: number;
@@ -488,5 +491,5 @@ Estes 8 bugs foram encontrados diretamente nos códigos de referência e nos pro
 
 - **Golden files sintéticos** (pequenos, versionados em `fixtures/opt/` — nunca `.opt` reais de usuários):
   - Round-trip sem mutação: `export(parse(buf))` produz exatamente os mesmos bytes de payload e checksums válidos (tanto para `pc_raw` quanto para `ps2_psu`, `ps2_xps` e `ps2_max`).
-  - Mutação isolada: alterar 1 atributo (`1–99`), 1 atributo (`1–8`), 1 estrela (inclusive **`Long Throw`**!), `age`, 1 transferência com camisa e 1 formação, verificando que **zero bits vizinhos** (como `CEL2`, `skinColor`, bits `0/6/7` do byte `113` ou outros clubes) foram corrompidos.
+  - Mutação isolada: alterar 1 atributo (`1–99`), 1 atributo (`1–8`), 1 posição jogável (bit `7` de `54..65` preservando bits `0..6` e `regPos`), 1 estrela (inclusive **`Long Throw`**!), `age`, 1 transferência com camisa e 1 formação, verificando que **zero bits vizinhos** (como `CEL2`, `skinColor`, bits `0/6/7` do byte `113` ou outros clubes) foram corrompidos.
   - Casos de erro tipados (`OptParseError { code, offset, field }`): arquivo truncado, tamanho errado, magic inválido, checksum de bloco corrompido, CRC32 `.max` inválido, clube com > 32 jogadores, formação violando limites (`DEF/MID/ATT` ou coordenadas fora do setor).
