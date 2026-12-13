@@ -1,7 +1,6 @@
 ---
-trigger: glob
-globs: "apps/api/**/*.ts"
-description: "Padrões de Clean Architecture, DDD, Injeção de Dependência, Tratamento de Erros e Transações para o backend NestJS (apps/api)."
+trigger: model_decision
+description: "Use sempre ao criar ou modificar código no backend NestJS (apps/api): camadas Clean Architecture/DDD, entidades, repositórios abstract class, use cases, mappers Prisma, DTOs, controllers, transações e testes por camada."
 ---
 
 # Regras de Arquitetura do Backend (`apps/api`)

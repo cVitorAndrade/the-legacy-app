@@ -1,7 +1,6 @@
 ---
-trigger: glob
-globs: "apps/web/**/*.{ts,tsx}, packages/ui/**/*.{ts,tsx}, packages/tailwind-config/**/*.css"
-description: "Padrões de Next.js 16 App Router, Server vs Client Components, Tailwind CSS v4, Design System e formulários para apps/web e packages/ui."
+trigger: model_decision
+description: "Use sempre ao criar ou modificar páginas, componentes, estilos ou formulários em apps/web, packages/ui ou packages/tailwind-config: Next.js 16 App Router, Server vs Client Components, Design System Tailwind v4 e @repo/ui."
 ---
 
 # Regras de Frontend & UI (`apps/web` e `packages/ui`)

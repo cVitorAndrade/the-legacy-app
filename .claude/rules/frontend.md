@@ -1,29 +1,34 @@
 ---
+trigger: model_decision
+description: "Use ao criar ou revisar UI em apps/web ou packages/ui: estrutura colocalizada por rota (_components/), hooks customizados, composição, estética dark gaming, animações GSAP, acessibilidade e regras de UI para dinheiro/leilão/draft."
 paths:
-  # ajuste os globs à estrutura real do repositório
   - "**/*.tsx"
   - "**/*.css"
   - "**/components/**"
+  - "**/_components/**"
   - "**/hooks/**"
-  - "**/tailwind.config.*"
+  - "packages/ui/src/**"
+  - "packages/tailwind-config/**"
 ---
 
 # Frontend — React, Tailwind e GSAP (tema escuro "gaming")
 
 ## Estrutura
 
-- Organização por feature: `features/<feature>/{components,hooks,api,types,index.ts}`. Outras features importam **só** pelo `index.ts`.
-- Primitivos reutilizáveis (botão, card, modal) ficam em `components/ui`, sem conhecer regra de negócio.
+- Organização por rota (Next.js App Router): componentes, hooks (`use-*.ts`), stores e utilitários exclusivos de uma rota ficam em `_components/` colocalizado na própria rota (ex.: `app/app/federations/[federationId]/market/_components/`).
+- Código compartilhado pelas etapas de um mesmo fluxo (ex.: wizard em `app/app/federations/new/*`) fica de preferência no `_components/` do segmento pai comum, em vez de uma etapa importar o `_components/` da etapa vizinha. Os imports cruzados que já existem no wizard são dívida conhecida: não refatore sem pedido.
+- Reuso entre áreas não relacionadas sobe de nível: componentes em `apps/web/components/`, hooks em `apps/web/hooks/`, clientes HTTP em `apps/web/lib/<area>.api.ts`, stores Zustand globais em `apps/web/store/`, tipos em `apps/web/types/`.
+- Primitivos reutilizáveis e agnósticos de domínio (botão, card, modal) ficam em `packages/ui/src/components/ui/`, importados via `@repo/ui/components/ui/<component>`, sem conhecer regra de negócio.
 
 ## Hooks e composição
 
 - Lógica de dados, tempo real e UI vai para **hooks customizados** (`useAuction(auctionId)`, `useDraftValidation()`). Componente renderiza; não busca nem decide.
 - Prefira **composição** (`children`, slots, compound components) a props booleanas em cascata e prop drilling.
-- Estado de servidor com [CONFIRMAR biblioteca]. Assinaturas de WebSocket vivem num hook dedicado, com cleanup no unmount.
+- Estado de servidor no cliente com **TanStack Query (`@tanstack/react-query`)** (mantendo busca inicial de página em Server Components; use no cliente para cache, filtros/paginação dinâmicos, mutações e invalidação). Assinaturas de WebSocket vivem num hook dedicado, com cleanup no unmount.
 
 ## Tailwind e estética
 
-- Tokens de design (cores, raios, sombras, espaçamentos) no tema do Tailwind [CONFIRMAR versão: config v3 ou `@theme` v4]. Sem hex solto nos componentes.
+- Tokens de design (cores, raios, sombras, espaçamentos) no **Tailwind CSS v4** via `@theme inline` em `packages/tailwind-config/shared-styles.css`. Sem hex solto nos componentes.
 - Dark gaming: superfícies escuras em camadas, acentos vibrantes e brilho/borda sutis, **contraste mínimo AA** em texto e controles.
 - Combine classes com `cn()` (`clsx` + `tailwind-merge`). Padrão repetido vira componente.
 

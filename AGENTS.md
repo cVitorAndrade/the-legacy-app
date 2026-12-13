@@ -12,11 +12,11 @@ Plataforma de gestão de ligas de **PES 6**. Organizadores criam ligas e tempora
 4. Durante a temporada, **treinos** evoluem habilidades, o ledger registra a economia e a **gamificação** concede conquistas e ranking.
 5. O estado atualizado da temporada (transferências, camisas, evoluções de treino e táticas) pode ser **exportado de volta para `.opt`** (PC e PS2) sobre cópia imutável do arquivo base.
 
-Glossário, atores e regras de negócio: `docs/ai/produto-e-dominio.md`. Camadas e módulos: `docs/ai/arquitetura.md`. Política obrigatória de testes: `docs/ai/politica-de-testes.md`. Especificação binária do PES 6: `docs/ai/opt-formato.md` e `docs/ai/opt-chaves-e-tabelas.md`.
+Glossário, atores e regras de negócio: `docs/ai/produto-e-dominio.md`. IDs de regra (citados em testes e PRs): `docs/ai/catalogo-de-regras.md`. Camadas e módulos: `docs/ai/arquitetura.md`. Política obrigatória de testes: `docs/ai/politica-de-testes.md`. Especificação binária do PES 6: `docs/ai/opt-formato.md` e `docs/ai/opt-chaves-e-tabelas.md`.
 
 ## Stack
 
-- Frontend: Next.js 16 + React 19 + TypeScript, Tailwind CSS v4, Zustand, React Hook Form + Zod, Motion/GSAP; tema escuro "gaming" (`apps/web` + `@repo/ui`).
+- Frontend: Next.js 16 + React 19 + TypeScript, Tailwind CSS v4, Zustand, TanStack Query, React Hook Form + Zod, Motion/GSAP; tema escuro "gaming" (`apps/web` + `@repo/ui`).
 - Backend: Node.js + NestJS 11 + TypeScript (`apps/api`, camadas `domain/`, `application/`, `infrastructure/{database/prisma,http,ws,queues}`).
 - Banco e ORM: PostgreSQL + Prisma 7 (`@repo/database`) com transações via `nestjs-cls` (`TransactionManagerService`).
 - Tempo real e Filas (introduzidos a partir da Fase 4 — Draft/Leilão/OPT): **Socket.IO** (`@nestjs/platform-socket.io`) + **Redis** + **BullMQ** (incluindo worker de `.opt` em TypeScript puro).
@@ -52,6 +52,21 @@ Glossário, atores e regras de negócio: `docs/ai/produto-e-dominio.md`. Camadas
 8. **Testes automatizados obrigatórios (Definition of Done)**: nenhum módulo, entidade, caso de uso, mapper, repositório, DTO, controller, guard, filter, adapter ou correção de bug pode ser entregue sem testes cobrindo caminho feliz, erros esperados e casos de borda (`docs/ai/politica-de-testes.md`).
 
 Detalhes por área ficam em `.claude/rules/`. No Claude Code esses arquivos carregam sozinhos ao abrir arquivos da área; em outras ferramentas, leia o arquivo da área antes de editar.
+
+## Recomendações globais (`.agents/rules/`, espelhadas em `.claude/rules/`)
+
+- `fonte-unica-de-regras.md` — UI e API espelham via schema ou função compartilhada; o domínio é a autoridade; o banco reforça com constraint.
+- `rastreabilidade-de-regras.md` — ID da regra no título do teste (`it('AUC-BID-02: ...')`), no código, na migração e no PR.
+- `contratos-de-api.md` — envelope de erro, `code` estável, formatos no fio, paginação, idempotência e evolução aditiva.
+- `seguranca-de-aplicacao.md` — baseline OWASP (autorização negada por padrão, IDOR, uploads, rate limit, logs).
+- `consistencia-e-concorrencia.md` — transação, lock, versão otimista, idempotência e outbox em qualquer escrita.
+- `migracoes-e-schema.md` — expand/contract, `CHECK`/trigger em SQL, backfill e rollback.
+- `tempo-dinheiro-e-unidades.md` — UTC, `Clock`, intervalos semiabertos, dinheiro inteiro e escalas do PES 6.
+- `observabilidade-e-erros.md` — logs estruturados com `correlationId`, sem `catch` vazio.
+- `typescript-e-modelagem.md` — unions discriminadas, máquinas de estado como dado, parse na borda.
+- `estados-de-interface.md` — loading/vazio/erro/sucesso, erros por `code`, estado na URL.
+- `padroes-de-teste.md` — AAA, builders, tabulares, propriedades e integração real para constraints.
+- `fluxo-de-entrega.md` — escopo, documentação viva, dependências e PR com evidência de verificação.
 
 ## Code Style & Convenções Globais (além do linter)
 
