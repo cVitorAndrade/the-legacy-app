@@ -19,10 +19,13 @@ describe('ParseAndStoreOptionFileUseCase', () => {
   const parseMock = jest.fn();
   const calcOverallMock = jest.fn().mockReturnValue(88);
   const saveBinaryMock = jest.fn();
+  const existsBinaryMock = jest.fn();
+  const readBinaryMock = jest.fn();
   const createSnapMock = jest.fn();
   const findByIdMock = jest.fn();
   const findBySha256Mock = jest.fn();
   const promoteMock = jest.fn();
+  const updateStorageKeyMock = jest.fn();
   const executeTxMock = jest.fn(async <T>(cb: () => Promise<T>) => cb());
 
   const parser: OptionFileParser = { parse: parseMock };
@@ -31,7 +34,8 @@ describe('ParseAndStoreOptionFileUseCase', () => {
   };
   const binaryStorage: OptionFileBinaryStorage = {
     save: saveBinaryMock,
-    exists: jest.fn(),
+    exists: existsBinaryMock,
+    read: readBinaryMock,
   };
   const snapshotRepo: OptionFileSnapshotRepository = {
     create: createSnapMock,
@@ -39,6 +43,7 @@ describe('ParseAndStoreOptionFileUseCase', () => {
     findBySha256: findBySha256Mock,
     findDefaultTemplate: jest.fn(),
     promoteToDefaultTemplate: promoteMock,
+    updateStorageKey: updateStorageKeyMock,
   };
   const txManager = {
     execute: executeTxMock,
@@ -65,13 +70,14 @@ describe('ParseAndStoreOptionFileUseCase', () => {
     jest.clearAllMocks();
   });
 
-  it('reaproveita snapshot em cache por sha256 sem re-parsear nem regravar o binário', async () => {
+  it('reaproveita snapshot em cache por sha256 sem re-parsear nem regravar quando binário existe no storage', async () => {
     const existing = new OptionFileSnapshot(
       {
         sha256: sampleSha,
         name: 'Cached Vanilla',
         fileName: 'KONAMI-WIN32PES6OPT',
         platform: 'pc_raw',
+        storageKey: `${sampleSha}.opt.bin`,
         clubs: [],
         players: [],
         squads: [],
@@ -80,6 +86,7 @@ describe('ParseAndStoreOptionFileUseCase', () => {
       'snap-cached',
     );
     findBySha256Mock.mockResolvedValueOnce(existing);
+    existsBinaryMock.mockResolvedValueOnce(true);
 
     const result = await useCase.execute({
       fileName: 'KONAMI-WIN32PES6OPT',
@@ -89,9 +96,100 @@ describe('ParseAndStoreOptionFileUseCase', () => {
 
     expect(result.cacheHit).toBe(true);
     expect(result.snapshot.id).toBe('snap-cached');
+    expect(existsBinaryMock).toHaveBeenCalledWith(`${sampleSha}.opt.bin`);
     expect(parseMock).not.toHaveBeenCalled();
     expect(saveBinaryMock).not.toHaveBeenCalled();
+    expect(updateStorageKeyMock).not.toHaveBeenCalled();
     expect(createSnapMock).not.toHaveBeenCalled();
+  });
+
+  it('OPT-EXP-01 [regressão cacheHit]: regrava binário e atualiza storageKey quando snapshot em cache está sem arquivo no storage', async () => {
+    const existing = new OptionFileSnapshot(
+      {
+        sha256: sampleSha,
+        name: 'Cached Missing File',
+        fileName: 'KONAMI-WIN32PES6OPT',
+        platform: 'pc_raw',
+        storageKey: null,
+        clubs: [],
+        players: [],
+        squads: [],
+        createdAt: now,
+      },
+      'snap-missing-bin',
+    );
+    const repaired = new OptionFileSnapshot(
+      {
+        sha256: sampleSha,
+        name: 'Cached Missing File',
+        fileName: 'KONAMI-WIN32PES6OPT',
+        platform: 'pc_raw',
+        storageKey: `${sampleSha}.opt.bin`,
+        clubs: [],
+        players: [],
+        squads: [],
+        createdAt: now,
+      },
+      'snap-missing-bin',
+    );
+    findBySha256Mock.mockResolvedValueOnce(existing);
+    saveBinaryMock.mockResolvedValueOnce(`${sampleSha}.opt.bin`);
+    findByIdMock.mockResolvedValueOnce(repaired);
+
+    const result = await useCase.execute({
+      fileName: 'KONAMI-WIN32PES6OPT',
+      buffer: sampleBuffer,
+      uploadedByUserId: 'user-1',
+    });
+
+    expect(result.cacheHit).toBe(true);
+    expect(result.snapshot.storageKey).toBe(`${sampleSha}.opt.bin`);
+    expect(parseMock).not.toHaveBeenCalled();
+    expect(saveBinaryMock).toHaveBeenCalledWith({
+      sha256: sampleSha,
+      buffer: sampleBuffer,
+    });
+    expect(updateStorageKeyMock).toHaveBeenCalledWith({
+      id: 'snap-missing-bin',
+      storageKey: `${sampleSha}.opt.bin`,
+      updatedAt: now,
+    });
+  });
+
+  it('OPT-EXP-01 [regressão cacheHit disco ausente]: regrava binário sem chamar updateStorageKey quando storageKey já existe mas arquivo sumiu do disco', async () => {
+    const existing = new OptionFileSnapshot(
+      {
+        sha256: sampleSha,
+        name: 'Cached Lost Disk File',
+        fileName: 'KONAMI-WIN32PES6OPT',
+        platform: 'pc_raw',
+        storageKey: `${sampleSha}.opt.bin`,
+        clubs: [],
+        players: [],
+        squads: [],
+        createdAt: now,
+      },
+      'snap-lost-disk',
+    );
+    findBySha256Mock.mockResolvedValueOnce(existing);
+    existsBinaryMock.mockResolvedValueOnce(false);
+    saveBinaryMock.mockResolvedValueOnce(`${sampleSha}.opt.bin`);
+
+    const result = await useCase.execute({
+      fileName: 'KONAMI-WIN32PES6OPT',
+      buffer: sampleBuffer,
+      uploadedByUserId: 'user-1',
+    });
+
+    expect(result.cacheHit).toBe(true);
+    expect(result.snapshot.id).toBe('snap-lost-disk');
+    expect(existsBinaryMock).toHaveBeenCalledWith(`${sampleSha}.opt.bin`);
+    expect(saveBinaryMock).toHaveBeenCalledWith({
+      sha256: sampleSha,
+      buffer: sampleBuffer,
+    });
+    expect(updateStorageKeyMock).not.toHaveBeenCalled();
+    expect(parseMock).not.toHaveBeenCalled();
   });
 
   it('parseia, salva binário e persiste novo snapshot quando não há cache, promovendo a template padrão quando solicitado', async () => {

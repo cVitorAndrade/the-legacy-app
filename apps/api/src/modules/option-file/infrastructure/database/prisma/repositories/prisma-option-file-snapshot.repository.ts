@@ -79,4 +79,18 @@ export class PrismaOptionFileSnapshotRepository
       },
     });
   }
+
+  async updateStorageKey(params: {
+    id: string;
+    storageKey: string;
+    updatedAt: Date;
+  }): Promise<void> {
+    await this.prismaService.optionFileSnapshot.update({
+      where: { id: params.id },
+      data: {
+        storageKey: params.storageKey,
+        updatedAt: params.updatedAt,
+      },
+    });
+  }
 }

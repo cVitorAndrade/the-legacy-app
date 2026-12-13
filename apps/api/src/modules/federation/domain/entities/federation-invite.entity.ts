@@ -13,8 +13,10 @@ const VALID_ROLES = new Set<string>(Object.values(FederationMemberRole));
 export interface FederationInviteProps {
   federationId: string;
   createdByUserId: string;
+  revokedByUserId: string | null;
   kind: FederationInviteKind;
   code: string;
+  label: string;
   targetRole: FederationMemberRole;
   targetClubId: string | null;
   maxUses: number | null;
@@ -34,6 +36,8 @@ export class FederationInvite {
     props: Replace<
       FederationInviteProps,
       {
+        revokedByUserId?: string | null;
+        label?: string;
         targetClubId?: string | null;
         maxUses?: number | null;
         usedCount?: number;
@@ -78,6 +82,7 @@ export class FederationInvite {
     const targetClubId = props.targetClubId?.trim() || null;
     const maxUses = props.maxUses ?? (props.kind === 'club_locked' ? 1 : null);
 
+    // Regra: FED-INV-01 — convite club_locked exige clube alvo e uso único
     if (props.kind === 'club_locked') {
       if (!targetClubId) {
         throw new DomainError('Convite direto de clube exige targetClubId.', {
@@ -99,8 +104,14 @@ export class FederationInvite {
     }
 
     const usedCount = props.usedCount ?? 0;
+    // Regra: FED-INV-05 — contador de usos não pode ser negativo nem exceder maxUses
     if (!Number.isInteger(usedCount) || usedCount < 0) {
       throw new DomainError('usedCount não pode ser negativo.', {
+        code: 'INVALID_FEDERATION_INVITE',
+      });
+    }
+    if (maxUses !== null && usedCount > maxUses) {
+      throw new DomainError('usedCount não pode ultrapassar maxUses.', {
         code: 'INVALID_FEDERATION_INVITE',
       });
     }
@@ -112,19 +123,40 @@ export class FederationInvite {
       });
     }
 
+    const label = (props.label ?? 'Convite').trim();
+    // Regra: FED-INV-06
+    if (label.length < 3 || label.length > 60) {
+      throw new DomainError(
+        'O rótulo do convite deve ter entre 3 e 60 caracteres.',
+        { code: 'INVALID_FEDERATION_INVITE' },
+      );
+    }
+
+    const revokedAt = props.revokedAt ?? null;
+    const revokedByUserId = props.revokedByUserId?.trim() || null;
+    // Regra: FED-INV-06 — revokedByUserId exige revokedAt preenchido
+    if (revokedAt === null && revokedByUserId !== null) {
+      throw new DomainError(
+        'revokedByUserId não pode ser informado sem revokedAt.',
+        { code: 'INVALID_FEDERATION_INVITE' },
+      );
+    }
+
     const now = props.createdAt ?? new Date();
     this._id = id ?? randomUUID();
     this.props = {
       federationId: props.federationId.trim(),
       createdByUserId: props.createdByUserId.trim(),
+      revokedByUserId,
       kind: props.kind,
       code,
+      label,
       targetRole: props.targetRole,
       targetClubId,
       maxUses,
       usedCount,
       expiresAt: props.expiresAt ?? null,
-      revokedAt: props.revokedAt ?? null,
+      revokedAt,
       version,
       createdAt: now,
       updatedAt: props.updatedAt ?? now,
@@ -140,11 +172,17 @@ export class FederationInvite {
   get createdByUserId(): string {
     return this.props.createdByUserId;
   }
+  get revokedByUserId(): string | null {
+    return this.props.revokedByUserId;
+  }
   get kind(): FederationInviteKind {
     return this.props.kind;
   }
   get code(): string {
     return this.props.code;
+  }
+  get label(): string {
+    return this.props.label;
   }
   get targetRole(): FederationMemberRole {
     return this.props.targetRole;

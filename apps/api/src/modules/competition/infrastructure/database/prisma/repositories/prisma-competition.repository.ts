@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { CompetitionQualificationRule } from 'src/modules/competition/domain/entities/competition-qualification-rule.entity';
+import { CompetitionSeries } from 'src/modules/competition/domain/entities/competition-series.entity';
 import { CompetitionStage } from 'src/modules/competition/domain/entities/competition-stage.entity';
 import { Competition } from 'src/modules/competition/domain/entities/competition.entity';
 import {
@@ -13,14 +14,55 @@ import { PrismaCompetitionMapper } from '../mappers/prisma-competition.mapper';
 export class PrismaCompetitionRepository implements CompetitionRepository {
   constructor(private readonly prismaService: PrismaService) {}
 
+  async createManySeries(series: CompetitionSeries[]): Promise<void> {
+    if (series.length === 0) return;
+
+    await this.prismaService.competitionSeries.createMany({
+      data: series.map((item) =>
+        PrismaCompetitionMapper.toSeriesPersistence(item),
+      ),
+    });
+  }
+
+  async findSeriesByFederation(
+    federationId: string,
+  ): Promise<CompetitionSeries[]> {
+    const rows = await this.prismaService.competitionSeries.findMany({
+      where: { federationId },
+      orderBy: [{ kind: 'desc' }, { divisionLevel: 'asc' }, { name: 'asc' }],
+    });
+
+    return rows.map((row) => PrismaCompetitionMapper.toSeriesDomain(row));
+  }
+
   async createManyCompetitions(competitions: Competition[]): Promise<void> {
     if (competitions.length === 0) return;
 
+    // Insere sem self-FKs de acesso/rebaixamento primeiro para suportar ciclos (Série A <-> Série B)
     await this.prismaService.competition.createMany({
-      data: competitions.map((comp) =>
-        PrismaCompetitionMapper.toCompetitionPersistence(comp),
-      ),
+      data: competitions.map((comp) => ({
+        ...PrismaCompetitionMapper.toCompetitionPersistence(comp),
+        promotionDestinationId: null,
+        relegationDestinationId: null,
+      })),
     });
+
+    const withDestinations = competitions.filter(
+      (comp) =>
+        comp.promotionDestinationId !== null ||
+        comp.relegationDestinationId !== null,
+    );
+
+    for (const comp of withDestinations) {
+      // Regra: PLT-TEN-01 — atualização escopada explicitamente por federationId
+      await this.prismaService.competition.updateMany({
+        where: { id: comp.id, federationId: comp.federationId },
+        data: {
+          promotionDestinationId: comp.promotionDestinationId,
+          relegationDestinationId: comp.relegationDestinationId,
+        },
+      });
+    }
   }
 
   async createManyStages(stages: CompetitionStage[]): Promise<void> {

@@ -38,6 +38,8 @@ export const OPT_CHECKSUM_OFFSET_FROM_BLOCK_START = 8;
 export const OPT_BASE_PLAYER_START = 37_116;
 export const OPT_EDIT_PLAYER_START = 14_288;
 export const OPT_PLAYER_RECORD_SIZE = 124;
+/** Byte relativo da curva de crescimento (growthType, 0..255) no registro do jogador. */
+export const OPT_PLAYER_GROWTH_TYPE_OFFSET = 86;
 export const OPT_BASE_PLAYER_MIN_ID = 1;
 export const OPT_BASE_PLAYER_MAX_ID = 4_999;
 export const OPT_EDIT_PLAYER_MIN_ID = 32_768;

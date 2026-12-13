@@ -1,10 +1,12 @@
 import {
   Competition as PrismaCompetition,
   CompetitionQualificationRule as PrismaQualificationRule,
+  CompetitionSeries as PrismaCompetitionSeries,
   CompetitionStage as PrismaCompetitionStage,
   Prisma,
 } from '@repo/database';
 import { CompetitionQualificationRule } from 'src/modules/competition/domain/entities/competition-qualification-rule.entity';
+import { CompetitionSeries } from 'src/modules/competition/domain/entities/competition-series.entity';
 import { CompetitionStage } from 'src/modules/competition/domain/entities/competition-stage.entity';
 import { Competition } from 'src/modules/competition/domain/entities/competition.entity';
 import {
@@ -44,6 +46,59 @@ function parseJsonObject(raw: Prisma.JsonValue, field: string): JsonObject {
 }
 
 export class PrismaCompetitionMapper {
+  static toSeriesPersistence(
+    series: CompetitionSeries,
+  ): Prisma.CompetitionSeriesCreateManyInput {
+    return {
+      id: series.id,
+      federationId: series.federationId,
+      kind: series.kind,
+      category: series.category,
+      name: series.name,
+      acronym: series.acronym,
+      color: series.color,
+      divisionLevel: series.divisionLevel,
+      trophyName: series.trophyName,
+      trophyAssetUrl: series.trophyAssetUrl,
+      isActive: series.isActive,
+      createdAt: series.createdAt,
+      updatedAt: series.updatedAt,
+    };
+  }
+
+  static toSeriesDomain(raw: PrismaCompetitionSeries): CompetitionSeries {
+    if (!VALID_KINDS.has(raw.kind)) {
+      throw new DomainError(
+        `kind de série de competição corrompido: "${raw.kind}".`,
+        { code: 'INVALID_COMPETITION_SERIES' },
+      );
+    }
+    if (raw.category !== null && !VALID_CATEGORIES.has(raw.category)) {
+      throw new DomainError(
+        `category de série de competição corrompida: "${raw.category}".`,
+        { code: 'INVALID_COMPETITION_SERIES' },
+      );
+    }
+
+    return new CompetitionSeries(
+      {
+        federationId: raw.federationId,
+        kind: raw.kind as CompetitionKind,
+        category: raw.category as CupCategory | null,
+        name: raw.name,
+        acronym: raw.acronym,
+        color: raw.color,
+        divisionLevel: raw.divisionLevel,
+        trophyName: raw.trophyName,
+        trophyAssetUrl: raw.trophyAssetUrl,
+        isActive: raw.isActive,
+        createdAt: raw.createdAt,
+        updatedAt: raw.updatedAt,
+      },
+      raw.id,
+    );
+  }
+
   static toCompetitionPersistence(
     competition: Competition,
   ): Prisma.CompetitionCreateManyInput {
@@ -51,6 +106,7 @@ export class PrismaCompetitionMapper {
       id: competition.id,
       federationId: competition.federationId,
       seasonId: competition.seasonId,
+      seriesId: competition.seriesId,
       sourceClientId: competition.sourceClientId,
       kind: competition.kind,
       category: competition.category,
@@ -102,6 +158,7 @@ export class PrismaCompetitionMapper {
       {
         federationId: raw.federationId,
         seasonId: raw.seasonId,
+        seriesId: raw.seriesId,
         sourceClientId: raw.sourceClientId,
         kind: raw.kind as CompetitionKind,
         category: raw.category as CupCategory | null,
@@ -179,6 +236,7 @@ export class PrismaCompetitionMapper {
       federationId: rule.federationId,
       targetCompetitionId: rule.targetCompetitionId,
       sourceCompetitionId: rule.sourceCompetitionId,
+      sourceSeriesId: rule.sourceSeriesId,
       sourceType: rule.sourceType,
       positionFrom: rule.positionFrom,
       slotsCount: rule.slotsCount,
@@ -209,6 +267,7 @@ export class PrismaCompetitionMapper {
         federationId: raw.federationId,
         targetCompetitionId: raw.targetCompetitionId,
         sourceCompetitionId: raw.sourceCompetitionId,
+        sourceSeriesId: raw.sourceSeriesId,
         sourceType: raw.sourceType as QualificationSourceType,
         positionFrom: raw.positionFrom,
         slotsCount: raw.slotsCount,

@@ -1,17 +1,33 @@
 import { Injectable } from '@nestjs/common';
+import { SeasonConflictError } from 'src/modules/season/application/errors/season-conflict.error';
 import { Season } from 'src/modules/season/domain/entities/season.entity';
 import { SeasonRepository } from 'src/modules/season/domain/repositories/season.repository';
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
 import { PrismaSeasonMapper } from '../mappers/prisma-season.mapper';
+
+function isUniqueConstraintError(error: unknown): boolean {
+  return (
+    typeof error === 'object' &&
+    error !== null &&
+    (error as { code?: unknown }).code === 'P2002'
+  );
+}
 
 @Injectable()
 export class PrismaSeasonRepository implements SeasonRepository {
   constructor(private readonly prismaService: PrismaService) {}
 
   async create(season: Season): Promise<void> {
-    await this.prismaService.season.create({
-      data: PrismaSeasonMapper.toPersistence(season),
-    });
+    try {
+      await this.prismaService.season.create({
+        data: PrismaSeasonMapper.toPersistence(season),
+      });
+    } catch (error: unknown) {
+      if (isUniqueConstraintError(error)) {
+        throw new SeasonConflictError();
+      }
+      throw error;
+    }
   }
 
   async findLatestByFederation(federationId: string): Promise<Season | null> {

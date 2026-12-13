@@ -121,6 +121,16 @@ export interface FederationDashboardResponse {
   }>;
 }
 
+function toSafeMonetaryNumber(value: bigint): number {
+  const numeric = Number(value);
+  if (!Number.isSafeInteger(numeric)) {
+    throw new RangeError(
+      `Valor monetário ${value.toString()} excede Number.MAX_SAFE_INTEGER.`,
+    );
+  }
+  return numeric;
+}
+
 function formatAuditSummary(action: string, entityType: string): string {
   switch (action) {
     case 'FEDERATION_DEPLOYED':
@@ -186,6 +196,7 @@ export class GetFederationDashboardUseCase {
     const rosterStatsByClub = await this.getClubsRosterStatsUseCase.execute(
       [federation.id],
       seasonClubs.map((club) => club.id),
+      season ? [season.id] : [],
     );
 
     const memberByClubId = new Map(
@@ -220,7 +231,7 @@ export class GetFederationDashboardUseCase {
         clubsCount: comp.clubsCount,
       }));
 
-    const currencySymbol = season?.currencySymbol ?? '€';
+    const currencySymbol = federation.currencySymbol;
     const clubs: FederationDashboardClubItem[] = seasonClubs.map((club) => {
       const division = club.divisionCompetitionId
         ? (divisionById.get(club.divisionCompetitionId) ?? null)
@@ -237,7 +248,7 @@ export class GetFederationDashboardUseCase {
         divisionName:
           division?.name ?? divisions[0]?.name ?? 'Divisão Principal',
         divisionLevel: division?.divisionLevel ?? 1,
-        budget: Number(club.initialBudget),
+        budget: toSafeMonetaryNumber(club.initialBudget),
         currencySymbol,
         averageOvr: rosterStats?.averageOvr ?? null,
         squadCount: rosterStats?.squadCount ?? 0,
@@ -303,7 +314,7 @@ export class GetFederationDashboardUseCase {
             number: season.number,
             name: season.name,
             status: season.status,
-            patchLabel: season.patchUsed,
+            patchLabel: federation.patchUsed,
             currencySymbol,
             isLiveDraftPending,
             marketStatus,

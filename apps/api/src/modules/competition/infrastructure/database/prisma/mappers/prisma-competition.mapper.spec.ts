@@ -1,9 +1,11 @@
 import {
   Competition as PrismaCompetition,
   CompetitionQualificationRule as PrismaQualificationRule,
+  CompetitionSeries as PrismaCompetitionSeries,
   CompetitionStage as PrismaCompetitionStage,
 } from '@repo/database';
 import { CompetitionQualificationRule } from 'src/modules/competition/domain/entities/competition-qualification-rule.entity';
+import { CompetitionSeries } from 'src/modules/competition/domain/entities/competition-series.entity';
 import { CompetitionStage } from 'src/modules/competition/domain/entities/competition-stage.entity';
 import { Competition } from 'src/modules/competition/domain/entities/competition.entity';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
@@ -12,11 +14,34 @@ import { PrismaCompetitionMapper } from './prisma-competition.mapper';
 describe('PrismaCompetitionMapper', () => {
   const now = new Date('2026-12-07T00:00:00.000Z');
 
-  it('realiza round-trip para Competition, CompetitionStage e CompetitionQualificationRule', () => {
+  it('CMP-SER-01: realiza round-trip para CompetitionSeries, Competition, CompetitionStage e CompetitionQualificationRule', () => {
+    const series = new CompetitionSeries(
+      {
+        federationId: 'fed-1',
+        kind: 'league',
+        name: 'Série A',
+        acronym: 'SAE',
+        color: '#9cff93',
+        divisionLevel: 1,
+        trophyName: 'Taça Série A',
+        createdAt: now,
+        updatedAt: now,
+      },
+      'series-1',
+    );
+    const seriesDomain = PrismaCompetitionMapper.toSeriesDomain(
+      PrismaCompetitionMapper.toSeriesPersistence(
+        series,
+      ) as unknown as PrismaCompetitionSeries,
+    );
+    expect(seriesDomain.id).toBe('series-1');
+    expect(seriesDomain.trophyName).toBe('Taça Série A');
+
     const comp = new Competition(
       {
         federationId: 'fed-1',
         seasonId: 'season-1',
+        seriesId: 'series-1',
         sourceClientId: 'league-serie-a',
         kind: 'league',
         name: 'Série A',
@@ -37,6 +62,7 @@ describe('PrismaCompetitionMapper', () => {
       compPersisted as unknown as PrismaCompetition,
     );
     expect(compDomain.id).toBe('comp-1');
+    expect(compDomain.seriesId).toBe('series-1');
     expect(compDomain.sourceClientId).toBe('league-serie-a');
 
     const stage = new CompetitionStage(
@@ -64,6 +90,7 @@ describe('PrismaCompetitionMapper', () => {
         federationId: 'fed-1',
         targetCompetitionId: 'cup-1',
         sourceCompetitionId: 'comp-1',
+        sourceSeriesId: 'series-1',
         sourceType: 'league_positions',
         positionFrom: 1,
         slotsCount: 8,
@@ -79,6 +106,7 @@ describe('PrismaCompetitionMapper', () => {
       ) as unknown as PrismaQualificationRule,
     );
     expect(ruleDomain.slotsCount).toBe(8);
+    expect(ruleDomain.sourceSeriesId).toBe('series-1');
   });
 
   it('rejeita enums ou JSON corrompidos', () => {
@@ -86,6 +114,7 @@ describe('PrismaCompetitionMapper', () => {
       id: 'c1',
       federationId: 'f1',
       seasonId: 's1',
+      seriesId: 'series-1',
       sourceClientId: null,
       kind: 'bad',
       category: null,

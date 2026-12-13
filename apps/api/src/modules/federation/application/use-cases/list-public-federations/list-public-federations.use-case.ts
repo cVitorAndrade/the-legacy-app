@@ -105,7 +105,7 @@ export class ListPublicFederationsUseCase {
           status: federation.status,
           verified: federation.verified,
           format: federation.formatLabel ?? 'Master Liga',
-          patch: season?.patchUsed ?? 'PES 6 Vanilla',
+          patch: federation.patchUsed,
           clubAssignment: federation.clubAssignmentPolicy,
           details: {
             seasonLabel: season?.name,

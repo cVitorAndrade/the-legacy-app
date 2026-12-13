@@ -21,7 +21,6 @@ function buildValidDeployPayload() {
     clubAssignment: {
       mode: 'self_pick',
       allowPreferenceList: true,
-      restrictNewcomersToLowestDivision: false,
       hidePreDrawnRoster: true,
       respectDivisionsOnDraw: true,
       allowWaitlistWhenFull: true,
@@ -185,9 +184,22 @@ describe('Federation HTTP DTOs (com ValidationPipe global real)', () => {
       max: 99,
     });
     expect(transformed.setup.overallRules[0].quantity).toBe(2);
-    expect(transformed.clubAssignment.restrictNewcomersToLowestDivision).toBe(
-      false,
-    );
+    expect(transformed.clubAssignment.allowPreferenceList).toBe(true);
+
+    // ADR 0004: restrictNewcomersToLowestDivision removido e rejeitado sob forbidNonWhitelisted
+    const legacyPayload = buildValidDeployPayload();
+    await expect(
+      validationPipe.transform(
+        {
+          ...legacyPayload,
+          clubAssignment: {
+            ...legacyPayload.clubAssignment,
+            restrictNewcomersToLowestDivision: true,
+          },
+        },
+        { type: 'body', metatype: DeployFederationRequestDto },
+      ),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 
   it('aceita optSnapshotId, rosterSnapshot e manifestSnapshot nulos sob ValidationPipe global', async () => {

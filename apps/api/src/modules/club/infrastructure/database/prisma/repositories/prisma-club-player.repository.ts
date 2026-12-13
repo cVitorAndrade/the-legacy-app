@@ -32,14 +32,22 @@ export class PrismaClubPlayerRepository implements ClubPlayerRepository {
   async getRosterStatsByClubIds(
     federationIds: string[],
     clubIds: string[],
+    seasonIds: string[],
   ): Promise<Map<string, ClubRosterStats>> {
     const statsMap = new Map<string, ClubRosterStats>();
-    if (federationIds.length === 0 || clubIds.length === 0) return statsMap;
+    if (
+      federationIds.length === 0 ||
+      clubIds.length === 0 ||
+      seasonIds.length === 0
+    ) {
+      return statsMap;
+    }
 
     const rows = await this.prismaService.clubPlayer.findMany({
       where: {
         federationId: { in: federationIds },
         clubId: { in: clubIds },
+        seasonId: { in: seasonIds },
       },
       include: {
         player: {

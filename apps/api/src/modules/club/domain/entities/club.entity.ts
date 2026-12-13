@@ -7,21 +7,19 @@ export const OPT_CLUB_INDEX_MAX = 139;
 
 export interface ClubProps {
   federationId: string;
-  seasonId: string;
-  divisionCompetitionId: string | null;
   optClubIndex: number | null;
   name: string;
   abbreviation: string;
   logoUrl: string | null;
   primaryColor: string | null;
   secondaryColor: string | null;
-  initialBudget: bigint;
   isEconomyFrozen: boolean;
   version: number;
   createdAt: Date;
   updatedAt: Date;
 }
 
+// Regra: FED-CLB-01
 export class Club {
   private _id: string;
   private props: ClubProps;
@@ -30,12 +28,10 @@ export class Club {
     props: Replace<
       ClubProps,
       {
-        divisionCompetitionId?: string | null;
         optClubIndex?: number | null;
         logoUrl?: string | null;
         primaryColor?: string | null;
         secondaryColor?: string | null;
-        initialBudget?: bigint;
         isEconomyFrozen?: boolean;
         version?: number;
         createdAt?: Date;
@@ -44,11 +40,10 @@ export class Club {
     >,
     id?: string,
   ) {
-    if (!props.federationId.trim() || !props.seasonId.trim()) {
-      throw new DomainError(
-        'federationId e seasonId são obrigatórios para criar um clube.',
-        { code: 'INVALID_CLUB' },
-      );
+    if (!props.federationId.trim()) {
+      throw new DomainError('federationId é obrigatório para criar um clube.', {
+        code: 'INVALID_CLUB',
+      });
     }
 
     const name = props.name.trim();
@@ -79,16 +74,6 @@ export class Club {
       );
     }
 
-    const initialBudget = props.initialBudget ?? 0n;
-    if (initialBudget < 0n) {
-      throw new DomainError(
-        'Orçamento inicial do clube não pode ser negativo.',
-        {
-          code: 'INVALID_CLUB',
-        },
-      );
-    }
-
     const version = props.version ?? 1;
     if (!Number.isInteger(version) || version < 1) {
       throw new DomainError('Versão do clube deve ser >= 1.', {
@@ -100,15 +85,12 @@ export class Club {
     this._id = id ?? randomUUID();
     this.props = {
       federationId: props.federationId.trim(),
-      seasonId: props.seasonId.trim(),
-      divisionCompetitionId: props.divisionCompetitionId?.trim() || null,
       optClubIndex,
       name,
       abbreviation,
       logoUrl: props.logoUrl?.trim() || null,
       primaryColor: props.primaryColor?.trim() || null,
       secondaryColor: props.secondaryColor?.trim() || null,
-      initialBudget,
       isEconomyFrozen: props.isEconomyFrozen ?? true,
       version,
       createdAt: now,
@@ -121,12 +103,6 @@ export class Club {
   }
   get federationId(): string {
     return this.props.federationId;
-  }
-  get seasonId(): string {
-    return this.props.seasonId;
-  }
-  get divisionCompetitionId(): string | null {
-    return this.props.divisionCompetitionId;
   }
   get optClubIndex(): number | null {
     return this.props.optClubIndex;
@@ -145,9 +121,6 @@ export class Club {
   }
   get secondaryColor(): string | null {
     return this.props.secondaryColor;
-  }
-  get initialBudget(): bigint {
-    return this.props.initialBudget;
   }
   get isEconomyFrozen(): boolean {
     return this.props.isEconomyFrozen;

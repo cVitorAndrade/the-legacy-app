@@ -35,9 +35,12 @@ describe('LocalOptionFileBinaryStorage', () => {
 
     const written = await readFile(join(tempDir, key));
     expect(Uint8Array.from(written)).toEqual(buffer);
+
+    const readBack = await storage.read(key);
+    expect(readBack).toEqual(buffer);
   });
 
-  it('bloqueia sha256 inválido e chaves com tentativa de path traversal', async () => {
+  it('bloqueia sha256 inválido, chaves com path traversal e lança OPT_BINARY_NOT_FOUND ao ler ausente', async () => {
     await expect(
       storage.save({
         sha256: '../evil',
@@ -47,5 +50,15 @@ describe('LocalOptionFileBinaryStorage', () => {
 
     expect(await storage.exists('../etc/passwd')).toBe(false);
     expect(await storage.exists(`${'c'.repeat(64)}.opt.bin`)).toBe(false);
+
+    await expect(storage.read('../etc/passwd')).rejects.toMatchObject({
+      code: 'OPT_SNAPSHOT_INVALID',
+    });
+
+    await expect(
+      storage.read(`${'c'.repeat(64)}.opt.bin`),
+    ).rejects.toMatchObject({
+      code: 'OPT_BINARY_NOT_FOUND',
+    });
   });
 });

@@ -55,9 +55,14 @@ export interface PlayerProps {
   registeredPosition: Pes6Position;
   playablePositions: Pes6Position[];
   overall: number;
+  baseOverall: number;
   attributes99: Pes6Attributes99;
+  baseAttributes99: Pes6Attributes99;
   attributes8: Pes6Attributes8;
+  baseAttributes8: Pes6Attributes8;
   specialSkills: Pes6SpecialSkill[];
+  baseSpecialSkills: Pes6SpecialSkill[];
+  growthType: number | null;
   isRetired: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -168,7 +173,12 @@ export class Player {
         injuryTolerance?: Pes6InjuryTolerance;
         playablePositions?: Pes6Position[];
         specialSkills?: Pes6SpecialSkill[];
+        baseSpecialSkills?: Pes6SpecialSkill[];
         overall?: number;
+        baseOverall?: number;
+        baseAttributes99?: Pes6Attributes99;
+        baseAttributes8?: Pes6Attributes8;
+        growthType?: number | null;
         isRetired?: boolean;
         createdAt?: Date;
         updatedAt?: Date;
@@ -294,12 +304,21 @@ export class Player {
     }
 
     const attributes99 = validateAndCloneAttributes99(props.attributes99);
+    const baseAttributes99 = props.baseAttributes99
+      ? validateAndCloneAttributes99(props.baseAttributes99)
+      : { ...attributes99 };
     const attributes8 = validateAndCloneAttributes8(props.attributes8);
+    const baseAttributes8 = props.baseAttributes8
+      ? validateAndCloneAttributes8(props.baseAttributes8)
+      : { ...attributes8 };
     const playablePositions = validateAndDedupePositions(
       props.registeredPosition,
       props.playablePositions ?? [props.registeredPosition],
     );
     const specialSkills = validateAndDedupeSkills(props.specialSkills ?? []);
+    const baseSpecialSkills = props.baseSpecialSkills
+      ? validateAndDedupeSkills(props.baseSpecialSkills)
+      : [...specialSkills];
 
     const computedOverall =
       props.overall ??
@@ -322,6 +341,32 @@ export class Player {
       );
     }
 
+    // Regra: TRN-EVO-03
+    const baseOverall = props.baseOverall ?? computedOverall;
+    if (
+      !Number.isInteger(baseOverall) ||
+      baseOverall < PES6_ATTRIBUTE_99_MIN ||
+      baseOverall > PES6_ATTRIBUTE_99_MAX
+    ) {
+      throw new InvalidPlayerAttributeError(
+        `Overall base deve ser um inteiro entre ${PES6_ATTRIBUTE_99_MIN} e ${PES6_ATTRIBUTE_99_MAX}.`,
+        'INVALID_PLAYER_METADATA',
+        { field: 'baseOverall', value: baseOverall },
+      );
+    }
+
+    const growthType = props.growthType ?? null;
+    if (
+      growthType !== null &&
+      (!Number.isInteger(growthType) || growthType < 0 || growthType > 255)
+    ) {
+      throw new InvalidPlayerAttributeError(
+        'growthType deve ser um inteiro entre 0 e 255.',
+        'INVALID_PLAYER_METADATA',
+        { field: 'growthType', value: growthType },
+      );
+    }
+
     const now = props.createdAt ?? new Date();
     this._id = id ?? randomUUID();
     this.props = {
@@ -341,9 +386,14 @@ export class Player {
       registeredPosition: props.registeredPosition,
       playablePositions,
       overall: computedOverall,
+      baseOverall,
       attributes99,
+      baseAttributes99,
       attributes8,
+      baseAttributes8,
       specialSkills,
+      baseSpecialSkills,
+      growthType,
       isRetired: props.isRetired ?? false,
       createdAt: now,
       updatedAt: props.updatedAt ?? now,
@@ -418,16 +468,36 @@ export class Player {
     return this.props.overall;
   }
 
+  get baseOverall(): number {
+    return this.props.baseOverall;
+  }
+
   get attributes99(): Pes6Attributes99 {
     return { ...this.props.attributes99 };
+  }
+
+  get baseAttributes99(): Pes6Attributes99 {
+    return { ...this.props.baseAttributes99 };
   }
 
   get attributes8(): Pes6Attributes8 {
     return { ...this.props.attributes8 };
   }
 
+  get baseAttributes8(): Pes6Attributes8 {
+    return { ...this.props.baseAttributes8 };
+  }
+
   get specialSkills(): Pes6SpecialSkill[] {
     return [...this.props.specialSkills];
+  }
+
+  get baseSpecialSkills(): Pes6SpecialSkill[] {
+    return [...this.props.baseSpecialSkills];
+  }
+
+  get growthType(): number | null {
+    return this.props.growthType;
   }
 
   get isRetired(): boolean {

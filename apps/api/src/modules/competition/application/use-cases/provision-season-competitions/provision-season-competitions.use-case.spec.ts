@@ -5,6 +5,7 @@ import { ProvisionSeasonCompetitionsUseCase } from './provision-season-competiti
 
 describe('ProvisionSeasonCompetitionsUseCase', () => {
   let seq = 0;
+  const createSeries = jest.fn();
   const createComps = jest.fn();
   const createStages = jest.fn();
   const createRules = jest.fn();
@@ -17,6 +18,8 @@ describe('ProvisionSeasonCompetitionsUseCase', () => {
 
   const useCase = new ProvisionSeasonCompetitionsUseCase(
     {
+      createManySeries: createSeries,
+      findSeriesByFederation: jest.fn(),
       createManyCompetitions: createComps,
       createManyStages: createStages,
       createManyQualificationRules: createRules,
@@ -147,15 +150,22 @@ describe('ProvisionSeasonCompetitionsUseCase', () => {
       createdAt: now,
     });
 
+    expect(createSeries).toHaveBeenCalledTimes(1);
     const persistedRules = (
       createRules.mock.calls[0] as [
-        Array<{ sourceType: string; sourceCompetitionId: string | null }>,
+        Array<{
+          sourceType: string;
+          sourceCompetitionId: string | null;
+          sourceSeriesId: string | null;
+        }>,
       ]
     )[0];
     expect(persistedRules).toHaveLength(2);
     expect(persistedRules[0].sourceType).toBe('all_federation');
     expect(persistedRules[0].sourceCompetitionId).toBeNull();
+    expect(persistedRules[0].sourceSeriesId).toBeNull();
     expect(persistedRules[1].sourceType).toBe('manual_invite');
     expect(persistedRules[1].sourceCompetitionId).toBeNull();
+    expect(persistedRules[1].sourceSeriesId).toBeNull();
   });
 });

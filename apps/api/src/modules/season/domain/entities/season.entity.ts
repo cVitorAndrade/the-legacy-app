@@ -19,14 +19,6 @@ export interface SeasonProps {
   name: string;
   status: SeasonStatus;
   launchMode: FederationLaunchMode;
-  patchUsed: string;
-  optSnapshotId: string | null;
-  baseOptPlatform: string | null;
-  baseOptStorageKey: string | null;
-  baseOptSha256: string | null;
-  baseOptContainerMeta: JsonObject | null;
-  currencySymbol: string;
-  currencyPreset: string;
   rulesVersion: number;
   setupConfig: JsonObject;
   financesConfig: JsonObject;
@@ -47,13 +39,6 @@ export class Season {
       SeasonProps,
       {
         status?: SeasonStatus;
-        optSnapshotId?: string | null;
-        baseOptPlatform?: string | null;
-        baseOptStorageKey?: string | null;
-        baseOptSha256?: string | null;
-        baseOptContainerMeta?: JsonObject | null;
-        currencySymbol?: string;
-        currencyPreset?: string;
         rulesVersion?: number;
         manifestSnapshot?: JsonObject | null;
         manifestFingerprint?: string | null;
@@ -106,7 +91,6 @@ export class Season {
       });
     }
 
-    const patchUsed = props.patchUsed.trim() || 'PES 6 Vanilla';
     const now = props.createdAt ?? new Date();
 
     this._id = id ?? randomUUID();
@@ -116,14 +100,6 @@ export class Season {
       name,
       status,
       launchMode: props.launchMode,
-      patchUsed,
-      optSnapshotId: props.optSnapshotId ?? null,
-      baseOptPlatform: props.baseOptPlatform ?? null,
-      baseOptStorageKey: props.baseOptStorageKey ?? null,
-      baseOptSha256: props.baseOptSha256 ?? null,
-      baseOptContainerMeta: props.baseOptContainerMeta ?? null,
-      currencySymbol: props.currencySymbol?.trim() || '€',
-      currencyPreset: props.currencyPreset?.trim() || 'EUR',
       rulesVersion,
       setupConfig: props.setupConfig,
       financesConfig: props.financesConfig,
@@ -153,30 +129,6 @@ export class Season {
   }
   get launchMode(): FederationLaunchMode {
     return this.props.launchMode;
-  }
-  get patchUsed(): string {
-    return this.props.patchUsed;
-  }
-  get optSnapshotId(): string | null {
-    return this.props.optSnapshotId;
-  }
-  get baseOptPlatform(): string | null {
-    return this.props.baseOptPlatform;
-  }
-  get baseOptStorageKey(): string | null {
-    return this.props.baseOptStorageKey;
-  }
-  get baseOptSha256(): string | null {
-    return this.props.baseOptSha256;
-  }
-  get baseOptContainerMeta(): JsonObject | null {
-    return this.props.baseOptContainerMeta;
-  }
-  get currencySymbol(): string {
-    return this.props.currencySymbol;
-  }
-  get currencyPreset(): string {
-    return this.props.currencyPreset;
   }
   get rulesVersion(): number {
     return this.props.rulesVersion;

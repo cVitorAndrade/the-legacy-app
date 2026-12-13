@@ -10,6 +10,7 @@ describe('GetDefaultOptionFileCatalogUseCase', () => {
     findBySha256: jest.fn(),
     findDefaultTemplate: findDefaultMock,
     promoteToDefaultTemplate: jest.fn(),
+    updateStorageKey: jest.fn(),
   };
 
   const useCase = new GetDefaultOptionFileCatalogUseCase(repo);

@@ -5,8 +5,10 @@ import { EnvConfig } from 'src/shared/infrastructure/env/protocols/env-config.pr
 import { SharedKernelModule } from 'src/shared/infrastructure/shared-kernel.module';
 import { ProvisionSeasonClubsUseCase } from './application/use-cases/provision-season-clubs/provision-season-clubs.use-case';
 import { ClubModule } from './club.module';
+import { ClubManagerTenureRepository } from './domain/repositories/club-manager-tenure.repository';
 import { ClubPlayerRepository } from './domain/repositories/club-player.repository';
 import { ClubRepository } from './domain/repositories/club.repository';
+import { PrismaClubManagerTenureRepository } from './infrastructure/database/prisma/repositories/prisma-club-manager-tenure.repository';
 import { PrismaClubPlayerRepository } from './infrastructure/database/prisma/repositories/prisma-club-player.repository';
 import { PrismaClubRepository } from './infrastructure/database/prisma/repositories/prisma-club.repository';
 
@@ -44,6 +46,9 @@ describe('ClubModule', () => {
     expect(moduleRef.get(ClubRepository)).toBeInstanceOf(PrismaClubRepository);
     expect(moduleRef.get(ClubPlayerRepository)).toBeInstanceOf(
       PrismaClubPlayerRepository,
+    );
+    expect(moduleRef.get(ClubManagerTenureRepository)).toBeInstanceOf(
+      PrismaClubManagerTenureRepository,
     );
     expect(moduleRef.get(ProvisionSeasonClubsUseCase)).toBeInstanceOf(
       ProvisionSeasonClubsUseCase,

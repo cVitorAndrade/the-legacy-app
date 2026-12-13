@@ -712,6 +712,17 @@ export class DeployFederationUseCase {
         scheduleCadence: 'Semanal',
         clubAssignmentMode: request.clubAssignment.mode,
         clubAssignmentPolicy: request.clubAssignment,
+        // Regra: FED-OPT-01, FIN-MOE-01
+        patchUsed: request.identity.patchLabel || snapshot.name,
+        optSnapshotId: snapshot.id,
+        baseOptPlatform: snapshot.platform,
+        baseOptStorageKey: snapshot.storageKey,
+        baseOptSha256: snapshot.sha256,
+        baseOptContainerMeta: snapshot.containerMeta
+          ? (snapshot.containerMeta as unknown as JsonObject)
+          : null,
+        currencySymbol: request.finances.currencySymbol,
+        currencyPreset: request.finances.currencyPreset,
         manifestFingerprint: request.manifestFingerprint,
         createdAt: now,
         updatedAt: now,
@@ -737,6 +748,7 @@ export class DeployFederationUseCase {
         createdByUserId: request.ownerUserId,
         kind: 'general',
         code: this.generateInviteCode(),
+        label: 'Convite Inicial',
         targetRole: FederationMemberRole.MEMBER,
         maxUses: null,
         createdAt: now,
@@ -746,7 +758,7 @@ export class DeployFederationUseCase {
     );
 
     let seasonName = request.identity.seasonName.trim();
-    let patchLabel = request.identity.patchLabel.trim() || snapshot.name;
+    const patchLabel = federation.patchUsed;
 
     await this.transactionManagerService.execute(async () => {
       await this.federationRepository.create(federation);
@@ -758,16 +770,6 @@ export class DeployFederationUseCase {
         number: 1,
         name: request.identity.seasonName,
         launchMode: request.identity.launchMode,
-        patchUsed: request.identity.patchLabel || snapshot.name,
-        optSnapshotId: snapshot.id,
-        baseOptPlatform: snapshot.platform,
-        baseOptStorageKey: snapshot.storageKey,
-        baseOptSha256: snapshot.sha256,
-        baseOptContainerMeta: snapshot.containerMeta
-          ? (snapshot.containerMeta as unknown as JsonObject)
-          : null,
-        currencySymbol: request.finances.currencySymbol,
-        currencyPreset: request.finances.currencyPreset,
         rulesVersion: 1,
         setupConfig: {
           optSnapshotId: snapshot.id,
@@ -799,7 +801,6 @@ export class DeployFederationUseCase {
         createdAt: now,
       });
       seasonName = createdSeason.name;
-      patchLabel = createdSeason.patchUsed;
 
       const provisionedCompetitions =
         await this.provisionSeasonCompetitionsUseCase.execute({
@@ -831,6 +832,7 @@ export class DeployFederationUseCase {
             attributes99: optPlayer.attributes99,
             attributes8: optPlayer.attributes8,
             specialSkills: optPlayer.specialSkills,
+            growthType: optPlayer.growthType ?? null,
           })),
           createdAt: now,
         });

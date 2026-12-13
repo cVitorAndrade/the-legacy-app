@@ -10,7 +10,6 @@ describe('Season Query Use Cases', () => {
       number: 1,
       name: 'Temporada 01',
       launchMode: 'active_season',
-      patchUsed: 'PES 6 Vanilla',
       setupConfig: {},
       financesConfig: {},
       operationsConfig: {},
@@ -33,7 +32,7 @@ describe('Season Query Use Cases', () => {
 
     const one = await single.execute('fed-1');
     expect(one?.id).toBe('season-1');
-    expect(one?.patchUsed).toBe('PES 6 Vanilla');
+    expect(one?.name).toBe('Temporada 01');
 
     const map = await batch.execute(['fed-1']);
     expect(map.get('fed-1')?.id).toBe('season-1');

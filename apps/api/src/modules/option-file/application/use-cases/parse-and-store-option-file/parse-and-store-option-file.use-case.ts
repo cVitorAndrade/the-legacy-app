@@ -69,23 +69,48 @@ export class ParseAndStoreOptionFileUseCase {
       await this.optionFileSnapshotRepository.findBySha256(sha256);
 
     if (existing) {
+      let currentSnapshot = existing;
+      const hasBinaryOnStorage = existing.storageKey
+        ? await this.optionFileBinaryStorage.exists(existing.storageKey)
+        : false;
+
+      // Garante que cache hit nunca deixe snapshot no banco sem o binário base no storage
+      if (!hasBinaryOnStorage) {
+        const repairedStorageKey = await this.optionFileBinaryStorage.save({
+          sha256: existing.sha256,
+          buffer: request.buffer,
+        });
+        if (existing.storageKey !== repairedStorageKey) {
+          const now = this.clock.now();
+          await this.optionFileSnapshotRepository.updateStorageKey({
+            id: existing.id,
+            storageKey: repairedStorageKey,
+            updatedAt: now,
+          });
+          currentSnapshot =
+            (await this.optionFileSnapshotRepository.findById(existing.id)) ??
+            existing;
+        }
+      }
+
       if (request.setAsDefaultTemplate) {
         const now = this.clock.now();
-        const promotedName = request.name?.trim() || existing.name;
+        const promotedName = request.name?.trim() || currentSnapshot.name;
         await this.transactionManagerService.execute(async () => {
           await this.optionFileSnapshotRepository.promoteToDefaultTemplate({
-            id: existing.id,
+            id: currentSnapshot.id,
             name: promotedName,
             updatedAt: now,
           });
         });
         const reloaded =
-          (await this.optionFileSnapshotRepository.findById(existing.id)) ??
-          existing;
+          (await this.optionFileSnapshotRepository.findById(
+            currentSnapshot.id,
+          )) ?? currentSnapshot;
         return { snapshot: reloaded, cacheHit: true };
       }
 
-      return { snapshot: existing, cacheHit: true };
+      return { snapshot: currentSnapshot, cacheHit: true };
     }
 
     const parsed = this.optionFileParser.parse({

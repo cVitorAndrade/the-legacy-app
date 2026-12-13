@@ -26,6 +26,7 @@ import {
 } from 'src/modules/federation/domain/enums/federation.enum';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
+import { JsonObject } from 'src/shared/domain/types/json.type';
 
 const VALID_VISIBILITIES = new Set<string>(FEDERATION_VISIBILITIES);
 const VALID_STATUSES = new Set<string>(FEDERATION_STATUSES);
@@ -35,6 +36,31 @@ const VALID_ROLES = new Set<string>(Object.values(FederationMemberRole));
 const VALID_MEMBER_STATUSES = new Set<string>(FEDERATION_MEMBER_STATUSES);
 const VALID_ORIGINS = new Set<string>(CLUB_BINDING_ORIGINS);
 const VALID_INVITE_KINDS = new Set<string>(FEDERATION_INVITE_KINDS);
+
+function toNullableJson(
+  value: JsonObject | null,
+): Prisma.InputJsonValue | typeof Prisma.DbNull {
+  if (value === null) {
+    return Prisma.DbNull;
+  }
+  return value as Prisma.InputJsonValue;
+}
+
+function parseNullableJsonObject(
+  raw: Prisma.JsonValue | null,
+  field: string,
+): JsonObject | null {
+  if (raw === null) {
+    return null;
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new DomainError(
+      `Campo JSON "${field}" da federação está corrompido no banco de dados.`,
+      { code: 'INVALID_FEDERATION' },
+    );
+  }
+  return raw as JsonObject;
+}
 
 function parseClubAssignmentPolicy(
   raw: Prisma.JsonValue,
@@ -55,9 +81,6 @@ function parseClubAssignmentPolicy(
   return {
     mode,
     allowPreferenceList: Boolean(obj.allowPreferenceList),
-    restrictNewcomersToLowestDivision: Boolean(
-      obj.restrictNewcomersToLowestDivision,
-    ),
     hidePreDrawnRoster: Boolean(obj.hidePreDrawnRoster),
     respectDivisionsOnDraw: Boolean(obj.respectDivisionsOnDraw),
     allowWaitlistWhenFull: Boolean(obj.allowWaitlistWhenFull),
@@ -91,6 +114,14 @@ export class PrismaFederationMapper {
       clubAssignmentMode: federation.clubAssignmentMode,
       clubAssignmentPolicy:
         federation.clubAssignmentPolicy as unknown as Prisma.InputJsonValue,
+      patchUsed: federation.patchUsed,
+      optSnapshotId: federation.optSnapshotId,
+      baseOptPlatform: federation.baseOptPlatform,
+      baseOptStorageKey: federation.baseOptStorageKey,
+      baseOptSha256: federation.baseOptSha256,
+      baseOptContainerMeta: toNullableJson(federation.baseOptContainerMeta),
+      currencySymbol: federation.currencySymbol,
+      currencyPreset: federation.currencyPreset,
       manifestFingerprint: federation.manifestFingerprint,
       createdAt: federation.createdAt,
       updatedAt: federation.updatedAt,
@@ -143,6 +174,17 @@ export class PrismaFederationMapper {
           raw.clubAssignmentPolicy,
           mode,
         ),
+        patchUsed: raw.patchUsed,
+        optSnapshotId: raw.optSnapshotId,
+        baseOptPlatform: raw.baseOptPlatform,
+        baseOptStorageKey: raw.baseOptStorageKey,
+        baseOptSha256: raw.baseOptSha256,
+        baseOptContainerMeta: parseNullableJsonObject(
+          raw.baseOptContainerMeta,
+          'baseOptContainerMeta',
+        ),
+        currencySymbol: raw.currencySymbol,
+        currencyPreset: raw.currencyPreset,
         manifestFingerprint: raw.manifestFingerprint,
         createdAt: raw.createdAt,
         updatedAt: raw.updatedAt,
@@ -209,8 +251,10 @@ export class PrismaFederationMapper {
       id: invite.id,
       federationId: invite.federationId,
       createdByUserId: invite.createdByUserId,
+      revokedByUserId: invite.revokedByUserId,
       kind: invite.kind,
       code: invite.code,
+      label: invite.label,
       targetRole: invite.targetRole,
       targetClubId: invite.targetClubId,
       maxUses: invite.maxUses,
@@ -240,8 +284,10 @@ export class PrismaFederationMapper {
       {
         federationId: raw.federationId,
         createdByUserId: raw.createdByUserId,
+        revokedByUserId: raw.revokedByUserId,
         kind: raw.kind as FederationInviteKind,
         code: raw.code,
+        label: raw.label,
         targetRole: raw.targetRole as FederationMemberRole,
         targetClubId: raw.targetClubId,
         maxUses: raw.maxUses,

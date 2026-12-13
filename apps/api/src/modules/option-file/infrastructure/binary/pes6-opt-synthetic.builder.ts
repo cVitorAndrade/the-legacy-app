@@ -7,7 +7,7 @@ import {
   Pes6Position,
   Pes6PreferredFoot,
   Pes6SpecialSkill,
-} from 'src/modules/player/domain/constants/pes6-player.constants';
+} from 'src/shared/domain/pes6/pes6-player.constants';
 import {
   OF_KEY,
   OF_KEY_PC,
@@ -29,6 +29,7 @@ import {
   OPT_FORMATION_SLOT_PERM_OFFSET,
   OPT_PAYLOAD_LENGTH,
   OPT_PLAYER_ATTR99_BYTE_ORDER,
+  OPT_PLAYER_GROWTH_TYPE_OFFSET,
   OPT_PLAYER_POSITION_BIT7_ORDER,
   OPT_PLAYER_RECORD_SIZE,
   OPT_PLAYER_SKILLS_BYTES_66_79,
@@ -68,6 +69,8 @@ export interface SyntheticPlayerSpec {
   attributes99: Pes6Attributes99;
   attributes8: Pes6Attributes8;
   specialSkills?: Pes6SpecialSkill[];
+  /** Tipo de curva de crescimento (byte 86, 0..255). */
+  growthType?: number;
   /** Bits extras opcionais para validar preservação de bits vizinhos (CEL2 / byte 113). */
   extraCel2Bits?: number;
   extraByte113LowHighBits?: number;
@@ -269,6 +272,10 @@ export function buildSyntheticPlainPayload(params: {
       ? 0x80
       : 0;
     payload[address + 84] = cel2 | longThrowBit;
+    if (player.growthType !== undefined) {
+      payload[address + OPT_PLAYER_GROWTH_TYPE_OFFSET] =
+        player.growthType & 0xff;
+    }
 
     payload[address + 88] = (player.heightCm - 148) & 0x3f;
     payload[address + 89] = player.weightKg & 0x7f;

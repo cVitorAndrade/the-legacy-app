@@ -1,3 +1,4 @@
+import { FederationInviteConflictError } from 'src/modules/federation/application/errors/federation-invite-conflict.error';
 import { FederationSlugAlreadyExistsError } from 'src/modules/federation/application/errors/federation-slug-already-exists.error';
 import { FederationInvite } from 'src/modules/federation/domain/entities/federation-invite.entity';
 import { FederationMember } from 'src/modules/federation/domain/entities/federation-member.entity';
@@ -56,7 +57,6 @@ describe('Prisma Federation Repositories', () => {
       clubAssignmentPolicy: {
         mode: 'self_pick',
         allowPreferenceList: true,
-        restrictNewcomersToLowestDivision: false,
         hidePreDrawnRoster: true,
         respectDivisionsOnDraw: true,
         allowWaitlistWhenFull: true,
@@ -126,6 +126,12 @@ describe('Prisma Federation Repositories', () => {
     expect(invFindUnique).toHaveBeenCalledWith({
       where: { code: 'LGCY-AAAA-BBBB' },
     });
+
+    // FED-INV-01: traduz P2002 (código ou club_locked ativo duplicado) para FederationInviteConflictError
+    invCreate.mockRejectedValueOnce({ code: 'P2002' });
+    await expect(invRepo.create(inv)).rejects.toBeInstanceOf(
+      FederationInviteConflictError,
+    );
   });
 
   it('traduz violação única P2002 em slug para FederationSlugAlreadyExistsError (meta.target e driverAdapterError) e propaga outros P2002', async () => {
@@ -139,7 +145,6 @@ describe('Prisma Federation Repositories', () => {
       clubAssignmentPolicy: {
         mode: 'self_pick',
         allowPreferenceList: true,
-        restrictNewcomersToLowestDivision: false,
         hidePreDrawnRoster: true,
         respectDivisionsOnDraw: true,
         allowWaitlistWhenFull: true,

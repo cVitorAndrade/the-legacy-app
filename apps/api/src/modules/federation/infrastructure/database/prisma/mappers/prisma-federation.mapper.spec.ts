@@ -15,14 +15,13 @@ describe('PrismaFederationMapper', () => {
   const policy = {
     mode: 'self_pick' as const,
     allowPreferenceList: true,
-    restrictNewcomersToLowestDivision: false,
     hidePreDrawnRoster: true,
     respectDivisionsOnDraw: true,
     allowWaitlistWhenFull: true,
     allowSpectatorOrAdminWithoutClub: true,
   };
 
-  it('executa round-trip para Federation, FederationMember e FederationInvite', () => {
+  it('FED-OPT-01 / FED-INV-06: executa round-trip para Federation (com OPT base e moeda), FederationMember e FederationInvite (com label/revokedByUserId)', () => {
     const fed = new Federation(
       {
         ownerId: 'user-1',
@@ -32,18 +31,29 @@ describe('PrismaFederationMapper', () => {
         status: 'open',
         clubAssignmentMode: 'self_pick',
         clubAssignmentPolicy: policy,
+        patchUsed: 'PES 6 Vanilla',
+        optSnapshotId: 'snap-1',
+        baseOptPlatform: 'pc_raw',
+        baseOptStorageKey: `${'a'.repeat(64)}.opt.bin`,
+        baseOptSha256: 'a'.repeat(64),
+        baseOptContainerMeta: null,
+        currencySymbol: 'R$',
+        currencyPreset: 'BRL',
         createdAt: now,
         updatedAt: now,
       },
       'fed-1',
     );
-    const fedDomain = PrismaFederationMapper.toFederationDomain(
-      PrismaFederationMapper.toFederationPersistence(
-        fed,
-      ) as unknown as PrismaFederation,
-    );
+    const fedPersisted = PrismaFederationMapper.toFederationPersistence(fed);
+    const fedDomain = PrismaFederationMapper.toFederationDomain({
+      ...fedPersisted,
+      baseOptContainerMeta: null,
+    } as unknown as PrismaFederation);
     expect(fedDomain.id).toBe('fed-1');
     expect(fedDomain.clubAssignmentPolicy).toEqual(policy);
+    expect(fedDomain.patchUsed).toBe('PES 6 Vanilla');
+    expect(fedDomain.currencySymbol).toBe('R$');
+    expect(fedDomain.baseOptPlatform).toBe('pc_raw');
 
     const member = new FederationMember(
       {
@@ -67,8 +77,11 @@ describe('PrismaFederationMapper', () => {
       {
         federationId: 'fed-1',
         createdByUserId: 'user-1',
+        revokedAt: now,
+        revokedByUserId: 'user-2',
         kind: 'general',
         code: 'LGCY-1234-5678',
+        label: 'Convite Turma A',
         targetRole: FederationMemberRole.MEMBER,
         createdAt: now,
         updatedAt: now,
@@ -81,6 +94,8 @@ describe('PrismaFederationMapper', () => {
       ) as unknown as PrismaFederationInvite,
     );
     expect(inviteDomain.code).toBe('LGCY-1234-5678');
+    expect(inviteDomain.label).toBe('Convite Turma A');
+    expect(inviteDomain.revokedByUserId).toBe('user-2');
   });
 
   it('rejeita registros corrompidos vindos do banco', () => {
@@ -104,6 +119,14 @@ describe('PrismaFederationMapper', () => {
         scheduleCadence: null,
         clubAssignmentMode: 'self_pick',
         clubAssignmentPolicy: policy,
+        patchUsed: 'PES 6 Vanilla',
+        optSnapshotId: null,
+        baseOptPlatform: null,
+        baseOptStorageKey: null,
+        baseOptSha256: null,
+        baseOptContainerMeta: null,
+        currencySymbol: '€',
+        currencyPreset: 'EUR',
         manifestFingerprint: null,
         createdAt: now,
         updatedAt: now,

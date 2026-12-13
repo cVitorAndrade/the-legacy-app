@@ -17,14 +17,6 @@ export interface CreateSeasonInput {
   number: number;
   name: string;
   launchMode: FederationLaunchMode;
-  patchUsed: string;
-  optSnapshotId: string | null;
-  baseOptPlatform: string | null;
-  baseOptStorageKey: string | null;
-  baseOptSha256: string | null;
-  baseOptContainerMeta: JsonObject | null;
-  currencySymbol: string;
-  currencyPreset: string;
   rulesVersion: number;
   setupConfig: JsonObject;
   financesConfig: JsonObject;
@@ -47,14 +39,6 @@ export class CreateSeasonUseCase {
         name: input.name,
         status: deriveSeasonStatusFromLaunchMode(input.launchMode),
         launchMode: input.launchMode,
-        patchUsed: input.patchUsed,
-        optSnapshotId: input.optSnapshotId,
-        baseOptPlatform: input.baseOptPlatform,
-        baseOptStorageKey: input.baseOptStorageKey,
-        baseOptSha256: input.baseOptSha256,
-        baseOptContainerMeta: input.baseOptContainerMeta,
-        currencySymbol: input.currencySymbol,
-        currencyPreset: input.currencyPreset,
         rulesVersion: input.rulesVersion,
         setupConfig: input.setupConfig,
         financesConfig: input.financesConfig,

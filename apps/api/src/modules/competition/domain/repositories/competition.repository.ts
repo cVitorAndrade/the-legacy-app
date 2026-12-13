@@ -1,4 +1,5 @@
 import { CompetitionQualificationRule } from '../entities/competition-qualification-rule.entity';
+import { CompetitionSeries } from '../entities/competition-series.entity';
 import { CompetitionStage } from '../entities/competition-stage.entity';
 import { Competition } from '../entities/competition.entity';
 
@@ -9,6 +10,10 @@ export interface CompetitionWithStages {
 }
 
 export abstract class CompetitionRepository {
+  abstract createManySeries(series: CompetitionSeries[]): Promise<void>;
+  abstract findSeriesByFederation(
+    federationId: string,
+  ): Promise<CompetitionSeries[]>;
   abstract createManyCompetitions(competitions: Competition[]): Promise<void>;
   abstract createManyStages(stages: CompetitionStage[]): Promise<void>;
   abstract createManyQualificationRules(

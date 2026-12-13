@@ -1,5 +1,11 @@
 import { randomUUID } from 'crypto';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
+import {
+  PES6_AGE_MAX,
+  PES6_AGE_MIN,
+  PES6_ATTRIBUTE_99_MAX,
+  PES6_ATTRIBUTE_99_MIN,
+} from 'src/shared/domain/pes6/pes6-player.constants';
 import { Replace } from 'src/utils/replace';
 
 export const PES6_MAX_CLUB_SQUAD_SIZE = 32;
@@ -21,6 +27,8 @@ export interface ClubPlayerProps {
   isOnLoan: boolean;
   loanFromClubId: string | null;
   releaseClause: bigint | null;
+  closingOverall: number | null;
+  closingAge: number | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -40,6 +48,8 @@ export class ClubPlayer {
         isOnLoan?: boolean;
         loanFromClubId?: string | null;
         releaseClause?: bigint | null;
+        closingOverall?: number | null;
+        closingAge?: number | null;
         createdAt?: Date;
         updatedAt?: Date;
       }
@@ -96,6 +106,53 @@ export class ClubPlayer {
       );
     }
 
+    const isOnLoan = props.isOnLoan ?? false;
+    const loanFromClubId = props.loanFromClubId?.trim() || null;
+    const trimmedClubId = props.clubId.trim();
+    // Regra: SQD-ELE-03
+    if (isOnLoan && !loanFromClubId) {
+      throw new DomainError(
+        'Jogador emprestado (isOnLoan) exige loanFromClubId informado.',
+        { code: 'INVALID_CLUB_PLAYER' },
+      );
+    }
+    if (loanFromClubId !== null && loanFromClubId === trimmedClubId) {
+      throw new DomainError(
+        'Um clube não pode emprestar um jogador para si mesmo.',
+        { code: 'INVALID_CLUB_PLAYER' },
+      );
+    }
+
+    const closingOverall = props.closingOverall ?? null;
+    if (
+      closingOverall !== null &&
+      (!Number.isInteger(closingOverall) ||
+        closingOverall < PES6_ATTRIBUTE_99_MIN ||
+        closingOverall > PES6_ATTRIBUTE_99_MAX)
+    ) {
+      throw new DomainError(
+        `closingOverall deve estar entre ${PES6_ATTRIBUTE_99_MIN} e ${PES6_ATTRIBUTE_99_MAX}.`,
+        {
+          code: 'INVALID_CLUB_PLAYER',
+        },
+      );
+    }
+
+    const closingAge = props.closingAge ?? null;
+    if (
+      closingAge !== null &&
+      (!Number.isInteger(closingAge) ||
+        closingAge < PES6_AGE_MIN ||
+        closingAge > PES6_AGE_MAX)
+    ) {
+      throw new DomainError(
+        `closingAge deve estar entre ${PES6_AGE_MIN} e ${PES6_AGE_MAX}.`,
+        {
+          code: 'INVALID_CLUB_PLAYER',
+        },
+      );
+    }
+
     const now = props.createdAt ?? new Date();
     this._id = id ?? randomUUID();
     this.props = {
@@ -108,9 +165,11 @@ export class ClubPlayer {
       acquiredPrice,
       salary,
       isPreAllocated: props.isPreAllocated ?? false,
-      isOnLoan: props.isOnLoan ?? false,
-      loanFromClubId: props.loanFromClubId?.trim() || null,
+      isOnLoan,
+      loanFromClubId,
       releaseClause,
+      closingOverall,
+      closingAge,
       createdAt: now,
       updatedAt: props.updatedAt ?? now,
     };
@@ -154,6 +213,12 @@ export class ClubPlayer {
   }
   get releaseClause(): bigint | null {
     return this.props.releaseClause;
+  }
+  get closingOverall(): number | null {
+    return this.props.closingOverall;
+  }
+  get closingAge(): number | null {
+    return this.props.closingAge;
   }
   get createdAt(): Date {
     return this.props.createdAt;

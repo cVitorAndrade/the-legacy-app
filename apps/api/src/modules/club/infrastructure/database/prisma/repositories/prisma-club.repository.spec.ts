@@ -1,5 +1,6 @@
 import { ClubPlayer } from 'src/modules/club/domain/entities/club-player.entity';
 import { Club } from 'src/modules/club/domain/entities/club.entity';
+import { SeasonClub } from 'src/modules/club/domain/entities/season-club.entity';
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
 import { PrismaClubPlayerRepository } from './prisma-club-player.repository';
 import { PrismaClubRepository } from './prisma-club.repository';
@@ -7,7 +8,9 @@ import { PrismaClubRepository } from './prisma-club.repository';
 describe('PrismaClubRepository & PrismaClubPlayerRepository', () => {
   const clubCreateMany = jest.fn();
   const clubFindMany = jest.fn();
-  const clubGroupBy = jest.fn();
+  const seasonClubCreateMany = jest.fn();
+  const seasonClubFindMany = jest.fn();
+  const seasonClubGroupBy = jest.fn();
   const cpCreateMany = jest.fn();
   const cpFindMany = jest.fn();
 
@@ -15,7 +18,11 @@ describe('PrismaClubRepository & PrismaClubPlayerRepository', () => {
     club: {
       createMany: clubCreateMany,
       findMany: clubFindMany,
-      groupBy: clubGroupBy,
+    },
+    seasonClub: {
+      createMany: seasonClubCreateMany,
+      findMany: seasonClubFindMany,
+      groupBy: seasonClubGroupBy,
     },
     clubPlayer: {
       createMany: cpCreateMany,
@@ -30,33 +37,46 @@ describe('PrismaClubRepository & PrismaClubPlayerRepository', () => {
     jest.clearAllMocks();
   });
 
-  it('filtra por federationId e seasonId em ClubRepository e agrupa contagens', async () => {
-    const club = new Club({
+  it('FED-CLB-01: persiste Club permanente + SeasonClub e filtra por federationId e seasonId nas consultas', async () => {
+    const club = new Club(
+      {
+        federationId: 'fed-1',
+        name: 'Arsenal',
+        abbreviation: 'ASN',
+      },
+      'club-1',
+    );
+    const seasonClub = new SeasonClub({
       federationId: 'fed-1',
       seasonId: 'season-1',
-      name: 'Arsenal',
-      abbreviation: 'ASN',
+      clubId: 'club-1',
+      initialBudget: 50_000_000n,
     });
 
     await clubRepo.createMany([]);
+    await clubRepo.createManySeasonClubs([]);
     expect(clubCreateMany).not.toHaveBeenCalled();
+    expect(seasonClubCreateMany).not.toHaveBeenCalled();
 
     await clubRepo.createMany([club]);
+    await clubRepo.createManySeasonClubs([seasonClub]);
     expect(clubCreateMany).toHaveBeenCalledTimes(1);
+    expect(seasonClubCreateMany).toHaveBeenCalledTimes(1);
 
-    clubFindMany.mockResolvedValueOnce([]);
+    seasonClubFindMany.mockResolvedValueOnce([]);
     await clubRepo.findManyBySeason('fed-1', 'season-1');
-    expect(clubFindMany).toHaveBeenCalledWith({
+    expect(seasonClubFindMany).toHaveBeenCalledWith({
       where: { federationId: 'fed-1', seasonId: 'season-1' },
-      orderBy: [{ name: 'asc' }],
+      include: { club: true },
+      orderBy: [{ club: { name: 'asc' } }],
     });
 
-    clubGroupBy.mockResolvedValueOnce([
+    seasonClubGroupBy.mockResolvedValueOnce([
       { seasonId: 'season-1', _count: { _all: 16 } },
     ]);
     const counts = await clubRepo.countBySeasonIds(['fed-1'], ['season-1']);
     expect(counts.get('season-1')).toBe(16);
-    expect(clubGroupBy).toHaveBeenCalledWith({
+    expect(seasonClubGroupBy).toHaveBeenCalledWith({
       by: ['seasonId'],
       where: {
         federationId: { in: ['fed-1'] },
@@ -75,7 +95,7 @@ describe('PrismaClubRepository & PrismaClubPlayerRepository', () => {
     });
   });
 
-  it('calcula estatísticas e top 3 destaques por clube em ClubPlayerRepository', async () => {
+  it('calcula estatísticas e top 3 destaques por clube em ClubPlayerRepository filtrando por seasonIds', async () => {
     const cp = new ClubPlayer({
       federationId: 'fed-1',
       seasonId: 'season-1',
@@ -129,12 +149,17 @@ describe('PrismaClubRepository & PrismaClubPlayerRepository', () => {
       },
     ]);
 
-    const stats = await cpRepo.getRosterStatsByClubIds(['fed-1'], ['club-1']);
+    const stats = await cpRepo.getRosterStatsByClubIds(
+      ['fed-1'],
+      ['club-1'],
+      ['season-1'],
+    );
     expect(cpFindMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: {
           federationId: { in: ['fed-1'] },
           clubId: { in: ['club-1'] },
+          seasonId: { in: ['season-1'] },
         },
       }),
     );
@@ -143,5 +168,15 @@ describe('PrismaClubRepository & PrismaClubPlayerRepository', () => {
     expect(c1?.averageOvr).toBe(89);
     expect(c1?.highlightPlayers).toHaveLength(3);
     expect(c1?.highlightPlayers[0].name).toBe('Zidane');
+
+    // SQD-ELE-03: sem seasonIds retorna mapa vazio sem consultar banco (nunca agrega múltiplas temporadas)
+    cpFindMany.mockClear();
+    const emptyStats = await cpRepo.getRosterStatsByClubIds(
+      ['fed-1'],
+      ['club-1'],
+      [],
+    );
+    expect(emptyStats.size).toBe(0);
+    expect(cpFindMany).not.toHaveBeenCalled();
   });
 });

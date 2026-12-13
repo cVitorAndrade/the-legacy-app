@@ -11,6 +11,7 @@ describe('GetOptionFileSnapshotUseCase', () => {
     findBySha256: jest.fn(),
     findDefaultTemplate: jest.fn(),
     promoteToDefaultTemplate: jest.fn(),
+    updateStorageKey: jest.fn(),
   };
 
   const useCase = new GetOptionFileSnapshotUseCase(repo);

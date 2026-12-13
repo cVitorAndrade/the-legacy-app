@@ -9,7 +9,8 @@ export type OptParseErrorCode =
   | 'OPT_INVALID_MAGIC'
   | 'OPT_INVALID_PS2_GAME_ID'
   | 'OPT_CHECKSUM_MISMATCH'
-  | 'OPT_SNAPSHOT_INVALID';
+  | 'OPT_SNAPSHOT_INVALID'
+  | 'OPT_BINARY_NOT_FOUND';
 
 export class OptParseError extends DomainError {
   readonly offset?: number;

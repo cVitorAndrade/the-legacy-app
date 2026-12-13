@@ -19,6 +19,8 @@ export class PrismaClubPlayerMapper {
       isOnLoan: clubPlayer.isOnLoan,
       loanFromClubId: clubPlayer.loanFromClubId,
       releaseClause: clubPlayer.releaseClause,
+      closingOverall: clubPlayer.closingOverall,
+      closingAge: clubPlayer.closingAge,
       createdAt: clubPlayer.createdAt,
       updatedAt: clubPlayer.updatedAt,
     };
@@ -39,6 +41,8 @@ export class PrismaClubPlayerMapper {
         isOnLoan: raw.isOnLoan,
         loanFromClubId: raw.loanFromClubId,
         releaseClause: raw.releaseClause,
+        closingOverall: raw.closingOverall,
+        closingAge: raw.closingAge,
         createdAt: raw.createdAt,
         updatedAt: raw.updatedAt,
       },

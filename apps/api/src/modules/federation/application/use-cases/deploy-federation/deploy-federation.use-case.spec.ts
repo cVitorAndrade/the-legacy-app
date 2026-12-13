@@ -135,10 +135,12 @@ describe('DeployFederationUseCase', () => {
   const memCreate = jest.fn();
   const invCreate = jest.fn();
   const seasonCreate = jest.fn();
+  const seriesCreateMany = jest.fn();
   const compCreateMany = jest.fn();
   const stageCreateMany = jest.fn();
   const ruleCreateMany = jest.fn();
   const clubCreateMany = jest.fn();
+  const seasonClubCreateMany = jest.fn();
   const clubPlayerCreateMany = jest.fn();
   const playerCreateMany = jest.fn();
   const snapGetById = jest.fn();
@@ -162,6 +164,8 @@ describe('DeployFederationUseCase', () => {
 
   const provisionCompetitionsUseCase = new ProvisionSeasonCompetitionsUseCase(
     {
+      createManySeries: seriesCreateMany,
+      findSeriesByFederation: jest.fn(),
       createManyCompetitions: compCreateMany,
       createManyStages: stageCreateMany,
       createManyQualificationRules: ruleCreateMany,
@@ -174,8 +178,10 @@ describe('DeployFederationUseCase', () => {
   const provisionClubsUseCase = new ProvisionSeasonClubsUseCase(
     {
       createMany: clubCreateMany,
+      createManySeasonClubs: seasonClubCreateMany,
       findManyBySeason: jest.fn(),
       findByIds: jest.fn(),
+      findSeasonClubsByClubIds: jest.fn(),
       countBySeasonIds: jest.fn(),
     } as ClubRepository,
     {
@@ -241,7 +247,6 @@ describe('DeployFederationUseCase', () => {
     clubAssignment: {
       mode: 'self_pick',
       allowPreferenceList: true,
-      restrictNewcomersToLowestDivision: false,
       hidePreDrawnRoster: true,
       respectDivisionsOnDraw: true,
       allowWaitlistWhenFull: true,
@@ -368,8 +373,14 @@ describe('DeployFederationUseCase', () => {
 
     expect(txExecute).toHaveBeenCalledTimes(1);
     expect(fedCreate).toHaveBeenCalledTimes(1);
+    const createdFed = (fedCreate.mock.calls[0] as [Federation])[0];
+    expect(createdFed.patchUsed).toBe('PES 6 Vanilla');
+    expect(createdFed.optSnapshotId).toBe('snap-1');
+    expect(createdFed.currencySymbol).toBe('€');
+    expect(createdFed.currencyPreset).toBe('EUR');
     expect(memCreate).toHaveBeenCalledTimes(1);
     expect(seasonCreate).toHaveBeenCalledTimes(1);
+    expect(seriesCreateMany).toHaveBeenCalledTimes(1);
     expect(compCreateMany).toHaveBeenCalledWith(
       expect.arrayContaining([
         expect.objectContaining({ kind: 'league' }),
@@ -379,8 +390,13 @@ describe('DeployFederationUseCase', () => {
     const stagesArg = (stageCreateMany.mock.calls[0] as [unknown[]])[0];
     const rulesArg = (ruleCreateMany.mock.calls[0] as [unknown[]])[0];
     const clubsArg = (clubCreateMany.mock.calls[0] as [unknown[]])[0];
+    const seasonClubsArg = (
+      seasonClubCreateMany.mock.calls[0] as [unknown[]]
+    )[0];
     const playersArg = (
-      playerCreateMany.mock.calls[0] as [Array<{ overall: number }>]
+      playerCreateMany.mock.calls[0] as [
+        Array<{ overall: number; baseOverall: number }>,
+      ]
     )[0];
     const clubPlayersArg = (
       clubPlayerCreateMany.mock.calls[0] as [unknown[]]
@@ -388,11 +404,15 @@ describe('DeployFederationUseCase', () => {
     expect(stagesArg).toHaveLength(4);
     expect(rulesArg).toHaveLength(1);
     expect(clubsArg).toHaveLength(2);
+    expect(seasonClubsArg).toHaveLength(2);
     expect(playersArg).toHaveLength(24);
     // OVR deve ter sido recalculado a partir dos atributos 80 (não o 50 obsoleto do snapshot)
     expect(playersArg[0].overall).toBeGreaterThanOrEqual(79);
+    expect(playersArg[0].baseOverall).toBe(playersArg[0].overall);
     expect(clubPlayersArg).toHaveLength(22);
     expect(invCreate).toHaveBeenCalledTimes(1);
+    const createdInvite = (invCreate.mock.calls[0] as [{ label: string }])[0];
+    expect(createdInvite.label).toBe('Convite Inicial');
     expect(auditExecute).toHaveBeenCalledWith(
       expect.objectContaining({
         action: 'FEDERATION_DEPLOYED',
@@ -571,9 +591,9 @@ describe('DeployFederationUseCase', () => {
     expect(createdSeasonArg.setupConfig['overallRules']).toEqual([
       { id: 'ovr-base', range: { min: 45, max: 60 }, quantity: 2 },
     ]);
-    const createdClubsArg = (
-      clubCreateMany.mock.calls[0] as [Array<{ initialBudget: bigint }>]
+    const createdSeasonClubsArg = (
+      seasonClubCreateMany.mock.calls[0] as [Array<{ initialBudget: bigint }>]
     )[0];
-    expect(createdClubsArg[0].initialBudget).toBe(100_000_000n);
+    expect(createdSeasonClubsArg[0].initialBudget).toBe(100_000_000n);
   });
 });

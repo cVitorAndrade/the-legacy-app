@@ -66,6 +66,16 @@ export interface UserFederationMembershipItem {
   isDeployedFromWizard: boolean;
 }
 
+function toSafeMonetaryNumber(value: bigint): number {
+  const numeric = Number(value);
+  if (!Number.isSafeInteger(numeric)) {
+    throw new RangeError(
+      `Valor monetário ${value.toString()} excede Number.MAX_SAFE_INTEGER.`,
+    );
+  }
+  return numeric;
+}
+
 const STATUS_PRIORITY: Record<FederationMemberStatus, number> = {
   bound: 0,
   staff: 1,
@@ -134,19 +144,24 @@ export class ListUserFederationsUseCase {
       .map((r) => r.member.clubId)
       .filter((id): id is string => id !== null);
 
-    const [seasonsByFederation, boundClubs, rosterStatsByClub] =
-      await Promise.all([
-        this.findActiveSeasonsByFederationsUseCase.execute(federationIds),
-        this.findClubsByIdsUseCase.execute(federationIds, boundClubIds),
-        this.getClubsRosterStatsUseCase.execute(federationIds, boundClubIds),
-      ]);
-
+    const seasonsByFederation =
+      await this.findActiveSeasonsByFederationsUseCase.execute(federationIds);
     const seasonIds = Array.from(seasonsByFederation.values()).map((s) => s.id);
-    const competitionsBySeason =
-      await this.listSeasonsCompetitionsUseCase.execute(
-        federationIds,
-        seasonIds,
-      );
+
+    const [boundClubs, rosterStatsByClub, competitionsBySeason] =
+      await Promise.all([
+        this.findClubsByIdsUseCase.execute(
+          federationIds,
+          boundClubIds,
+          seasonIds,
+        ),
+        this.getClubsRosterStatsUseCase.execute(
+          federationIds,
+          boundClubIds,
+          seasonIds,
+        ),
+        this.listSeasonsCompetitionsUseCase.execute(federationIds, seasonIds),
+      ]);
 
     const clubById = new Map(boundClubs.map((club) => [club.id, club]));
 
@@ -178,8 +193,8 @@ export class ListUserFederationsUseCase {
             divisionId: division?.id ?? 'unassigned',
             divisionName: division?.name ?? 'Divisão Principal',
             divisionLevel: division?.divisionLevel ?? 1,
-            budget: Number(boundClub.initialBudget),
-            currencySymbol: season?.currencySymbol ?? '€',
+            budget: toSafeMonetaryNumber(boundClub.initialBudget),
+            currencySymbol: federation.currencySymbol,
             averageOvr: rosterStats?.averageOvr ?? null,
             squadCount: rosterStats?.squadCount ?? 0,
             highlightPlayers: (rosterStats?.highlightPlayers ?? []).map(
@@ -214,7 +229,7 @@ export class ListUserFederationsUseCase {
           federationCoverImage: federation.coverImageUrl ?? undefined,
           formatLabel: federation.formatLabel ?? 'Master Liga',
           seasonLabel: season?.name ?? 'Temporada 01',
-          patchLabel: season?.patchUsed ?? 'PES 6 Vanilla',
+          patchLabel: federation.patchUsed,
           organizerName: ownerName,
           policyMode: federation.clubAssignmentMode,
           status: member.status,

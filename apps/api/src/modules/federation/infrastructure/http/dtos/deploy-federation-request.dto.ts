@@ -130,9 +130,6 @@ export class DeployClubAssignmentDto {
   allowPreferenceList!: boolean;
 
   @IsBoolean()
-  restrictNewcomersToLowestDivision!: boolean;
-
-  @IsBoolean()
   hidePreDrawnRoster!: boolean;
 
   @IsBoolean()
