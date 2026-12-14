@@ -7,6 +7,17 @@ import {
   Pes6PreferredFoot,
   Pes6SpecialSkill,
 } from 'src/shared/domain/pes6/pes6-player.constants';
+import {
+  ParsedOptFormation,
+  ParsedOptFormationPlan,
+  ParsedOptFormationSlot,
+} from 'src/shared/domain/pes6/pes6-tactics.constants';
+
+export type {
+  ParsedOptFormation,
+  ParsedOptFormationPlan,
+  ParsedOptFormationSlot,
+};
 
 export const OPT_PLATFORMS = [
   'pc_raw',
@@ -95,5 +106,6 @@ export interface ParsedOptFileResult {
   clubs: ParsedOptClub[];
   players: ParsedRawOptPlayer[];
   squads: ParsedOptSquad[];
+  formations?: ParsedOptFormation[];
   warnings: OptParseWarning[];
 }

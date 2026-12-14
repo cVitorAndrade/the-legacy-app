@@ -63,6 +63,7 @@ describe('PrismaClubMapper & PrismaClubPlayerMapper', () => {
         acquiredPrice: 10_000_000n,
         salary: 250_000n,
         isPreAllocated: true,
+        transferListing: 'for_loan',
         releaseClause: null,
         closingOverall: 89,
         closingAge: 25,
@@ -76,6 +77,7 @@ describe('PrismaClubMapper & PrismaClubPlayerMapper', () => {
     );
     expect(cpDomain.id).toBe('cp-1');
     expect(cpDomain.acquiredPrice).toBe(10_000_000n);
+    expect(cpDomain.transferListing).toBe('for_loan');
     expect(cpDomain.releaseClause).toBeNull();
     expect(cpDomain.closingOverall).toBe(89);
     expect(cpDomain.closingAge).toBe(25);

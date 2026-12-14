@@ -44,6 +44,7 @@ describe('PrismaOptionFileSnapshotMapper', () => {
 
     const persisted = PrismaOptionFileSnapshotMapper.toPersistence(snapshot);
     expect(persisted.containerMeta).toBe(Prisma.DbNull);
+    expect(persisted.formationsJson).toBe(Prisma.DbNull);
 
     const domain = PrismaOptionFileSnapshotMapper.toDomain({
       ...persisted,
@@ -51,12 +52,86 @@ describe('PrismaOptionFileSnapshotMapper', () => {
       clubsJson: persisted.clubsJson as Prisma.JsonValue,
       playersJson: persisted.playersJson as Prisma.JsonValue,
       squadsJson: persisted.squadsJson as Prisma.JsonValue,
+      formationsJson: null,
       warningsJson: persisted.warningsJson as Prisma.JsonValue,
     } as PrismaOptionFileSnapshot);
 
     expect(domain.id).toBe('snap-1');
     expect(domain.clubs).toHaveLength(1);
+    expect(domain.formations).toEqual([]);
     expect(domain.isDefaultTemplate).toBe(true);
+  });
+
+  it('SQD-TAC-01: persiste e restaura formationsJson quando presente e rejeita formationsJson corrompido', () => {
+    const samplePlan = (planId: 'plan_a' | 'plan_b' | 'plan_c') => ({
+      planId,
+      slots: [],
+      teamSettings: {
+        backLine: 'B' as const,
+        pressure: 'B' as const,
+        offsideTrap: 'B' as const,
+        counterAttack: 'B' as const,
+      },
+    });
+
+    const sampleFormation = {
+      optClubIndex: 0,
+      quickStrategies: [1, 2, 3, 4] as [number, number, number, number],
+      cbOverlapStarterIndex: 0,
+      strategyAuto: false,
+      setPieces: {
+        longFreeKick: 1,
+        shortFreeKick: 2,
+        leftCorner: 3,
+        rightCorner: 4,
+        penalty: 9,
+        captain: 1,
+      },
+      plans: {
+        plan_a: samplePlan('plan_a'),
+        plan_b: samplePlan('plan_b'),
+        plan_c: samplePlan('plan_c'),
+      },
+    };
+
+    const snapshot = new OptionFileSnapshot(
+      {
+        sha256: validSha,
+        name: 'PES 6 Formations',
+        fileName: 'KONAMI-WIN32PES6OPT',
+        platform: 'pc_raw',
+        storageKey: `${validSha}.opt.bin`,
+        containerMeta: null,
+        isOfficialTemplate: false,
+        isDefaultTemplate: false,
+        clubs: [],
+        players: [],
+        squads: [],
+        formations: [sampleFormation],
+        warnings: [],
+        uploadedByUserId: 'user-1',
+        createdAt,
+        updatedAt: createdAt,
+      },
+      'snap-form-1',
+    );
+
+    const persisted = PrismaOptionFileSnapshotMapper.toPersistence(snapshot);
+    expect(Array.isArray(persisted.formationsJson)).toBe(true);
+
+    const restored = PrismaOptionFileSnapshotMapper.toDomain({
+      ...persisted,
+      containerMeta: null,
+      clubsJson: [],
+      playersJson: [],
+      squadsJson: [],
+      formationsJson: persisted.formationsJson as Prisma.JsonValue,
+      warningsJson: [],
+    } as PrismaOptionFileSnapshot);
+
+    expect(restored.formations).toHaveLength(1);
+    expect(restored.formations[0].optClubIndex).toBe(0);
+    expect(restored.formations[0].quickStrategies).toEqual([1, 2, 3, 4]);
   });
 
   it('rejeita plataforma ou arrays JSON corrompidos', () => {
@@ -75,6 +150,7 @@ describe('PrismaOptionFileSnapshotMapper', () => {
       clubsJson: [],
       playersJson: [],
       squadsJson: [],
+      formationsJson: null,
       warningsJson: [],
       uploadedByUserId: null,
       createdAt,
@@ -92,6 +168,13 @@ describe('PrismaOptionFileSnapshotMapper', () => {
       PrismaOptionFileSnapshotMapper.toDomain({
         ...validRaw,
         clubsJson: 'not-an-array',
+      }),
+    ).toThrow(OptParseError);
+
+    expect(() =>
+      PrismaOptionFileSnapshotMapper.toDomain({
+        ...validRaw,
+        formationsJson: { notAnArray: true },
       }),
     ).toThrow(OptParseError);
 

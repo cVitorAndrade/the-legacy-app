@@ -12,6 +12,7 @@ import { FederationMemberRepository } from 'src/modules/federation/domain/reposi
 import { FederationRepository } from 'src/modules/federation/domain/repositories/federation.repository';
 import { OptionFileSnapshotNotFoundError } from 'src/modules/option-file/application/errors/option-file-snapshot-not-found.error';
 import { InitializeClubFinancialAccountsUseCase } from 'src/modules/finance/application/use-cases/initialize-club-financial-accounts/initialize-club-financial-accounts.use-case';
+import { InitializeClubSquadGamePlansUseCase } from 'src/modules/squad/application/use-cases/initialize-club-squad-game-plans/initialize-club-squad-game-plans.use-case';
 import { GetDefaultOptionFileCatalogUseCase } from 'src/modules/option-file/application/use-cases/get-default-option-file-catalog/get-default-option-file-catalog.use-case';
 import { GetOptionFileSnapshotUseCase } from 'src/modules/option-file/application/use-cases/get-option-file-snapshot/get-option-file-snapshot.use-case';
 import { OptionFileSnapshot } from 'src/modules/option-file/domain/entities/option-file-snapshot.entity';
@@ -199,6 +200,7 @@ describe('DeployFederationUseCase', () => {
   const initFinanceAccounts = jest
     .fn()
     .mockResolvedValue({ accountsCreated: 2, openingEntriesCreated: 2 });
+  const initSquadGamePlans = jest.fn().mockResolvedValue({ createdCount: 2 });
 
   const provisionPlayersUseCase = new ProvisionFederationPlayersUseCase(
     {
@@ -250,6 +252,9 @@ describe('DeployFederationUseCase', () => {
     {
       execute: initFinanceAccounts,
     } as unknown as InitializeClubFinancialAccountsUseCase,
+    {
+      execute: initSquadGamePlans,
+    } as unknown as InitializeClubSquadGamePlansUseCase,
     provisionPlayersUseCase,
     { execute: snapGetById } as unknown as GetOptionFileSnapshotUseCase,
     {
@@ -452,6 +457,25 @@ describe('DeployFederationUseCase', () => {
       'Arsenal',
       'Chelsea',
     ]);
+    // SQD-TAC-01: em pre_deploy inicializa SquadGamePlan com preserveOptStarterSlots=false
+    expect(initSquadGamePlans).toHaveBeenCalledTimes(1);
+    const squadInitCall = (
+      initSquadGamePlans.mock.calls[0] as [
+        {
+          clubs: Array<{
+            clubId: string;
+            roster: unknown[];
+            preserveOptStarterSlots?: boolean;
+          }>;
+        },
+      ]
+    )[0];
+    expect(squadInitCall.clubs).toHaveLength(2);
+    expect(
+      squadInitCall.clubs.every(
+        (c) => c.roster.length === 11 && c.preserveOptStarterSlots === false,
+      ),
+    ).toBe(true);
     expect(invCreate).toHaveBeenCalledTimes(1);
     const createdInvite = (invCreate.mock.calls[0] as [{ label: string }])[0];
     expect(createdInvite.label).toBe('Convite Inicial');
@@ -637,5 +661,18 @@ describe('DeployFederationUseCase', () => {
       seasonClubCreateMany.mock.calls[0] as [Array<{ initialBudget: bigint }>]
     )[0];
     expect(createdSeasonClubsArg[0].initialBudget).toBe(100_000_000n);
+  });
+
+  it('SQD-TAC-01: em post_deploy não cria SquadGamePlan prematuramente antes da conclusão do draft ao vivo', async () => {
+    fedFindBySlug.mockResolvedValueOnce(null);
+    snapGetById.mockResolvedValueOnce(makeSnapshot());
+
+    const postDeployReq = makeRequest();
+    postDeployReq.draft.executionTiming = 'post_deploy';
+    postDeployReq.draft.rosterSnapshot = null;
+
+    await useCase.execute(postDeployReq);
+
+    expect(initSquadGamePlans).not.toHaveBeenCalled();
   });
 });

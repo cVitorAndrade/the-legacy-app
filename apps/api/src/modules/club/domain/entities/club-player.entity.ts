@@ -6,13 +6,30 @@ import {
   PES6_ATTRIBUTE_99_MAX,
   PES6_ATTRIBUTE_99_MIN,
 } from 'src/shared/domain/pes6/pes6-player.constants';
+import {
+  CLUB_PLAYER_TRANSFER_LISTINGS,
+  ClubPlayerTransferListing,
+  PES6_MAX_CLUB_SQUAD_SIZE,
+  PES6_OPT_SLOT_MAX,
+  PES6_OPT_SLOT_MIN,
+  PES6_SHIRT_NUMBER_MAX,
+  PES6_SHIRT_NUMBER_MIN,
+} from 'src/shared/domain/pes6/pes6-squad.constants';
 import { Replace } from 'src/utils/replace';
 
-export const PES6_MAX_CLUB_SQUAD_SIZE = 32;
-export const PES6_OPT_SLOT_MIN = 0;
-export const PES6_OPT_SLOT_MAX = 31;
-export const PES6_SHIRT_NUMBER_MIN = 1;
-export const PES6_SHIRT_NUMBER_MAX = 99;
+export {
+  CLUB_PLAYER_TRANSFER_LISTINGS,
+  PES6_MAX_CLUB_SQUAD_SIZE,
+  PES6_OPT_SLOT_MAX,
+  PES6_OPT_SLOT_MIN,
+  PES6_SHIRT_NUMBER_MAX,
+  PES6_SHIRT_NUMBER_MIN,
+};
+export type { ClubPlayerTransferListing };
+
+const VALID_TRANSFER_LISTINGS: ReadonlySet<string> = new Set(
+  CLUB_PLAYER_TRANSFER_LISTINGS,
+);
 
 export interface ClubPlayerProps {
   federationId: string;
@@ -26,6 +43,7 @@ export interface ClubPlayerProps {
   isPreAllocated: boolean;
   isOnLoan: boolean;
   loanFromClubId: string | null;
+  transferListing: ClubPlayerTransferListing;
   releaseClause: bigint | null;
   closingOverall: number | null;
   closingAge: number | null;
@@ -47,6 +65,7 @@ export class ClubPlayer {
         isPreAllocated?: boolean;
         isOnLoan?: boolean;
         loanFromClubId?: string | null;
+        transferListing?: ClubPlayerTransferListing;
         releaseClause?: bigint | null;
         closingOverall?: number | null;
         closingAge?: number | null;
@@ -153,6 +172,14 @@ export class ClubPlayer {
       );
     }
 
+    const transferListing = props.transferListing ?? 'none';
+    if (!VALID_TRANSFER_LISTINGS.has(transferListing)) {
+      throw new DomainError(
+        `Status de vitrine inválido: "${String(transferListing)}".`,
+        { code: 'INVALID_CLUB_PLAYER' },
+      );
+    }
+
     const now = props.createdAt ?? new Date();
     this._id = id ?? randomUUID();
     this.props = {
@@ -167,6 +194,7 @@ export class ClubPlayer {
       isPreAllocated: props.isPreAllocated ?? false,
       isOnLoan,
       loanFromClubId,
+      transferListing,
       releaseClause,
       closingOverall,
       closingAge,
@@ -210,6 +238,9 @@ export class ClubPlayer {
   }
   get loanFromClubId(): string | null {
     return this.props.loanFromClubId;
+  }
+  get transferListing(): ClubPlayerTransferListing {
+    return this.props.transferListing;
   }
   get releaseClause(): bigint | null {
     return this.props.releaseClause;

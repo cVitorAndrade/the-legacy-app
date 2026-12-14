@@ -297,4 +297,123 @@ describe('parsePes6OptionFile (PC + PS2 .psu/.xps)', () => {
       expect((err as OptParseError).code).toBe('OPT_PS2_MAX_NOT_YET_SUPPORTED');
     }
   });
+
+  it('SQD-TAC-01 / OPT-ISO-01: extrai bloco 364B de formações dos 140 clubes remapeando setPieces pela slotPermutation, aplicando clamping e mascaramento de setas', () => {
+    const permutation = Array.from({ length: 32 }, (_, idx) => idx);
+    // Troca físico 7 ↔ lógico 2 e físico 9 ↔ lógico 5
+    permutation[2] = 7;
+    permutation[7] = 2;
+    permutation[5] = 9;
+    permutation[9] = 5;
+
+    const buffer = buildSyntheticPcOptBuffer({
+      squads: [
+        {
+          optClubIndex: 3,
+          slotPermutation: permutation,
+          physicalSlots: [],
+        },
+      ],
+      formations: [
+        {
+          optClubIndex: 3,
+          quickStrategies: [2, 5, 11, 99], // 99 clampa para 11
+          cbOverlapStarterIndex: 4,
+          strategyAuto: true,
+          // Físico 7 -> lógico 2; Físico 9 -> lógico 5; Físico 1 -> lógico 1; Físico 3 -> lógico 3
+          rawSetPieces: [7, 9, 1, 3, 7, 9],
+          plans: [
+            {
+              slots: [
+                {
+                  slotIndex: 0,
+                  roleCode: 9, // GK sempre força roleCode 0
+                  attackArrows: 0xff, // GK só aceita máscara 0x11 (← e →)
+                  defenseMentality: 'low',
+                },
+                {
+                  slotIndex: 1,
+                  roleCode: 8, // LB (DEF: X 2..15, flank left: Y <= 50)
+                  pesX: 40, // fora de DEF -> clampa para 15
+                  pesY: 80, // fora de flanco esquerdo -> clampa para 50
+                  attackArrows: 0b0011_1111, // 6 bits -> trunca para primeiros 2 bits (0b0000_0011)
+                  defenseMentality: 'high',
+                },
+                {
+                  slotIndex: 2,
+                  roleCode: 37, // CF (ATT: X 35..47)
+                  pesX: 10, // fora de ATT -> clampa para 35
+                  pesY: 52,
+                  attackArrows: 0b0001_0000, // →
+                  defenseMentality: 'normal',
+                },
+              ],
+              teamSettings: {
+                backLine: 'A',
+                pressure: 'C',
+                offsideTrap: 'B',
+                counterAttack: 'A',
+              },
+            },
+          ],
+        },
+      ],
+    });
+
+    const originalSnapshot = Uint8Array.from(buffer);
+    const parsed = parsePes6OptionFile('KONAMI-WIN32PES6OPT', buffer);
+
+    expect(buffer).toEqual(originalSnapshot);
+    expect(parsed.formations).toHaveLength(140);
+
+    const club3 = parsed.formations![3];
+    expect(club3.optClubIndex).toBe(3);
+    expect(club3.quickStrategies).toEqual([2, 5, 11, 11]);
+    expect(club3.cbOverlapStarterIndex).toBe(4);
+    expect(club3.strategyAuto).toBe(true);
+    expect(club3.setPieces).toEqual({
+      longFreeKick: 2,
+      shortFreeKick: 5,
+      leftCorner: 1,
+      rightCorner: 3,
+      penalty: 2,
+      captain: 5,
+    });
+
+    const planA = club3.plans.plan_a;
+    expect(planA.planId).toBe('plan_a');
+    expect(planA.slots).toHaveLength(11);
+    expect(planA.slots[0]).toEqual({
+      slotIndex: 0,
+      roleCode: 0,
+      pesX: null,
+      pesY: null,
+      attackArrows: 0x11,
+      defenseMentality: 'low',
+    });
+    expect(planA.slots[1]).toEqual({
+      slotIndex: 1,
+      roleCode: 8,
+      pesX: 15,
+      pesY: 50,
+      attackArrows: 0b0000_0011,
+      defenseMentality: 'high',
+    });
+    expect(planA.slots[2]).toEqual({
+      slotIndex: 2,
+      roleCode: 37,
+      pesX: 35,
+      pesY: 52,
+      attackArrows: 0b0001_0000,
+      defenseMentality: 'normal',
+    });
+    expect(planA.teamSettings).toEqual({
+      backLine: 'A',
+      pressure: 'C',
+      offsideTrap: 'B',
+      counterAttack: 'A',
+    });
+    expect(club3.plans.plan_b.planId).toBe('plan_b');
+    expect(club3.plans.plan_c.planId).toBe('plan_c');
+  });
 });

@@ -7,6 +7,7 @@ import {
   OptParseWarning,
   OptPlatform,
   ParsedOptClub,
+  ParsedOptFormation,
   ParsedOptPlayer,
   ParsedOptSquad,
 } from '../types/opt-snapshot.types';
@@ -28,6 +29,7 @@ export interface OptionFileSnapshotProps {
   clubs: ParsedOptClub[];
   players: ParsedOptPlayer[];
   squads: ParsedOptSquad[];
+  formations: ParsedOptFormation[];
   warnings: OptParseWarning[];
   uploadedByUserId: string | null;
   createdAt: Date;
@@ -48,6 +50,7 @@ export class OptionFileSnapshot {
         isDefaultTemplate?: boolean;
         clubsCount?: number;
         playersCount?: number;
+        formations?: ParsedOptFormation[];
         warnings?: OptParseWarning[];
         uploadedByUserId?: string | null;
         createdAt?: Date;
@@ -109,6 +112,7 @@ export class OptionFileSnapshot {
       clubs: props.clubs,
       players: props.players,
       squads: props.squads,
+      formations: props.formations ?? [],
       warnings: props.warnings ?? [],
       uploadedByUserId: props.uploadedByUserId ?? null,
       createdAt: now,
@@ -170,6 +174,10 @@ export class OptionFileSnapshot {
 
   get squads(): ParsedOptSquad[] {
     return this.props.squads;
+  }
+
+  get formations(): ParsedOptFormation[] {
+    return this.props.formations;
   }
 
   get warnings(): OptParseWarning[] {

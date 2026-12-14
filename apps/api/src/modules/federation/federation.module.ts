@@ -5,6 +5,7 @@ import { FinanceModule } from 'src/modules/finance/finance.module';
 import { OptionFileModule } from 'src/modules/option-file/option-file.module';
 import { PlayerModule } from 'src/modules/player/player.module';
 import { SeasonModule } from 'src/modules/season/season.module';
+import { SquadModule } from 'src/modules/squad/squad.module';
 import { DatabaseModule } from 'src/shared/infrastructure/database/database.module';
 import { DeployFederationUseCase } from './application/use-cases/deploy-federation/deploy-federation.use-case';
 import { GetFederationDashboardUseCase } from './application/use-cases/get-federation-dashboard/get-federation-dashboard.use-case';
@@ -59,6 +60,7 @@ import { MeFederationsController } from './infrastructure/http/controllers/me-fe
     ClubModule,
     PlayerModule,
     FinanceModule,
+    SquadModule,
   ],
   controllers: [
     FederationController,

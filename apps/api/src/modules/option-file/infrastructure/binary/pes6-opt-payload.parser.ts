@@ -11,11 +11,26 @@ import {
   Pes6PreferredFoot,
   Pes6SpecialSkill,
 } from 'src/shared/domain/pes6/pes6-player.constants';
+import {
+  PES6_ATTACK_ARROW_GK_MASK,
+  PES6_ATTACK_ARROW_MAX_BITS,
+  PES6_GAME_PLAN_IDS,
+  PES6_QUICK_STRATEGY_MAX,
+  PES6_ROLE_CODE_MAX,
+  clampPes6CoordsForRole,
+  countSetBits8,
+  decodeDefenseMentality,
+  decodeTeamSettingLevel,
+} from 'src/shared/domain/pes6/pes6-tactics.constants';
+import { PES6_STARTERS_COUNT } from 'src/shared/domain/pes6/pes6-squad.constants';
 import { OptParseError } from 'src/modules/option-file/domain/errors/opt-parse.error';
 import {
   OptParseWarning,
   ParsedOptClub,
   ParsedOptFileResult,
+  ParsedOptFormation,
+  ParsedOptFormationPlan,
+  ParsedOptFormationSlot,
   ParsedOptSquad,
   ParsedOptSquadSlot,
   ParsedRawOptPlayer,
@@ -39,9 +54,19 @@ import {
   OPT_EDIT_PLAYER_START,
   OPT_EMPTY_SHIRT_BYTE,
   OPT_FORMATIONS_START,
+  OPT_FORMATION_CB_OVERLAP_OFFSET,
   OPT_FORMATION_CLUB_TEAM_BASE,
+  OPT_FORMATION_PLANS_OFFSET,
+  OPT_FORMATION_PLAN_ARROWS_OFFSET,
+  OPT_FORMATION_PLAN_DEF_MENTALITY_OFFSET,
+  OPT_FORMATION_PLAN_ROLES_OFFSET,
+  OPT_FORMATION_PLAN_SIZE,
+  OPT_FORMATION_PLAN_TEAM_SETTINGS_OFFSET,
+  OPT_FORMATION_QUICK_STRATEGIES_OFFSET,
   OPT_FORMATION_RECORD_SIZE,
+  OPT_FORMATION_SET_PIECES_OFFSET,
   OPT_FORMATION_SLOT_PERM_OFFSET,
+  OPT_FORMATION_STRATEGY_AUTO_OFFSET,
   OPT_PAYLOAD_LENGTH,
   OPT_PLAYER_ATTR99_BYTE_ORDER,
   OPT_PLAYER_GROWTH_TYPE_OFFSET,
@@ -300,6 +325,168 @@ function parseClubSquads(
   return { squads, playerToClubIndex };
 }
 
+/**
+ * Lê o bloco completo de 364 bytes de formações/táticas dos 140 clubes (Bloco 5).
+ * Regra: SQD-TAC-01, OPT-ISO-01 (docs/ai/opt-formato.md §6).
+ */
+function parseClubFormations(payload: Uint8Array): ParsedOptFormation[] {
+  const formations: ParsedOptFormation[] = [];
+
+  for (let optClubIndex = 0; optClubIndex < OPT_CLUBS_COUNT; optClubIndex++) {
+    const formTeam = OPT_FORMATION_CLUB_TEAM_BASE + optClubIndex;
+    const base = OPT_FORMATIONS_START + OPT_FORMATION_RECORD_SIZE * formTeam;
+
+    const maxStarterIndex = PES6_STARTERS_COUNT - 1;
+
+    // Mapeia índice físico -> slot lógico (0..10) para decodificar setPieces corretamente
+    const physToLogicalStarter = new Map<number, number>();
+    for (
+      let logicalSlot = 0;
+      logicalSlot < PES6_STARTERS_COUNT;
+      logicalSlot++
+    ) {
+      const rawPerm =
+        payload[base + OPT_FORMATION_SLOT_PERM_OFFSET + logicalSlot];
+      const physSlot = rawPerm < OPT_CLUB_SQUAD_SLOTS ? rawPerm : logicalSlot;
+      if (!physToLogicalStarter.has(physSlot)) {
+        physToLogicalStarter.set(physSlot, logicalSlot);
+      }
+    }
+
+    const resolveStarterIndex = (rawIndex: number): number => {
+      const mapped = physToLogicalStarter.get(rawIndex);
+      if (mapped !== undefined) return mapped;
+      return rawIndex <= maxStarterIndex ? rawIndex : 0;
+    };
+
+    const quickStrategies: [number, number, number, number] = [
+      clamp(
+        payload[base + OPT_FORMATION_QUICK_STRATEGIES_OFFSET],
+        0,
+        PES6_QUICK_STRATEGY_MAX,
+      ),
+      clamp(
+        payload[base + OPT_FORMATION_QUICK_STRATEGIES_OFFSET + 1],
+        0,
+        PES6_QUICK_STRATEGY_MAX,
+      ),
+      clamp(
+        payload[base + OPT_FORMATION_QUICK_STRATEGIES_OFFSET + 2],
+        0,
+        PES6_QUICK_STRATEGY_MAX,
+      ),
+      clamp(
+        payload[base + OPT_FORMATION_QUICK_STRATEGIES_OFFSET + 3],
+        0,
+        PES6_QUICK_STRATEGY_MAX,
+      ),
+    ];
+
+    const rawCbOverlap = payload[base + OPT_FORMATION_CB_OVERLAP_OFFSET];
+    const cbOverlapStarterIndex =
+      rawCbOverlap >= 1 && rawCbOverlap <= maxStarterIndex ? rawCbOverlap : 0;
+    const strategyAuto =
+      payload[base + OPT_FORMATION_STRATEGY_AUTO_OFFSET] === 1;
+
+    const setPiecesBase = base + OPT_FORMATION_SET_PIECES_OFFSET;
+    const setPieces = {
+      longFreeKick: resolveStarterIndex(payload[setPiecesBase]),
+      shortFreeKick: resolveStarterIndex(payload[setPiecesBase + 1]),
+      leftCorner: resolveStarterIndex(payload[setPiecesBase + 2]),
+      rightCorner: resolveStarterIndex(payload[setPiecesBase + 3]),
+      penalty: resolveStarterIndex(payload[setPiecesBase + 4]),
+      captain: resolveStarterIndex(payload[setPiecesBase + 5]),
+    };
+
+    const parsedPlans = PES6_GAME_PLAN_IDS.map((planId, altIndex) => {
+      const planBase =
+        base + OPT_FORMATION_PLANS_OFFSET + altIndex * OPT_FORMATION_PLAN_SIZE;
+      const slots: ParsedOptFormationSlot[] = [];
+
+      for (let slotIndex = 0; slotIndex < PES6_STARTERS_COUNT; slotIndex++) {
+        const rawRole =
+          payload[planBase + OPT_FORMATION_PLAN_ROLES_OFFSET + slotIndex];
+        const roleCode =
+          slotIndex === 0 ? 0 : clamp(rawRole, 1, PES6_ROLE_CODE_MAX);
+
+        let pesX: number | null = null;
+        let pesY: number | null = null;
+        if (slotIndex > 0) {
+          const rawX = payload[planBase + 2 * (slotIndex - 1)];
+          const rawY = payload[planBase + 2 * (slotIndex - 1) + 1];
+          const clamped = clampPes6CoordsForRole(roleCode, rawX, rawY);
+          pesX = clamped.pesX;
+          pesY = clamped.pesY;
+        }
+
+        let rawArrows =
+          payload[planBase + OPT_FORMATION_PLAN_ARROWS_OFFSET + slotIndex];
+        if (slotIndex === 0) {
+          rawArrows = rawArrows & PES6_ATTACK_ARROW_GK_MASK;
+        }
+        if (countSetBits8(rawArrows) > PES6_ATTACK_ARROW_MAX_BITS) {
+          let sanitized = 0;
+          let kept = 0;
+          for (
+            let bit = 0;
+            bit < 8 && kept < PES6_ATTACK_ARROW_MAX_BITS;
+            bit++
+          ) {
+            if ((rawArrows & (1 << bit)) !== 0) {
+              sanitized |= 1 << bit;
+              kept += 1;
+            }
+          }
+          rawArrows = sanitized;
+        }
+
+        const defenseMentality = decodeDefenseMentality(
+          payload[
+            planBase + OPT_FORMATION_PLAN_DEF_MENTALITY_OFFSET + slotIndex
+          ],
+        );
+
+        slots.push({
+          slotIndex,
+          roleCode,
+          pesX,
+          pesY,
+          attackArrows: rawArrows,
+          defenseMentality,
+        });
+      }
+
+      const tsBase = planBase + OPT_FORMATION_PLAN_TEAM_SETTINGS_OFFSET;
+      const plan: ParsedOptFormationPlan = {
+        planId,
+        slots,
+        teamSettings: {
+          backLine: decodeTeamSettingLevel(payload[tsBase]),
+          pressure: decodeTeamSettingLevel(payload[tsBase + 1]),
+          offsideTrap: decodeTeamSettingLevel(payload[tsBase + 2]),
+          counterAttack: decodeTeamSettingLevel(payload[tsBase + 3]),
+        },
+      };
+      return plan;
+    });
+
+    formations.push({
+      optClubIndex,
+      quickStrategies,
+      cbOverlapStarterIndex,
+      strategyAuto,
+      setPieces,
+      plans: {
+        plan_a: parsedPlans[0],
+        plan_b: parsedPlans[1],
+        plan_c: parsedPlans[2],
+      },
+    });
+  }
+
+  return formations;
+}
+
 function decodeInjuryTolerance(code: number): Pes6InjuryTolerance {
   if (code === 0) return 'C';
   if (code === 2) return 'A';
@@ -472,6 +659,7 @@ export function parsePes6OptionFile(
   );
 
   const { squads, playerToClubIndex } = parseClubSquads(payload, warnings);
+  const formations = parseClubFormations(payload);
 
   const players: ParsedRawOptPlayer[] = [];
 
@@ -521,6 +709,7 @@ export function parsePes6OptionFile(
     clubs,
     players,
     squads,
+    formations,
     warnings,
   };
 }

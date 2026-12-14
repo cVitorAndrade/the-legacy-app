@@ -153,6 +153,7 @@ export class ParseAndStoreOptionFileUseCase {
         clubs: parsed.clubs,
         players: enrichedPlayers,
         squads: parsed.squads,
+        formations: parsed.formations ?? [],
         warnings: parsed.warnings,
         uploadedByUserId: request.uploadedByUserId ?? null,
         createdAt: now,
