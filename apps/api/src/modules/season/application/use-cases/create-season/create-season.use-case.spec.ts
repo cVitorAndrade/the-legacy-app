@@ -9,6 +9,7 @@ describe('CreateSeasonUseCase', () => {
 
   const useCase = new CreateSeasonUseCase({
     create: createMock,
+    findManyByFederation: jest.fn(),
     findLatestByFederation: jest.fn(),
     findLatestByFederationIds: jest.fn(),
   } as SeasonRepository);

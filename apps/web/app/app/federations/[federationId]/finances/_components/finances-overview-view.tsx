@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useId, useState } from "react";
 import {
   AlertTriangle,
   ArrowDownRight,
@@ -24,7 +24,7 @@ import {
   formatFinanceCurrency,
   formatLedgerTimestampBr,
   formatSignedFinanceCurrency,
-  LEDGER_CATEGORY_META,
+  getLedgerCategoryMeta,
   type CategoryBreakdownItem,
   type ClubFinanceState,
   type ClubPayrollSummary,
@@ -59,6 +59,7 @@ function CashflowEvolutionChart({
   currencySymbol: string;
   negativeFloor: number;
 }) {
+  const gradientId = useId();
   const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
   const [focusedIndex, setFocusedIndex] = useState<number | null>(null);
 
@@ -129,7 +130,10 @@ function CashflowEvolutionChart({
   return (
     <div className="space-y-3">
       {/* Telemetria da rodada selecionada */}
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/75 bg-background/65 px-3.5 py-2.5 text-xs tabular-nums">
+      <div
+        aria-live="polite"
+        className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/75 bg-background/65 px-3.5 py-2.5 text-xs tabular-nums"
+      >
         <div className="flex items-center gap-2">
           <span className="rounded-sm border border-primary/40 bg-primary/12 px-2 py-0.5 font-heading text-[10px] font-black uppercase tracking-widest text-primary">
             {activePoint.roundNumber === 0
@@ -176,7 +180,7 @@ function CashflowEvolutionChart({
         >
           <defs>
             <linearGradient
-              id="financeCashflowGradient"
+              id={gradientId}
               x1="0"
               y1="0"
               x2="0"
@@ -226,7 +230,7 @@ function CashflowEvolutionChart({
           )}
 
           {/* Área preenchida */}
-          <path d={areaPath} fill="url(#financeCashflowGradient)" />
+          <path d={areaPath} fill={`url(#${gradientId})`} />
 
           {/* Linha de saldo disponível (quando diverge por escrow) */}
           <path
@@ -720,7 +724,14 @@ export function FinancesOverviewView({
                   Saúde Financeira &amp; Fair Play
                 </h2>
               </div>
-              <span className="font-mono text-[10px] font-bold uppercase text-primary">
+              <span
+                className={cn(
+                  "font-mono text-[10px] font-bold uppercase",
+                  balances.integrityVerified
+                    ? "text-primary"
+                    : "text-tertiary",
+                )}
+              >
                 {balances.integrityVerified ? "Íntegro" : "Verificar"}
               </span>
             </div>
@@ -794,61 +805,70 @@ export function FinancesOverviewView({
               </Button>
             </div>
 
-            <ul className="divide-y divide-border/55">
-              {recentEntries.map((entry) => {
-                const meta = LEDGER_CATEGORY_META[entry.category];
-                const isReversed = balances.reversedEntryIds.has(entry.id);
-                return (
-                  <li key={entry.id}>
-                    <button
-                      type="button"
-                      onClick={() => onInspectEntry(entry.id)}
-                      className="flex w-full cursor-pointer items-start justify-between gap-3 px-5 py-3 text-left transition-colors hover:bg-card/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    >
-                      <div className="min-w-0 space-y-1">
-                        <div className="flex flex-wrap items-center gap-1.5">
-                          <span className="font-mono text-[10px] font-bold text-muted-foreground tabular-nums">
-                            #{entry.sequence}
-                          </span>
-                          <span className="rounded-sm border border-border/80 bg-background/75 px-1.5 py-0.5 font-heading text-[9px] font-bold uppercase tracking-wider text-secondary">
-                            {meta.shortLabel}
-                          </span>
-                          {isReversed && (
-                            <span className="rounded-sm border border-quaternary/45 bg-quaternary/12 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-quaternary">
-                              Estornado
+            {recentEntries.length === 0 ? (
+              <p className="px-5 py-8 text-center font-sans text-xs text-muted-foreground">
+                Nenhum lançamento registrado neste livro-razão até o momento.
+              </p>
+            ) : (
+              <ul className="divide-y divide-border/55">
+                {recentEntries.map((entry) => {
+                  const meta = getLedgerCategoryMeta(entry.category);
+                  const isReversed = balances.reversedEntryIds.has(entry.id);
+                  return (
+                    <li key={entry.id}>
+                      <button
+                        type="button"
+                        onClick={() => onInspectEntry(entry.id)}
+                        className="flex w-full cursor-pointer items-start justify-between gap-3 px-5 py-3 text-left transition-colors hover:bg-card/65 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                      >
+                        <div className="min-w-0 space-y-1">
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span className="font-mono text-[10px] font-bold text-muted-foreground tabular-nums">
+                              #{entry.sequence}
                             </span>
-                          )}
+                            <span className="rounded-sm border border-border/80 bg-background/75 px-1.5 py-0.5 font-heading text-[9px] font-bold uppercase tracking-wider text-secondary">
+                              {meta.shortLabel}
+                            </span>
+                            {isReversed && (
+                              <span className="rounded-sm border border-quaternary/45 bg-quaternary/12 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-quaternary">
+                                Estornado
+                              </span>
+                            )}
+                          </div>
+                          <p
+                            className={cn(
+                              "truncate font-sans text-xs font-medium text-foreground",
+                              isReversed && "line-through opacity-60",
+                            )}
+                          >
+                            {entry.description}
+                          </p>
+                          <p className="font-mono text-[10px] text-muted-foreground">
+                            {formatLedgerTimestampBr(entry.createdAtIso)} •{" "}
+                            {entry.counterpartyLabel}
+                          </p>
                         </div>
-                        <p
+
+                        <span
                           className={cn(
-                            "truncate font-sans text-xs font-medium text-foreground",
+                            "shrink-0 font-mono text-xs font-bold tabular-nums",
+                            entry.signedAmount >= 0
+                              ? "text-primary"
+                              : "text-tertiary",
                             isReversed && "line-through opacity-60",
                           )}
                         >
-                          {entry.description}
-                        </p>
-                        <p className="font-mono text-[10px] text-muted-foreground">
-                          {formatLedgerTimestampBr(entry.createdAtIso)} •{" "}
-                          {entry.counterpartyLabel}
-                        </p>
-                      </div>
-
-                      <span
-                        className={cn(
-                          "shrink-0 font-mono text-xs font-bold tabular-nums",
-                          entry.signedAmount >= 0
-                            ? "text-primary"
-                            : "text-tertiary",
-                          isReversed && "line-through opacity-60",
-                        )}
-                      >
-                        {formatSignedFinanceCurrency(entry.signedAmount, symbol)}
-                      </span>
-                    </button>
-                  </li>
-                );
-              })}
-            </ul>
+                          {formatSignedFinanceCurrency(
+                            entry.signedAmount,
+                            symbol,
+                          )}
+                        </span>
+                      </button>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
           </section>
         </div>
       </div>

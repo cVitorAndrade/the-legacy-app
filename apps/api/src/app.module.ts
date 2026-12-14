@@ -12,6 +12,7 @@ import { PlayerModule } from './modules/player/player.module';
 import { SeasonModule } from './modules/season/season.module';
 import { CompetitionModule } from './modules/competition/competition.module';
 import { ClubModule } from './modules/club/club.module';
+import { FinanceModule } from './modules/finance/finance.module';
 import { FederationModule } from './modules/federation/federation.module';
 import { FederationAccessModule } from './modules/federation/infrastructure/authorization/federation-access.module';
 import { PrismaFederationAccessChecker } from './modules/federation/infrastructure/authorization/prisma-federation-access-checker.adapter';
@@ -34,6 +35,7 @@ import { PrismaFederationAccessChecker } from './modules/federation/infrastructu
     SeasonModule,
     CompetitionModule,
     ClubModule,
+    FinanceModule,
     FederationModule,
   ],
   controllers: [],

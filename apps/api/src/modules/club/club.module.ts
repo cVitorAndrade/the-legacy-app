@@ -5,6 +5,7 @@ import {
   FindClubsByIdsUseCase,
   GetClubsRosterStatsUseCase,
   ListSeasonClubsUseCase,
+  ListSeasonSquadPayrollUseCase,
 } from './application/use-cases/club-queries/club-queries.use-case';
 import {
   CloseClubManagerTenureUseCase,
@@ -36,6 +37,7 @@ import { PrismaClubRepository } from './infrastructure/database/prisma/repositor
     },
     ProvisionSeasonClubsUseCase,
     ListSeasonClubsUseCase,
+    ListSeasonSquadPayrollUseCase,
     FindClubsByIdsUseCase,
     CountClubsBySeasonsUseCase,
     GetClubsRosterStatsUseCase,
@@ -49,6 +51,7 @@ import { PrismaClubRepository } from './infrastructure/database/prisma/repositor
     ClubManagerTenureRepository,
     ProvisionSeasonClubsUseCase,
     ListSeasonClubsUseCase,
+    ListSeasonSquadPayrollUseCase,
     FindClubsByIdsUseCase,
     CountClubsBySeasonsUseCase,
     GetClubsRosterStatsUseCase,

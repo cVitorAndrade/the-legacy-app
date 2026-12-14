@@ -1,9 +1,11 @@
 "use client";
 
 import {
+  AlertTriangle,
   CheckCircle2,
   Download,
   Eye,
+  Loader2,
   Lock,
   RotateCcw,
   Search,
@@ -24,6 +26,7 @@ import {
   formatFinanceCurrency,
   formatLedgerTimestampBr,
   formatSignedFinanceCurrency,
+  getLedgerCategoryMeta,
   LEDGER_CATEGORY_META,
   LEDGER_GROUP_LABELS,
   type FederationFinancePolicy,
@@ -48,6 +51,11 @@ interface FinancesLedgerViewProps {
   roundFilter: string;
   onRoundFilterChange: (value: string) => void;
   availableRounds: number[];
+  totalFilteredCount: number;
+  hasMoreEntries: boolean;
+  isLoadingMoreEntries: boolean;
+  onLoadMoreEntries: () => Promise<void>;
+  onResetFilters: () => void;
   onInspectEntry: (entryId: string) => void;
   onExportCsv: () => void;
 }
@@ -94,28 +102,67 @@ export function FinancesLedgerView({
   roundFilter,
   onRoundFilterChange,
   availableRounds,
+  totalFilteredCount,
+  hasMoreEntries,
+  isLoadingMoreEntries,
+  onLoadMoreEntries,
+  onResetFilters,
   onInspectEntry,
   onExportCsv,
 }: FinancesLedgerViewProps) {
   const symbol = policy.currencySymbol;
+  const hasActiveFilters =
+    search.trim() !== "" ||
+    directionFilter !== "all" ||
+    groupFilter !== "all" ||
+    roundFilter !== "all";
 
   const filteredNet = entries.reduce((acc, e) => acc + e.signedAmount, 0);
 
   return (
     <div className="flex flex-col gap-5">
       {/* Banner de Integridade Append-Only */}
-      <section className="flex flex-col gap-3 rounded-2xl border border-primary/35 bg-bento-card p-4 sm:flex-row sm:items-center sm:justify-between">
+      <section
+        className={cn(
+          "flex flex-col gap-3 rounded-2xl border bg-bento-card p-4 sm:flex-row sm:items-center sm:justify-between",
+          balances.integrityVerified
+            ? "border-primary/35"
+            : "border-tertiary/55",
+        )}
+      >
         <div className="flex items-start gap-3">
-          <div className="flex size-10 shrink-0 items-center justify-center rounded-xl border border-primary/40 bg-primary/12 text-primary">
-            <ShieldCheck className="size-5" aria-hidden="true" />
+          <div
+            className={cn(
+              "flex size-10 shrink-0 items-center justify-center rounded-xl border",
+              balances.integrityVerified
+                ? "border-primary/40 bg-primary/12 text-primary"
+                : "border-tertiary/50 bg-tertiary/12 text-tertiary",
+            )}
+          >
+            {balances.integrityVerified ? (
+              <ShieldCheck className="size-5" aria-hidden="true" />
+            ) : (
+              <AlertTriangle className="size-5" aria-hidden="true" />
+            )}
           </div>
           <div className="space-y-0.5">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="font-heading text-xs font-black uppercase tracking-widest text-foreground">
                 Livro-Razão Imutável (Append-Only)
               </h2>
-              <span className="inline-flex items-center gap-1 rounded-sm border border-primary/40 bg-primary/12 px-2 py-0.5 font-mono text-[10px] font-bold text-primary">
-                <CheckCircle2 className="size-3" aria-hidden="true" />
+              <span
+                className={cn(
+                  "inline-flex items-center gap-1 rounded-sm border px-2 py-0.5 font-mono text-[10px] font-bold",
+                  balances.integrityVerified
+                    ? "border-primary/40 bg-primary/12 text-primary"
+                    : "border-tertiary/55 bg-tertiary/12 text-tertiary",
+                )}
+              >
+                {balances.integrityVerified ? (
+                  <CheckCircle2 className="size-3" aria-hidden="true" />
+                ) : (
+                  <AlertTriangle className="size-3" aria-hidden="true" />
+                )}
                 <span>
                   {balances.integrityVerified
                     ? "Saldo == Soma dos Lançamentos"
@@ -258,9 +305,10 @@ export function FinancesLedgerView({
 
           <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-muted-foreground tabular-nums">
             <span>
-              Exibindo <strong className="text-foreground">{entries.length}</strong>{" "}
-              de {balances.entriesCount} lançamentos • {balances.reversalsCount}{" "}
-              estorno(s)
+              Exibindo{" "}
+              <strong className="text-foreground">{entries.length}</strong> de{" "}
+              {totalFilteredCount > 0 ? totalFilteredCount : balances.entriesCount}{" "}
+              lançamentos • {balances.reversalsCount} estorno(s)
             </span>
             <span>
               Resultado do filtro:{" "}
@@ -308,7 +356,7 @@ export function FinancesLedgerView({
             </thead>
             <tbody className="divide-y divide-border/55 text-xs">
               {entries.map((entry) => {
-                const meta = LEDGER_CATEGORY_META[entry.category];
+                const meta = getLedgerCategoryMeta(entry.category);
                 const isReversed = balances.reversedEntryIds.has(entry.id);
                 const isReversal = entry.category === "reversal";
                 const runningBalance =
@@ -419,13 +467,53 @@ export function FinancesLedgerView({
                     colSpan={7}
                     className="px-6 py-10 text-center font-sans text-xs text-muted-foreground"
                   >
-                    Nenhum lançamento encontrado com os filtros aplicados.
+                    <div className="flex flex-col items-center gap-3">
+                      <p>
+                        Nenhum lançamento encontrado com os filtros aplicados.
+                      </p>
+                      {hasActiveFilters && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={onResetFilters}
+                          className="h-8 cursor-pointer border-border/80 bg-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-secondary/55 hover:text-secondary"
+                        >
+                          Limpar Filtros
+                        </Button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               )}
             </tbody>
           </table>
         </div>
+
+        {hasMoreEntries && (
+          <div className="flex items-center justify-center border-t border-border/75 bg-card/50 px-5 py-3.5">
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isLoadingMoreEntries}
+              onClick={() => void onLoadMoreEntries()}
+              className="h-8 cursor-pointer gap-2 border-secondary/50 bg-secondary/10 px-4 font-heading text-[10px] font-bold uppercase tracking-widest text-secondary hover:bg-secondary/20 hover:text-secondary"
+            >
+              {isLoadingMoreEntries && (
+                <Loader2
+                  className="size-3.5 motion-safe:animate-spin"
+                  aria-hidden="true"
+                />
+              )}
+              <span>
+                {isLoadingMoreEntries
+                  ? "Carregando lançamentos..."
+                  : "Carregar mais lançamentos"}
+              </span>
+            </Button>
+          </div>
+        )}
       </section>
     </div>
   );

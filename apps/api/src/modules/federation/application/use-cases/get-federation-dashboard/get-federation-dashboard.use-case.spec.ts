@@ -12,6 +12,7 @@ import { FederationMember } from 'src/modules/federation/domain/entities/federat
 import { Federation } from 'src/modules/federation/domain/entities/federation.entity';
 import { FederationMemberRepository } from 'src/modules/federation/domain/repositories/federation-member.repository';
 import { FederationRepository } from 'src/modules/federation/domain/repositories/federation.repository';
+import { ListFederationClubAccountsUseCase } from 'src/modules/finance/application/use-cases/list-federation-club-accounts/list-federation-club-accounts.use-case';
 import { SeasonSummaryDto } from 'src/modules/season/application/dtos/season-summary.dto';
 import { FindActiveSeasonByFederationUseCase } from 'src/modules/season/application/use-cases/find-active-season-by-federation/find-active-season-by-federation.use-case';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
@@ -23,6 +24,7 @@ describe('GetFederationDashboardUseCase', () => {
   const findSeason = jest.fn();
   const listComps = jest.fn();
   const listClubs = jest.fn();
+  const listClubAccounts = jest.fn().mockResolvedValue(new Map());
   const getRosterStats = jest.fn();
   const listAuditLogs = jest.fn();
 
@@ -34,12 +36,16 @@ describe('GetFederationDashboardUseCase', () => {
     { execute: findSeason } as unknown as FindActiveSeasonByFederationUseCase,
     { execute: listComps } as unknown as ListSeasonCompetitionsUseCase,
     { execute: listClubs } as unknown as ListSeasonClubsUseCase,
+    {
+      execute: listClubAccounts,
+    } as unknown as ListFederationClubAccountsUseCase,
     { execute: getRosterStats } as unknown as GetClubsRosterStatsUseCase,
     { execute: listAuditLogs } as unknown as ListFederationAuditLogsUseCase,
   );
 
   beforeEach(() => {
     jest.clearAllMocks();
+    listClubAccounts.mockResolvedValue(new Map());
   });
 
   it('lança FederationNotFoundError quando a federação não existe ou o usuário não pertence a ela (sem consultar temporada nem auditoria)', async () => {
@@ -203,5 +209,180 @@ describe('GetFederationDashboardUseCase', () => {
       ['club-1'],
       ['season-1'],
     );
+  });
+
+  it('FIN-LED-05 & PLT-TEN-02: exibe saldo real da conta financeira e mascara saldo de rivais quando balanceVisibility=club_and_admins', async () => {
+    const fed = new Federation(
+      {
+        ownerId: 'u-owner',
+        name: 'Liga Fechada',
+        slug: 'liga-fechada',
+        visibility: 'private',
+        status: 'open',
+        patchUsed: 'PES 6 Vanilla',
+        currencySymbol: '€',
+        currencyPreset: 'EUR',
+        clubAssignmentMode: 'self_pick',
+        clubAssignmentPolicy: {
+          mode: 'self_pick',
+          allowPreferenceList: false,
+          hidePreDrawnRoster: false,
+          respectDivisionsOnDraw: true,
+          allowWaitlistWhenFull: true,
+          allowSpectatorOrAdminWithoutClub: true,
+        },
+      },
+      'fed-1',
+    );
+    const season: SeasonSummaryDto = {
+      id: 'season-1',
+      federationId: 'fed-1',
+      number: 1,
+      name: 'Temporada 01',
+      status: 'active',
+      launchMode: 'active_season',
+      rulesVersion: 1,
+      setupConfig: {},
+      financesConfig: { balanceVisibility: 'club_and_admins' },
+      operationsConfig: {},
+      draftConfig: { seed: 'SEED-1' },
+      createdAt: new Date(),
+    };
+    const club1: ClubSummaryDto = {
+      id: 'club-1',
+      federationId: 'fed-1',
+      seasonId: 'season-1',
+      divisionCompetitionId: 'div-1',
+      optClubIndex: 0,
+      name: 'Arsenal',
+      abbreviation: 'ASN',
+      logoUrl: null,
+      primaryColor: null,
+      secondaryColor: null,
+      initialBudget: 50_000_000n,
+      isEconomyFrozen: false,
+      version: 1,
+    };
+    const club2: ClubSummaryDto = {
+      ...club1,
+      id: 'club-2',
+      optClubIndex: 1,
+      name: 'Chelsea',
+      abbreviation: 'CHE',
+    };
+
+    findFedWithOwner.mockResolvedValueOnce({
+      federation: fed,
+      ownerName: 'Admin',
+    });
+    findMembers.mockResolvedValueOnce([
+      {
+        member: new FederationMember(
+          {
+            federationId: 'fed-1',
+            userId: 'u-member',
+            clubId: 'club-1',
+            role: FederationMemberRole.MEMBER,
+            status: 'bound',
+          },
+          'mem-1',
+        ),
+        userName: 'Membro',
+        username: 'membro',
+      },
+    ]);
+    findSeason.mockResolvedValueOnce(season);
+    listAuditLogs.mockResolvedValueOnce([
+      new AuditLog(
+        {
+          federationId: 'fed-1',
+          actorUserId: 'u-owner',
+          action: 'FINANCE_ADMIN_ADJUSTMENT_POSTED',
+          entityType: 'club_financial_account',
+          entityId: 'club-2',
+          metadata: {
+            actorName: 'Admin',
+            summary: 'Crédito sigiloso de € 50M em Chelsea',
+          },
+        },
+        'aud-rival',
+      ),
+      new AuditLog(
+        {
+          federationId: 'fed-1',
+          actorUserId: 'u-owner',
+          action: 'FINANCE_ADMIN_ADJUSTMENT_POSTED',
+          entityType: 'club_financial_account',
+          entityId: 'club-1',
+          metadata: {
+            actorName: 'Admin',
+            summary: 'Bônus em Arsenal',
+          },
+        },
+        'aud-own',
+      ),
+      new AuditLog(
+        {
+          federationId: 'fed-1',
+          actorUserId: 'u-owner',
+          action: 'FEDERATION_DEPLOYED',
+          entityType: 'Federation',
+          entityId: 'fed-1',
+        },
+        'aud-deploy',
+      ),
+    ]);
+    listClubAccounts.mockResolvedValueOnce(
+      new Map([
+        [
+          'club-1',
+          {
+            clubId: 'club-1',
+            accountingBalance: 65_000_000n,
+            availableBalance: 60_000_000n,
+            escrowReserved: 5_000_000n,
+            lastSequence: 4,
+            currentRoundNumber: 1,
+            version: 4,
+          },
+        ],
+        [
+          'club-2',
+          {
+            clubId: 'club-2',
+            accountingBalance: 99_000_000n,
+            availableBalance: 99_000_000n,
+            escrowReserved: 0n,
+            lastSequence: 2,
+            currentRoundNumber: 1,
+            version: 2,
+          },
+        ],
+      ]),
+    );
+    listComps.mockResolvedValueOnce([]);
+    listClubs.mockResolvedValueOnce([club1, club2]);
+    getRosterStats.mockResolvedValueOnce(new Map());
+
+    const res = await useCase.execute({
+      federationId: 'fed-1',
+      userId: 'u-member',
+    });
+
+    const own = res.clubs.find((c) => c.id === 'club-1')!;
+    const rival = res.clubs.find((c) => c.id === 'club-2')!;
+    expect(own.isBudgetMasked).toBe(false);
+    expect(own.budget).toBe(65_000_000);
+    expect(own.availableBalance).toBe(60_000_000);
+    expect(own.escrowReserved).toBe(5_000_000);
+    expect(rival.isBudgetMasked).toBe(true);
+    expect(rival.budget).toBe(0);
+    expect(rival.availableBalance).toBeNull();
+    expect(rival.escrowReserved).toBeNull();
+    // Log financeiro de club-2 não vaza para MEMBER em club_and_admins
+    expect(res.recentAuditLogs.map((l) => l.id)).toEqual([
+      'aud-own',
+      'aud-deploy',
+    ]);
   });
 });

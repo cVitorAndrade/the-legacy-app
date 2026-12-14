@@ -34,6 +34,7 @@ model User {
   resolvedPreferenceReqs    ClubPreferenceRequest[]      @relation("PreferenceRequestResolver")
   reviewedChangeRequests    ClubChangeRequest[]          @relation("ChangeRequestReviewer")
   executedClubDrawSessions  ClubDrawSession[]            @relation("ClubDrawExecutor")
+  authoredLedgerEntries     FinancialLedgerEntry[]       @relation("LedgerEntryActor")
 
   @@map("users")
 }
@@ -192,8 +193,11 @@ model Federation {
   qualificationRules CompetitionQualificationRule[]
   clubs              Club[]
   seasonClubs        SeasonClub[]
-  players            Player[]
-  clubPlayers        ClubPlayer[]
+  players                Player[]
+  clubPlayers            ClubPlayer[]
+  clubFinancialAccounts     ClubFinancialAccount[]
+  financialLedgerEntries    FinancialLedgerEntry[]
+  financeIdempotencyRecords FinanceIdempotencyRecord[]
 
   @@index([ownerId])
   @@index([optSnapshotId])
@@ -443,8 +447,9 @@ model Season {
   startedTenures     ClubManagerTenure[]     @relation("TenureStartedSeason")
   endedTenures       ClubManagerTenure[]     @relation("TenureEndedSeason")
   preferenceRequests ClubPreferenceRequest[]
-  clubChangeRequests ClubChangeRequest[]
-  clubDrawSessions   ClubDrawSession[]
+  clubChangeRequests     ClubChangeRequest[]
+  clubDrawSessions       ClubDrawSession[]
+  financialLedgerEntries FinancialLedgerEntry[]
 
   @@unique([federationId, number])
   @@index([federationId, status])
@@ -588,6 +593,8 @@ model Club {
   assignedPreferenceReqs    ClubPreferenceRequest[] @relation("PreferenceAssignedClub")
   currentClubChangeRequests ClubChangeRequest[]     @relation("ChangeRequestCurrentClub")
   targetClubChangeRequests  ClubChangeRequest[]     @relation("ChangeRequestTargetClub")
+  financialAccount          ClubFinancialAccount?
+  financialLedgerEntries    FinancialLedgerEntry[]
 
   @@unique([federationId, optClubIndex])
   @@index([federationId])
@@ -684,4 +691,78 @@ model ClubPlayer {
   @@index([federationId, seasonId, clubId])
   @@index([loanFromClubId])
   @@map("club_players")
+}
+
+model ClubFinancialAccount {
+  id                 String   @id
+  federationId       String
+  clubId             String   @unique
+  accountingBalance  BigInt   @default(0)
+  availableBalance   BigInt   @default(0)
+  escrowReserved     BigInt   @default(0)
+  lastSequence       Int      @default(0)
+  currentRoundNumber Int      @default(0)
+  version            Int      @default(1)
+  createdAt          DateTime @db.Timestamptz(3)
+  updatedAt          DateTime @updatedAt @db.Timestamptz(3)
+
+  federation Federation @relation(fields: [federationId], references: [id], onDelete: Restrict)
+  club       Club       @relation(fields: [clubId], references: [id], onDelete: Restrict)
+
+  @@index([federationId])
+  @@index([federationId, clubId])
+  @@map("club_financial_accounts")
+}
+
+model FinancialLedgerEntry {
+  id                 String   @id
+  federationId       String
+  clubId             String
+  seasonId           String
+  sequence           Int
+  direction          String
+  amount             BigInt
+  signedAmount       BigInt
+  escrowDelta        BigInt   @default(0)
+  category           String
+  description        String
+  causeRef           String
+  counterpartyLabel  String
+  actorUserId        String?
+  actorRole          String
+  idempotencyKey     String   @unique
+  requestPayloadHash String
+  reversedEntryId    String?
+  roundNumber        Int?
+  metadata           Json     @default("{}")
+  createdAt          DateTime @db.Timestamptz(3)
+
+  federation    Federation             @relation(fields: [federationId], references: [id], onDelete: Restrict)
+  club          Club                   @relation(fields: [clubId], references: [id], onDelete: Restrict)
+  season        Season                 @relation(fields: [seasonId], references: [id], onDelete: Restrict)
+  actorUser     User?                  @relation("LedgerEntryActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+  reversedEntry FinancialLedgerEntry?  @relation("LedgerReversal", fields: [reversedEntryId], references: [id], onDelete: Restrict)
+  reversals     FinancialLedgerEntry[] @relation("LedgerReversal")
+
+  @@unique([clubId, sequence])
+  @@index([federationId, clubId, sequence])
+  @@index([federationId, seasonId, clubId, sequence])
+  @@index([federationId, category])
+  @@index([actorUserId])
+  @@index([seasonId])
+  @@map("financial_ledger_entries")
+}
+
+model FinanceIdempotencyRecord {
+  idempotencyKey     String   @id
+  federationId       String
+  operation          String
+  requestPayloadHash String
+  responseJson       Json
+  createdAt          DateTime @db.Timestamptz(3)
+
+  federation Federation @relation(fields: [federationId], references: [id], onDelete: Restrict)
+
+  @@index([federationId, createdAt])
+  @@map("finance_idempotency_records")
 }

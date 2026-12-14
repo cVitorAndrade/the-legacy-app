@@ -7,6 +7,7 @@ import {
   FindClubsByIdsUseCase,
   GetClubsRosterStatsUseCase,
   ListSeasonClubsUseCase,
+  ListSeasonSquadPayrollUseCase,
 } from './club-queries.use-case';
 
 describe('Club Query Use Cases', () => {
@@ -36,6 +37,7 @@ describe('Club Query Use Cases', () => {
     .fn()
     .mockResolvedValue(new Map([['season-1', 1]]));
   const getRosterStatsByClubIds = jest.fn().mockResolvedValue(new Map());
+  const listSeasonPayrollPlayers = jest.fn().mockResolvedValue([]);
 
   const clubRepo = {
     createMany: jest.fn(),
@@ -51,6 +53,7 @@ describe('Club Query Use Cases', () => {
   const clubPlayerRepo = {
     createMany: jest.fn(),
     getRosterStatsByClubIds,
+    listSeasonPayrollPlayers,
   } as ClubPlayerRepository;
 
   it('propaga federationId/federationIds em todas as consultas e projeta ClubSummaryDto com dados de SeasonClub', async () => {
@@ -92,5 +95,11 @@ describe('Club Query Use Cases', () => {
       ['club-1'],
       ['season-1'],
     );
+
+    const payrollUc = new ListSeasonSquadPayrollUseCase(clubPlayerRepo);
+    await payrollUc.execute('fed-1', 'season-1', ['club-1']);
+    expect(listSeasonPayrollPlayers).toHaveBeenCalledWith('fed-1', 'season-1', [
+      'club-1',
+    ]);
   });
 });

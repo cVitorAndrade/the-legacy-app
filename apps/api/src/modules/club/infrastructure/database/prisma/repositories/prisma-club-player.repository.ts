@@ -4,6 +4,7 @@ import {
   ClubPlayerRepository,
   ClubRosterHighlight,
   ClubRosterStats,
+  ClubSquadPayrollPlayerRecord,
 } from 'src/modules/club/domain/repositories/club-player.repository';
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
 import { PrismaClubPlayerMapper } from '../mappers/prisma-club-player.mapper';
@@ -104,5 +105,54 @@ export class PrismaClubPlayerRepository implements ClubPlayerRepository {
     }
 
     return statsMap;
+  }
+
+  async listSeasonPayrollPlayers(
+    federationId: string,
+    seasonId: string,
+    clubIds?: string[],
+  ): Promise<ClubSquadPayrollPlayerRecord[]> {
+    if (clubIds && clubIds.length === 0) {
+      return [];
+    }
+
+    const rows = await this.prismaService.clubPlayer.findMany({
+      where: {
+        federationId,
+        seasonId,
+        ...(clubIds ? { clubId: { in: clubIds } } : {}),
+      },
+      include: {
+        player: {
+          select: {
+            id: true,
+            name: true,
+            registeredPosition: true,
+            overall: true,
+            age: true,
+          },
+        },
+      },
+      orderBy: [
+        { clubId: 'asc' },
+        { player: { overall: 'desc' } },
+        { shirtNumber: 'asc' },
+      ],
+    });
+
+    return rows.map((row) => ({
+      clubId: row.clubId,
+      playerId: row.player.id,
+      shirtNumber: row.shirtNumber,
+      name: row.player.name,
+      registeredPosition: row.player.registeredPosition,
+      overall: row.player.overall,
+      age: row.player.age,
+      salary: row.salary,
+      acquiredPrice: row.acquiredPrice,
+      isOnLoan: row.isOnLoan,
+      loanFromClubId: row.loanFromClubId,
+      isPreAllocated: row.isPreAllocated,
+    }));
   }
 }

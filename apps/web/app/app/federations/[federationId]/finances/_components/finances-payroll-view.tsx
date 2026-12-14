@@ -14,12 +14,14 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { Button } from "@repo/ui/components/ui/button";
 import { Input } from "@repo/ui/components/ui/input";
 import { cn } from "@repo/ui/lib/utils";
 import {
   getPlayerPositionStyle,
   getRatingTextColor,
 } from "../../../../../../lib/utils";
+import type { PayrollContractOrigin } from "../../../../../../types/finances";
 import type { PositionCategory } from "../../../../../../types/players";
 import {
   formatFinanceCompact,
@@ -36,7 +38,7 @@ interface FinancesPayrollViewProps {
   currentRoundNumber: number;
 }
 
-type PayrollFilter = "ALL" | PositionCategory | "LISTED";
+type PayrollFilter = "ALL" | PositionCategory;
 
 const SECTOR_BAR_COLORS: Record<PositionCategory, string> = {
   GK: "bg-pos-goalkeeper",
@@ -45,16 +47,19 @@ const SECTOR_BAR_COLORS: Record<PositionCategory, string> = {
   FWD: "bg-pos-forward",
 };
 
-const LISTING_LABELS: Record<string, { label: string; className: string }> = {
-  none: {
-    label: "Inegociável",
+const CONTRACT_ORIGIN_META: Record<
+  PayrollContractOrigin,
+  { label: string; className: string }
+> = {
+  draft: {
+    label: "Draft",
+    className: "border-primary/45 bg-primary/12 text-primary",
+  },
+  pre_allocated: {
+    label: "Pré-Alocado",
     className: "border-border/75 bg-background/70 text-muted-foreground",
   },
-  for_sale: {
-    label: "À Venda",
-    className: "border-quaternary/55 bg-quaternary/12 text-quaternary",
-  },
-  for_loan: {
+  loan: {
     label: "Empréstimo",
     className: "border-secondary/55 bg-secondary/12 text-secondary",
   },
@@ -81,9 +86,7 @@ export function FinancesPayrollView({
   const filteredRows = useMemo(() => {
     const query = search.trim().toLowerCase();
     return payroll.players.filter((row) => {
-      if (filter === "LISTED") {
-        if (row.transferListing === "none") return false;
-      } else if (filter !== "ALL" && row.positionCategory !== filter) {
+      if (filter !== "ALL" && row.positionCategory !== filter) {
         return false;
       }
       if (!query) return true;
@@ -95,6 +98,8 @@ export function FinancesPayrollView({
       );
     });
   }, [payroll.players, search, filter]);
+
+  const hasActiveFilters = search.trim() !== "" || filter !== "ALL";
 
   return (
     <div className="flex flex-col gap-5">
@@ -209,7 +214,7 @@ export function FinancesPayrollView({
         <div className="rounded-2xl border border-border/80 bg-bento-card p-4">
           <div className="flex items-center justify-between gap-2">
             <span className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-              Patrimônio &amp; Multas
+              Valor Estimado do Elenco
             </span>
             <TrendingUp className="size-4 text-primary" aria-hidden="true" />
           </div>
@@ -217,8 +222,9 @@ export function FinancesPayrollView({
             {formatFinanceCompact(payroll.totalMarketValue, symbol)}
           </p>
           <p className="mt-2 font-mono text-[10px] text-muted-foreground tabular-nums">
-            Soma multas:{" "}
-            {formatFinanceCompact(payroll.totalReleaseClauses, symbol)}
+            {payroll.totalPlayersCount}{" "}
+            {payroll.totalPlayersCount === 1 ? "atleta" : "atletas"} •
+            referência OVR
           </p>
         </div>
       </div>
@@ -324,44 +330,50 @@ export function FinancesPayrollView({
             </span>
           </div>
 
-          <ol className="divide-y divide-border/55">
-            {payroll.topEarners.map((player, index) => {
-              const posStyle = getPlayerPositionStyle(player.position);
-              return (
-                <li
-                  key={player.playerId}
-                  className="flex items-center justify-between gap-3 px-5 py-3 tabular-nums"
-                >
-                  <div className="flex min-w-0 items-center gap-2.5">
-                    <span className="w-4 font-mono text-xs font-bold text-muted-foreground">
-                      {index + 1}.
-                    </span>
-                    <span
-                      className={cn(
-                        "rounded-sm border px-1.5 py-0.5 font-heading text-[9px] font-bold uppercase",
-                        posStyle.bg,
-                        posStyle.border,
-                        posStyle.text,
-                      )}
-                    >
-                      {player.position}
-                    </span>
-                    <div className="min-w-0">
-                      <p className="truncate font-heading text-xs font-black uppercase text-foreground">
-                        {player.name}
-                      </p>
-                      <p className="font-mono text-[10px] text-muted-foreground">
-                        OVR {player.overall} • {player.payrollSharePercent}%
-                      </p>
+          {payroll.topEarners.length === 0 ? (
+            <p className="px-5 py-8 text-center font-sans text-xs text-muted-foreground">
+              Nenhum atleta vinculado ao elenco nesta temporada.
+            </p>
+          ) : (
+            <ol className="divide-y divide-border/55">
+              {payroll.topEarners.map((player, index) => {
+                const posStyle = getPlayerPositionStyle(player.position);
+                return (
+                  <li
+                    key={player.playerId}
+                    className="flex items-center justify-between gap-3 px-5 py-3 tabular-nums"
+                  >
+                    <div className="flex min-w-0 items-center gap-2.5">
+                      <span className="w-4 font-mono text-xs font-bold text-muted-foreground">
+                        {index + 1}.
+                      </span>
+                      <span
+                        className={cn(
+                          "rounded-sm border px-1.5 py-0.5 font-heading text-[9px] font-bold uppercase",
+                          posStyle.bg,
+                          posStyle.border,
+                          posStyle.text,
+                        )}
+                      >
+                        {player.position}
+                      </span>
+                      <div className="min-w-0">
+                        <p className="truncate font-heading text-xs font-black uppercase text-foreground">
+                          {player.name}
+                        </p>
+                        <p className="font-mono text-[10px] text-muted-foreground">
+                          OVR {player.overall} • {player.payrollSharePercent}%
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                  <span className="shrink-0 font-mono text-xs font-bold text-quaternary">
-                    {formatFinanceCompact(player.roundSalary, symbol)}
-                  </span>
-                </li>
-              );
-            })}
-          </ol>
+                    <span className="shrink-0 font-mono text-xs font-bold text-quaternary">
+                      {formatFinanceCompact(player.roundSalary, symbol)}
+                    </span>
+                  </li>
+                );
+              })}
+            </ol>
+          )}
         </section>
 
         {/* Tabela de Faixas OVR → Salário da Federação */}
@@ -458,7 +470,6 @@ export function FinancesPayrollView({
                   { value: "DEF", label: "DEF" },
                   { value: "MID", label: "MID" },
                   { value: "FWD", label: "FWD" },
-                  { value: "LISTED", label: "Negociáveis" },
                 ] as const
               ).map((item) => (
                 <button
@@ -506,7 +517,7 @@ export function FinancesPayrollView({
                   Valor Mercado
                 </th>
                 <th scope="col" className="px-3 py-3">
-                  Vitrine
+                  Origem
                 </th>
                 <th scope="col" className="px-4 py-3 text-right">
                   Elenco
@@ -516,8 +527,9 @@ export function FinancesPayrollView({
             <tbody className="divide-y divide-border/55 text-xs tabular-nums">
               {filteredRows.map((row) => {
                 const posStyle = getPlayerPositionStyle(row.position);
-                const listingMeta =
-                  LISTING_LABELS[row.transferListing] ?? LISTING_LABELS.none!;
+                const originMeta =
+                  CONTRACT_ORIGIN_META[row.contractOrigin] ??
+                  CONTRACT_ORIGIN_META.pre_allocated;
 
                 return (
                   <tr
@@ -544,8 +556,7 @@ export function FinancesPayrollView({
                             {row.name}
                           </p>
                           <p className="font-mono text-[10px] text-muted-foreground">
-                            {row.age} anos • {row.contractSeasonsLeft} temp. •{" "}
-                            {row.goalsSeason}G {row.assistsSeason}A
+                            {row.age} anos • {originMeta.label}
                           </p>
                         </div>
                       </div>
@@ -585,16 +596,17 @@ export function FinancesPayrollView({
                       <span
                         className={cn(
                           "inline-block rounded-sm border px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider",
-                          listingMeta.className,
+                          originMeta.className,
                         )}
                       >
-                        {listingMeta.label}
+                        {originMeta.label}
                       </span>
                     </td>
 
                     <td className="px-4 py-3 text-right">
                       <Link
                         href={`/app/federations/${federationId}/squad?tab=roster`}
+                        aria-label={`Gerir ${row.name} no elenco`}
                         className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-card px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider text-foreground transition-colors hover:border-primary/55 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
                         <span>Gerir</span>
@@ -611,7 +623,23 @@ export function FinancesPayrollView({
                     colSpan={8}
                     className="px-6 py-10 text-center font-sans text-xs text-muted-foreground"
                   >
-                    Nenhum atleta encontrado com os filtros aplicados.
+                    <div className="flex flex-col items-center gap-3">
+                      <p>Nenhum atleta encontrado com os filtros aplicados.</p>
+                      {hasActiveFilters && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setSearch("");
+                            setFilter("ALL");
+                          }}
+                          className="h-8 cursor-pointer border-border/80 bg-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-quaternary/55 hover:text-quaternary"
+                        >
+                          Limpar Filtros
+                        </Button>
+                      )}
+                    </div>
                   </td>
                 </tr>
               )}

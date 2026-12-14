@@ -1,19 +1,14 @@
 import { Suspense } from "react";
-import { getCatalogOnboardingScenarioById } from "../onboarding/_components/onboarding-mock-data";
 import { FinancesPageShell } from "./_components/finances-page-shell";
 
 interface FederationFinancesPageProps {
   params: Promise<{ federationId: string }>;
-  searchParams: Promise<{ tab?: string }>;
 }
 
 export default async function FederationFinancesPage({
   params,
-  searchParams,
 }: FederationFinancesPageProps) {
   const { federationId } = await params;
-  const { tab } = await searchParams;
-  const initialScenario = getCatalogOnboardingScenarioById(federationId);
 
   return (
     <Suspense
@@ -27,12 +22,7 @@ export default async function FederationFinancesPage({
         </div>
       }
     >
-      <FinancesPageShell
-        key={federationId}
-        federationId={federationId}
-        initialScenario={initialScenario}
-        initialTab={tab ?? null}
-      />
+      <FinancesPageShell key={federationId} federationId={federationId} />
     </Suspense>
   );
 }

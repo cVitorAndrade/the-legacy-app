@@ -13,6 +13,12 @@ import {
 import { FederationMemberRepository } from 'src/modules/federation/domain/repositories/federation-member.repository';
 import { FederationRepository } from 'src/modules/federation/domain/repositories/federation.repository';
 import { shouldMaskClubRoster } from 'src/modules/federation/domain/services/roster-visibility.service';
+import { ListFederationClubAccountsUseCase } from 'src/modules/finance/application/use-cases/list-federation-club-accounts/list-federation-club-accounts.use-case';
+import {
+  canViewerSeeClubFinance,
+  canViewerSeeFinanceAuditLog,
+} from 'src/modules/finance/domain/services/finance-policy.service';
+import { bigIntToSafeMonetaryNumber } from 'src/modules/finance/domain/value-objects/money.vo';
 import { FindActiveSeasonByFederationUseCase } from 'src/modules/season/application/use-cases/find-active-season-by-federation/find-active-season-by-federation.use-case';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
 import {
@@ -35,6 +41,9 @@ export interface FederationDashboardClubItem {
   divisionName: string;
   divisionLevel: number;
   budget: number;
+  isBudgetMasked: boolean;
+  availableBalance: number | null;
+  escrowReserved: number | null;
   currencySymbol: string;
   averageOvr: number | null;
   squadCount: number;
@@ -122,16 +131,6 @@ export interface FederationDashboardResponse {
   }>;
 }
 
-function toSafeMonetaryNumber(value: bigint): number {
-  const numeric = Number(value);
-  if (!Number.isSafeInteger(numeric)) {
-    throw new RangeError(
-      `Valor monetário ${value.toString()} excede Number.MAX_SAFE_INTEGER.`,
-    );
-  }
-  return numeric;
-}
-
 function formatAuditSummary(action: string, entityType: string): string {
   switch (action) {
     case 'FEDERATION_DEPLOYED':
@@ -153,6 +152,7 @@ export class GetFederationDashboardUseCase {
     private readonly findActiveSeasonByFederationUseCase: FindActiveSeasonByFederationUseCase,
     private readonly listSeasonCompetitionsUseCase: ListSeasonCompetitionsUseCase,
     private readonly listSeasonClubsUseCase: ListSeasonClubsUseCase,
+    private readonly listFederationClubAccountsUseCase: ListFederationClubAccountsUseCase,
     private readonly getClubsRosterStatsUseCase: GetClubsRosterStatsUseCase,
     private readonly listFederationAuditLogsUseCase: ListFederationAuditLogsUseCase,
   ) {}
@@ -179,12 +179,13 @@ export class GetFederationDashboardUseCase {
       throw new FederationNotFoundError();
     }
 
-    const [season, auditLogs] = await Promise.all([
+    const [season, auditLogs, clubAccountsById] = await Promise.all([
       this.findActiveSeasonByFederationUseCase.execute(federation.id),
       this.listFederationAuditLogsUseCase.execute({
         federationId: federation.id,
         limit: 15,
       }),
+      this.listFederationClubAccountsUseCase.execute(federation.id),
     ]);
 
     const [competitions, seasonClubs] = season
@@ -234,12 +235,29 @@ export class GetFederationDashboardUseCase {
 
     const isPreDrawnRoster = !deriveIsLiveDraftPending(season);
     const currencySymbol = federation.currencySymbol;
+    const balanceVisibility =
+      season?.financesConfig?.['balanceVisibility'] === 'club_and_admins'
+        ? 'club_and_admins'
+        : 'public';
     const clubs: FederationDashboardClubItem[] = seasonClubs.map((club) => {
       const division = club.divisionCompetitionId
         ? (divisionById.get(club.divisionCompetitionId) ?? null)
         : null;
       const manager = memberByClubId.get(club.id) ?? null;
       const rosterStats = rosterStatsByClub.get(club.id);
+      const financialAccount = clubAccountsById.get(club.id) ?? null;
+      // Regra: PLT-TEN-02 / balanceVisibility — mascara saldo real de rivais quando política for club_and_admins
+      const canSeeBalance = canViewerSeeClubFinance({
+        balanceVisibility,
+        viewerRole: currentMember.member.role,
+        viewerClubId: currentMember.member.clubId,
+        targetClubId: club.id,
+      });
+      const liveAccountingBalance =
+        financialAccount?.accountingBalance ?? club.initialBudget;
+      const liveAvailableBalance =
+        financialAccount?.availableBalance ?? club.initialBudget;
+      const liveEscrowReserved = financialAccount?.escrowReserved ?? 0n;
       // Regra: FED-MEM-02 — garante que GET /dashboard respeita hidePreDrawnRoster server-side
       const maskRoster = shouldMaskClubRoster({
         hidePreDrawnRoster: federation.clubAssignmentPolicy.hidePreDrawnRoster,
@@ -259,7 +277,16 @@ export class GetFederationDashboardUseCase {
         divisionName:
           division?.name ?? divisions[0]?.name ?? 'Divisão Principal',
         divisionLevel: division?.divisionLevel ?? 1,
-        budget: toSafeMonetaryNumber(club.initialBudget),
+        budget: canSeeBalance
+          ? bigIntToSafeMonetaryNumber(liveAccountingBalance)
+          : 0,
+        isBudgetMasked: !canSeeBalance,
+        availableBalance: canSeeBalance
+          ? bigIntToSafeMonetaryNumber(liveAvailableBalance)
+          : null,
+        escrowReserved: canSeeBalance
+          ? bigIntToSafeMonetaryNumber(liveEscrowReserved)
+          : null,
         currencySymbol,
         averageOvr: maskRoster ? null : (rosterStats?.averageOvr ?? null),
         squadCount: rosterStats?.squadCount ?? 0,
@@ -351,27 +378,39 @@ export class GetFederationDashboardUseCase {
         vacantClubs,
         occupancyPercent,
       },
-      recentAuditLogs: auditLogs.map((log) => {
-        const metadata = log.metadata ?? {};
-        const actor =
-          (log.actorUserId
-            ? memberByUserId.get(log.actorUserId)?.userName
-            : undefined) ??
-          (typeof metadata['actorName'] === 'string'
-            ? metadata['actorName']
-            : 'Sistema');
-        const summary =
-          typeof metadata['summary'] === 'string'
-            ? metadata['summary']
-            : formatAuditSummary(log.action, log.entityType);
-        return {
-          id: log.id,
-          action: log.action,
-          actorName: actor,
-          summary,
-          timestampIso: log.createdAt.toISOString(),
-        };
-      }),
+      recentAuditLogs: auditLogs
+        .filter((log) =>
+          canViewerSeeFinanceAuditLog({
+            action: log.action,
+            entityType: log.entityType,
+            entityId: log.entityId,
+            metadata: log.metadata,
+            balanceVisibility,
+            viewerRole: currentMember.member.role,
+            viewerClubId: currentMember.member.clubId,
+          }),
+        )
+        .map((log) => {
+          const metadata = log.metadata ?? {};
+          const actor =
+            (log.actorUserId
+              ? memberByUserId.get(log.actorUserId)?.userName
+              : undefined) ??
+            (typeof metadata['actorName'] === 'string'
+              ? metadata['actorName']
+              : 'Sistema');
+          const summary =
+            typeof metadata['summary'] === 'string'
+              ? metadata['summary']
+              : formatAuditSummary(log.action, log.entityType);
+          return {
+            id: log.id,
+            action: log.action,
+            actorName: actor,
+            summary,
+            timestampIso: log.createdAt.toISOString(),
+          };
+        }),
     };
   }
 }

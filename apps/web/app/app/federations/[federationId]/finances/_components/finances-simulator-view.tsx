@@ -276,7 +276,13 @@ export function FinancesSimulatorView({
               </div>
 
               <div className="max-h-64 space-y-2 overflow-y-auto pr-1 scrollbar-thin">
-                {payroll.players.map((player) => {
+                {payroll.players.length === 0 ? (
+                  <p className="rounded-lg border border-dashed border-border/75 bg-card/40 px-4 py-6 text-center font-sans text-xs text-muted-foreground">
+                    Nenhum atleta vinculado ao elenco para simular vendas ou
+                    dispensas.
+                  </p>
+                ) : (
+                  payroll.players.map((player) => {
                   const isChecked = departingSet.has(player.playerId);
                   const posStyle = getPlayerPositionStyle(player.position);
                   const action =
@@ -372,7 +378,8 @@ export function FinancesSimulatorView({
                       </div>
                     </div>
                   );
-                })}
+                })
+                )}
               </div>
             </div>
           </div>
@@ -380,6 +387,7 @@ export function FinancesSimulatorView({
           {/* Coluna Direita: Veredito em Tempo Real */}
           <div className="flex flex-col gap-4">
             <div
+              aria-live="polite"
               className={cn(
                 "space-y-4 rounded-2xl border p-5",
                 verdictStyle.border,

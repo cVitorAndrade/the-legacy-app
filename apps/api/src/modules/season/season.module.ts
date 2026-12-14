@@ -5,6 +5,7 @@ import { PrismaSeasonRepository } from './infrastructure/database/prisma/reposit
 import { CreateSeasonUseCase } from './application/use-cases/create-season/create-season.use-case';
 import { FindActiveSeasonByFederationUseCase } from './application/use-cases/find-active-season-by-federation/find-active-season-by-federation.use-case';
 import { FindActiveSeasonsByFederationsUseCase } from './application/use-cases/find-active-seasons-by-federations/find-active-seasons-by-federations.use-case';
+import { ListFederationSeasonsUseCase } from './application/use-cases/list-federation-seasons/list-federation-seasons.use-case';
 
 @Module({
   imports: [DatabaseModule],
@@ -16,12 +17,14 @@ import { FindActiveSeasonsByFederationsUseCase } from './application/use-cases/f
     CreateSeasonUseCase,
     FindActiveSeasonByFederationUseCase,
     FindActiveSeasonsByFederationsUseCase,
+    ListFederationSeasonsUseCase,
   ],
   exports: [
     SeasonRepository,
     CreateSeasonUseCase,
     FindActiveSeasonByFederationUseCase,
     FindActiveSeasonsByFederationsUseCase,
+    ListFederationSeasonsUseCase,
   ],
 })
 export class SeasonModule {}

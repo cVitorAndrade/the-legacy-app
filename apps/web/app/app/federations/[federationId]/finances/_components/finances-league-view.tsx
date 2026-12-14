@@ -2,12 +2,16 @@
 
 import { useMemo, useState } from "react";
 import {
+  AlertTriangle,
+  Banknote,
   Building2,
+  CheckCircle2,
+  Eye,
   EyeOff,
-  FastForward,
   History,
   Lock,
   Plus,
+  RefreshCw,
   ScrollText,
   ShieldCheck,
   Snowflake,
@@ -19,8 +23,11 @@ import {
 } from "@repo/ui/components/ui/avatar";
 import { Button } from "@repo/ui/components/ui/button";
 import { cn } from "@repo/ui/lib/utils";
+import type {
+  FinanceDivisionApi,
+  ReconcileClubAccountApiResponse,
+} from "../../../../../../lib/finances.api";
 import { getSafeImageUrl } from "../../../_components/federation-types";
-import type { OnboardingDivision } from "../../../_shared/club-assignment";
 import {
   formatFinanceCompact,
   formatFinanceCurrency,
@@ -28,18 +35,26 @@ import {
   SALARY_CAP_ACTION_LABELS,
   type ClubFinanceState,
   type FederationFinancePolicy,
+  type FinanceAuditEntry,
   type LeagueClubFinanceRow,
 } from "./finance-engine";
 
 interface FinancesLeagueViewProps {
-  divisions: OnboardingDivision[];
+  divisions: FinanceDivisionApi[];
   leagueRows: LeagueClubFinanceRow[];
   policy: FederationFinancePolicy;
   financeState: ClubFinanceState | null;
-  isStaffOrAdmin: boolean;
+  recentAuditLogs: FinanceAuditEntry[];
+  selectedClubId: string | null;
+  isDraftLocked: boolean;
+  canWriteTreasury: boolean;
   isEconomyFrozen: boolean;
+  isMutating: boolean;
+  lastReconciliation: ReconcileClubAccountApiResponse | null;
+  onInspectClub: (clubId: string) => void;
   onOpenAdjustmentDialog: () => void;
-  onOpenSettlementDialog: () => void;
+  onOpenPayrollDialog: () => void;
+  onReconcileAccount: (repair?: boolean) => Promise<void>;
 }
 
 export function FinancesLeagueView({
@@ -47,10 +62,17 @@ export function FinancesLeagueView({
   leagueRows,
   policy,
   financeState,
-  isStaffOrAdmin,
+  recentAuditLogs,
+  selectedClubId,
+  isDraftLocked,
+  canWriteTreasury,
   isEconomyFrozen,
+  isMutating,
+  lastReconciliation,
+  onInspectClub,
   onOpenAdjustmentDialog,
-  onOpenSettlementDialog,
+  onOpenPayrollDialog,
+  onReconcileAccount,
 }: FinancesLeagueViewProps) {
   const [selectedDivisionId, setSelectedDivisionId] = useState<string>("all");
   const symbol = policy.currencySymbol;
@@ -60,11 +82,32 @@ export function FinancesLeagueView({
     return leagueRows.filter((row) => row.divisionId === selectedDivisionId);
   }, [leagueRows, selectedDivisionId]);
 
-  const canOperateTreasury =
-    isStaffOrAdmin &&
+  const canAdjustClub =
+    canWriteTreasury &&
     policy.economyEnabled &&
+    policy.manualAdminAdjustmentEnabled &&
+    !isDraftLocked &&
     !isEconomyFrozen &&
     Boolean(financeState);
+
+  const canBillPayroll =
+    canWriteTreasury &&
+    policy.economyEnabled &&
+    !isDraftLocked &&
+    (policy.salariesEnabled ||
+      policy.fixedRoundRevenueEnabled ||
+      policy.negativeBalanceRoundFineEnabled);
+
+  const canReconcile =
+    canWriteTreasury &&
+    policy.economyEnabled &&
+    !isDraftLocked &&
+    Boolean(financeState);
+
+  const displayedAuditLogs =
+    financeState && financeState.auditLog.length > 0
+      ? financeState.auditLog
+      : recentAuditLogs;
 
   return (
     <div className="flex flex-col gap-5">
@@ -82,8 +125,8 @@ export function FinancesLeagueView({
               </h2>
               <p className="mt-0.5 font-sans text-xs text-muted-foreground">
                 {policy.balanceVisibility === "public"
-                  ? "Transparência pública ativa: saldos e margens visíveis para toda a federação."
-                  : "Privacidade restrita: apenas a comissão organizadora visualiza o caixa dos clubes rivais."}
+                  ? "Transparência pública ativa: saldos visíveis para toda a federação. Clique em um clube para inspecionar o extrato."
+                  : "Privacidade restrita: apenas a administração e comissários visualizam o caixa dos clubes rivais."}
               </p>
             </div>
           </div>
@@ -130,7 +173,7 @@ export function FinancesLeagueView({
         <div className="overflow-x-auto scrollbar-thin">
           <table
             aria-label="Comparativo financeiro dos clubes da federação"
-            className="w-full min-w-[760px] border-collapse text-left"
+            className="w-full min-w-[780px] border-collapse text-left"
           >
             <thead>
               <tr className="border-b border-border/75 bg-background/70 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
@@ -160,12 +203,16 @@ export function FinancesLeagueView({
             <tbody className="divide-y divide-border/55 text-xs tabular-nums">
               {filteredRows.map((row, idx) => {
                 const safeLogo = getSafeImageUrl(row.logoUrl);
+                const isSelected = selectedClubId === row.clubId;
+                const canClickInspect = Boolean(row.canInspect && !row.isMasked);
+
                 return (
                   <tr
                     key={row.clubId}
                     className={cn(
                       "transition-colors hover:bg-card/70",
                       row.isCurrentUserClub && "bg-primary/6",
+                      isSelected && "bg-secondary/8",
                     )}
                   >
                     <td className="px-4 py-3 font-mono text-xs font-bold text-muted-foreground">
@@ -187,21 +234,38 @@ export function FinancesLeagueView({
                           </AvatarFallback>
                         </Avatar>
                         <div className="min-w-0">
-                          <div className="flex items-center gap-1.5">
-                            <span className="truncate font-heading text-sm font-black uppercase text-foreground">
-                              {row.clubName}
-                            </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {canClickInspect ? (
+                              <button
+                                type="button"
+                                aria-label={`Inspecionar extrato financeiro de ${row.clubName}`}
+                                onClick={() => onInspectClub(row.clubId)}
+                                className="inline-flex cursor-pointer items-center gap-1 truncate font-heading text-sm font-black uppercase text-foreground transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              >
+                                <span className="truncate">{row.clubName}</span>
+                                <Eye
+                                  className="size-3 shrink-0 text-muted-foreground"
+                                  aria-hidden="true"
+                                />
+                              </button>
+                            ) : (
+                              <span className="truncate font-heading text-sm font-black uppercase text-foreground">
+                                {row.clubName}
+                              </span>
+                            )}
                             {row.isCurrentUserClub && (
                               <span className="rounded-sm border border-primary/45 bg-primary/15 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-primary">
                                 Você
                               </span>
                             )}
+                            {isSelected && !row.isCurrentUserClub && (
+                              <span className="rounded-sm border border-secondary/45 bg-secondary/15 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-secondary">
+                                Inspecionado
+                              </span>
+                            )}
                           </div>
                           <p className="font-mono text-[10px] text-muted-foreground">
                             {row.managerName ?? "Clube Vago"}
-                            {row.standingPosition
-                              ? ` • ${row.standingPosition}º na tabela`
-                              : ""}
                           </p>
                         </div>
                       </div>
@@ -225,7 +289,10 @@ export function FinancesLeagueView({
                               : "text-tertiary"
                           }
                         >
-                          {formatFinanceCompact(row.accountingBalance ?? 0, symbol)}
+                          {formatFinanceCompact(
+                            row.accountingBalance ?? 0,
+                            symbol,
+                          )}
                         </span>
                       )}
                     </td>
@@ -251,6 +318,11 @@ export function FinancesLeagueView({
                           <Snowflake className="size-3" aria-hidden="true" />
                           <span>Congelada</span>
                         </span>
+                      ) : row.isMasked ? (
+                        <span className="inline-flex items-center gap-1 rounded-sm border border-border/80 bg-muted/60 px-2 py-0.5 font-heading text-[9px] font-bold uppercase text-muted-foreground">
+                          <EyeOff className="size-3" aria-hidden="true" />
+                          <span>Privado</span>
+                        </span>
                       ) : row.salaryCapUsagePercent !== null &&
                         row.salaryCapUsagePercent > 100 ? (
                         <span className="inline-flex items-center rounded-sm border border-tertiary/50 bg-tertiary/12 px-2 py-0.5 font-heading text-[9px] font-bold uppercase text-tertiary">
@@ -265,12 +337,23 @@ export function FinancesLeagueView({
                   </tr>
                 );
               })}
+
+              {filteredRows.length === 0 && (
+                <tr>
+                  <td
+                    colSpan={7}
+                    className="px-6 py-10 text-center font-sans text-xs text-muted-foreground"
+                  >
+                    Nenhum clube encontrado nesta divisão.
+                  </td>
+                </tr>
+              )}
             </tbody>
           </table>
         </div>
       </section>
 
-      {/* Grid Inferior: Regras Econômicas Ativas + Painel da Comissão / Auditoria */}
+      {/* Grid Inferior: Regras Econômicas Ativas + Tesouraria & Auditoria */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:group-data-[state=expanded]/sidebar-wrapper:grid-cols-1 xl:group-data-[state=expanded]/sidebar-wrapper:grid-cols-2">
         {/* Cartilha de Regras Econômicas */}
         <section className="overflow-hidden rounded-2xl border border-border/85 bg-bento-card shadow-xl">
@@ -314,9 +397,7 @@ export function FinancesLeagueView({
             </div>
             {policy.salaryCapEnabled && (
               <div className="flex items-center justify-between gap-3 py-3">
-                <dt className="text-muted-foreground">
-                  Penalidade de Teto
-                </dt>
+                <dt className="text-muted-foreground">Penalidade de Teto</dt>
                 <dd className="text-right font-sans text-muted-foreground">
                   {SALARY_CAP_ACTION_LABELS[policy.salaryCapExceedAction]}
                 </dd>
@@ -361,60 +442,131 @@ export function FinancesLeagueView({
             </div>
             <span className="inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground">
               <Lock className="size-3 text-primary" aria-hidden="true" />
-              <span>{isStaffOrAdmin ? "Acesso Staff" : "Somente Leitura"}</span>
+              <span>
+                {canWriteTreasury ? "Escrita (Owner/Admin)" : "Somente Leitura"}
+              </span>
             </span>
           </div>
 
           <div className="space-y-4 p-5">
-            {canOperateTreasury ? (
+            {canWriteTreasury ? (
               <div className="space-y-3 rounded-xl border border-quaternary/45 bg-quaternary/8 p-4">
                 <p className="font-heading text-xs font-black uppercase tracking-wider text-quaternary">
-                  Controles da Comissão Organizadora
+                  Controles da Administração (Owner / Admin)
                 </p>
                 <p className="font-sans text-xs leading-relaxed text-muted-foreground">
-                  Toda ação administrativa grava lançamentos imutáveis com chave
-                  de idempotência única e trilha de auditoria permanente.
+                  Toda ação grava lançamentos imutáveis no PostgreSQL com chave
+                  de idempotência, trigger append-only e trilha de auditoria.
                 </p>
-                <div className="flex flex-wrap items-center gap-2 pt-1">
-                  {policy.manualAdminAdjustmentEnabled && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={onOpenAdjustmentDialog}
-                      className="h-9 cursor-pointer gap-1.5 border-quaternary/55 bg-quaternary/15 px-3 font-heading text-[10px] font-black uppercase tracking-widest text-quaternary hover:bg-quaternary/25 hover:text-quaternary"
-                    >
-                      <Plus className="size-3.5" aria-hidden="true" />
-                      <span>Ajuste / Multa / Bônus</span>
-                    </Button>
-                  )}
-
-                  {financeState &&
-                    financeState.currentRoundNumber <
-                      policy.totalSeasonRounds && (
+                {isDraftLocked ? (
+                  <p className="rounded-lg border border-secondary/35 bg-secondary/10 px-3 py-2 font-sans text-[11px] text-secondary">
+                    Os controles de tesouraria (ajustes manuais, cobrança de
+                    folha e reconciliação) serão liberados após a conclusão do
+                    Draft.
+                  </p>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    {canAdjustClub && (
                       <Button
                         type="button"
                         size="sm"
-                        onClick={onOpenSettlementDialog}
-                        className="h-9 cursor-pointer gap-1.5 bg-primary px-3 font-heading text-[10px] font-black uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+                        variant="outline"
+                        disabled={isMutating}
+                        onClick={onOpenAdjustmentDialog}
+                        className="h-9 cursor-pointer gap-1.5 border-quaternary/55 bg-quaternary/15 px-3 font-heading text-[10px] font-black uppercase tracking-widest text-quaternary hover:bg-quaternary/25 hover:text-quaternary"
                       >
-                        <FastForward className="size-3.5" aria-hidden="true" />
-                        <span>
-                          Liquidar Rodada{" "}
-                          {String(financeState.currentRoundNumber + 1).padStart(
-                            2,
-                            "0",
-                          )}
-                        </span>
+                        <Plus className="size-3.5" aria-hidden="true" />
+                        <span>Ajuste / Multa / Bônus</span>
                       </Button>
                     )}
-                </div>
+
+                    {canBillPayroll && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={isMutating}
+                        onClick={onOpenPayrollDialog}
+                        className="h-9 cursor-pointer gap-1.5 bg-primary px-3 font-heading text-[10px] font-black uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+                      >
+                        <Banknote className="size-3.5" aria-hidden="true" />
+                        <span>Cobrar Folha da Rodada</span>
+                      </Button>
+                    )}
+
+                    {canReconcile && financeState && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        disabled={isMutating}
+                        aria-label={`Reconciliar conta financeira de ${financeState.clubName}`}
+                        onClick={() => void onReconcileAccount(false)}
+                        className="h-9 cursor-pointer gap-1.5 border-secondary/55 bg-secondary/12 px-3 font-heading text-[10px] font-black uppercase tracking-widest text-secondary hover:bg-secondary/20 hover:text-secondary"
+                      >
+                        <RefreshCw className="size-3.5" aria-hidden="true" />
+                        <span>Reconciliar Conta</span>
+                      </Button>
+                    )}
+                  </div>
+                )}
+
+                {lastReconciliation && (
+                  <div
+                    className={cn(
+                      "mt-2 flex flex-col gap-2 rounded-lg border p-3 text-xs",
+                      lastReconciliation.diff.isConsistent
+                        ? "border-primary/45 bg-primary/10 text-foreground"
+                        : "border-tertiary/55 bg-tertiary/12 text-foreground",
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-heading text-[11px] font-black uppercase tracking-wider">
+                        {lastReconciliation.diff.isConsistent ? (
+                          <CheckCircle2
+                            className="size-3.5 text-primary"
+                            aria-hidden="true"
+                          />
+                        ) : (
+                          <AlertTriangle
+                            className="size-3.5 text-tertiary"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span>
+                          {lastReconciliation.diff.isConsistent
+                            ? "Projeção 100% Consistente com o Ledger"
+                            : "Divergência Detectada na Projeção"}
+                        </span>
+                      </span>
+                      <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                        Seq #{lastReconciliation.diff.expectedLastSequence}
+                      </span>
+                    </div>
+                    {!lastReconciliation.diff.isConsistent && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-muted-foreground">
+                          Diferença detectada em saldo/sequência. Reconstrua a
+                          projeção a partir do ledger autoritativo.
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={isMutating}
+                          onClick={() => void onReconcileAccount(true)}
+                          className="h-7 shrink-0 cursor-pointer bg-tertiary px-2.5 font-heading text-[10px] font-black uppercase tracking-wider text-tertiary-foreground hover:bg-tertiary/90"
+                        >
+                          Reparar Projeção
+                        </Button>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             ) : (
               <div className="rounded-xl border border-border/75 bg-background/60 p-4 text-xs text-muted-foreground">
-                Apenas organizadores, administradores ou comissários podem
-                lançar ajustes manuais, emitir estornos ou liquidar rodadas
-                financeiras.
+                Apenas organizadores e administradores (owner/admin) podem
+                lançar ajustes manuais, emitir estornos, cobrar folha oficial ou
+                reconciliar contas. Comissários possuem acesso somente leitura.
               </div>
             )}
 
@@ -425,9 +577,9 @@ export function FinancesLeagueView({
                 <span>Auditoria Financeira Recente</span>
               </h3>
 
-              {financeState && financeState.auditLog.length > 0 ? (
+              {displayedAuditLogs.length > 0 ? (
                 <ol className="space-y-2">
-                  {financeState.auditLog.slice(0, 6).map((item) => (
+                  {displayedAuditLogs.slice(0, 6).map((item) => (
                     <li
                       key={item.id}
                       className="rounded-lg border border-border/65 bg-background/60 p-3 text-xs"
@@ -448,7 +600,8 @@ export function FinancesLeagueView({
                 </ol>
               ) : (
                 <p className="font-sans text-xs text-muted-foreground">
-                  Nenhum evento de auditoria registrado nesta sessão.
+                  Nenhum evento de auditoria financeira registrado até o
+                  momento.
                 </p>
               )}
             </div>

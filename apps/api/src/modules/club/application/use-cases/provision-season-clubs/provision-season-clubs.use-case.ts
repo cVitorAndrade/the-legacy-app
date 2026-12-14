@@ -23,12 +23,22 @@ export interface ProvisionClubPlayerInput {
   playerId: string;
   optSlotIndex: number | null;
   shirtNumber: number;
+  salary?: bigint;
   isPreAllocated: boolean;
+}
+
+export interface ProvisionedClubSummary {
+  clubId: string;
+  optClubIndex: number;
+  name: string;
+  divisionCompetitionId: string | null;
+  initialBudget: bigint;
 }
 
 export interface ProvisionSeasonClubsResult {
   clubsCount: number;
   clubIdByOptIndex: Map<number, string>;
+  clubs: ProvisionedClubSummary[];
 }
 
 @Injectable()
@@ -49,6 +59,7 @@ export class ProvisionSeasonClubsUseCase {
     const clubIdByOptIndex = new Map<number, string>();
     const clubEntities: Club[] = [];
     const seasonClubEntities: SeasonClub[] = [];
+    const provisionedClubs: ProvisionedClubSummary[] = [];
 
     for (const item of params.clubs) {
       // Regra: FED-CLB-01
@@ -88,6 +99,14 @@ export class ProvisionSeasonClubsUseCase {
       if (club.optClubIndex !== null) {
         clubIdByOptIndex.set(club.optClubIndex, club.id);
       }
+
+      provisionedClubs.push({
+        clubId: club.id,
+        optClubIndex: item.optClubIndex,
+        name: club.name,
+        divisionCompetitionId: item.divisionCompetitionId,
+        initialBudget: item.initialBudget,
+      });
     }
 
     const clubPlayerEntities: ClubPlayer[] = [];
@@ -104,6 +123,7 @@ export class ProvisionSeasonClubsUseCase {
             playerId: assignment.playerId,
             optSlotIndex: assignment.optSlotIndex,
             shirtNumber: assignment.shirtNumber,
+            salary: assignment.salary ?? 0n,
             isPreAllocated: assignment.isPreAllocated,
             createdAt: params.createdAt,
             updatedAt: params.createdAt,
@@ -120,6 +140,7 @@ export class ProvisionSeasonClubsUseCase {
     return {
       clubsCount: clubEntities.length,
       clubIdByOptIndex,
+      clubs: provisionedClubs,
     };
   }
 }

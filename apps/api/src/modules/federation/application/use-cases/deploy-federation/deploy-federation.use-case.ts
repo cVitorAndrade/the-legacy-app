@@ -24,6 +24,11 @@ import {
 import { FederationInviteRepository } from 'src/modules/federation/domain/repositories/federation-invite.repository';
 import { FederationMemberRepository } from 'src/modules/federation/domain/repositories/federation-member.repository';
 import { FederationRepository } from 'src/modules/federation/domain/repositories/federation.repository';
+import { InitializeClubFinancialAccountsUseCase } from 'src/modules/finance/application/use-cases/initialize-club-financial-accounts/initialize-club-financial-accounts.use-case';
+import {
+  parseOvrSalaryTiers,
+  resolveSalaryPerRoundByOverall,
+} from 'src/modules/finance/domain/services/finance-policy.service';
 import { OptionFileSnapshotNotFoundError } from 'src/modules/option-file/application/errors/option-file-snapshot-not-found.error';
 import { GetDefaultOptionFileCatalogUseCase } from 'src/modules/option-file/application/use-cases/get-default-option-file-catalog/get-default-option-file-catalog.use-case';
 import { GetOptionFileSnapshotUseCase } from 'src/modules/option-file/application/use-cases/get-option-file-snapshot/get-option-file-snapshot.use-case';
@@ -305,6 +310,7 @@ export class DeployFederationUseCase {
     private readonly createSeasonUseCase: CreateSeasonUseCase,
     private readonly provisionSeasonCompetitionsUseCase: ProvisionSeasonCompetitionsUseCase,
     private readonly provisionSeasonClubsUseCase: ProvisionSeasonClubsUseCase,
+    private readonly initializeClubFinancialAccountsUseCase: InitializeClubFinancialAccountsUseCase,
     private readonly provisionFederationPlayersUseCase: ProvisionFederationPlayersUseCase,
     private readonly getOptionFileSnapshotUseCase: GetOptionFileSnapshotUseCase,
     private readonly getDefaultOptionFileCatalogUseCase: GetDefaultOptionFileCatalogUseCase,
@@ -858,6 +864,9 @@ export class DeployFederationUseCase {
         },
       );
 
+      const ovrSalaryTiers = parseOvrSalaryTiers(request.finances.rawConfig);
+      const salariesEnabled =
+        request.finances.rawConfig['salariesEnabled'] !== false;
       const clubPlayersInput: ProvisionClubPlayerInput[] = [];
       for (const { sourceClubId, optClub } of selectedOptClubs) {
         const assignedSourcePlayers =
@@ -876,12 +885,20 @@ export class DeployFederationUseCase {
             preferredShirt,
             usedShirts,
           );
+          // Regra: FIN-SAL-01 — persiste salário inicial real baseado no OVR canônico persistido e tabela OvrSalaryTier
+          const salary = salariesEnabled
+            ? resolveSalaryPerRoundByOverall(
+                persistedPlayer.overall,
+                ovrSalaryTiers,
+              ).salaryPerRound
+            : 0n;
 
           clubPlayersInput.push({
             optClubIndex: optClub.optClubIndex,
             playerId: persistedPlayer.id,
             optSlotIndex: slotIndex,
             shirtNumber,
+            salary,
             isPreAllocated: preAllocatedSet.has(
               `${sourceClubId}:${sourcePlayerId}`,
             ),
@@ -889,12 +906,25 @@ export class DeployFederationUseCase {
         });
       }
 
-      await this.provisionSeasonClubsUseCase.execute({
+      const provisionedClubs = await this.provisionSeasonClubsUseCase.execute({
         federationId,
         seasonId,
         clubs: clubsInput,
         clubPlayers: clubPlayersInput,
         createdAt: now,
+      });
+
+      // Regra: FIN-LED-01, FIN-LED-04, FIN-LED-05 — abre contas financeiras + lançamento #1 opening_balance atomicamente
+      await this.initializeClubFinancialAccountsUseCase.execute({
+        federationId,
+        seasonId,
+        seasonName,
+        actorUserId: request.ownerUserId,
+        clubs: provisionedClubs.clubs.map((club) => ({
+          clubId: club.clubId,
+          clubName: club.name,
+          initialBudget: club.initialBudget,
+        })),
       });
 
       await this.federationInviteRepository.create(invite);
