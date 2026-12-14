@@ -3,7 +3,12 @@ import { Test } from '@nestjs/testing';
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
 import { EnvConfig } from 'src/shared/infrastructure/env/protocols/env-config.protocol';
 import { SharedKernelModule } from 'src/shared/infrastructure/shared-kernel.module';
+import {
+  CloseClubManagerTenureUseCase,
+  OpenClubManagerTenureUseCase,
+} from './application/use-cases/manage-club-tenure/manage-club-tenure.use-case';
 import { ProvisionSeasonClubsUseCase } from './application/use-cases/provision-season-clubs/provision-season-clubs.use-case';
+import { UpdateClubEconomyUseCase } from './application/use-cases/update-club-economy/update-club-economy.use-case';
 import { ClubModule } from './club.module';
 import { ClubManagerTenureRepository } from './domain/repositories/club-manager-tenure.repository';
 import { ClubPlayerRepository } from './domain/repositories/club-player.repository';
@@ -52,6 +57,15 @@ describe('ClubModule', () => {
     );
     expect(moduleRef.get(ProvisionSeasonClubsUseCase)).toBeInstanceOf(
       ProvisionSeasonClubsUseCase,
+    );
+    expect(moduleRef.get(UpdateClubEconomyUseCase)).toBeInstanceOf(
+      UpdateClubEconomyUseCase,
+    );
+    expect(moduleRef.get(OpenClubManagerTenureUseCase)).toBeInstanceOf(
+      OpenClubManagerTenureUseCase,
+    );
+    expect(moduleRef.get(CloseClubManagerTenureUseCase)).toBeInstanceOf(
+      CloseClubManagerTenureUseCase,
     );
     await moduleRef.close();
   });

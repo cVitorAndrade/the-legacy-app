@@ -2,7 +2,7 @@
 
 import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
-import { ArrowRight, KeyRound, Sparkles, Ticket } from "lucide-react";
+import { ArrowRight, KeyRound, Ticket } from "lucide-react";
 import { Button } from "@repo/ui/components/ui/button";
 import {
   Dialog,
@@ -19,7 +19,6 @@ import {
   buildInviteSharePath,
   normalizeInviteCode,
 } from "../_shared/federation-invites";
-import { DEMO_INVITE_SHORTCUTS } from "../_shared/federation-invites-store";
 
 interface JoinByInviteDialogProps {
   open: boolean;
@@ -132,34 +131,6 @@ export function JoinByInviteDialog({
                 Aceita códigos curtos ou links completos da plataforma.
               </p>
             )}
-          </div>
-
-          {/* Atalhos de demonstração */}
-          <div className="space-y-2 rounded-lg border border-border/70 bg-card/45 p-3.5">
-            <div className="flex items-center gap-1.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-              <Sparkles
-                className="size-3.5 text-primary"
-                aria-hidden="true"
-              />
-              <span>Códigos de prévia para testar agora</span>
-            </div>
-            <div className="flex flex-wrap gap-1.5">
-              {DEMO_INVITE_SHORTCUTS.map((shortcut) => (
-                <button
-                  key={shortcut.code}
-                  type="button"
-                  onClick={() => handleNavigateWithCode(shortcut.code)}
-                  className="inline-flex cursor-pointer items-center gap-1.5 rounded-md border border-border/80 bg-background/70 px-2.5 py-1.5 text-left transition-colors hover:border-secondary/60 hover:bg-secondary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                >
-                  <span className="font-mono text-[11px] font-bold text-primary">
-                    {shortcut.code}
-                  </span>
-                  <span className="font-sans text-[11px] text-muted-foreground">
-                    {shortcut.label}
-                  </span>
-                </button>
-              ))}
-            </div>
           </div>
 
           <DialogFooter className="flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:space-x-0">

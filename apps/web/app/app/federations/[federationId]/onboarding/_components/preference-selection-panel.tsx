@@ -1,8 +1,9 @@
 "use client";
 
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import Link from "next/link";
 import {
+  AlertCircle,
   ArrowDown,
   ArrowUp,
   CheckCircle2,
@@ -32,6 +33,7 @@ import {
   type ClubAssignmentPolicy,
   type ClubPreferenceRequest,
   type OnboardingClub,
+  type PreferenceViolation,
 } from "../../../_shared/club-assignment";
 
 interface PreferenceSelectionPanelProps {
@@ -39,11 +41,15 @@ interface PreferenceSelectionPanelProps {
   clubs: readonly OnboardingClub[];
   policy: ClubAssignmentPolicy;
   pendingRequest: ClubPreferenceRequest | null;
+  isMutating?: boolean;
   onSubmitRequest: (params: {
     preferredClubIds: string[];
     anyAvailableClub: boolean;
     note: string;
-  }) => boolean;
+  }) =>
+    | Promise<{ ok: boolean; violations?: PreferenceViolation[] }>
+    | { ok: boolean; violations?: PreferenceViolation[] }
+    | boolean;
   onCancelRequest: () => void;
 }
 
@@ -52,6 +58,7 @@ export function PreferenceSelectionPanel({
   clubs,
   policy,
   pendingRequest,
+  isMutating = false,
   onSubmitRequest,
   onCancelRequest,
 }: PreferenceSelectionPanelProps) {
@@ -61,6 +68,20 @@ export function PreferenceSelectionPanel({
     !policy.allowPreferenceList,
   );
   const [note, setNote] = useState("");
+  const [submitViolations, setSubmitViolations] = useState<
+    PreferenceViolation[]
+  >([]);
+
+  // Remove da bandeja qualquer clube que deixou de ficar vago após recarga do servidor
+  useEffect(() => {
+    const vacantIds = new Set(
+      clubs.filter((c) => c.managerId === null).map((c) => c.id),
+    );
+    setPreferredClubIds((current) => {
+      const next = current.filter((id) => vacantIds.has(id));
+      return next.length === current.length ? current : next;
+    });
+  }, [clubs]);
 
   const clubMap = new Map(clubs.map((club) => [club.id, club]));
 
@@ -168,11 +189,14 @@ export function PreferenceSelectionPanel({
               type="button"
               variant="outline"
               size="sm"
+              disabled={isMutating}
               onClick={onCancelRequest}
-              className="h-9 cursor-pointer gap-1.5 border-destructive/40 bg-destructive/5 font-heading text-xs font-bold uppercase tracking-widest text-destructive hover:bg-destructive/15 hover:text-destructive"
+              className="h-9 cursor-pointer gap-1.5 border-destructive/40 bg-destructive/5 font-heading text-xs font-bold uppercase tracking-widest text-destructive hover:bg-destructive/15 hover:text-destructive disabled:opacity-60"
             >
               <XCircle className="size-3.5" aria-hidden="true" />
-              <span>Cancelar e Alterar Pedido</span>
+              <span>
+                {isMutating ? "Cancelando..." : "Cancelar e Alterar Pedido"}
+              </span>
             </Button>
 
             <Button
@@ -216,16 +240,22 @@ export function PreferenceSelectionPanel({
     });
   };
 
-  const handleSubmit = (event: React.FormEvent) => {
+  const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    const ok = onSubmitRequest({
+    if (isMutating) return;
+    setSubmitViolations([]);
+    const res = await onSubmitRequest({
       preferredClubIds: anyAvailableClub ? [] : preferredClubIds,
       anyAvailableClub: !policy.allowPreferenceList || anyAvailableClub,
       note,
     });
+    const ok = typeof res === "boolean" ? res : res.ok;
     if (ok) {
       setPreferredClubIds([]);
       setNote("");
+      setSubmitViolations([]);
+    } else if (typeof res !== "boolean" && res.violations?.length) {
+      setSubmitViolations(res.violations);
     }
   };
 
@@ -398,6 +428,23 @@ export function PreferenceSelectionPanel({
           />
         </div>
 
+        {submitViolations.length > 0 && (
+          <div
+            role="alert"
+            className="space-y-1 rounded-lg border border-tertiary/45 bg-tertiary/10 p-3 text-xs text-tertiary"
+          >
+            <div className="flex items-center gap-1.5 font-heading text-[11px] font-bold uppercase tracking-widest">
+              <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+              <span>Revise sua solicitação</span>
+            </div>
+            <ul className="list-disc space-y-0.5 pl-4 font-sans">
+              {submitViolations.map((violation, index) => (
+                <li key={`${violation.code}-${index}`}>{violation.message}</li>
+              ))}
+            </ul>
+          </div>
+        )}
+
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/50 pt-3">
           <p className="font-sans text-xs text-muted-foreground">
             {eligibleVacantClubs.length === 0
@@ -406,11 +453,13 @@ export function PreferenceSelectionPanel({
           </p>
           <Button
             type="submit"
-            disabled={!canSubmit || eligibleVacantClubs.length === 0}
+            disabled={isMutating || !canSubmit || eligibleVacantClubs.length === 0}
             className="h-10 cursor-pointer gap-2 bg-primary px-5 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_30%,transparent)] hover:bg-primary/90 hover:text-primary-foreground disabled:opacity-60"
           >
             <Send className="size-3.5" aria-hidden="true" />
-            <span>Enviar Solicitação de Vínculo</span>
+            <span>
+              {isMutating ? "Enviando..." : "Enviar Solicitação de Vínculo"}
+            </span>
           </Button>
         </div>
       </div>

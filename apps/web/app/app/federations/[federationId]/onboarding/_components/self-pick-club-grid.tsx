@@ -2,6 +2,7 @@
 
 import { useMemo, useState } from "react";
 import {
+  AlertTriangle,
   Coins,
   EyeOff,
   Lock,
@@ -12,6 +13,7 @@ import {
   Star,
   Trophy,
   UserCheck,
+  UserMinus,
 } from "lucide-react";
 import {
   Avatar,
@@ -19,6 +21,15 @@ import {
   AvatarImage,
 } from "@repo/ui/components/ui/avatar";
 import { Button } from "@repo/ui/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@repo/ui/components/ui/dialog";
 import { Input } from "@repo/ui/components/ui/input";
 import { Switch } from "@repo/ui/components/ui/switch";
 import { cn } from "@repo/ui/lib/utils";
@@ -42,7 +53,10 @@ interface SelfPickClubGridProps {
   isPreDrawnRoster: boolean;
   isAdminViewer: boolean;
   currentMemberClubId: string | null;
+  isMutating?: boolean;
+  allowClaim?: boolean;
   onSelectClubToClaim: (clubId: string) => void;
+  onUnassignClub?: (memberId: string, club: OnboardingClub) => void;
 }
 
 export function SelfPickClubGrid({
@@ -52,11 +66,16 @@ export function SelfPickClubGrid({
   isPreDrawnRoster,
   isAdminViewer,
   currentMemberClubId,
+  isMutating = false,
+  allowClaim = true,
   onSelectClubToClaim,
+  onUnassignClub,
 }: SelfPickClubGridProps) {
   const [selectedDivisionId, setSelectedDivisionId] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
-  const [onlyAvailable, setOnlyAvailable] = useState(true);
+  const [onlyAvailable, setOnlyAvailable] = useState(!isAdminViewer);
+  const [pendingUnassignClub, setPendingUnassignClub] =
+    useState<OnboardingClub | null>(null);
 
   const isBlindModeActive = shouldMaskClubRoster({
     policy,
@@ -410,44 +429,120 @@ export function SelfPickClubGrid({
                 </div>
 
                 <footer className="border-t border-border/50 bg-card/30 px-4 py-3">
-                  <Button
-                    type="button"
-                    disabled={!eligibility.eligible}
-                    onClick={() => onSelectClubToClaim(club.id)}
-                    className={cn(
-                      "h-9 w-full gap-2 font-heading text-xs font-bold uppercase tracking-widest transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card",
-                      eligibility.eligible
-                        ? "cursor-pointer bg-primary text-primary-foreground shadow-[0_0_14px_color-mix(in_srgb,var(--primary)_25%,transparent)] hover:bg-primary/90 hover:text-primary-foreground"
-                        : "border border-border/70 bg-muted/70 text-muted-foreground disabled:opacity-100",
-                    )}
-                  >
-                    {eligibility.eligible ? (
-                      <>
-                        <ShieldCheck className="size-4" aria-hidden="true" />
-                        <span>Assumir {club.abbreviation}</span>
-                      </>
-                    ) : isOccupied ? (
-                      <>
-                        <Lock className="size-3.5" aria-hidden="true" />
-                        <span>Clube Ocupado</span>
-                      </>
-                    ) : (
-                      <>
-                        <Lock className="size-3.5" aria-hidden="true" />
-                        <span>
-                          {eligibility.reasonCode === "ALREADY_HAS_CLUB"
-                            ? "Você já tem clube"
-                            : "Indisponível"}
-                        </span>
-                      </>
-                    )}
-                  </Button>
+                  {isAdminViewer && isOccupied && club.managerId && onUnassignClub ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={isMutating}
+                      onClick={() => setPendingUnassignClub(club)}
+                      className="h-9 w-full cursor-pointer gap-2 border-tertiary/45 bg-tertiary/10 font-heading text-xs font-bold uppercase tracking-widest text-tertiary hover:bg-tertiary/20 hover:text-tertiary disabled:opacity-60"
+                    >
+                      <UserMinus className="size-3.5" aria-hidden="true" />
+                      <span>Desvincular Técnico</span>
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      disabled={!allowClaim || !eligibility.eligible || isMutating}
+                      onClick={() => onSelectClubToClaim(club.id)}
+                      className={cn(
+                        "h-9 w-full gap-2 font-heading text-xs font-bold uppercase tracking-widest transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card disabled:opacity-60",
+                        allowClaim && eligibility.eligible
+                          ? "cursor-pointer bg-primary text-primary-foreground shadow-[0_0_14px_color-mix(in_srgb,var(--primary)_25%,transparent)] hover:bg-primary/90 hover:text-primary-foreground"
+                          : "border border-border/70 bg-muted/70 text-muted-foreground disabled:opacity-100",
+                      )}
+                    >
+                      {allowClaim && eligibility.eligible ? (
+                        <>
+                          <ShieldCheck className="size-4" aria-hidden="true" />
+                          <span>Assumir {club.abbreviation}</span>
+                        </>
+                      ) : isOccupied ? (
+                        <>
+                          <Lock className="size-3.5" aria-hidden="true" />
+                          <span>Clube Ocupado</span>
+                        </>
+                      ) : (
+                        <>
+                          <Lock className="size-3.5" aria-hidden="true" />
+                          <span>
+                            {!allowClaim
+                              ? "Atribuição pela Comissão"
+                              : eligibility.reasonCode === "ALREADY_HAS_CLUB"
+                                ? "Você já tem clube"
+                                : "Indisponível"}
+                          </span>
+                        </>
+                      )}
+                    </Button>
+                  )}
                 </footer>
               </article>
             );
           })}
         </div>
       )}
+
+      {/* Confirmação explícita para desvincular técnico de um clube */}
+      <Dialog
+        open={pendingUnassignClub !== null}
+        onOpenChange={(open) => {
+          if (!open) setPendingUnassignClub(null);
+        }}
+      >
+        <DialogContent className="max-w-md border border-border bg-bento-card p-6 shadow-2xl">
+          <DialogHeader className="space-y-2 text-left">
+            <div className="flex w-fit items-center gap-1.5 rounded-sm border border-tertiary/45 bg-tertiary/10 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-tertiary">
+              <AlertTriangle className="size-3.5" aria-hidden="true" />
+              <span>Ação Administrativa</span>
+            </div>
+            <DialogTitle className="font-heading text-xl font-black uppercase tracking-tight text-foreground">
+              Desvincular técnico de {pendingUnassignClub?.name}?
+            </DialogTitle>
+            <DialogDescription className="font-sans text-xs leading-relaxed text-muted-foreground">
+              O mandato atual de{" "}
+              <strong className="font-semibold text-foreground">
+                {pendingUnassignClub?.managerName ?? "técnico atual"}
+              </strong>{" "}
+              será encerrado no histórico oficial, a economia de{" "}
+              <strong className="font-semibold text-foreground">
+                {pendingUnassignClub?.name}
+              </strong>{" "}
+              será congelada e a vaga ficará disponível para outro participante.
+            </DialogDescription>
+          </DialogHeader>
+
+          <DialogFooter className="flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end sm:space-x-0">
+            <DialogClose asChild>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isMutating}
+                className="h-9 cursor-pointer border-border/80 bg-background/70 font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:bg-card hover:text-foreground"
+              >
+                Cancelar
+              </Button>
+            </DialogClose>
+            <Button
+              type="button"
+              disabled={isMutating || !pendingUnassignClub?.managerId}
+              onClick={() => {
+                if (pendingUnassignClub?.managerId && onUnassignClub) {
+                  onUnassignClub(
+                    pendingUnassignClub.managerId,
+                    pendingUnassignClub,
+                  );
+                }
+                setPendingUnassignClub(null);
+              }}
+              className="h-9 cursor-pointer gap-1.5 bg-tertiary px-4 font-heading text-xs font-bold uppercase tracking-widest text-tertiary-foreground hover:bg-tertiary/90 disabled:opacity-60"
+            >
+              <UserMinus className="size-3.5" aria-hidden="true" />
+              <span>Confirmar Desvinculação</span>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

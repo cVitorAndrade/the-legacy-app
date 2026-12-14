@@ -1,11 +1,24 @@
+import axios from "axios";
 import { api } from "./api";
 import type { Federation } from "../app/app/federations/_components/federation-types";
 import type {
   ClubAssignmentPolicy,
   ClubBindingAuditEntry,
+  ClubDrawPair,
+  ClubDrawParticipant,
+  ClubPreferenceRequest,
   OnboardingClub,
   OnboardingDivision,
+  WaitlistEntry,
 } from "../app/app/federations/_shared/club-assignment";
+import type {
+  CreateInviteInput,
+  FederationInvite,
+  FederationInviteKind,
+  FederationInviteRole,
+  FederationInviteStatus,
+  InviteAuditEntry,
+} from "../app/app/federations/_shared/federation-invites";
 import type {
   FederationMarketWindowStatus,
   UserFederationMembership,
@@ -539,4 +552,663 @@ export function mapDashboardApiToScenarioAndMetadata(
   );
 
   return { scenario, metadata, auditLog };
+}
+
+// =============================================================================
+// Onda 1 (Fase 2): Erros por `code`, Convites & Onboarding Real
+// =============================================================================
+
+export interface ExtractedApiError {
+  statusCode: number | null;
+  code: string | null;
+  message: string;
+}
+
+const KNOWN_ONBOARDING_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  FEDERATION_NOT_FOUND: "Federação não encontrada ou sem permissão de acesso.",
+  INSUFFICIENT_FEDERATION_ROLE:
+    "Você não possui permissão administrativa para executar esta ação.",
+  NO_ACTIVE_SEASON:
+    "Esta federação não possui temporada ativa configurada no momento.",
+  INVITE_NOT_FOUND:
+    "Código de convite não localizado. Verifique se o link está correto.",
+  INVITE_REVOKED:
+    "Este convite foi revogado e não aceita novos resgates.",
+  INVITE_EXPIRED:
+    "O prazo de validade deste convite expirou.",
+  INVITE_EXHAUSTED:
+    "Este convite atingiu o limite máximo de utilizações.",
+  ALREADY_REDEEMED_BY_MEMBER:
+    "Você já resgatou este convite anteriormente.",
+  INVITE_VERSION_CONFLICT:
+    "O convite foi alterado simultaneamente por outra ação. Atualizamos a lista para você.",
+  FEDERATION_INVITE_CONFLICT:
+    "Já existe um convite ativo conflitante para este clube ou código.",
+  CLUB_REQUIRED: "Selecione um clube vago para vincular a este convite.",
+  CLUB_NOT_FOUND: "O clube selecionado não foi encontrado nesta federação.",
+  CLUB_ALREADY_OCCUPIED:
+    "Este clube já possui técnico vinculado nesta temporada.",
+  CLUB_ALREADY_HAS_ACTIVE_INVITE:
+    "Este clube já possui um convite direto ativo. Revogue ou rotacione o existente.",
+  INVALID_STAFF_ROLE:
+    "Convites de Staff devem atribuir o papel de Comissário ou Administrador.",
+  INVALID_MAX_USES: "Informe um limite de usos válido para o convite.",
+  INVALID_EXPIRY_HOURS: "Informe um prazo de expiração válido em horas.",
+  CLUB_ALREADY_CLAIMED:
+    "Este clube acabou de ser assumido por outro técnico. Escolha outra vaga livre.",
+  CLUB_VERSION_CONFLICT:
+    "O estado deste clube mudou neste instante. Recarregamos as vagas disponíveis.",
+  VERSION_CONFLICT:
+    "O estado deste clube mudou neste instante. Recarregamos as vagas disponíveis.",
+  FEDERATION_PRIVATE:
+    "Esta federação é privada e aceita entrada somente por convite.",
+  CLUB_DRAW_SESSION_NOT_FOUND:
+    "Sessão de sorteio de clubes não encontrada para esta temporada.",
+  ALREADY_HAS_CLUB:
+    "Você já comanda um clube nesta federação. Para trocar ou sair, envie uma solicitação à comissão.",
+  MEMBER_HAS_NO_CLUB:
+    "Você não possui um clube vinculado no momento.",
+  MEMBER_NOT_FOUND:
+    "Membro não localizado nesta federação.",
+  MODE_NOT_SELF_PICK:
+    "Esta federação não permite escolha livre direta de clubes.",
+  MODE_NOT_ADMIN_ASSIGN:
+    "Esta federação não utiliza envio de lista de preferências.",
+  MODE_NOT_CLUB_DRAW:
+    "Esta federação não está configurada para Sorteio de Clubes.",
+  FEDERATION_REQUIRES_APPROVAL:
+    "Esta federação exige aprovação prévia da comissão. Envie um pedido de entrada.",
+  FEDERATION_IS_PUBLIC:
+    "Esta federação é aberta — entre diretamente sem precisar aguardar aprovação.",
+  ALREADY_FEDERATION_MEMBER:
+    "Você já é membro desta federação.",
+  JOIN_REQUEST_ALREADY_PENDING:
+    "Você já possui um pedido de entrada pendente para esta federação.",
+  JOIN_REQUEST_NOT_FOUND:
+    "Pedido de entrada não encontrado.",
+  PREFERENCE_REQUEST_ALREADY_PENDING:
+    "Você já possui uma solicitação de preferências pendente nesta temporada.",
+  PREFERENCE_REQUEST_NOT_FOUND:
+    "Solicitação de preferências não encontrada.",
+  CLUB_CHANGE_REQUEST_ALREADY_PENDING:
+    "Você já possui uma solicitação de troca ou liberação de clube pendente.",
+  CLUB_CHANGE_REQUEST_NOT_FOUND:
+    "Solicitação de troca ou liberação não encontrada.",
+  SAME_CLUB_CHANGE_REQUEST:
+    "Selecione um clube diferente do seu clube atual para solicitar a troca.",
+  CLUB_DRAW_ALREADY_LOCKED:
+    "O sorteio oficial de clubes desta temporada já foi executado e travado.",
+  CLUB_DRAW_NO_PARTICIPANTS:
+    "Confirme pelo menos 1 técnico elegível sem clube no lobby antes de sortear.",
+  CLUB_DRAW_NO_VACANT_CLUBS:
+    "Não há clubes vagos disponíveis para sortear nesta temporada.",
+  CLUB_DRAW_FINGERPRINT_MISMATCH:
+    "Os check-ins ou clubes vagos mudaram desde a prévia exibida. Revise a lista e confirme novamente.",
+  WAITLIST_DISABLED:
+    "A fila de espera não está habilitada nesta federação.",
+  WAITLIST_REQUIRES_FULL_FEDERATION:
+    "Ainda há clubes vagos disponíveis; a fila de espera só é usada com a federação lotada.",
+  ENTER_WITHOUT_CLUB_NOT_ALLOWED:
+    "A política desta federação exige vínculo a um clube.",
+  JOIN_REQUEST_NOT_PENDING:
+    "Este pedido de entrada já foi analisado anteriormente.",
+  PREFERENCE_REQUEST_NOT_PENDING:
+    "Esta solicitação de preferências já foi encerrada anteriormente.",
+  CLUB_CHANGE_REQUEST_NOT_PENDING:
+    "Esta solicitação de troca ou liberação já foi analisada anteriormente.",
+  INVALID_CLUB_DRAW_SEED:
+    "A seed informada para o sorteio é inválida. Use até 40 caracteres.",
+  INVALID_FEDERATION_INVITE:
+    "Os dados informados para o convite são inválidos. Verifique os campos.",
+  INVITE_ALREADY_REVOKED: "Este convite já foi revogado anteriormente.",
+  VALIDATION_ERROR:
+    "Os dados enviados são inválidos. Revise os campos e tente novamente.",
+  UNAUTHENTICATED:
+    "Sua sessão expirou ou você não está autenticado. Faça login novamente.",
+};
+
+export function mapOnboardingApiErrorMessage(
+  code: string | null,
+  fallback = "Não foi possível concluir a operação. Tente novamente.",
+): string {
+  if (code && KNOWN_ONBOARDING_ERROR_MESSAGES[code]) {
+    return KNOWN_ONBOARDING_ERROR_MESSAGES[code];
+  }
+  return fallback;
+}
+
+export function extractOnboardingApiError(
+  error: unknown,
+  fallback = "Não foi possível concluir a operação. Tente novamente.",
+): ExtractedApiError {
+  if (axios.isAxiosError(error)) {
+    const statusCode = error.response?.status ?? null;
+    const payload = error.response?.data as
+      | { code?: unknown; message?: unknown }
+      | undefined;
+    const code = typeof payload?.code === "string" ? payload.code : null;
+    return {
+      statusCode,
+      code,
+      message: mapOnboardingApiErrorMessage(code, fallback),
+    };
+  }
+  return {
+    statusCode: null,
+    code: null,
+    message: fallback,
+  };
+}
+
+export interface ListFederationInvitesApiResponse {
+  federation: {
+    id: string;
+    name: string;
+    slug: string;
+    logo?: string;
+    patchLabel: string;
+    seasonLabel: string;
+    policy: ClubAssignmentPolicy;
+  };
+  clubs: OnboardingClub[];
+  invites: Array<
+    FederationInvite & { effectiveStatus: FederationInviteStatus }
+  >;
+  auditLog: InviteAuditEntry[];
+  nowIso: string;
+}
+
+export interface PreviewInviteApiResponse {
+  invite: {
+    id: string;
+    code: string;
+    kind: FederationInviteKind;
+    label: string;
+    targetRole: FederationInviteRole;
+    targetClubId: string | null;
+    targetClubName: string | null;
+    maxUses: number | null;
+    usedCount: number;
+    effectiveStatus: FederationInviteStatus;
+    expiresAtIso: string | null;
+    revokedAtIso: string | null;
+    revokedBy: string | null;
+    createdAtIso: string;
+    createdBy: string;
+    version: number;
+  };
+  federation: {
+    id: string;
+    name: string;
+    slug: string;
+    logo?: string;
+    patchLabel: string;
+    seasonLabel: string;
+    organizerName: string;
+    policy: ClubAssignmentPolicy;
+    totalClubs: number;
+    occupiedClubs: number;
+    vacantClubs: number;
+  };
+  targetClub: {
+    id: string;
+    name: string;
+    abbreviation: string;
+    logoUrl: string;
+    divisionId: string;
+    divisionName: string;
+    divisionLevel: number;
+    budget: number;
+    currencySymbol: string;
+    averageOvr: number | null;
+    squadCount: number;
+    isOccupied: boolean;
+  } | null;
+  viewer: {
+    isMember: boolean;
+    memberRole: UserFederationRole | null;
+    currentClubId: string | null;
+    alreadyRedeemed: boolean;
+  };
+  nowIso: string;
+}
+
+export interface RedeemInviteApiResponse {
+  federationId: string;
+  federationName: string;
+  inviteId: string;
+  inviteCode: string;
+  memberId: string;
+  redirectTarget: "onboarding" | "club_bound" | "staff_panel";
+  assignedRole: UserFederationRole;
+  assignedClub: {
+    id: string;
+    name: string;
+    abbreviation: string;
+    divisionName: string;
+    budget: number;
+    currencySymbol: string;
+  } | null;
+}
+
+export interface OnboardingClubChangeRequestItem {
+  id: string;
+  memberId: string;
+  memberName: string;
+  memberUsername: string;
+  currentClubId: string;
+  currentClubName: string;
+  requestedClubId: string | null;
+  requestedClubName: string | null;
+  reason: string;
+  status: "pending" | "approved" | "rejected" | "cancelled";
+  submittedAtIso: string;
+  reviewedAtIso: string | null;
+  reviewedBy: string | null;
+}
+
+export interface OnboardingJoinRequestItem {
+  id: string;
+  userId: string;
+  userName: string;
+  username: string;
+  message: string | null;
+  status: "pending" | "approved" | "rejected" | "cancelled";
+  reviewedBy: string | null;
+  reviewedAtIso: string | null;
+  createdAtIso: string;
+}
+
+export interface FederationOnboardingApiResponse {
+  accessState: "member" | "not_joined" | "join_request_pending";
+  federation: {
+    id: string;
+    name: string;
+    slug: string;
+    logo?: string;
+    coverImage?: string;
+    formatLabel: string;
+    patchLabel: string;
+    organizerName: string;
+    visibility: "public" | "request" | "private";
+    status: "open" | "request" | "pending" | "closed";
+    currencySymbol: string;
+    policy: ClubAssignmentPolicy;
+  };
+  season: {
+    id: string;
+    name: string;
+    status: string;
+    isMidSeason: boolean;
+    isPreDrawnRoster: boolean;
+    isLiveDraftPending: boolean;
+  } | null;
+  membership: {
+    memberId: string;
+    role: UserFederationRole;
+    status: UserFederationMembership["status"];
+    clubId: string | null;
+    bindingOrigin: UserFederationMembership["bindingOrigin"];
+    waitlistPosition: number | null;
+  } | null;
+  pendingJoinRequest: OnboardingJoinRequestItem | null;
+  divisions: OnboardingDivision[];
+  clubs: OnboardingClub[];
+  preferenceRequests: ClubPreferenceRequest[];
+  clubChangeRequests: OnboardingClubChangeRequestItem[];
+  joinRequests: OnboardingJoinRequestItem[];
+  drawSession: {
+    id: string | null;
+    seed: string;
+    fingerprint: string | null;
+    respectDivisions: boolean;
+    status: "lobby" | "locked" | "cancelled";
+    pairs: ClubDrawPair[];
+    executedAtIso: string | null;
+    participants: ClubDrawParticipant[];
+  } | null;
+  waitlist: WaitlistEntry[];
+  auditLog: ClubBindingAuditEntry[];
+  nowIso: string;
+}
+
+export async function listFederationInvitesClient(
+  federationId: string,
+): Promise<ListFederationInvitesApiResponse> {
+  const { data } = await api.get<ListFederationInvitesApiResponse>(
+    `/federations/${encodeURIComponent(federationId)}/invites`,
+  );
+  return data;
+}
+
+export async function createFederationInviteClient(
+  federationId: string,
+  input: CreateInviteInput,
+): Promise<{ invite: FederationInvite }> {
+  const { data } = await api.post<{ invite: FederationInvite }>(
+    `/federations/${encodeURIComponent(federationId)}/invites`,
+    {
+      kind: input.kind,
+      label: input.label,
+      ...(input.kind === "staff" ? { targetRole: input.targetRole } : {}),
+      ...(input.kind === "club_locked" && input.targetClubId
+        ? { targetClubId: input.targetClubId }
+        : {}),
+      ...(input.kind !== "club_locked" && input.maxUses !== null
+        ? { maxUses: input.maxUses }
+        : {}),
+      ...(input.expiresInHours !== null
+        ? { expiresInHours: input.expiresInHours }
+        : {}),
+    },
+  );
+  return data;
+}
+
+export async function revokeFederationInviteClient(
+  federationId: string,
+  inviteId: string,
+  expectedVersion?: number,
+): Promise<{ inviteId: string; code: string; revokedAtIso: string; version: number }> {
+  const { data } = await api.post(
+    `/federations/${encodeURIComponent(federationId)}/invites/${encodeURIComponent(inviteId)}/revoke`,
+    expectedVersion !== undefined ? { expectedVersion } : {},
+  );
+  return data;
+}
+
+export async function rotateFederationInviteClient(
+  federationId: string,
+  inviteId: string,
+  expectedVersion?: number,
+): Promise<{ revokedInviteId: string; invite: FederationInvite }> {
+  const { data } = await api.post(
+    `/federations/${encodeURIComponent(federationId)}/invites/${encodeURIComponent(inviteId)}/rotate`,
+    expectedVersion !== undefined ? { expectedVersion } : {},
+  );
+  return data;
+}
+
+export async function previewInviteClient(
+  code: string,
+): Promise<PreviewInviteApiResponse> {
+  const { data } = await api.get<PreviewInviteApiResponse>(
+    `/invites/${encodeURIComponent(code)}`,
+  );
+  return data;
+}
+
+export async function redeemInviteClient(
+  code: string,
+): Promise<RedeemInviteApiResponse> {
+  const { data } = await api.post<RedeemInviteApiResponse>(
+    `/invites/${encodeURIComponent(code)}/redeem`,
+    {},
+  );
+  return data;
+}
+
+export async function getFederationOnboardingClient(
+  federationId: string,
+): Promise<FederationOnboardingApiResponse> {
+  const { data } = await api.get<FederationOnboardingApiResponse>(
+    `/federations/${encodeURIComponent(federationId)}/onboarding`,
+  );
+  return data;
+}
+
+export async function joinFederationClient(
+  federationId: string,
+): Promise<{ memberId: string; role: UserFederationRole; status: string; alreadyMember: boolean }> {
+  const { data } = await api.post(
+    `/federations/${encodeURIComponent(federationId)}/join`,
+    {},
+  );
+  return data;
+}
+
+export async function submitJoinRequestClient(
+  federationId: string,
+  message?: string,
+): Promise<{ joinRequest: OnboardingJoinRequestItem }> {
+  const { data } = await api.post(
+    `/federations/${encodeURIComponent(federationId)}/join-requests`,
+    message?.trim() ? { message: message.trim() } : {},
+  );
+  return data;
+}
+
+export async function cancelMyJoinRequestClient(
+  federationId: string,
+): Promise<{ cancelledRequestId: string }> {
+  const { data } = await api.delete(
+    `/federations/${encodeURIComponent(federationId)}/join-requests/me`,
+  );
+  return data;
+}
+
+export async function reviewJoinRequestClient(
+  federationId: string,
+  requestId: string,
+  decision: "approve" | "reject",
+): Promise<{ requestId: string; status: string; createdMemberId: string | null }> {
+  const { data } = await api.post(
+    `/federations/${encodeURIComponent(federationId)}/join-requests/${encodeURIComponent(requestId)}/review`,
+    { decision },
+  );
+  return data;
+}
+
+export async function claimClubClient(
+  federationId: string,
+  clubId: string,
+  expectedVersion?: number,
+): Promise<{ clubId: string; memberId: string; version: number }> {
+  const { data } = await api.post(
+    `/federations/${encodeURIComponent(federationId)}/clubs/${encodeURIComponent(clubId)}/claim`,
+    expectedVersion !== undefined ? { expectedVersion } : {},
+  );
+  return data;
+}
+
+export async function enterWithoutClubClient(
+  federationId: string,
+): Promise<{ memberId: string; status: string }> {
+  const { data } = await api.post(
+    `/federations/${encodeURIComponent(federationId)}/enter-without-club`,
+    {},
+  );
+  return data;
+}
+
+export async function submitClubPreferenceClient(
+  federationId: string,
+  payload: {
+    preferredClubIds: string[];
+    anyAvailableClub: boolean;
+    note?: string;
+  },
+): Promise<{ requestId: string; status: string }> {
+  const { data } = await api.post(
+    `/federations/${encodeURIComponent(federationId)}/club-preferences`,
+    {
+      preferredClubIds: payload.preferredClubIds,
+      anyAvailableClub: payload.anyAvailableClub,
+      ...(payload.note?.trim() ? { note: payload.note.trim() } : {}),
+    },
+  );
+  return data;
+}
+
+export async function cancelMyClubPreferenceClient(
+  federationId: string,
+): Promise<{ cancelledRequestId: string }> {
+  const { data } = await api.delete(
+    `/federations/${encodeURIComponent(federationId)}/club-preferences/me`,
+  );
+  return data;
+}
+
+export async function reviewClubPreferenceClient(
+  federationId: string,
+  requestId: string,
+  payload: { decision: "approve" | "reject"; clubId?: string },
+): Promise<{ requestId: string; status: string; assignedClubId: string | null }> {
+  const { data } = await api.post(
+    `/federations/${encodeURIComponent(federationId)}/club-preferences/${encodeURIComponent(requestId)}/review`,
+    payload,
+  );
+  return data;
+}
+
+export async function assignClubToMemberClient(
+  federationId: string,
+  memberId: string,
+  clubId: string,
+): Promise<{ clubId: string; memberId: string; version: number }> {
+  const { data } = await api.post(
+    `/federations/${encodeURIComponent(federationId)}/members/${encodeURIComponent(memberId)}/assign-club`,
+    { clubId },
+  );
+  return data;
+}
+
+export async function toggleClubDrawCheckinClient(
+  federationId: string,
+): Promise<{ sessionId: string; checkedIn: boolean }> {
+  const { data } = await api.post(
+    `/federations/${encodeURIComponent(federationId)}/club-draw/check-in`,
+    {},
+  );
+  return data;
+}
+
+export async function updateClubDrawSeedClient(
+  federationId: string,
+  payload: { seed?: string; reroll?: boolean },
+): Promise<{ sessionId: string; seed: string }> {
+  const { data } = await api.patch(
+    `/federations/${encodeURIComponent(federationId)}/club-draw/seed`,
+    payload,
+  );
+  return data;
+}
+
+export async function lockClubDrawClient(
+  federationId: string,
+  expectedFingerprint?: string,
+): Promise<{ sessionId: string; seed: string; fingerprint: string; pairs: ClubDrawPair[] }> {
+  const { data } = await api.post(
+    `/federations/${encodeURIComponent(federationId)}/club-draw/lock`,
+    expectedFingerprint ? { expectedFingerprint } : {},
+  );
+  return data;
+}
+
+export async function joinWaitlistClient(
+  federationId: string,
+): Promise<{ position: number }> {
+  const { data } = await api.post(
+    `/federations/${encodeURIComponent(federationId)}/waitlist`,
+    {},
+  );
+  return data;
+}
+
+export async function leaveWaitlistClient(
+  federationId: string,
+): Promise<{ removed: boolean }> {
+  const { data } = await api.delete(
+    `/federations/${encodeURIComponent(federationId)}/waitlist`,
+  );
+  return data;
+}
+
+export async function submitClubChangeRequestClient(
+  federationId: string,
+  payload: { requestedClubId?: string | null; reason?: string },
+): Promise<{ requestId: string; status: string }> {
+  const { data } = await api.post(
+    `/federations/${encodeURIComponent(federationId)}/club-change-requests`,
+    {
+      ...(payload.requestedClubId ? { requestedClubId: payload.requestedClubId } : {}),
+      ...(payload.reason?.trim() ? { reason: payload.reason.trim() } : {}),
+    },
+  );
+  return data;
+}
+
+export async function cancelMyClubChangeRequestClient(
+  federationId: string,
+): Promise<{ cancelledRequestId: string }> {
+  const { data } = await api.delete(
+    `/federations/${encodeURIComponent(federationId)}/club-change-requests/me`,
+  );
+  return data;
+}
+
+export async function reviewClubChangeRequestClient(
+  federationId: string,
+  requestId: string,
+  decision: "approve" | "reject",
+): Promise<{ requestId: string; status: string; newClubId: string | null }> {
+  const { data } = await api.post(
+    `/federations/${encodeURIComponent(federationId)}/club-change-requests/${encodeURIComponent(requestId)}/review`,
+    { decision },
+  );
+  return data;
+}
+
+export async function unassignMemberClubClient(
+  federationId: string,
+  memberId: string,
+): Promise<{ memberId: string; releasedClubId: string }> {
+  const { data } = await api.post(
+    `/federations/${encodeURIComponent(federationId)}/members/${encodeURIComponent(memberId)}/unassign-club`,
+    {},
+  );
+  return data;
+}
+
+export function mapOnboardingApiToScenario(
+  response: FederationOnboardingApiResponse,
+  currentUser: { id: string; name: string; username: string },
+): FederationOnboardingScenario {
+  return {
+    federationId: response.federation.id,
+    federationName: response.federation.name,
+    slug: response.federation.slug,
+    logo: response.federation.logo,
+    coverImage: response.federation.coverImage,
+    formatLabel: response.federation.formatLabel,
+    seasonLabel: response.season?.name ?? "Temporada 01",
+    patchLabel: response.federation.patchLabel,
+    organizerName: response.federation.organizerName,
+    admissionStatus: response.federation.status,
+    isMidSeason: response.season?.isMidSeason ?? false,
+    isPreDrawnRoster: response.season?.isPreDrawnRoster ?? true,
+    isLiveDraftPending: response.season?.isLiveDraftPending ?? false,
+    currencySymbol: response.federation.currencySymbol,
+    policy: response.federation.policy,
+    divisions: response.divisions,
+    clubs: response.clubs,
+    drawSeed: response.drawSession?.seed ?? "CLUBS-2026-01",
+    drawParticipants: response.drawSession?.participants ?? [],
+    preferenceRequests: response.preferenceRequests,
+    waitlist: response.waitlist,
+    auditLog: response.auditLog,
+    currentUser: {
+      // Usa memberId quando membro para alinhamento canônico com club.managerId, drawParticipants e waitlist
+      id: response.membership?.memberId ?? currentUser.id,
+      name: currentUser.name,
+      username: currentUser.username,
+    },
+    initialMemberClubId: response.membership?.clubId ?? null,
+    initialBindingOrigin: response.membership?.bindingOrigin ?? null,
+    initialUserRole: response.membership?.role ?? "member",
+    initialEnteredWithoutClub:
+      response.membership !== null &&
+      response.membership.clubId === null &&
+      response.membership.status === "staff",
+  };
 }

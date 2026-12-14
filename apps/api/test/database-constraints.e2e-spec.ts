@@ -1,6 +1,8 @@
 import { randomUUID } from 'crypto';
 import { Test, TestingModule } from '@nestjs/testing';
 import { AppModule } from './../src/app.module';
+import { RedeemFederationInviteUseCase } from './../src/modules/federation/application/use-cases/invites/redeem-federation-invite.use-case';
+import { ClaimClubUseCase } from './../src/modules/federation/application/use-cases/onboarding/claim-and-waitlist.use-case';
 import { PrismaService } from './../src/shared/infrastructure/database/prisma/prisma.service';
 
 describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integration)', () => {
@@ -221,6 +223,15 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
   afterAll(async () => {
     if (prisma) {
       // Remove na ordem segura respeitando ON DELETE RESTRICT
+      await prisma.clubDrawCheckin.deleteMany({ where: { federationId } });
+      await prisma.clubDrawSession.deleteMany({ where: { federationId } });
+      await prisma.clubChangeRequest.deleteMany({ where: { federationId } });
+      await prisma.clubPreferenceRequest.deleteMany({
+        where: { federationId },
+      });
+      await prisma.federationJoinRequest.deleteMany({
+        where: { federationId },
+      });
       await prisma.clubManagerTenure.deleteMany({ where: { federationId } });
       await prisma.federationInviteRedemption.deleteMany({
         where: { federationId },
@@ -569,5 +580,589 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
         data: { relegationDestinationId: comp1Id },
       }),
     ).rejects.toThrow(/competitions_no_self_destination_check/);
+  });
+
+  it('FED-MEM-04, FED-MEM-05, FED-MEM-10, FED-MEM-12 & FED-INV-06: aplica CHECK constraints e índices únicos parciais das tabelas da Onda 1', async () => {
+    const jr1 = `test-jr-1-${suffix}`;
+    const pref1 = `test-pref-1-${suffix}`;
+    const chg1 = `test-chg-1-${suffix}`;
+    const draw1 = `test-draw-1-${suffix}`;
+
+    try {
+      // 1. federation_join_requests: no máximo 1 pending por (federationId, userId) + lifecycle check
+      await prisma.federationJoinRequest.create({
+        data: {
+          id: jr1,
+          federationId,
+          userId: ownerId,
+          message: 'Pedido 1',
+          status: 'pending',
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      await expect(
+        prisma.federationJoinRequest.create({
+          data: {
+            id: `test-jr-2-${suffix}`,
+            federationId,
+            userId: ownerId,
+            status: 'pending',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      await expect(
+        prisma.federationJoinRequest.create({
+          data: {
+            id: `test-jr-bad-lifecycle-${suffix}`,
+            federationId,
+            userId: memberUserId,
+            status: 'approved',
+            reviewedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federation_join_requests_review_lifecycle_check/);
+
+      // 2. club_preference_requests: <= 3, presença, e 1 pending por (seasonId, memberId)
+      await expect(
+        prisma.clubPreferenceRequest.create({
+          data: {
+            id: `test-pref-empty-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            memberId,
+            preferredClubIds: [],
+            anyAvailableClub: false,
+            status: 'pending',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/club_preference_requests_prefs_presence_check/);
+
+      await expect(
+        prisma.clubPreferenceRequest.create({
+          data: {
+            id: `test-pref-too-many-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            memberId,
+            preferredClubIds: ['c1', 'c2', 'c3', 'c4'],
+            anyAvailableClub: false,
+            status: 'pending',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/club_preference_requests_prefs_limit_check/);
+
+      await prisma.clubPreferenceRequest.create({
+        data: {
+          id: pref1,
+          federationId,
+          seasonId: season1Id,
+          memberId,
+          preferredClubIds: [club2Id],
+          anyAvailableClub: false,
+          status: 'pending',
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      await expect(
+        prisma.clubPreferenceRequest.create({
+          data: {
+            id: `test-pref-dup-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            memberId,
+            preferredClubIds: [],
+            anyAvailableClub: true,
+            status: 'pending',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      // 3. club_change_requests: requestedClubId <> currentClubId e 1 pending por (seasonId, memberId)
+      await expect(
+        prisma.clubChangeRequest.create({
+          data: {
+            id: `test-chg-same-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            memberId,
+            currentClubId: club1Id,
+            requestedClubId: club1Id,
+            status: 'pending',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/club_change_requests_different_club_check/);
+
+      await prisma.clubChangeRequest.create({
+        data: {
+          id: chg1,
+          federationId,
+          seasonId: season1Id,
+          memberId,
+          currentClubId: club1Id,
+          requestedClubId: club2Id,
+          status: 'pending',
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      await expect(
+        prisma.clubChangeRequest.create({
+          data: {
+            id: `test-chg-dup-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            memberId,
+            currentClubId: club1Id,
+            requestedClubId: null,
+            status: 'pending',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      // 4. club_draw_sessions: 1 lobby por (federationId, seasonId) + seed length + lifecycle + checkin único
+      await expect(
+        prisma.clubDrawSession.create({
+          data: {
+            id: `test-draw-bad-seed-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            seed: '   ',
+            status: 'lobby',
+            pairsJson: [],
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/club_draw_sessions_seed_length_check/);
+
+      await expect(
+        prisma.clubDrawSession.create({
+          data: {
+            id: `test-draw-bad-lifecycle-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            seed: 'SEED-LC',
+            status: 'locked',
+            fingerprint: null,
+            executedAt: null,
+            pairsJson: [],
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/club_draw_sessions_lifecycle_check/);
+
+      await prisma.clubDrawSession.create({
+        data: {
+          id: draw1,
+          federationId,
+          seasonId: season1Id,
+          seed: 'SEED-REAL-01',
+          status: 'lobby',
+          pairsJson: [],
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      await expect(
+        prisma.clubDrawSession.create({
+          data: {
+            id: `test-draw-dup-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            seed: 'SEED-REAL-02',
+            status: 'lobby',
+            pairsJson: [],
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      await prisma.clubDrawCheckin.create({
+        data: {
+          id: `test-chk-1-${suffix}`,
+          federationId,
+          sessionId: draw1,
+          memberId,
+          checkedInAt: now,
+        },
+      });
+      await expect(
+        prisma.clubDrawCheckin.create({
+          data: {
+            id: `test-chk-dup-${suffix}`,
+            federationId,
+            sessionId: draw1,
+            memberId,
+            checkedInAt: now,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      // 5. federation_invite_redemptions: @@unique([inviteId, userId]) bloqueia resgate duplicado pelo mesmo usuário
+      const uniqInviteId = `test-inv-uniq-${suffix}`;
+      await prisma.federationInvite.create({
+        data: {
+          id: uniqInviteId,
+          federationId,
+          createdByUserId: ownerId,
+          kind: 'general',
+          code: `LGCY-UQ${suffix.slice(0, 2).toUpperCase()}-0001`,
+          label: 'Convite Uniq',
+          targetRole: 'member',
+          maxUses: 10,
+          usedCount: 0,
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      await prisma.federationInviteRedemption.create({
+        data: {
+          id: `test-red-1-${suffix}`,
+          federationId,
+          inviteId: uniqInviteId,
+          userId: memberUserId,
+          memberId,
+          assignedRole: 'member',
+          redeemedAt: now,
+        },
+      });
+      await expect(
+        prisma.federationInviteRedemption.create({
+          data: {
+            id: `test-red-2-${suffix}`,
+            federationId,
+            inviteId: uniqInviteId,
+            userId: memberUserId,
+            memberId,
+            assignedRole: 'member',
+            redeemedAt: now,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+      await prisma.federationInviteRedemption.deleteMany({
+        where: { inviteId: uniqInviteId },
+      });
+      await prisma.federationInvite.deleteMany({ where: { id: uniqInviteId } });
+    } finally {
+      await prisma.clubDrawCheckin.deleteMany({ where: { sessionId: draw1 } });
+      await prisma.clubDrawSession.deleteMany({ where: { id: draw1 } });
+      await prisma.clubChangeRequest.deleteMany({ where: { id: chg1 } });
+      await prisma.clubPreferenceRequest.deleteMany({ where: { id: pref1 } });
+      await prisma.federationJoinRequest.deleteMany({ where: { id: jr1 } });
+    }
+  });
+
+  it('FED-INV-02, FED-MEM-03 & FED-MEM-11: corrida real concorrente em ClaimClubUseCase e RedeemFederationInviteUseCase garante exatamente 1 vencedor e 1 mandato ativo', async () => {
+    const racer1Id = `test-racer-1-${suffix}`;
+    const racer2Id = `test-racer-2-${suffix}`;
+    const racer3Id = `test-racer-3-${suffix}`;
+    const racer4Id = `test-racer-4-${suffix}`;
+    const raceClubClaimId = `test-race-claim-club-${suffix}`;
+    const raceClubInviteId = `test-race-invite-club-${suffix}`;
+    const raceInviteId = `test-race-invite-${suffix}`;
+    const raceInviteCode = `LGCY-RC${suffix.slice(0, 2).toUpperCase()}-9999`;
+
+    try {
+      await prisma.user.createMany({
+        data: [racer1Id, racer2Id, racer3Id, racer4Id].map((uid, idx) => ({
+          id: uid,
+          name: `Racer ${idx + 1}`,
+          email: `${uid}@race.test`,
+          username: `racer_${idx}_${suffix}`,
+          password: 'hashed-password-placeholder',
+          role: 'USER',
+          status: 'ACTIVE',
+          createdAt: now,
+          updatedAt: now,
+        })),
+      });
+
+      await prisma.club.createMany({
+        data: [
+          {
+            id: raceClubClaimId,
+            federationId,
+            optClubIndex: 55,
+            name: 'Race Claim FC',
+            abbreviation: 'RCF',
+            isEconomyFrozen: true,
+            version: 1,
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: raceClubInviteId,
+            federationId,
+            optClubIndex: 56,
+            name: 'Race Invite FC',
+            abbreviation: 'RIF',
+            isEconomyFrozen: true,
+            version: 1,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      });
+
+      await prisma.seasonClub.createMany({
+        data: [
+          {
+            id: `sc-race-1-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            clubId: raceClubClaimId,
+            divisionCompetitionId: comp1Id,
+            initialBudget: 10_000_000n,
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: `sc-race-2-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            clubId: raceClubInviteId,
+            divisionCompetitionId: comp1Id,
+            initialBudget: 10_000_000n,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      });
+
+      await prisma.federationMember.createMany({
+        data: [
+          {
+            id: `mem-race-1-${suffix}`,
+            federationId,
+            userId: racer1Id,
+            role: 'member',
+            status: 'unassigned',
+            joinedAt: now,
+            updatedAt: now,
+          },
+          {
+            id: `mem-race-2-${suffix}`,
+            federationId,
+            userId: racer2Id,
+            role: 'member',
+            status: 'unassigned',
+            joinedAt: now,
+            updatedAt: now,
+          },
+        ],
+      });
+
+      // 1. Corrida concorrente de self_pick claim no mesmo clube
+      const claimUseCase = moduleFixture.get(ClaimClubUseCase);
+      const claimResults = await Promise.allSettled([
+        claimUseCase.execute({
+          federationId,
+          clubId: raceClubClaimId,
+          expectedVersion: 1,
+          userId: racer1Id,
+          userName: 'Racer 1',
+          username: `racer_0_${suffix}`,
+        }),
+        claimUseCase.execute({
+          federationId,
+          clubId: raceClubClaimId,
+          expectedVersion: 1,
+          userId: racer2Id,
+          userName: 'Racer 2',
+          username: `racer_1_${suffix}`,
+        }),
+      ]);
+
+      const claimFulfilled = claimResults.filter(
+        (r) => r.status === 'fulfilled',
+      );
+      const claimRejected = claimResults.filter((r) => r.status === 'rejected');
+      expect(claimFulfilled).toHaveLength(1);
+      expect(claimRejected).toHaveLength(1);
+
+      const claimTenures = await prisma.clubManagerTenure.findMany({
+        where: { federationId, clubId: raceClubClaimId, endedAt: null },
+      });
+      expect(claimTenures).toHaveLength(1);
+
+      // 2. Corrida concorrente de resgate de convite club_locked
+      await prisma.federationInvite.create({
+        data: {
+          id: raceInviteId,
+          federationId,
+          createdByUserId: ownerId,
+          kind: 'club_locked',
+          code: raceInviteCode,
+          label: 'Convite Corrida',
+          targetRole: 'member',
+          targetClubId: raceClubInviteId,
+          maxUses: 1,
+          usedCount: 0,
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      const redeemUseCase = moduleFixture.get(RedeemFederationInviteUseCase);
+      const redeemResults = await Promise.allSettled([
+        redeemUseCase.execute({
+          rawCode: raceInviteCode,
+          userId: racer3Id,
+          userName: 'Racer 3',
+          username: `racer_2_${suffix}`,
+        }),
+        redeemUseCase.execute({
+          rawCode: raceInviteCode,
+          userId: racer4Id,
+          userName: 'Racer 4',
+          username: `racer_3_${suffix}`,
+        }),
+      ]);
+
+      const redeemFulfilled = redeemResults.filter(
+        (r) => r.status === 'fulfilled',
+      );
+      const redeemRejected = redeemResults.filter(
+        (r) => r.status === 'rejected',
+      );
+      expect(redeemFulfilled).toHaveLength(1);
+      expect(redeemRejected).toHaveLength(1);
+
+      const inviteTenures = await prisma.clubManagerTenure.findMany({
+        where: { federationId, clubId: raceClubInviteId, endedAt: null },
+      });
+      expect(inviteTenures).toHaveLength(1);
+
+      const redemptions = await prisma.federationInviteRedemption.findMany({
+        where: { inviteId: raceInviteId },
+      });
+      expect(redemptions).toHaveLength(1);
+
+      // 3. Corrida concorrente em convite general multi-uso (maxUses = 2): 3 novos usuários simultâneos → exatamente 2 vencem e 1 recebe INVITE_EXHAUSTED
+      const multiInviteId = `test-race-multi-inv-${suffix}`;
+      const multiInviteCode = `LGCY-ML${suffix.slice(0, 2).toUpperCase()}-2222`;
+      const multiUsers = [
+        `test-multi-1-${suffix}`,
+        `test-multi-2-${suffix}`,
+        `test-multi-3-${suffix}`,
+      ];
+      try {
+        await prisma.user.createMany({
+          data: multiUsers.map((uid, idx) => ({
+            id: uid,
+            name: `Multi ${idx + 1}`,
+            email: `${uid}@race.test`,
+            username: `multi_${idx}_${suffix}`,
+            password: 'hashed-password-placeholder',
+            role: 'USER',
+            status: 'ACTIVE',
+            createdAt: now,
+            updatedAt: now,
+          })),
+        });
+        await prisma.federationInvite.create({
+          data: {
+            id: multiInviteId,
+            federationId,
+            createdByUserId: ownerId,
+            kind: 'general',
+            code: multiInviteCode,
+            label: 'Convite Geral 2 Vagas',
+            targetRole: 'member',
+            maxUses: 2,
+            usedCount: 0,
+            version: 1,
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+
+        const multiResults = await Promise.allSettled(
+          multiUsers.map((uid, idx) =>
+            redeemUseCase.execute({
+              rawCode: multiInviteCode,
+              userId: uid,
+              userName: `Multi ${idx + 1}`,
+              username: `multi_${idx}_${suffix}`,
+            }),
+          ),
+        );
+        expect(
+          multiResults.filter((r) => r.status === 'fulfilled'),
+        ).toHaveLength(2);
+        expect(
+          multiResults.filter((r) => r.status === 'rejected'),
+        ).toHaveLength(1);
+        const multiRedemptions =
+          await prisma.federationInviteRedemption.findMany({
+            where: { inviteId: multiInviteId },
+          });
+        expect(multiRedemptions).toHaveLength(2);
+      } finally {
+        await prisma.federationInviteRedemption.deleteMany({
+          where: { inviteId: multiInviteId },
+        });
+        await prisma.federationInvite.deleteMany({
+          where: { id: multiInviteId },
+        });
+        await prisma.federationMember.deleteMany({
+          where: { federationId, userId: { in: multiUsers } },
+        });
+        await prisma.user.deleteMany({ where: { id: { in: multiUsers } } });
+      }
+    } finally {
+      await prisma.auditLog.deleteMany({ where: { federationId } });
+      await prisma.outboxEvent.deleteMany({ where: { federationId } });
+      await prisma.clubManagerTenure.deleteMany({
+        where: {
+          federationId,
+          clubId: { in: [raceClubClaimId, raceClubInviteId] },
+        },
+      });
+      await prisma.federationInviteRedemption.deleteMany({
+        where: { inviteId: raceInviteId },
+      });
+      await prisma.federationInvite.deleteMany({
+        where: { id: raceInviteId },
+      });
+      await prisma.federationMember.deleteMany({
+        where: {
+          federationId,
+          userId: { in: [racer1Id, racer2Id, racer3Id, racer4Id] },
+        },
+      });
+      await prisma.seasonClub.deleteMany({
+        where: {
+          clubId: { in: [raceClubClaimId, raceClubInviteId] },
+        },
+      });
+      await prisma.club.deleteMany({
+        where: { id: { in: [raceClubClaimId, raceClubInviteId] } },
+      });
+      await prisma.user.deleteMany({
+        where: { id: { in: [racer1Id, racer2Id, racer3Id, racer4Id] } },
+      });
+    }
   });
 });

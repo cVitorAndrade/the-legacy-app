@@ -18,5 +18,5 @@ export default async function JoinFederationByInvitePage({
   const { code } = await params;
   const decodedCode = safeDecodeInviteParam(code);
 
-  return <InviteRedemptionShell rawCode={decodedCode} />;
+  return <InviteRedemptionShell key={decodedCode} rawCode={decodedCode} />;
 }

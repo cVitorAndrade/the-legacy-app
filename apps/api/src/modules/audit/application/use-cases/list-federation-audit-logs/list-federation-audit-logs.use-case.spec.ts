@@ -25,7 +25,21 @@ describe('ListFederationAuditLogsUseCase', () => {
     findManyByFederation.mockResolvedValue([log]);
 
     const res = await useCase.execute({ federationId: 'fed-1' });
-    expect(res).toEqual([log]);
+    expect(res).toEqual([
+      {
+        id: log.id,
+        federationId: log.federationId,
+        actorUserId: log.actorUserId,
+        actorRole: log.actorRole,
+        action: log.action,
+        entityType: log.entityType,
+        entityId: log.entityId,
+        before: log.before,
+        after: log.after,
+        metadata: log.metadata,
+        createdAt: log.createdAt,
+      },
+    ]);
     expect(findManyByFederation).toHaveBeenCalledWith({
       federationId: 'fed-1',
       limit: 15,

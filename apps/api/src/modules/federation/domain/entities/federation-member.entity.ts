@@ -150,4 +150,116 @@ export class FederationMember {
   get updatedAt(): Date {
     return this.props.updatedAt;
   }
+  get isStaffRole(): boolean {
+    return this.props.role !== FederationMemberRole.MEMBER;
+  }
+
+  // Regra: FED-MEM-09 — mantém o role administrativo ao assumir clube
+  bindClub(params: {
+    clubId: string;
+    bindingOrigin: ClubBindingOrigin;
+    now: Date;
+  }): FederationMember {
+    if (this.props.clubId !== null) {
+      throw new DomainError('Este membro já está vinculado a um clube.', {
+        code: 'ALREADY_HAS_CLUB',
+      });
+    }
+
+    return new FederationMember(
+      {
+        ...this.props,
+        clubId: params.clubId,
+        status: 'bound',
+        bindingOrigin: params.bindingOrigin,
+        waitlistPosition: null,
+        updatedAt: params.now,
+      },
+      this._id,
+    );
+  }
+
+  // Regra: FED-MEM-09, FED-MEM-10 — ao liberar clube, preserva papel staff se aplicável
+  unbindClub(params: { now: Date }): FederationMember {
+    if (this.props.clubId === null) {
+      throw new DomainError('Este membro não possui clube vinculado.', {
+        code: 'MEMBER_HAS_NO_CLUB',
+      });
+    }
+
+    return new FederationMember(
+      {
+        ...this.props,
+        clubId: null,
+        status: this.isStaffRole ? 'staff' : 'unassigned',
+        bindingOrigin: null,
+        waitlistPosition: null,
+        updatedAt: params.now,
+      },
+      this._id,
+    );
+  }
+
+  // Regra: FED-MEM-09, FED-INV-03 — promove papel sem rebaixar OWNER/ADMIN e sem perder clube
+  promoteStaffRole(params: {
+    targetRole: FederationMemberRole.ADMIN | FederationMemberRole.COMMISSIONER;
+    now: Date;
+  }): FederationMember {
+    const nextRole =
+      this.props.role === FederationMemberRole.OWNER ||
+      this.props.role === FederationMemberRole.ADMIN
+        ? this.props.role
+        : params.targetRole;
+
+    const nextStatus: FederationMemberStatus =
+      this.props.clubId !== null ? 'bound' : 'staff';
+
+    return new FederationMember(
+      {
+        ...this.props,
+        role: nextRole,
+        status: nextStatus,
+        waitlistPosition: null,
+        updatedAt: params.now,
+      },
+      this._id,
+    );
+  }
+
+  // Regra: FED-MEM-06
+  enterWaitlist(params: { position: number; now: Date }): FederationMember {
+    if (this.props.clubId !== null) {
+      throw new DomainError(
+        'Membro com clube vinculado não pode entrar na fila de espera.',
+        { code: 'ALREADY_HAS_CLUB' },
+      );
+    }
+
+    return new FederationMember(
+      {
+        ...this.props,
+        status: 'waitlist',
+        waitlistPosition: params.position,
+        updatedAt: params.now,
+      },
+      this._id,
+    );
+  }
+
+  // Regra: FED-MEM-06
+  leaveWaitlist(params: { now: Date }): FederationMember {
+    if (this.props.status !== 'waitlist') {
+      return this;
+    }
+
+    return new FederationMember(
+      {
+        ...this.props,
+        status: this.isStaffRole ? 'staff' : 'unassigned',
+        waitlistPosition: null,
+        updatedAt: params.now,
+      },
+      this._id,
+    );
+  }
 }

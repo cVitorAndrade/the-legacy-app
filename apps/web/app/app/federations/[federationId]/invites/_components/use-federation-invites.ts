@@ -1,26 +1,25 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
+import {
+  createFederationInviteClient,
+  extractOnboardingApiError,
+  listFederationInvitesClient,
+  revokeFederationInviteClient,
+  rotateFederationInviteClient,
+  type ListFederationInvitesApiResponse,
+} from "../../../../../../lib/federations.api";
+import { useAuthStore } from "../../../../../../store/auth.store";
 import type { OnboardingClub } from "../../../_shared/club-assignment";
 import {
   buildInviteSharePath,
-  createFederationInvite,
   getEffectiveInviteStatus,
-  revokeFederationInvite,
-  rotateFederationInvite,
+  validateCreateInviteInput,
   type CreateInviteInput,
   type CreateInviteViolation,
   type FederationInvite,
   type InviteAuditEntry,
 } from "../../../_shared/federation-invites";
-import {
-  buildSeededInvitesForScenario,
-  loadLiveClubsForFederation,
-  loadPersistedFederationInvites,
-  resolveFederationScenarioClient,
-  savePersistedFederationInvites,
-} from "../../../_shared/federation-invites-store";
-import type { FederationOnboardingScenario } from "../../onboarding/_components/onboarding-mock-data";
 
 export type InviteFilterKey =
   | "all"
@@ -39,10 +38,24 @@ interface CopiedState {
   kind: "code" | "link";
 }
 
+export interface InvitesFederationHeader {
+  federationId: string;
+  federationName: string;
+  slug: string;
+  logo?: string;
+  patchLabel: string;
+  seasonLabel: string;
+  policy: ListFederationInvitesApiResponse["federation"]["policy"];
+}
+
 interface FederationInvitesState {
   isHydrated: boolean;
+  isLoading: boolean;
+  isMutating: boolean;
+  loadError: string | null;
+  loadErrorCode: string | null;
   nowIso: string;
-  scenario: FederationOnboardingScenario | null;
+  federation: InvitesFederationHeader | null;
   clubs: OnboardingClub[];
   invites: FederationInvite[];
   auditLog: InviteAuditEntry[];
@@ -55,65 +68,39 @@ interface FederationInvitesState {
 }
 
 type FederationInvitesAction =
+  | { type: "LOAD_START" }
   | {
-      type: "HYDRATE";
+      type: "LOAD_SUCCESS";
       nowIso: string;
-      scenario: FederationOnboardingScenario | null;
+      federation: InvitesFederationHeader;
       clubs: OnboardingClub[];
       invites: FederationInvite[];
       auditLog: InviteAuditEntry[];
     }
+  | { type: "LOAD_ERROR"; message: string; code: string | null }
+  | { type: "SET_MUTATING"; isMutating: boolean }
   | { type: "SYNC_CLUBS"; clubs: OnboardingClub[] }
   | { type: "SET_FILTER"; filter: InviteFilterKey }
   | { type: "SET_SEARCH"; searchQuery: string }
   | { type: "SET_CREATE_MODAL"; open: boolean }
   | { type: "SET_PENDING_REVOKE"; inviteId: string | null }
-  | {
-      type: "ADD_INVITE";
-      nowIso: string;
-      invite: FederationInvite;
-      auditEntry: InviteAuditEntry;
-    }
-  | {
-      type: "REPLACE_INVITES";
-      nowIso: string;
-      invites: FederationInvite[];
-      auditEntry: InviteAuditEntry;
-      feedback: FederationInvitesFeedback;
-    }
   | { type: "SET_FEEDBACK"; feedback: FederationInvitesFeedback | null }
   | { type: "SET_COPIED"; copiedState: CopiedState | null };
 
 function createInitialState(
-  initialScenario: FederationOnboardingScenario | null,
   externalClubs?: readonly OnboardingClub[],
 ): FederationInvitesState {
-  if (!initialScenario) {
-    return {
-      isHydrated: false,
-      nowIso: "",
-      scenario: null,
-      clubs: externalClubs ? [...externalClubs] : [],
-      invites: [],
-      auditLog: [],
-      filter: "all",
-      searchQuery: "",
-      isCreateModalOpen: false,
-      pendingRevokeInviteId: null,
-      feedback: null,
-      copiedState: null,
-    };
-  }
-
-  const seeded = buildSeededInvitesForScenario(initialScenario);
-
   return {
     isHydrated: false,
+    isLoading: true,
+    isMutating: false,
+    loadError: null,
+    loadErrorCode: null,
     nowIso: "",
-    scenario: initialScenario,
-    clubs: externalClubs ? [...externalClubs] : initialScenario.clubs,
-    invites: seeded.invites,
-    auditLog: seeded.auditLog,
+    federation: null,
+    clubs: externalClubs ? [...externalClubs] : [],
+    invites: [],
+    auditLog: [],
     filter: "all",
     searchQuery: "",
     isCreateModalOpen: false,
@@ -128,15 +115,44 @@ function federationInvitesReducer(
   action: FederationInvitesAction,
 ): FederationInvitesState {
   switch (action.type) {
-    case "HYDRATE":
+    case "LOAD_START":
+      return {
+        ...state,
+        isLoading: true,
+        loadError: null,
+        loadErrorCode: null,
+      };
+    case "LOAD_SUCCESS":
       return {
         ...state,
         isHydrated: true,
+        isLoading: false,
+        loadError: null,
+        loadErrorCode: null,
         nowIso: action.nowIso,
-        scenario: action.scenario,
+        federation: action.federation,
         clubs: action.clubs,
         invites: action.invites,
         auditLog: action.auditLog,
+      };
+    case "LOAD_ERROR":
+      return {
+        ...state,
+        isHydrated: true,
+        isLoading: false,
+        federation: null,
+        clubs: [],
+        invites: [],
+        auditLog: [],
+        pendingRevokeInviteId: null,
+        feedback: null,
+        loadError: action.message,
+        loadErrorCode: action.code,
+      };
+    case "SET_MUTATING":
+      return {
+        ...state,
+        isMutating: action.isMutating,
       };
     case "SYNC_CLUBS":
       return {
@@ -163,27 +179,6 @@ function federationInvitesReducer(
         ...state,
         pendingRevokeInviteId: action.inviteId,
       };
-    case "ADD_INVITE":
-      return {
-        ...state,
-        nowIso: action.nowIso,
-        invites: [action.invite, ...state.invites],
-        auditLog: [action.auditEntry, ...state.auditLog].slice(0, 50),
-        isCreateModalOpen: false,
-        feedback: {
-          tone: "success",
-          text: `Convite ${action.invite.code} criado e pronto para compartilhamento.`,
-        },
-      };
-    case "REPLACE_INVITES":
-      return {
-        ...state,
-        nowIso: action.nowIso,
-        invites: action.invites,
-        auditLog: [action.auditEntry, ...state.auditLog].slice(0, 50),
-        pendingRevokeInviteId: null,
-        feedback: action.feedback,
-      };
     case "SET_FEEDBACK":
       return {
         ...state,
@@ -201,24 +196,26 @@ function federationInvitesReducer(
 
 export interface UseFederationInvitesOptions {
   federationId: string;
-  initialScenario: FederationOnboardingScenario | null;
   externalClubs?: readonly OnboardingClub[];
 }
 
 export function useFederationInvites({
   federationId,
-  initialScenario,
   externalClubs,
 }: UseFederationInvitesOptions) {
+  const isAuthHydrated = useAuthStore((s) => s.isHydrated);
+  const accessToken = useAuthStore((s) => s.accessToken);
+
   const [state, dispatch] = useReducer(
     federationInvitesReducer,
-    { initialScenario, externalClubs },
-    ({ initialScenario: init, externalClubs: clubs }) =>
-      createInitialState(init, clubs),
+    externalClubs,
+    createInitialState,
   );
 
   const isMountedRef = useRef(true);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const requestSeqRef = useRef(0);
+  const isMutatingRef = useRef(false);
 
   useEffect(() => {
     isMountedRef.current = true;
@@ -230,66 +227,64 @@ export function useFederationInvites({
     };
   }, []);
 
-  useEffect(() => {
-    const { scenario, primaryInviteCodeOverride } =
-      resolveFederationScenarioClient(federationId, initialScenario);
-    const hydratedNowIso = new Date().toISOString();
-
-    if (!scenario) {
+  const fetchInvites = useCallback(async () => {
+    if (!isAuthHydrated) return;
+    if (!accessToken) {
       dispatch({
-        type: "HYDRATE",
-        nowIso: hydratedNowIso,
-        scenario: null,
-        clubs: [],
-        invites: [],
-        auditLog: [],
+        type: "LOAD_ERROR",
+        code: "UNAUTHENTICATED",
+        message: "Faça login para gerenciar os convites desta federação.",
       });
       return;
     }
 
-    const liveClubs = externalClubs
-      ? [...externalClubs]
-      : loadLiveClubsForFederation(scenario.federationId, scenario.clubs);
+    const reqId = ++requestSeqRef.current;
+    dispatch({ type: "LOAD_START" });
 
-    const persisted = loadPersistedFederationInvites(scenario.federationId);
-    const payload =
-      persisted ??
-      buildSeededInvitesForScenario(scenario, primaryInviteCodeOverride);
+    try {
+      const response = await listFederationInvitesClient(federationId);
+      if (!isMountedRef.current || reqId !== requestSeqRef.current) return;
 
-    dispatch({
-      type: "HYDRATE",
-      nowIso: hydratedNowIso,
-      scenario,
-      clubs: liveClubs,
-      invites: payload.invites,
-      auditLog: payload.auditLog,
-    });
-  }, [federationId, initialScenario]); // eslint-disable-line react-hooks/exhaustive-deps -- externalClubs sincronizado em efeito dedicado abaixo
+      dispatch({
+        type: "LOAD_SUCCESS",
+        nowIso: response.nowIso,
+        federation: {
+          federationId: response.federation.id,
+          federationName: response.federation.name,
+          slug: response.federation.slug,
+          logo: response.federation.logo,
+          patchLabel: response.federation.patchLabel,
+          seasonLabel: response.federation.seasonLabel,
+          policy: response.federation.policy,
+        },
+        clubs: response.clubs,
+        invites: response.invites,
+        auditLog: response.auditLog,
+      });
+    } catch (error) {
+      if (!isMountedRef.current || reqId !== requestSeqRef.current) return;
+      const parsed = extractOnboardingApiError(
+        error,
+        "Não foi possível carregar os convites desta federação.",
+      );
+      dispatch({
+        type: "LOAD_ERROR",
+        code: parsed.code,
+        message: parsed.message,
+      });
+    }
+  }, [federationId, isAuthHydrated, accessToken]);
 
   useEffect(() => {
-    if (!externalClubs || !state.isHydrated) return;
-    dispatch({ type: "SYNC_CLUBS", clubs: [...externalClubs] });
-  }, [externalClubs, state.isHydrated]);
+    void fetchInvites();
+  }, [fetchInvites]);
 
   useEffect(() => {
-    if (
-      !state.isHydrated ||
-      !state.scenario ||
-      state.scenario.federationId !== federationId
-    ) {
+    if (!externalClubs || !state.isHydrated || externalClubs.length === 0) {
       return;
     }
-    savePersistedFederationInvites(state.scenario.federationId, {
-      invites: state.invites,
-      auditLog: state.auditLog,
-    });
-  }, [
-    federationId,
-    state.isHydrated,
-    state.scenario,
-    state.invites,
-    state.auditLog,
-  ]);
+    dispatch({ type: "SYNC_CLUBS", clubs: [...externalClubs] });
+  }, [externalClubs, state.isHydrated]);
 
   const nowIso = state.nowIso;
 
@@ -386,12 +381,13 @@ export function useFederationInvites({
   );
 
   const handleCreateInvite = useCallback(
-    (
+    async (
       input: CreateInviteInput,
-    ):
+    ): Promise<
       | { ok: true; invite: FederationInvite }
-      | { ok: false; violations: CreateInviteViolation[] } => {
-      if (!state.scenario) {
+      | { ok: false; violations: CreateInviteViolation[] }
+    > => {
+      if (!state.federation) {
         return {
           ok: false,
           violations: [
@@ -404,102 +400,171 @@ export function useFederationInvites({
         };
       }
 
-      const actionNowIso = new Date().toISOString();
-      const result = createFederationInvite({
-        federationId: state.scenario.federationId,
-        federationSlug: state.scenario.slug,
+      const clientValidation = validateCreateInviteInput({
         input,
         clubs: state.clubs,
         existingInvites: state.invites,
-        actorName: state.scenario.organizerName,
-        nowIso: actionNowIso,
+        nowIso: state.nowIso || new Date().toISOString(),
       });
-
-      if (!result.ok) {
-        return { ok: false, violations: result.violations };
+      if (!clientValidation.isValid) {
+        return { ok: false, violations: clientValidation.violations };
       }
 
-      dispatch({
-        type: "ADD_INVITE",
-        nowIso: actionNowIso,
-        invite: result.invite,
-        auditEntry: result.auditEntry,
-      });
+      if (isMutatingRef.current) {
+        return {
+          ok: false,
+          violations: [
+            {
+              field: "form",
+              code: "BUSY",
+              message: "Aguarde a conclusão da operação em andamento.",
+            },
+          ],
+        };
+      }
+      isMutatingRef.current = true;
+      dispatch({ type: "SET_MUTATING", isMutating: true });
+      try {
+        const { invite } = await createFederationInviteClient(
+          federationId,
+          input,
+        );
+        if (!isMountedRef.current) {
+          return { ok: true, invite };
+        }
+        dispatch({ type: "SET_CREATE_MODAL", open: false });
+        dispatch({
+          type: "SET_FEEDBACK",
+          feedback: {
+            tone: "success",
+            text: `Convite ${invite.code} criado e pronto para compartilhamento.`,
+          },
+        });
+        await fetchInvites();
+        return { ok: true, invite };
+      } catch (error) {
+        const parsed = extractOnboardingApiError(
+          error,
+          "Não foi possível emitir o convite.",
+        );
+        const field: CreateInviteViolation["field"] =
+          parsed.code === "CLUB_REQUIRED" ||
+          parsed.code === "CLUB_NOT_FOUND" ||
+          parsed.code === "CLUB_ALREADY_OCCUPIED" ||
+          parsed.code === "CLUB_ALREADY_HAS_ACTIVE_INVITE"
+            ? "targetClubId"
+            : parsed.code === "INVALID_STAFF_ROLE"
+              ? "targetRole"
+              : parsed.code === "INVALID_MAX_USES"
+                ? "maxUses"
+                : parsed.code === "INVALID_EXPIRY_HOURS"
+                  ? "expiresInHours"
+                  : "form";
 
-      return { ok: true, invite: result.invite };
+        return {
+          ok: false,
+          violations: [
+            {
+              field,
+              code: parsed.code ?? "API_ERROR",
+              message: parsed.message,
+            },
+          ],
+        };
+      } finally {
+        isMutatingRef.current = false;
+        if (isMountedRef.current) {
+          dispatch({ type: "SET_MUTATING", isMutating: false });
+        }
+      }
     },
-    [state.scenario, state.clubs, state.invites],
+    [federationId, state.federation, state.clubs, state.invites, state.nowIso, fetchInvites],
   );
 
   const handleConfirmRevokeInvite = useCallback(
-    (inviteId: string) => {
-      if (!state.scenario) return;
-
-      const actionNowIso = new Date().toISOString();
-      const result = revokeFederationInvite({
-        invites: state.invites,
-        inviteId,
-        actorName: state.scenario.organizerName,
-        nowIso: actionNowIso,
-      });
-
-      if (!result.ok) {
+    async (inviteId: string) => {
+      if (isMutatingRef.current) return;
+      const target = state.invites.find((item) => item.id === inviteId);
+      isMutatingRef.current = true;
+      dispatch({ type: "SET_MUTATING", isMutating: true });
+      try {
+        const result = await revokeFederationInviteClient(
+          federationId,
+          inviteId,
+          target?.version,
+        );
+        if (!isMountedRef.current) return;
+        dispatch({ type: "SET_PENDING_REVOKE", inviteId: null });
         dispatch({
           type: "SET_FEEDBACK",
-          feedback: { tone: "error", text: result.message },
+          feedback: {
+            tone: "info",
+            text: `Convite ${result.code} revogado. Novos resgates por este código serão bloqueados.`,
+          },
         });
+        await fetchInvites();
+      } catch (error) {
+        if (!isMountedRef.current) return;
+        const parsed = extractOnboardingApiError(
+          error,
+          "Não foi possível revogar o convite.",
+        );
         dispatch({ type: "SET_PENDING_REVOKE", inviteId: null });
-        return;
+        dispatch({
+          type: "SET_FEEDBACK",
+          feedback: { tone: "error", text: parsed.message },
+        });
+        await fetchInvites();
+      } finally {
+        isMutatingRef.current = false;
+        if (isMountedRef.current) {
+          dispatch({ type: "SET_MUTATING", isMutating: false });
+        }
       }
-
-      dispatch({
-        type: "REPLACE_INVITES",
-        nowIso: actionNowIso,
-        invites: result.updatedInvites,
-        auditEntry: result.auditEntry,
-        feedback: {
-          tone: "info",
-          text: `Convite ${result.revokedInvite.code} revogado. Novos resgates por este código serão bloqueados.`,
-        },
-      });
     },
-    [state.scenario, state.invites],
+    [federationId, state.invites, fetchInvites],
   );
 
   const handleRotateInvite = useCallback(
-    (inviteId: string) => {
-      if (!state.scenario) return;
-
-      const actionNowIso = new Date().toISOString();
-      const result = rotateFederationInvite({
-        invites: state.invites,
-        clubs: state.clubs,
-        inviteId,
-        federationSlug: state.scenario.slug,
-        actorName: state.scenario.organizerName,
-        nowIso: actionNowIso,
-      });
-
-      if (!result.ok) {
+    async (inviteId: string) => {
+      if (isMutatingRef.current) return;
+      const target = state.invites.find((item) => item.id === inviteId);
+      isMutatingRef.current = true;
+      dispatch({ type: "SET_MUTATING", isMutating: true });
+      try {
+        const result = await rotateFederationInviteClient(
+          federationId,
+          inviteId,
+          target?.version,
+        );
+        if (!isMountedRef.current) return;
         dispatch({
           type: "SET_FEEDBACK",
-          feedback: { tone: "error", text: result.message },
+          feedback: {
+            tone: "success",
+            text: `Novo código ${result.invite.code} emitido e código anterior revogado automaticamente.`,
+          },
         });
-        return;
+        await fetchInvites();
+      } catch (error) {
+        if (!isMountedRef.current) return;
+        const parsed = extractOnboardingApiError(
+          error,
+          "Não foi possível rotacionar o convite.",
+        );
+        dispatch({
+          type: "SET_FEEDBACK",
+          feedback: { tone: "error", text: parsed.message },
+        });
+        await fetchInvites();
+      } finally {
+        isMutatingRef.current = false;
+        if (isMountedRef.current) {
+          dispatch({ type: "SET_MUTATING", isMutating: false });
+        }
       }
-
-      dispatch({
-        type: "REPLACE_INVITES",
-        nowIso: actionNowIso,
-        invites: result.updatedInvites,
-        auditEntry: result.auditEntry,
-        feedback: {
-          tone: "success",
-          text: `Novo código ${result.replacementInvite.code} emitido e código anterior revogado automaticamente.`,
-        },
-      });
     },
-    [state.scenario, state.invites, state.clubs],
+    [federationId, state.invites, fetchInvites],
   );
 
   const copyToClipboard = useCallback(
@@ -560,7 +625,11 @@ export function useFederationInvites({
 
   return {
     isHydrated: state.isHydrated,
-    scenario: state.scenario,
+    isLoading: state.isLoading,
+    isMutating: state.isMutating,
+    loadError: state.loadError,
+    loadErrorCode: state.loadErrorCode,
+    federation: state.federation,
     clubs: state.clubs,
     vacantClubs,
     clubsWithActiveInviteIds,
@@ -575,6 +644,7 @@ export function useFederationInvites({
     copiedState: state.copiedState,
     stats,
     nowIso,
+    retryLoad: fetchInvites,
     setFilter: useCallback(
       (filter: InviteFilterKey) => dispatch({ type: "SET_FILTER", filter }),
       [],

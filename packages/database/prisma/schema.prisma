@@ -29,6 +29,11 @@ model User {
   revokedFederationInvites  FederationInvite[]           @relation("InviteRevoker")
   redeemedFederationInvites FederationInviteRedemption[]
   uploadedOptSnapshots      OptionFileSnapshot[]         @relation("OptSnapshotUploader")
+  federationJoinRequests    FederationJoinRequest[]      @relation("JoinRequestUser")
+  reviewedJoinRequests      FederationJoinRequest[]      @relation("JoinRequestReviewer")
+  resolvedPreferenceReqs    ClubPreferenceRequest[]      @relation("PreferenceRequestResolver")
+  reviewedChangeRequests    ClubChangeRequest[]          @relation("ChangeRequestReviewer")
+  executedClubDrawSessions  ClubDrawSession[]            @relation("ClubDrawExecutor")
 
   @@map("users")
 }
@@ -175,6 +180,11 @@ model Federation {
   managerTenures     ClubManagerTenure[]
   invites            FederationInvite[]
   inviteRedemptions  FederationInviteRedemption[]
+  joinRequests       FederationJoinRequest[]
+  preferenceRequests ClubPreferenceRequest[]
+  clubChangeRequests ClubChangeRequest[]
+  clubDrawSessions   ClubDrawSession[]
+  clubDrawCheckins   ClubDrawCheckin[]
   seasons            Season[]
   competitionSeries  CompetitionSeries[]
   competitions       Competition[]
@@ -206,8 +216,11 @@ model FederationMember {
   federation        Federation                   @relation(fields: [federationId], references: [id], onDelete: Cascade)
   user              User                         @relation(fields: [userId], references: [id], onDelete: Restrict)
   club              Club?                        @relation(fields: [clubId], references: [id], onDelete: SetNull)
-  managerTenures    ClubManagerTenure[]
-  inviteRedemptions FederationInviteRedemption[]
+  managerTenures     ClubManagerTenure[]
+  inviteRedemptions  FederationInviteRedemption[]
+  preferenceRequests ClubPreferenceRequest[]
+  clubChangeRequests ClubChangeRequest[]
+  clubDrawCheckins   ClubDrawCheckin[]
 
   @@unique([federationId, userId])
   @@unique([federationId, clubId])
@@ -287,10 +300,123 @@ model FederationInviteRedemption {
   member       FederationMember @relation(fields: [memberId], references: [id], onDelete: Restrict)
   assignedClub Club?            @relation(fields: [assignedClubId], references: [id], onDelete: SetNull)
 
+  @@unique([inviteId, userId])
   @@index([federationId, inviteId])
   @@index([userId])
   @@index([memberId])
   @@map("federation_invite_redemptions")
+}
+
+model FederationJoinRequest {
+  id               String    @id
+  federationId     String
+  userId           String
+  message          String?
+  status           String
+  reviewedByUserId String?
+  reviewedAt       DateTime? @db.Timestamptz(3)
+  createdAt        DateTime  @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(3)
+
+  federation Federation @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  user       User       @relation("JoinRequestUser", fields: [userId], references: [id], onDelete: Restrict)
+  reviewedBy User?      @relation("JoinRequestReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([federationId, status])
+  @@index([userId])
+  @@map("federation_join_requests")
+}
+
+model ClubPreferenceRequest {
+  id               String    @id
+  federationId     String
+  seasonId         String
+  memberId         String
+  preferredClubIds String[]
+  anyAvailableClub Boolean   @default(false)
+  note             String?
+  status           String
+  assignedClubId   String?
+  resolvedByUserId String?
+  resolvedAt       DateTime? @db.Timestamptz(3)
+  createdAt        DateTime  @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(3)
+
+  federation   Federation       @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season       Season           @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  member       FederationMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  assignedClub Club?            @relation("PreferenceAssignedClub", fields: [assignedClubId], references: [id], onDelete: SetNull)
+  resolvedBy   User?            @relation("PreferenceRequestResolver", fields: [resolvedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([federationId, seasonId, status])
+  @@index([memberId])
+  @@map("club_preference_requests")
+}
+
+model ClubChangeRequest {
+  id               String    @id
+  federationId     String
+  seasonId         String
+  memberId         String
+  currentClubId    String
+  requestedClubId  String?
+  reason           String?
+  status           String
+  reviewedByUserId String?
+  reviewedAt       DateTime? @db.Timestamptz(3)
+  createdAt        DateTime  @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(3)
+
+  federation    Federation       @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season        Season           @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  member        FederationMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  currentClub   Club             @relation("ChangeRequestCurrentClub", fields: [currentClubId], references: [id], onDelete: Restrict)
+  requestedClub Club?            @relation("ChangeRequestTargetClub", fields: [requestedClubId], references: [id], onDelete: SetNull)
+  reviewedBy    User?            @relation("ChangeRequestReviewer", fields: [reviewedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([federationId, seasonId, status])
+  @@index([memberId])
+  @@map("club_change_requests")
+}
+
+model ClubDrawSession {
+  id               String    @id
+  federationId     String
+  seasonId         String
+  seed             String
+  fingerprint      String?
+  respectDivisions Boolean   @default(true)
+  status           String
+  pairsJson        Json      @default("[]")
+  executedByUserId String?
+  executedAt       DateTime? @db.Timestamptz(3)
+  createdAt        DateTime  @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(3)
+
+  federation Federation        @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season     Season            @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  executedBy User?             @relation("ClubDrawExecutor", fields: [executedByUserId], references: [id], onDelete: SetNull)
+  checkins   ClubDrawCheckin[]
+
+  @@index([federationId, seasonId])
+  @@map("club_draw_sessions")
+}
+
+model ClubDrawCheckin {
+  id           String   @id
+  federationId String
+  sessionId    String
+  memberId     String
+  checkedInAt  DateTime @db.Timestamptz(3)
+
+  federation Federation       @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  session    ClubDrawSession  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  member     FederationMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+
+  @@unique([sessionId, memberId])
+  @@index([federationId, sessionId])
+  @@index([memberId])
+  @@map("club_draw_checkins")
 }
 
 model Season {
@@ -314,8 +440,11 @@ model Season {
   competitions   Competition[]
   seasonClubs    SeasonClub[]
   clubPlayers    ClubPlayer[]
-  startedTenures ClubManagerTenure[] @relation("TenureStartedSeason")
-  endedTenures   ClubManagerTenure[] @relation("TenureEndedSeason")
+  startedTenures     ClubManagerTenure[]     @relation("TenureStartedSeason")
+  endedTenures       ClubManagerTenure[]     @relation("TenureEndedSeason")
+  preferenceRequests ClubPreferenceRequest[]
+  clubChangeRequests ClubChangeRequest[]
+  clubDrawSessions   ClubDrawSession[]
 
   @@unique([federationId, number])
   @@index([federationId, status])
@@ -454,8 +583,11 @@ model Club {
   managerTenures    ClubManagerTenure[]
   invites           FederationInvite[]
   inviteRedemptions FederationInviteRedemption[]
-  clubPlayers       ClubPlayer[]                 @relation("ClubSquadPlayers")
-  loanedOutPlayers  ClubPlayer[]                 @relation("ClubLoanedOutPlayers")
+  clubPlayers               ClubPlayer[]            @relation("ClubSquadPlayers")
+  loanedOutPlayers          ClubPlayer[]            @relation("ClubLoanedOutPlayers")
+  assignedPreferenceReqs    ClubPreferenceRequest[] @relation("PreferenceAssignedClub")
+  currentClubChangeRequests ClubChangeRequest[]     @relation("ChangeRequestCurrentClub")
+  targetClubChangeRequests  ClubChangeRequest[]     @relation("ChangeRequestTargetClub")
 
   @@unique([federationId, optClubIndex])
   @@index([federationId])

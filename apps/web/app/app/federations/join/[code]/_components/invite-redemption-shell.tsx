@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
@@ -15,9 +15,9 @@ import {
   Gamepad2,
   KeyRound,
   Lock,
+  RefreshCw,
   Shield,
   ShieldCheck,
-  Sparkles,
   Ticket,
   Trophy,
   Users,
@@ -31,6 +31,15 @@ import { Button } from "@repo/ui/components/ui/button";
 import { Input } from "@repo/ui/components/ui/input";
 import { Label } from "@repo/ui/components/ui/label";
 import { cn } from "@repo/ui/lib/utils";
+import { useActiveFederation } from "../../../../../../components/active-federation-provider";
+import {
+  extractOnboardingApiError,
+  previewInviteClient,
+  redeemInviteClient,
+  type PreviewInviteApiResponse,
+  type RedeemInviteApiResponse,
+} from "../../../../../../lib/federations.api";
+import { useAuthStore } from "../../../../../../store/auth.store";
 import {
   getFederationInitials,
   getSafeImageUrl,
@@ -39,67 +48,32 @@ import {
   CLUB_ASSIGNMENT_MODE_DESCRIPTIONS,
   CLUB_ASSIGNMENT_MODE_LABELS,
   CLUB_ASSIGNMENT_MODE_SHORT_LABELS,
-  type OnboardingClub,
 } from "../../../_shared/club-assignment";
 import {
   INVITE_KIND_LABELS,
   INVITE_ROLE_LABELS,
   INVITE_STATUS_LABELS,
   buildInviteSharePath,
-  getEffectiveInviteStatus,
   getInviteExpirationLabel,
   normalizeInviteCode,
-  tryRedeemFederationInvite,
-  type FederationInvite,
-  type FederationInviteRole,
   type FederationInviteStatus,
-  type RedeemInviteRedirectTarget,
 } from "../../../_shared/federation-invites";
-import {
-  DEMO_INVITE_SHORTCUTS,
-  applyInviteRedemptionToOnboardingStorage,
-  loadLiveClubsForFederation,
-  loadStoredOnboardingPatch,
-  resolveInviteByCodeClient,
-  savePersistedFederationInvites,
-  type ResolvedInviteLookup,
-} from "../../../_shared/federation-invites-store";
-import {
-  notifyUserMembershipsChanged,
-  saveActiveFederationId,
-} from "../../../_shared/user-memberships-store";
+import { saveActiveFederationId } from "../../../_shared/user-memberships-store";
 import { formatCompactCurrencyAmount } from "../../../new/finances/_components/finances-types";
 
 interface InviteRedemptionShellProps {
   rawCode: string;
 }
 
-interface RedemptionCompletedState {
-  federationId: string;
-  federationName: string;
-  inviteCode: string;
-  redirectTarget: RedeemInviteRedirectTarget;
-  assignedClub: OnboardingClub | null;
-  assignedRole: FederationInviteRole;
-}
-
-interface ResolvedClientState {
-  isHydrated: boolean;
-  lookup: ResolvedInviteLookup | null;
-  liveClubs: OnboardingClub[];
-  currentMemberClubId: string | null;
-  nowIso: string;
-}
-
 function getInactiveReasonCopy(
   status: Exclude<FederationInviteStatus, "active">,
-  invite: FederationInvite,
+  preview: PreviewInviteApiResponse,
 ): { title: string; description: string } {
   switch (status) {
     case "revoked":
       return {
         title: "Convite Revogado",
-        description: `Este código foi revogado por ${invite.revokedBy ?? "um organizador"} e não aceita novos resgates. Solicite um link atualizado à comissão.`,
+        description: `Este código foi revogado por ${preview.invite.revokedBy ?? "um organizador"} e não aceita novos resgates. Solicite um link atualizado à comissão.`,
       };
     case "expired":
       return {
@@ -111,32 +85,34 @@ function getInactiveReasonCopy(
       return {
         title: "Limite de Usos Atingido",
         description:
-          invite.kind === "club_locked"
+          preview.invite.kind === "club_locked"
             ? "Este convite direto de uso único já foi utilizado para assumir o clube reservado."
             : "Todas as vagas permitidas por este convite já foram preenchidas.",
       };
     case "club_occupied":
       return {
         title: "Clube Já Ocupado",
-        description: `O clube ${invite.targetClubName ?? "vinculado"} já possui técnico ativo nesta temporada. O organizador precisará emitir um convite para outra vaga livre.`,
+        description: `O clube ${preview.invite.targetClubName ?? "vinculado"} já possui técnico ativo nesta temporada. O organizador precisará emitir um convite para outra vaga livre.`,
       };
   }
 }
 
 export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
   const router = useRouter();
+  const isAuthHydrated = useAuthStore((s) => s.isHydrated);
+  const accessToken = useAuthStore((s) => s.accessToken);
+  const { refreshMemberships } = useActiveFederation();
   const normalizedCode = normalizeInviteCode(rawCode);
 
-  const [resolved, setResolved] = useState<ResolvedClientState>({
-    isHydrated: false,
-    lookup: null,
-    liveClubs: [],
-    currentMemberClubId: null,
-    nowIso: "",
-  });
-
+  const [isLoading, setIsLoading] = useState(true);
+  const [isRedeeming, setIsRedeeming] = useState(false);
+  const [preview, setPreview] = useState<PreviewInviteApiResponse | null>(null);
+  const [loadError, setLoadError] = useState<{
+    code: string | null;
+    message: string;
+  } | null>(null);
   const [redeemError, setRedeemError] = useState<string | null>(null);
-  const [completed, setCompleted] = useState<RedemptionCompletedState | null>(
+  const [completed, setCompleted] = useState<RedeemInviteApiResponse | null>(
     null,
   );
   const [alternativeCodeInput, setAlternativeCodeInput] = useState("");
@@ -144,48 +120,85 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
     string | null
   >(null);
 
+  const isMountedRef = useRef(true);
+  const requestSeqRef = useRef(0);
+
   useEffect(() => {
-    const lookup = resolveInviteByCodeClient(rawCode);
-    const nowIso = new Date().toISOString();
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
-    if (!lookup) {
-      setResolved({
-        isHydrated: true,
-        lookup: null,
-        liveClubs: [],
-        currentMemberClubId: null,
-        nowIso,
-      });
-      setRedeemError(null);
-      setCompleted(null);
-      return;
-    }
+  const loadInvitePreview = useCallback(
+    async (options?: { silent?: boolean; preserveRedeemError?: boolean }) => {
+      const silent = options?.silent ?? false;
+      const preserveRedeemError = options?.preserveRedeemError ?? false;
 
-    const liveClubs = loadLiveClubsForFederation(
-      lookup.federationId,
-      lookup.scenario.clubs,
-    );
-    const storedPatch = loadStoredOnboardingPatch(lookup.federationId);
+      if (!isAuthHydrated) return;
+      if (!accessToken) {
+        setIsLoading(false);
+        setPreview(null);
+        setLoadError({
+          code: "UNAUTHENTICATED",
+          message: "Faça login para validar e resgatar este convite.",
+        });
+        return;
+      }
 
-    setResolved({
-      isHydrated: true,
-      lookup,
-      liveClubs,
-      currentMemberClubId: storedPatch
-        ? storedPatch.currentMemberClubId
-        : lookup.scenario.initialMemberClubId,
-      nowIso,
-    });
-    setRedeemError(null);
-    setCompleted(null);
-  }, [rawCode]);
+      if (normalizedCode.length < 4) {
+        setIsLoading(false);
+        setPreview(null);
+        setLoadError({
+          code: "INVITE_NOT_FOUND",
+          message: "Código de convite inválido ou incompleto.",
+        });
+        return;
+      }
+
+      const reqId = ++requestSeqRef.current;
+      if (!silent) {
+        setIsLoading(true);
+        setCompleted(null);
+      }
+      setLoadError(null);
+      if (!preserveRedeemError) {
+        setRedeemError(null);
+      }
+
+      try {
+        const response = await previewInviteClient(normalizedCode);
+        if (!isMountedRef.current || reqId !== requestSeqRef.current) return;
+        setPreview(response);
+      } catch (error) {
+        if (!isMountedRef.current || reqId !== requestSeqRef.current) return;
+        const parsed = extractOnboardingApiError(
+          error,
+          "Não foi possível consultar o convite no servidor.",
+        );
+        if (!silent) {
+          setPreview(null);
+          setLoadError({ code: parsed.code, message: parsed.message });
+        }
+      } finally {
+        if (isMountedRef.current && reqId === requestSeqRef.current && !silent) {
+          setIsLoading(false);
+        }
+      }
+    },
+    [isAuthHydrated, accessToken, normalizedCode],
+  );
+
+  useEffect(() => {
+    void loadInvitePreview();
+  }, [loadInvitePreview]);
 
   const handleTryAnotherCode = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const nextCode = normalizeInviteCode(alternativeCodeInput);
     if (nextCode.length < 4) {
       setAlternativeCodeError(
-        "Informe um código de convite válido (ex.: LGCY-MLB1-G202) ou cole o link completo.",
+        "Informe um código de convite válido (ex.: LGCY-XXXX-XXXX) ou cole o link completo.",
       );
       return;
     }
@@ -194,9 +207,41 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
     router.push(buildInviteSharePath(nextCode));
   };
 
-  if (!resolved.isHydrated) {
+  const handleAcceptInvite = async () => {
+    if (!preview || isRedeeming) return;
+    setIsRedeeming(true);
+    setRedeemError(null);
+
+    try {
+      const result = await redeemInviteClient(preview.invite.code);
+      if (!isMountedRef.current) return;
+      saveActiveFederationId(result.federationId);
+      await refreshMemberships();
+      if (!isMountedRef.current) return;
+      setCompleted(result);
+    } catch (error) {
+      if (!isMountedRef.current) return;
+      const parsed = extractOnboardingApiError(
+        error,
+        "Não foi possível resgatar este convite.",
+      );
+      setRedeemError(parsed.message);
+      await loadInvitePreview({ silent: true, preserveRedeemError: true });
+    } finally {
+      if (isMountedRef.current) {
+        setIsRedeeming(false);
+      }
+    }
+  };
+
+  if (isLoading) {
     return (
-      <div className="mx-auto mt-8 flex max-w-2xl flex-col items-center justify-center rounded-xl border border-border/70 bg-bento-card px-6 py-16 text-center">
+      <div
+        role="status"
+        aria-live="polite"
+        className="mx-auto mt-8 flex max-w-2xl flex-col items-center justify-center gap-3 rounded-xl border border-border/70 bg-bento-card px-6 py-16 text-center"
+      >
+        <div className="h-4 w-56 motion-safe:animate-pulse rounded-sm bg-muted/60" />
         <p className="font-heading text-xs font-bold uppercase tracking-widest text-muted-foreground">
           Validando convite {normalizedCode || "..."}...
         </p>
@@ -214,6 +259,11 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
       isClubBound || isStaff
         ? "/app"
         : `/app/federations/${completed.federationId}/onboarding`;
+
+    const roleLabel =
+      completed.assignedRole === "owner"
+        ? "Fundador"
+        : INVITE_ROLE_LABELS[completed.assignedRole];
 
     return (
       <div className="mx-auto flex max-w-2xl flex-col gap-5 pb-12 pt-6">
@@ -247,14 +297,14 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
                 {isClubBound
                   ? `Bem-vindo ao comando do ${completed.assignedClub?.name}!`
                   : isStaff
-                    ? `Acesso de ${INVITE_ROLE_LABELS[completed.assignedRole]} Ativado!`
+                    ? `Acesso de ${roleLabel} Ativado!`
                     : `Filiação Confirmada em ${completed.federationName}!`}
               </h1>
               <p className="font-sans text-sm leading-relaxed text-muted-foreground">
                 {isClubBound
                   ? `Seu vínculo direto via código ${completed.inviteCode} foi registrado no log de auditoria e a economia do clube já está desbloqueada.`
                   : isStaff
-                    ? `Você ingressou como ${INVITE_ROLE_LABELS[completed.assignedRole]} em ${completed.federationName} sem ocupar nenhuma vaga de clube.`
+                    ? `Você ingressou como ${roleLabel} em ${completed.federationName}.`
                     : `Seu ingresso na federação foi validado pelo convite ${completed.inviteCode}. Avance agora para a etapa de vínculo de clube da temporada.`}
               </p>
             </div>
@@ -298,13 +348,7 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
                 variant="default"
                 className="h-11 gap-2 bg-primary px-6 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_18px_color-mix(in_srgb,var(--primary)_35%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
               >
-                <Link
-                  href={primaryHref}
-                  onClick={() => {
-                    saveActiveFederationId(completed.federationId);
-                    notifyUserMembershipsChanged();
-                  }}
-                >
+                <Link href={primaryHref}>
                   <span>
                     {isClubBound
                       ? "Abrir Painel da Federação"
@@ -348,8 +392,9 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
     );
   }
 
-  // Estado 2: Convite não encontrado
-  if (!resolved.lookup) {
+  // Estado 2: Convite não encontrado ou erro ao carregar
+  if (!preview) {
+    const isNotFound = loadError?.code === "INVITE_NOT_FOUND";
     return (
       <div className="mx-auto flex max-w-xl flex-col gap-5 pb-12 pt-6">
         <Link
@@ -370,27 +415,45 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
           />
           <div className="space-y-5 p-6">
             <div
-              role="status"
-              aria-live="polite"
-              aria-atomic="true"
+              role="alert"
               className="flex w-fit items-center gap-1.5 rounded-sm border border-tertiary/40 bg-tertiary/10 px-2.5 py-1"
             >
-              <Ban className="size-3.5 text-tertiary" aria-hidden="true" />
+              {isNotFound ? (
+                <Ban className="size-3.5 text-tertiary" aria-hidden="true" />
+              ) : (
+                <AlertTriangle
+                  className="size-3.5 text-tertiary"
+                  aria-hidden="true"
+                />
+              )}
               <span className="font-heading text-[10px] font-bold uppercase tracking-widest text-tertiary">
-                Convite Não Localizado
+                {isNotFound ? "Convite Não Localizado" : "Erro ao Validar"}
               </span>
             </div>
 
             <div className="space-y-1.5">
               <h1 className="font-heading text-2xl font-black uppercase tracking-tight text-foreground">
-                Código {normalizedCode || "inválido"} não encontrado
+                {isNotFound
+                  ? `Código ${normalizedCode || "inválido"} não encontrado`
+                  : "Não foi possível validar o convite"}
               </h1>
               <p className="font-sans text-xs leading-relaxed text-muted-foreground">
-                Verifique se o link foi copiado por completo ou se o convite
-                pertence a outra sessão/federação. Você pode testar outro código
-                abaixo.
+                {loadError?.message ??
+                  "Verifique se o link foi copiado por completo ou tente informar outro código abaixo."}
               </p>
             </div>
+
+            {!isNotFound && (
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => void loadInvitePreview()}
+                className="h-9 cursor-pointer gap-1.5 border-border/80 bg-background/70 font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:bg-card hover:text-foreground"
+              >
+                <RefreshCw className="size-3.5" aria-hidden="true" />
+                <span>Tentar Novamente</span>
+              </Button>
+            )}
 
             <form
               onSubmit={handleTryAnotherCode}
@@ -409,7 +472,7 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
                     setAlternativeCodeInput(event.target.value);
                     if (alternativeCodeError) setAlternativeCodeError(null);
                   }}
-                  placeholder="Digite outro código (ex.: LGCY-MLB1-G202)"
+                  placeholder="Digite outro código (ex.: LGCY-XXXX-XXXX)"
                   aria-invalid={Boolean(alternativeCodeError)}
                   aria-describedby={
                     alternativeCodeError ? "retry-invite-code-error" : undefined
@@ -435,28 +498,6 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
                 </p>
               )}
             </form>
-
-            <div className="space-y-2 rounded-lg border border-border/70 bg-card/45 p-3.5">
-              <p className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-                Códigos de demonstração disponíveis
-              </p>
-              <div className="flex flex-wrap gap-1.5">
-                {DEMO_INVITE_SHORTCUTS.map((shortcut) => (
-                  <Link
-                    key={shortcut.code}
-                    href={buildInviteSharePath(shortcut.code)}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-border/80 bg-background/70 px-2.5 py-1 text-xs transition-colors hover:border-secondary/60 hover:bg-secondary/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <span className="font-mono text-[11px] font-bold text-primary">
-                      {shortcut.code}
-                    </span>
-                    <span className="font-sans text-[11px] text-muted-foreground">
-                      {shortcut.label}
-                    </span>
-                  </Link>
-                ))}
-              </div>
-            </div>
           </div>
         </section>
       </div>
@@ -464,81 +505,15 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
   }
 
   // Estado 3: Convite localizado (ativo ou inativo)
-  const { lookup, liveClubs, currentMemberClubId, nowIso } = resolved;
-  const { scenario, invite, invitesPayload } = lookup;
-  const effectiveStatus = getEffectiveInviteStatus({
-    invite,
-    clubs: liveClubs,
-    nowIso,
-  });
-  const safeLogoUrl = getSafeImageUrl(scenario.logo);
-  const targetClub =
-    invite.kind === "club_locked" && invite.targetClubId
-      ? liveClubs.find((club) => club.id === invite.targetClubId) ?? null
-      : null;
-
+  const { invite, federation, targetClub, viewer, nowIso } = preview;
+  const effectiveStatus = invite.effectiveStatus;
+  const safeLogoUrl = getSafeImageUrl(federation.logo);
   const isAlreadyClubManagerConflict =
-    invite.kind === "club_locked" &&
-    (currentMemberClubId !== null ||
-      liveClubs.some((club) => club.managerId === scenario.currentUser.id));
-
-  const hasAlreadyRedeemedInvite = invite.redemptions.some(
-    (entry) => entry.memberId === scenario.currentUser.id,
-  );
-
-  const handleAcceptInvite = (simulateConflict = false) => {
-    const result = tryRedeemFederationInvite({
-      invites: invitesPayload.invites,
-      clubs: liveClubs,
-      code: invite.code,
-      expectedVersion: simulateConflict ? invite.version - 1 : invite.version,
-      member: {
-        id: scenario.currentUser.id,
-        name: scenario.currentUser.name,
-        username: scenario.currentUser.username,
-        currentClubId: currentMemberClubId,
-      },
-      nowIso: new Date().toISOString(),
-    });
-
-    if (!result.ok) {
-      setRedeemError(result.message);
-      return;
-    }
-
-    savePersistedFederationInvites(scenario.federationId, {
-      invites: result.updatedInvites,
-      auditLog: [result.inviteAuditEntry, ...invitesPayload.auditLog].slice(
-        0,
-        50,
-      ),
-    });
-
-    applyInviteRedemptionToOnboardingStorage({
-      scenario,
-      updatedClubs: result.updatedClubs,
-      assignedClubId: result.assignedClub?.id ?? null,
-      assignedRole: result.assignedRole,
-      inviteKind: invite.kind,
-      clubAuditEntry: result.clubAuditEntry,
-    });
-    saveActiveFederationId(scenario.federationId);
-    notifyUserMembershipsChanged();
-
-    setRedeemError(null);
-    setCompleted({
-      federationId: scenario.federationId,
-      federationName: scenario.federationName,
-      inviteCode: result.redeemedInvite.code,
-      redirectTarget: result.redirectTarget,
-      assignedClub: result.assignedClub,
-      assignedRole: result.assignedRole,
-    });
-  };
-
+    invite.kind === "club_locked" && viewer.currentClubId !== null;
+  const hasAlreadyRedeemedInvite = viewer.alreadyRedeemed;
   const inactiveCopy =
     effectiveStatus !== "active"
-      ? getInactiveReasonCopy(effectiveStatus, invite)
+      ? getInactiveReasonCopy(effectiveStatus, preview)
       : null;
 
   return (
@@ -581,12 +556,12 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
                 {safeLogoUrl && (
                   <AvatarImage
                     src={safeLogoUrl}
-                    alt={`Escudo de ${scenario.federationName}`}
+                    alt={`Escudo de ${federation.name}`}
                     className="object-cover"
                   />
                 )}
                 <AvatarFallback className="rounded-xl bg-primary/10 font-heading text-lg font-black uppercase text-primary">
-                  {getFederationInitials(scenario.federationName)}
+                  {getFederationInitials(federation.name)}
                 </AvatarFallback>
               </Avatar>
 
@@ -609,7 +584,7 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
                 </div>
 
                 <h1 className="font-heading text-2xl font-black uppercase tracking-tight text-foreground sm:text-3xl">
-                  {scenario.federationName}
+                  {federation.name}
                 </h1>
                 <div className="flex flex-wrap items-center gap-2 font-sans text-xs text-muted-foreground">
                   <span className="inline-flex items-center gap-1">
@@ -617,12 +592,12 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
                       className="size-3.5 text-primary"
                       aria-hidden="true"
                     />
-                    <span>{scenario.patchLabel}</span>
+                    <span>{federation.patchLabel}</span>
                   </span>
                   <span aria-hidden="true">•</span>
-                  <span>{scenario.seasonLabel}</span>
+                  <span>{federation.seasonLabel}</span>
                   <span aria-hidden="true">•</span>
-                  <span>Organização: {scenario.organizerName}</span>
+                  <span>Organização: {federation.organizerName}</span>
                 </div>
               </div>
             </div>
@@ -746,163 +721,132 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
                   </div>
                 </dl>
 
-                {targetClub.isEconomyFrozen && (
-                  <div className="flex items-start gap-2 rounded-md border border-primary/35 bg-primary/10 px-3 py-2.5 text-xs text-primary">
-                    <Sparkles
-                      className="mt-0.5 size-4 shrink-0"
-                      aria-hidden="true"
-                    />
-                    <p className="font-sans leading-relaxed">
-                      A economia deste clube estava congelada aguardando
-                      reposição. Ao aceitar o convite, o caixa e as negociações
-                      são liberados imediatamente.
-                    </p>
-                  </div>
-                )}
+                <div className="flex items-start gap-2 rounded-md border border-primary/35 bg-primary/10 px-3 py-2.5 text-xs text-primary">
+                  <Lock
+                    className="mt-0.5 size-3.5 shrink-0"
+                    aria-hidden="true"
+                  />
+                  <p className="font-sans leading-relaxed">
+                    Ao confirmar o resgate, o clube é vinculado atomicamente à
+                    sua conta, o histórico de técnico é registrado e a economia
+                    é desbloqueada imediatamente.
+                  </p>
+                </div>
               </div>
             )}
 
           {effectiveStatus === "active" && invite.kind === "staff" && (
             <div className="space-y-3 rounded-xl border border-quaternary/45 bg-quaternary/10 p-5">
-              <div className="flex items-center gap-2 text-quaternary">
-                <Crown className="size-5 shrink-0" aria-hidden="true" />
-                <h2 className="font-heading text-lg font-black uppercase tracking-tight text-foreground">
-                  Convite de Staff — {INVITE_ROLE_LABELS[invite.targetRole]}
-                </h2>
+              <div className="flex items-center gap-3">
+                <div className="flex size-12 shrink-0 items-center justify-center rounded-lg border border-quaternary/45 bg-card text-quaternary">
+                  <Crown className="size-6" aria-hidden="true" />
+                </div>
+                <div>
+                  <p className="font-heading text-[10px] font-bold uppercase tracking-widest text-quaternary">
+                    Convite de Equipe &amp; Comissão
+                  </p>
+                  <h2 className="font-heading text-xl font-black uppercase tracking-tight text-foreground">
+                    Papel: {INVITE_ROLE_LABELS[invite.targetRole]}
+                  </h2>
+                  <p className="font-sans text-xs text-muted-foreground">
+                    {invite.label}
+                  </p>
+                </div>
               </div>
               <p className="font-sans text-xs leading-relaxed text-muted-foreground">
-                Você entrará em{" "}
+                Este convite concede permissões de{" "}
                 <strong className="font-semibold text-foreground">
-                  {scenario.federationName}
-                </strong>{" "}
-                com permissões de{" "}
-                <strong className="font-semibold text-quaternary">
                   {INVITE_ROLE_LABELS[invite.targetRole]}
                 </strong>{" "}
-                sem ocupar nenhuma vaga de clube. Ideal para arbitragem, gestão
-                de convites e administração da temporada.
+                sem ocupar vaga de clube. Caso você já comande um clube nesta
+                federação, seu comando permanece intacto.
               </p>
             </div>
           )}
 
           {effectiveStatus === "active" && invite.kind === "general" && (
             <div className="space-y-3 rounded-xl border border-primary/35 bg-primary/8 p-5">
-              <div className="flex items-center gap-2 text-primary">
-                <Users className="size-5 shrink-0" aria-hidden="true" />
-                <h2 className="font-heading text-lg font-black uppercase tracking-tight text-foreground">
-                  Filiação Geral —{" "}
-                  {CLUB_ASSIGNMENT_MODE_SHORT_LABELS[scenario.policy.mode]}
-                </h2>
+              <div className="flex items-center gap-3">
+                <div className="flex size-12 shrink-0 items-center justify-center rounded-lg border border-primary/40 bg-card text-primary">
+                  <Users className="size-6" aria-hidden="true" />
+                </div>
+                <div>
+                  <p className="font-heading text-[10px] font-bold uppercase tracking-widest text-primary">
+                    {invite.label}
+                  </p>
+                  <h2 className="font-heading text-xl font-black uppercase tracking-tight text-foreground">
+                    {CLUB_ASSIGNMENT_MODE_LABELS[federation.policy.mode]}
+                  </h2>
+                </div>
               </div>
               <p className="font-sans text-xs leading-relaxed text-muted-foreground">
-                <strong className="font-semibold text-foreground">
-                  {CLUB_ASSIGNMENT_MODE_LABELS[scenario.policy.mode]}:
-                </strong>{" "}
-                {CLUB_ASSIGNMENT_MODE_DESCRIPTIONS[scenario.policy.mode]}
+                {CLUB_ASSIGNMENT_MODE_DESCRIPTIONS[federation.policy.mode]}
+              </p>
+              <dl className="grid grid-cols-2 gap-3 rounded-lg border border-border/70 bg-background/65 p-3 text-xs sm:grid-cols-3">
+                <div>
+                  <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                    Clubes Vagos
+                  </dt>
+                  <dd className="mt-1 font-heading font-bold tabular-nums text-primary">
+                    {federation.vacantClubs} / {federation.totalClubs}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                    Modo de Vínculo
+                  </dt>
+                  <dd className="mt-1 font-heading font-bold text-secondary">
+                    {CLUB_ASSIGNMENT_MODE_SHORT_LABELS[federation.policy.mode]}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                    Validade
+                  </dt>
+                  <dd className="mt-1 font-sans text-foreground">
+                    {getInviteExpirationLabel(invite.expiresAtIso, nowIso)}
+                  </dd>
+                </div>
+              </dl>
+            </div>
+          )}
+
+          {/* Bloqueios específicos do viewer */}
+          {effectiveStatus === "active" && hasAlreadyRedeemedInvite && (
+            <div
+              role="status"
+              className="flex items-start gap-2.5 rounded-lg border border-secondary/45 bg-secondary/10 p-3.5 text-xs text-secondary"
+            >
+              <ShieldCheck
+                className="mt-0.5 size-4 shrink-0"
+                aria-hidden="true"
+              />
+              <p className="font-sans leading-relaxed">
+                Você já resgatou este código de convite anteriormente. Acesse
+                diretamente o painel ou lobby da federação.
               </p>
             </div>
           )}
 
-          {/* Metadados gerais do convite */}
-          <dl className="grid grid-cols-2 gap-3 rounded-lg border border-border/70 bg-card/45 p-4 text-xs sm:grid-cols-4">
-            <div>
-              <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-                Rótulo
-              </dt>
-              <dd className="mt-1 font-sans font-medium text-foreground">
-                {invite.label}
-              </dd>
-            </div>
-            <div>
-              <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-                Seu Perfil Atual
-              </dt>
-              <dd className="mt-1 font-sans text-foreground">
-                {scenario.currentUser.name} (@{scenario.currentUser.username})
-              </dd>
-            </div>
-            <div>
-              <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-                Usos Registrados
-              </dt>
-              <dd className="mt-1 font-mono font-semibold tabular-nums text-foreground">
-                {invite.usedCount} /{" "}
-                {invite.maxUses === null ? "∞" : invite.maxUses}
-              </dd>
-            </div>
-            <div>
-              <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-                Validade
-              </dt>
-              <dd className="mt-1 font-sans text-foreground">
-                {getInviteExpirationLabel(invite.expiresAtIso, nowIso)}
-              </dd>
-            </div>
-          </dl>
-
-          {/* Aviso se o usuário já resgatou este convite anteriormente */}
-          {effectiveStatus === "active" && hasAlreadyRedeemedInvite && (
-            <div className="flex flex-col gap-3 rounded-lg border border-secondary/40 bg-secondary/10 p-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-start gap-2.5 text-xs">
-                <CheckCircle2
-                  className="mt-0.5 size-4 shrink-0 text-secondary"
-                  aria-hidden="true"
-                />
-                <div className="space-y-0.5">
-                  <p className="font-heading font-bold uppercase tracking-wider text-secondary">
-                    Você já resgatou este convite
-                  </p>
-                  <p className="font-sans text-foreground/90">
-                    Seu ingresso já foi registrado nesta federação. Acesse
-                    diretamente o painel da temporada.
-                  </p>
-                </div>
-              </div>
-              <Button
-                asChild
-                variant="outline"
-                size="sm"
-                className="h-9 shrink-0 border-secondary/50 bg-background/70 font-heading text-[11px] font-bold uppercase tracking-widest text-secondary hover:bg-secondary/20 hover:text-secondary"
-              >
-                <Link
-                  href={
-                    invite.kind === "staff"
-                      ? `/app/federations/${scenario.federationId}/invites`
-                      : `/app/federations/${scenario.federationId}/onboarding`
-                  }
-                >
-                  <span>Abrir Federação</span>
-                  <ArrowRight className="size-3.5" aria-hidden="true" />
-                </Link>
-              </Button>
-            </div>
-          )}
-
-          {/* Aviso se já comanda clube ao abrir um convite club_locked */}
           {effectiveStatus === "active" &&
             !hasAlreadyRedeemedInvite &&
             isAlreadyClubManagerConflict && (
               <div
                 role="alert"
-                className="flex items-start gap-2.5 rounded-lg border border-quaternary/45 bg-quaternary/10 p-3.5 text-xs text-quaternary"
+                className="flex items-start gap-2.5 rounded-lg border border-tertiary/45 bg-tertiary/10 p-3.5 text-xs text-tertiary"
               >
                 <AlertTriangle
                   className="mt-0.5 size-4 shrink-0"
                   aria-hidden="true"
                 />
-                <div className="space-y-1">
-                  <p className="font-heading font-bold uppercase tracking-wider">
-                    Você já comanda um clube nesta federação
-                  </p>
-                  <p className="font-sans text-foreground/90">
-                    Libere seu clube atual na tela de vínculo antes de assumir
-                    um novo clube via convite direto.
-                  </p>
-                </div>
+                <p className="font-sans leading-relaxed">
+                  Você já comanda um clube nesta federação. Solicite liberação
+                  ou troca à comissão antes de aceitar um convite direto para
+                  outro clube.
+                </p>
               </div>
             )}
 
-          {/* Erro dinâmico no resgate (ex.: concorrência ou duplicidade) */}
           {redeemError && (
             <div
               role="alert"
@@ -916,58 +860,49 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
             </div>
           )}
 
-          {/* Rodapé de ações quando convite está ativo */}
-          {effectiveStatus === "active" && !hasAlreadyRedeemedInvite && (
-            <div className="flex flex-col gap-3 border-t border-border/70 pt-4 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                <Lock
-                  className="size-3.5 shrink-0 text-primary"
-                  aria-hidden="true"
-                />
-                <span className="font-sans">
-                  Validação atômica no servidor com controle de versão.
-                </span>
-              </div>
+          {/* Ações de resgate */}
+          {effectiveStatus === "active" && (
+            <div className="flex flex-col gap-2.5 border-t border-border/60 pt-4 sm:flex-row sm:items-center sm:justify-between">
+              <Button
+                asChild
+                variant="outline"
+                className="h-10 border-border/80 bg-background/70 font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:bg-card hover:text-foreground"
+              >
+                <Link href="/app/federations">Cancelar</Link>
+              </Button>
 
-              <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
-                {invite.kind === "club_locked" && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    onClick={() => handleAcceptInvite(true)}
-                    className="h-10 cursor-pointer gap-1.5 font-heading text-[10px] font-bold uppercase tracking-widest text-quaternary hover:bg-quaternary/10 hover:text-quaternary"
-                    title="Testa conflito otimista quando o convite muda no mesmo segundo"
-                  >
-                    <AlertTriangle className="size-3.5" aria-hidden="true" />
-                    <span>Simular conflito</span>
-                  </Button>
-                )}
-
+              {hasAlreadyRedeemedInvite ? (
+                <Button
+                  asChild
+                  variant="default"
+                  className="h-11 gap-2 bg-primary px-6 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+                >
+                  <Link href={`/app/federations/${federation.id}/onboarding`}>
+                    <Shield className="size-4" aria-hidden="true" />
+                    <span>Ir para a Federação</span>
+                    <ArrowRight className="size-4" aria-hidden="true" />
+                  </Link>
+                </Button>
+              ) : (
                 <Button
                   type="button"
                   variant="default"
-                  disabled={isAlreadyClubManagerConflict}
-                  onClick={() => handleAcceptInvite(false)}
-                  className="h-11 cursor-pointer gap-2 bg-primary px-6 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_18px_color-mix(in_srgb,var(--primary)_35%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card disabled:cursor-not-allowed"
+                  disabled={isRedeeming || isAlreadyClubManagerConflict}
+                  onClick={() => void handleAcceptInvite()}
+                  className="h-11 cursor-pointer gap-2 bg-primary px-6 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_18px_color-mix(in_srgb,var(--primary)_35%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card disabled:opacity-60"
                 >
-                  {invite.kind === "club_locked" ? (
-                    <ShieldCheck className="size-4" aria-hidden="true" />
-                  ) : invite.kind === "staff" ? (
-                    <Crown className="size-4" aria-hidden="true" />
-                  ) : (
-                    <Shield className="size-4" aria-hidden="true" />
-                  )}
+                  <CheckCircle2 className="size-4" aria-hidden="true" />
                   <span>
-                    {invite.kind === "club_locked" && targetClub
-                      ? `Aceitar e Assumir ${targetClub.abbreviation}`
-                      : invite.kind === "staff"
-                        ? `Aceitar Cargo de ${INVITE_ROLE_LABELS[invite.targetRole]}`
-                        : "Aceitar Convite e Continuar"}
+                    {isRedeeming
+                      ? "Processando Resgate..."
+                      : invite.kind === "club_locked" && targetClub
+                        ? `Aceitar e Assumir ${targetClub.name}`
+                        : invite.kind === "staff"
+                          ? `Aceitar Acesso de ${INVITE_ROLE_LABELS[invite.targetRole]}`
+                          : "Aceitar Convite e Continuar"}
                   </span>
-                  <ArrowRight className="size-4" aria-hidden="true" />
                 </Button>
-              </div>
+              )}
             </div>
           )}
         </div>

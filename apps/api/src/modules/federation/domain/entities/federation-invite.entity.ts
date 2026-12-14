@@ -10,6 +10,24 @@ import {
 const VALID_KINDS = new Set<string>(FEDERATION_INVITE_KINDS);
 const VALID_ROLES = new Set<string>(Object.values(FederationMemberRole));
 
+export const MIN_INVITE_LABEL_LENGTH = 3;
+export const MAX_INVITE_LABEL_LENGTH = 60;
+export const MIN_INVITE_MAX_USES = 1;
+export const MAX_INVITE_MAX_USES = 500;
+export const MIN_INVITE_EXPIRY_HOURS = 1;
+export const MAX_INVITE_EXPIRY_HOURS = 2160;
+
+export const FEDERATION_INVITE_EFFECTIVE_STATUSES = [
+  'active',
+  'revoked',
+  'expired',
+  'exhausted',
+  'club_occupied',
+] as const;
+
+export type FederationInviteEffectiveStatus =
+  (typeof FEDERATION_INVITE_EFFECTIVE_STATUSES)[number];
+
 export interface FederationInviteProps {
   federationId: string;
   createdByUserId: string;
@@ -79,6 +97,14 @@ export class FederationInvite {
       });
     }
 
+    // Regra: FED-INV-03 — nenhum convite concede OWNER diretamente
+    if (props.targetRole === FederationMemberRole.OWNER) {
+      throw new DomainError(
+        'Convites não podem conceder diretamente o papel de fundador (owner).',
+        { code: 'INVALID_FEDERATION_INVITE' },
+      );
+    }
+
     const targetClubId = props.targetClubId?.trim() || null;
     const maxUses = props.maxUses ?? (props.kind === 'club_locked' ? 1 : null);
 
@@ -95,12 +121,37 @@ export class FederationInvite {
           { code: 'INVALID_FEDERATION_INVITE' },
         );
       }
+    } else if (targetClubId !== null) {
+      throw new DomainError(
+        'Apenas convites club_locked podem referenciar um clube alvo.',
+        { code: 'INVALID_FEDERATION_INVITE' },
+      );
     }
 
-    if (maxUses !== null && (!Number.isInteger(maxUses) || maxUses < 1)) {
-      throw new DomainError('maxUses deve ser um inteiro >= 1.', {
-        code: 'INVALID_FEDERATION_INVITE',
-      });
+    // Regra: FED-INV-03 — convite staff concede apenas commissioner ou admin
+    if (
+      props.kind === 'staff' &&
+      props.targetRole !== FederationMemberRole.COMMISSIONER &&
+      props.targetRole !== FederationMemberRole.ADMIN
+    ) {
+      throw new DomainError(
+        'Convites de staff devem conceder papel de commissioner ou admin.',
+        { code: 'INVALID_STAFF_ROLE' },
+      );
+    }
+
+    if (
+      maxUses !== null &&
+      (!Number.isInteger(maxUses) ||
+        maxUses < MIN_INVITE_MAX_USES ||
+        maxUses > MAX_INVITE_MAX_USES)
+    ) {
+      throw new DomainError(
+        `maxUses deve ser um inteiro entre ${MIN_INVITE_MAX_USES} e ${MAX_INVITE_MAX_USES}.`,
+        {
+          code: 'INVALID_FEDERATION_INVITE',
+        },
+      );
     }
 
     const usedCount = props.usedCount ?? 0;
@@ -125,9 +176,12 @@ export class FederationInvite {
 
     const label = (props.label ?? 'Convite').trim();
     // Regra: FED-INV-06
-    if (label.length < 3 || label.length > 60) {
+    if (
+      label.length < MIN_INVITE_LABEL_LENGTH ||
+      label.length > MAX_INVITE_LABEL_LENGTH
+    ) {
       throw new DomainError(
-        'O rótulo do convite deve ter entre 3 e 60 caracteres.',
+        `O rótulo do convite deve ter entre ${MIN_INVITE_LABEL_LENGTH} e ${MAX_INVITE_LABEL_LENGTH} caracteres.`,
         { code: 'INVALID_FEDERATION_INVITE' },
       );
     }
@@ -210,5 +264,55 @@ export class FederationInvite {
   }
   get updatedAt(): Date {
     return this.props.updatedAt;
+  }
+
+  // Regra: FED-INV-05
+  getEffectiveStatus(params: {
+    now: Date;
+    targetClubOccupied: boolean;
+  }): FederationInviteEffectiveStatus {
+    if (this.props.revokedAt !== null) {
+      return 'revoked';
+    }
+
+    if (
+      this.props.expiresAt !== null &&
+      this.props.expiresAt.getTime() <= params.now.getTime()
+    ) {
+      return 'expired';
+    }
+
+    if (
+      this.props.maxUses !== null &&
+      this.props.usedCount >= this.props.maxUses
+    ) {
+      return 'exhausted';
+    }
+
+    if (this.props.kind === 'club_locked' && params.targetClubOccupied) {
+      return 'club_occupied';
+    }
+
+    return 'active';
+  }
+
+  // Regra: FED-INV-04
+  revoke(params: { revokedByUserId: string; now: Date }): FederationInvite {
+    if (this.props.revokedAt !== null) {
+      throw new DomainError('Este convite já foi revogado anteriormente.', {
+        code: 'INVITE_ALREADY_REVOKED',
+      });
+    }
+
+    return new FederationInvite(
+      {
+        ...this.props,
+        revokedAt: params.now,
+        revokedByUserId: params.revokedByUserId.trim(),
+        version: this.props.version + 1,
+        updatedAt: params.now,
+      },
+      this._id,
+    );
   }
 }

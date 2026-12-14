@@ -15,9 +15,18 @@ export interface FederationMemberWithUser {
 
 export abstract class FederationMemberRepository {
   abstract create(member: FederationMember): Promise<void>;
+  abstract update(member: FederationMember): Promise<void>;
+  abstract findById(
+    federationId: string,
+    memberId: string,
+  ): Promise<FederationMember | null>;
   abstract findByUserAndFederation(
     userId: string,
     federationId: string,
+  ): Promise<FederationMember | null>;
+  abstract findByClubId(
+    federationId: string,
+    clubId: string,
   ): Promise<FederationMember | null>;
   abstract findManyByUser(
     userId: string,
@@ -28,4 +37,10 @@ export abstract class FederationMemberRepository {
   abstract countOccupiedClubsByFederationIds(
     federationIds: string[],
   ): Promise<Map<string, number>>;
+  abstract lockFederationForWaitlist(federationId: string): Promise<void>;
+  abstract findMaxWaitlistPosition(federationId: string): Promise<number>;
+  abstract compactWaitlistPositions(
+    federationId: string,
+    updatedAt: Date,
+  ): Promise<void>;
 }

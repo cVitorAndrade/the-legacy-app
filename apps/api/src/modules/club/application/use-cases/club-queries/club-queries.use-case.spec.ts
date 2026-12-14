@@ -40,6 +40,8 @@ describe('Club Query Use Cases', () => {
   const clubRepo = {
     createMany: jest.fn(),
     createManySeasonClubs: jest.fn(),
+    findById: jest.fn(),
+    updateEconomyState: jest.fn(),
     findManyBySeason,
     findByIds,
     findSeasonClubsByClubIds,
