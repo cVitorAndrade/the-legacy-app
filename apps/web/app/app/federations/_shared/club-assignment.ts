@@ -10,7 +10,10 @@ export interface ClubAssignmentPolicy {
 }
 
 export const MAX_CLUB_PREFERENCES = 3;
+// TODO(fonte-unica): migrar para @repo/domain-rules quando o pacote compartilhado existir
 export const MAX_PREFERENCE_NOTE_LENGTH = 240;
+export const MAX_JOIN_REQUEST_MESSAGE_LENGTH = 240;
+export const MAX_CLUB_CHANGE_REASON_LENGTH = 240;
 export const MAX_CLUB_DRAW_SEED_LENGTH = 40;
 export const DEFAULT_CLUB_DRAW_SEED = "CLUBS-2026-01";
 export const CLUB_ONBOARDING_STORAGE_PREFIX = "the-legacy:club-onboarding:v1:";

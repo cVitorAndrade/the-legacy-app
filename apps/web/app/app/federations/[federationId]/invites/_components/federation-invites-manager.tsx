@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -36,6 +36,8 @@ import {
 } from "@repo/ui/components/ui/dialog";
 import { Input } from "@repo/ui/components/ui/input";
 import { cn } from "@repo/ui/lib/utils";
+import { useActiveFederation } from "../../../../../../components/active-federation-provider";
+import { MEMBERSHIP_ROLE_LABELS } from "../../../_shared/user-memberships";
 import {
   CLUB_ASSIGNMENT_MODE_SHORT_LABELS,
   type OnboardingClub,
@@ -50,18 +52,18 @@ import {
   type FederationInviteKind,
   type FederationInviteStatus,
 } from "../../../_shared/federation-invites";
-import type { FederationOnboardingScenario } from "../../onboarding/_components/onboarding-mock-data";
 import { CreateInviteModal } from "./create-invite-modal";
 import {
   useFederationInvites,
   type InviteFilterKey,
+  type InvitesFederationHeader,
 } from "./use-federation-invites";
 
 interface FederationInvitesManagerProps {
   federationId: string;
-  initialScenario: FederationOnboardingScenario | null;
   externalClubs?: readonly OnboardingClub[];
   variant?: "standalone" | "embedded";
+  onFederationLoaded?: (federation: InvitesFederationHeader) => void;
 }
 
 const FILTER_OPTIONS: ReadonlyArray<{ key: InviteFilterKey; label: string }> = [
@@ -117,13 +119,23 @@ function getKindIcon(kind: FederationInviteKind) {
 
 export function FederationInvitesManager({
   federationId,
-  initialScenario,
   externalClubs,
   variant = "standalone",
+  onFederationLoaded,
 }: FederationInvitesManagerProps) {
+  const { memberships } = useActiveFederation();
+  const currentMembership = memberships.find(
+    (item) => item.federationId === federationId,
+  );
+  const canManageInvites =
+    currentMembership?.role === "owner" || currentMembership?.role === "admin";
+
   const {
     isHydrated,
-    scenario,
+    isLoading,
+    isMutating,
+    loadError,
+    federation,
     clubs,
     vacantClubs,
     clubsWithActiveInviteIds,
@@ -137,6 +149,7 @@ export function FederationInvitesManager({
     copiedState,
     stats,
     nowIso,
+    retryLoad,
     setFilter,
     setSearchQuery,
     setCreateModalOpen,
@@ -149,9 +162,14 @@ export function FederationInvitesManager({
     copyInviteLink,
   } = useFederationInvites({
     federationId,
-    initialScenario,
     externalClubs,
   });
+
+  useEffect(() => {
+    if (federation && onFederationLoaded) {
+      onFederationLoaded(federation);
+    }
+  }, [federation, onFederationLoaded]);
 
   const [expandedInviteIds, setExpandedInviteIds] = useState<
     Record<string, boolean>
@@ -164,9 +182,14 @@ export function FederationInvitesManager({
     }));
   };
 
-  if (!scenario && !isHydrated) {
+  if (isLoading && !federation) {
     return (
-      <div className="flex flex-col items-center justify-center rounded-xl border border-border/70 bg-bento-card px-6 py-12 text-center">
+      <div
+        role="status"
+        aria-live="polite"
+        className="flex flex-col items-center justify-center gap-3 rounded-xl border border-border/70 bg-bento-card px-6 py-14 text-center"
+      >
+        <div className="h-4 w-48 motion-safe:animate-pulse rounded-sm bg-muted/60" />
         <p className="font-heading text-xs font-bold uppercase tracking-widest text-muted-foreground">
           Carregando gestão de convites...
         </p>
@@ -174,7 +197,42 @@ export function FederationInvitesManager({
     );
   }
 
-  if (!scenario) {
+  if (loadError && !federation) {
+    return (
+      <div
+        role="alert"
+        className="mx-auto flex max-w-lg flex-col items-center justify-center gap-3 rounded-xl border border-tertiary/45 bg-bento-card px-6 py-12 text-center"
+      >
+        <AlertTriangle className="size-8 text-tertiary" aria-hidden="true" />
+        <h2 className="font-heading text-lg font-black uppercase tracking-tight text-foreground">
+          Não foi possível carregar os convites
+        </h2>
+        <p className="font-sans text-xs leading-relaxed text-muted-foreground">
+          {loadError}
+        </p>
+        <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => void retryLoad()}
+            className="h-9 cursor-pointer gap-1.5 border-border/80 bg-background/70 font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:bg-card hover:text-foreground"
+          >
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            <span>Tentar Novamente</span>
+          </Button>
+          <Button
+            asChild
+            variant="default"
+            className="h-9 bg-primary font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+          >
+            <Link href="/app/federations">Voltar para Federações</Link>
+          </Button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!isHydrated || !federation) {
     return null;
   }
 
@@ -204,19 +262,16 @@ export function FederationInvitesManager({
               <Ticket className="size-3" aria-hidden="true" />
               <span>Central de Convites</span>
             </span>
-            <span className="rounded-sm border border-border/70 bg-background/60 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-              Prévia em sessão local
-            </span>
           </div>
           <h2 className="font-heading text-xl font-black uppercase tracking-tight text-foreground">
             {variant === "embedded"
               ? "Convites, Reposição de Clubes & Staff"
-              : `Convites de ${scenario.federationName}`}
+              : `Convites de ${federation.federationName}`}
           </h2>
           <p className="font-sans text-xs leading-relaxed text-muted-foreground">
             Emita convites gerais (seguindo{" "}
             <strong className="font-semibold text-foreground">
-              {CLUB_ASSIGNMENT_MODE_SHORT_LABELS[scenario.policy.mode]}
+              {CLUB_ASSIGNMENT_MODE_SHORT_LABELS[federation.policy.mode]}
             </strong>
             ), convites diretos travados em um clube vago ou acessos de
             comissão/arbitragem sem ocupar vaga de clube.
@@ -231,21 +286,28 @@ export function FederationInvitesManager({
               size="sm"
               className="h-9 border-border/80 bg-background/70 font-heading text-[11px] font-bold uppercase tracking-widest text-foreground hover:bg-card hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <Link href={`/app/federations/${scenario.federationId}/invites`}>
+              <Link href={`/app/federations/${federation.federationId}/invites`}>
                 <ExternalLink className="size-3.5" aria-hidden="true" />
                 <span>Tela Cheia</span>
               </Link>
             </Button>
           )}
-          <Button
-            type="button"
-            variant="default"
-            onClick={() => setCreateModalOpen(true)}
-            className="h-10 cursor-pointer gap-2 bg-primary px-4 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_30%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
-          >
-            <Plus className="size-4" aria-hidden="true" />
-            <span>Novo Convite</span>
-          </Button>
+          {canManageInvites ? (
+            <Button
+              type="button"
+              variant="default"
+              disabled={isMutating}
+              onClick={() => setCreateModalOpen(true)}
+              className="h-10 cursor-pointer gap-2 bg-primary px-4 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_30%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card disabled:opacity-60"
+            >
+              <Plus className="size-4" aria-hidden="true" />
+              <span>Novo Convite</span>
+            </Button>
+          ) : (
+            <span className="inline-flex h-9 items-center rounded-md border border-secondary/35 bg-secondary/10 px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-secondary">
+              Somente leitura (Comissário)
+            </span>
+          )}
         </div>
       </div>
 
@@ -451,37 +513,42 @@ export function FederationInvitesManager({
                         </h3>
                       </div>
 
-                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
-                        <Button
-                          type="button"
-                          variant="outline"
-                          size="sm"
-                          disabled={!canRotate}
-                          onClick={() => rotateInvite(invite.id)}
-                          title={
-                            canRotate
-                              ? "Revoga este código e gera um novo com as mesmas configurações"
-                              : "Clube já ocupado: não é possível rotacionar"
-                          }
-                          className="h-8 cursor-pointer gap-1.5 border-border/80 bg-background/70 px-2.5 font-heading text-[10px] font-bold uppercase tracking-wider text-foreground hover:bg-card hover:text-foreground disabled:cursor-not-allowed"
-                        >
-                          <RefreshCw className="size-3" aria-hidden="true" />
-                          <span>Rotacionar</span>
-                        </Button>
-
-                        {invite.revokedAtIso === null && (
+                      {canManageInvites && (
+                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                           <Button
                             type="button"
                             variant="outline"
                             size="sm"
-                            onClick={() => setPendingRevokeInviteId(invite.id)}
-                            className="h-8 cursor-pointer gap-1.5 border-tertiary/40 bg-tertiary/10 px-2.5 font-heading text-[10px] font-bold uppercase tracking-wider text-tertiary hover:bg-tertiary/20 hover:text-tertiary"
+                            disabled={!canRotate || isMutating}
+                            onClick={() => void rotateInvite(invite.id)}
+                            title={
+                              canRotate
+                                ? "Revoga este código e gera um novo com as mesmas configurações"
+                                : "Clube já ocupado: não é possível rotacionar"
+                            }
+                            className="h-8 cursor-pointer gap-1.5 border-border/80 bg-background/70 px-2.5 font-heading text-[10px] font-bold uppercase tracking-wider text-foreground hover:bg-card hover:text-foreground disabled:cursor-not-allowed disabled:opacity-60"
                           >
-                            <Ban className="size-3" aria-hidden="true" />
-                            <span>Revogar</span>
+                            <RefreshCw className="size-3" aria-hidden="true" />
+                            <span>Rotacionar</span>
                           </Button>
-                        )}
-                      </div>
+
+                          {invite.revokedAtIso === null && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={isMutating}
+                              onClick={() =>
+                                setPendingRevokeInviteId(invite.id)
+                              }
+                              className="h-8 cursor-pointer gap-1.5 border-tertiary/40 bg-tertiary/10 px-2.5 font-heading text-[10px] font-bold uppercase tracking-wider text-tertiary hover:bg-tertiary/20 hover:text-tertiary disabled:opacity-60"
+                            >
+                              <Ban className="size-3" aria-hidden="true" />
+                              <span>Revogar</span>
+                            </Button>
+                          )}
+                        </div>
+                      )}
                     </div>
 
                     {/* Bloco do Código + Link + Ações de Compartilhamento */}
@@ -547,7 +614,7 @@ export function FederationInvitesManager({
                               className="size-3"
                               aria-hidden="true"
                             />
-                            <span>Testar Resgate</span>
+                            <span>Abrir Link de Resgate</span>
                           </Link>
                         </Button>
                       </div>
@@ -565,7 +632,7 @@ export function FederationInvitesManager({
                             : invite.kind === "staff"
                               ? `${INVITE_ROLE_LABELS[invite.targetRole]} (Sem Clube)`
                               : CLUB_ASSIGNMENT_MODE_SHORT_LABELS[
-                                  scenario.policy.mode
+                                  federation.policy.mode
                                 ]}
                         </dd>
                       </div>
@@ -648,7 +715,7 @@ export function FederationInvitesManager({
                                   </span>
                                 </span>
                                 <span className="font-mono text-[11px] text-muted-foreground">
-                                  {INVITE_ROLE_LABELS[entry.assignedRole]} •{" "}
+                                  {MEMBERSHIP_ROLE_LABELS[entry.assignedRole]} •{" "}
                                   {formatAuditTime(entry.redeemedAtIso)}
                                 </span>
                               </li>
@@ -716,9 +783,10 @@ export function FederationInvitesManager({
       <CreateInviteModal
         open={isCreateModalOpen}
         onOpenChange={setCreateModalOpen}
-        federationName={scenario.federationName}
+        federationName={federation.federationName}
         vacantClubs={vacantClubs}
         clubsWithActiveInviteIds={clubsWithActiveInviteIds}
+        isSubmitting={isMutating}
         onCreateInvite={createInvite}
       />
 
@@ -765,15 +833,18 @@ export function FederationInvitesManager({
               <Button
                 type="button"
                 variant="default"
+                disabled={isMutating}
                 onClick={() => {
                   if (pendingRevokeInvite) {
-                    confirmRevokeInvite(pendingRevokeInvite.id);
+                    void confirmRevokeInvite(pendingRevokeInvite.id);
                   }
                 }}
-                className="h-9 cursor-pointer gap-1.5 bg-tertiary px-4 font-heading text-xs font-bold uppercase tracking-widest text-tertiary-foreground hover:bg-tertiary/90 hover:text-tertiary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
+                className="h-9 cursor-pointer gap-1.5 bg-tertiary px-4 font-heading text-xs font-bold uppercase tracking-widest text-tertiary-foreground hover:bg-tertiary/90 hover:text-tertiary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card disabled:opacity-60"
               >
                 <Ban className="size-3.5" aria-hidden="true" />
-                <span>Confirmar Revogação</span>
+                <span>
+                  {isMutating ? "Revogando..." : "Confirmar Revogação"}
+                </span>
               </Button>
             </DialogFooter>
           </div>

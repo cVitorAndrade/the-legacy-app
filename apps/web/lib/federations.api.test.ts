@@ -1,9 +1,14 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import { AxiosError, type AxiosResponse } from "axios";
 import {
   buildDeployFederationApiPayload,
+  extractOnboardingApiError,
   mapDashboardApiToScenarioAndMetadata,
+  mapOnboardingApiErrorMessage,
+  mapOnboardingApiToScenario,
   type FederationDashboardApiResponse,
+  type FederationOnboardingApiResponse,
 } from "./federations.api";
 import {
   buildDeployManifest,
@@ -268,5 +273,177 @@ describe("federations.api mappers", () => {
     assert.equal("sourceCompetitionId" in rules[0]!, false);
     assert.equal("sourceCompetitionId" in rules[1]!, false);
     assert.equal(rules[2]!.sourceCompetitionId, "league-serie-a");
+  });
+
+  it("maps known onboarding/invite API error codes in pt-BR and falls back for unknown codes", () => {
+    assert.match(
+      mapOnboardingApiErrorMessage("CLUB_ALREADY_OCCUPIED"),
+      /técnico vinculado/i,
+    );
+    assert.match(
+      mapOnboardingApiErrorMessage("CLUB_ALREADY_CLAIMED"),
+      /outro técnico/i,
+    );
+    assert.match(
+      mapOnboardingApiErrorMessage("CLUB_VERSION_CONFLICT"),
+      /estado deste clube mudou/i,
+    );
+    assert.match(
+      mapOnboardingApiErrorMessage("CLUB_DRAW_FINGERPRINT_MISMATCH"),
+      /prévia/i,
+    );
+    assert.match(
+      mapOnboardingApiErrorMessage("JOIN_REQUEST_NOT_PENDING"),
+      /analisado/i,
+    );
+    assert.match(
+      mapOnboardingApiErrorMessage("INVALID_CLUB_DRAW_SEED"),
+      /seed/i,
+    );
+    assert.equal(
+      mapOnboardingApiErrorMessage("UNKNOWN_CODE", "Fallback customizado"),
+      "Fallback customizado",
+    );
+    assert.deepEqual(
+      extractOnboardingApiError(new Error("network"), "Erro genérico"),
+      {
+        statusCode: null,
+        code: null,
+        message: "Erro genérico",
+      },
+    );
+
+    const axiosConflict = new AxiosError(
+      "Conflict",
+      "ERR_BAD_REQUEST",
+      undefined,
+      undefined,
+      {
+        status: 409,
+        statusText: "Conflict",
+        headers: {},
+        config: {} as never,
+        data: {
+          statusCode: 409,
+          code: "CLUB_ALREADY_CLAIMED",
+          message: "raw backend message",
+        },
+      } as AxiosResponse,
+    );
+    const extracted = extractOnboardingApiError(axiosConflict);
+    assert.equal(extracted.statusCode, 409);
+    assert.equal(extracted.code, "CLUB_ALREADY_CLAIMED");
+    assert.match(extracted.message, /outro técnico/i);
+  });
+
+  it("maps GET /federations/:id/onboarding using canonical memberId for currentUser and preserving draw/policy", () => {
+    const onboarding: FederationOnboardingApiResponse = {
+      accessState: "member",
+      federation: {
+        id: "fed-1",
+        name: "Liga Clássica",
+        slug: "liga-classica",
+        formatLabel: "Master Liga",
+        patchLabel: "PES 6 Vanilla",
+        organizerName: "Admin",
+        visibility: "public",
+        status: "open",
+        currencySymbol: "€",
+        policy: {
+          mode: "club_draw",
+          allowPreferenceList: false,
+          hidePreDrawnRoster: true,
+          respectDivisionsOnDraw: true,
+          allowWaitlistWhenFull: true,
+          allowSpectatorOrAdminWithoutClub: true,
+        },
+      },
+      season: {
+        id: "season-1",
+        name: "Temporada 01",
+        status: "draft",
+        isMidSeason: false,
+        isPreDrawnRoster: true,
+        isLiveDraftPending: false,
+      },
+      membership: {
+        memberId: "member-42",
+        role: "admin",
+        status: "staff",
+        clubId: null,
+        bindingOrigin: null,
+        waitlistPosition: null,
+      },
+      pendingJoinRequest: null,
+      divisions: [
+        {
+          id: "div-1",
+          name: "Série A",
+          acronym: "SA",
+          divisionLevel: 1,
+          color: "#22C55E",
+          clubsCount: 1,
+        },
+      ],
+      clubs: [
+        {
+          id: "club-1",
+          name: "Real Madrid",
+          abbreviation: "RMA",
+          logoUrl: "",
+          divisionId: "div-1",
+          divisionName: "Série A",
+          divisionLevel: 1,
+          budget: 50000000,
+          currencySymbol: "€",
+          averageOvr: null,
+          squadCount: 23,
+          highlightPlayers: [],
+          standing: null,
+          isEconomyFrozen: true,
+          managerId: null,
+          managerName: null,
+          managerUsername: null,
+          version: 1,
+        },
+      ],
+      preferenceRequests: [],
+      clubChangeRequests: [],
+      joinRequests: [],
+      drawSession: {
+        id: "draw-1",
+        seed: "SEED-REAL-01",
+        fingerprint: null,
+        respectDivisions: true,
+        status: "lobby",
+        pairs: [],
+        executedAtIso: null,
+        participants: [
+          {
+            memberId: "member-42",
+            memberName: "Arthur",
+            memberUsername: "arthur",
+            checkedIn: true,
+            checkedInAtIso: "2026-12-14T00:00:00.000Z",
+          },
+        ],
+      },
+      waitlist: [],
+      auditLog: [],
+      nowIso: "2026-12-14T00:00:00.000Z",
+    };
+
+    const scenario = mapOnboardingApiToScenario(onboarding, {
+      id: "user-99",
+      name: "Arthur",
+      username: "arthur",
+    });
+
+    assert.equal(scenario.currentUser.id, "member-42");
+    assert.equal(scenario.initialUserRole, "admin");
+    assert.equal(scenario.initialEnteredWithoutClub, true);
+    assert.equal(scenario.drawSeed, "SEED-REAL-01");
+    assert.equal(scenario.drawParticipants.length, 1);
+    assert.equal(scenario.clubs[0]?.averageOvr, null);
   });
 });

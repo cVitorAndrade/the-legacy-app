@@ -1,3 +1,4 @@
+import type { UserFederationRole } from "./user-memberships";
 import type {
   ClubBindingAuditEntry,
   OnboardingClub,
@@ -74,7 +75,7 @@ export interface FederationInviteRedemption {
   memberUsername: string;
   redeemedAtIso: string;
   assignedClubId: string | null;
-  assignedRole: FederationInviteRole;
+  assignedRole: UserFederationRole;
 }
 
 export interface FederationInvite {
@@ -268,11 +269,18 @@ export type CreateInviteViolationCode =
   | "CLUB_ALREADY_HAS_ACTIVE_INVITE"
   | "INVALID_STAFF_ROLE"
   | "INVALID_MAX_USES"
-  | "INVALID_EXPIRY_HOURS";
+  | "INVALID_EXPIRY_HOURS"
+  | "API_ERROR";
 
 export interface CreateInviteViolation {
-  code: CreateInviteViolationCode;
-  field: "label" | "targetClubId" | "targetRole" | "maxUses" | "expiresInHours";
+  code: CreateInviteViolationCode | string;
+  field:
+    | "label"
+    | "targetClubId"
+    | "targetRole"
+    | "maxUses"
+    | "expiresInHours"
+    | "form";
   message: string;
 }
 

@@ -39,6 +39,8 @@ interface OnboardingStatusSidebarProps {
   };
   currentMemberClubId: string | null;
   enteredWithoutClub: boolean;
+  canExitWithoutClub?: boolean;
+  isMutating?: boolean;
   currentUserWaitlistEntry: WaitlistEntry | null;
   auditLog: readonly ClubBindingAuditEntry[];
   onJoinWaitlist: () => void;
@@ -68,6 +70,8 @@ export function OnboardingStatusSidebar({
   stats,
   currentMemberClubId,
   enteredWithoutClub,
+  canExitWithoutClub = false,
+  isMutating = false,
   currentUserWaitlistEntry,
   auditLog,
   onJoinWaitlist,
@@ -214,10 +218,11 @@ export function OnboardingStatusSidebar({
                     type="button"
                     variant="outline"
                     size="sm"
+                    disabled={isMutating}
                     onClick={onLeaveWaitlist}
-                    className="h-8 w-full cursor-pointer border-border/80 bg-background/70 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground hover:text-foreground"
+                    className="h-8 w-full cursor-pointer border-border/80 bg-background/70 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground hover:text-foreground disabled:opacity-60"
                   >
-                    Sair da Fila de Espera
+                    {isMutating ? "Saindo..." : "Sair da Fila de Espera"}
                   </Button>
                 </>
               ) : (
@@ -229,11 +234,14 @@ export function OnboardingStatusSidebar({
                   <Button
                     type="button"
                     size="sm"
+                    disabled={isMutating}
                     onClick={onJoinWaitlist}
-                    className="h-9 w-full cursor-pointer gap-1.5 bg-quaternary font-heading text-xs font-bold uppercase tracking-widest text-background hover:bg-quaternary/90"
+                    className="h-9 w-full cursor-pointer gap-1.5 bg-quaternary font-heading text-xs font-bold uppercase tracking-widest text-background hover:bg-quaternary/90 disabled:opacity-60"
                   >
                     <Clock className="size-3.5" aria-hidden="true" />
-                    <span>Entrar na Fila de Espera</span>
+                    <span>
+                      {isMutating ? "Entrando..." : "Entrar na Fila de Espera"}
+                    </span>
                   </Button>
                 </>
               )}
@@ -277,15 +285,18 @@ export function OnboardingStatusSidebar({
                           Explorar Mercado (Leitura)
                         </Link>
                       </Button>
-                      <Button
-                        type="button"
-                        variant="ghost"
-                        size="sm"
-                        onClick={onExitWithoutClub}
-                        className="h-8 w-full cursor-pointer font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground hover:text-foreground"
-                      >
-                        Voltar a Escolher Clube
-                      </Button>
+                      {canExitWithoutClub && (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={isMutating}
+                          onClick={onExitWithoutClub}
+                          className="h-8 w-full cursor-pointer font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground hover:text-foreground disabled:opacity-60"
+                        >
+                          Voltar a Escolher Clube
+                        </Button>
+                      )}
                     </div>
                   </div>
                 ) : (
@@ -293,11 +304,14 @@ export function OnboardingStatusSidebar({
                     type="button"
                     variant="outline"
                     size="sm"
+                    disabled={isMutating}
                     onClick={onEnterWithoutClub}
-                    className="h-9 w-full cursor-pointer gap-1.5 border-border/80 bg-background/70 font-heading text-[11px] font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:text-secondary focus-visible:ring-2 focus-visible:ring-ring"
+                    className="h-9 w-full cursor-pointer gap-1.5 border-border/80 bg-background/70 font-heading text-[11px] font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:text-secondary focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
                   >
                     <UserCheck className="size-3.5" aria-hidden="true" />
-                    <span>Continuar Sem Clube</span>
+                    <span>
+                      {isMutating ? "Atualizando..." : "Continuar Sem Clube"}
+                    </span>
                   </Button>
                 )}
               </section>
@@ -310,26 +324,32 @@ export function OnboardingStatusSidebar({
               <span>Auditoria de Vínculos</span>
             </h3>
 
-            <ul className="space-y-2">
-              {auditLog.slice(0, 5).map((entry) => (
-                <li
-                  key={entry.id}
-                  className="rounded-md border border-border/50 bg-background/60 px-3 py-2 text-[11px]"
-                >
-                  <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
-                    <span className="truncate font-heading font-bold uppercase tracking-wider text-foreground/80">
-                      {entry.actorName}
-                    </span>
-                    <span className="shrink-0 font-mono tabular-nums">
-                      {formatAuditTime(entry.timestampIso)}
-                    </span>
-                  </div>
-                  <p className="mt-0.5 font-sans leading-relaxed text-muted-foreground">
-                    {entry.summary}
-                  </p>
-                </li>
-              ))}
-            </ul>
+            {auditLog.length === 0 ? (
+              <p className="rounded-md border border-dashed border-border/60 bg-background/40 px-3 py-4 text-center font-sans text-[11px] text-muted-foreground">
+                Nenhum evento de vínculo registrado ainda nesta temporada.
+              </p>
+            ) : (
+              <ul className="space-y-2">
+                {auditLog.slice(0, 5).map((entry) => (
+                  <li
+                    key={entry.id}
+                    className="rounded-md border border-border/50 bg-background/60 px-3 py-2 text-[11px]"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-[10px] text-muted-foreground">
+                      <span className="truncate font-heading font-bold uppercase tracking-wider text-foreground/80">
+                        {entry.actorName}
+                      </span>
+                      <span className="shrink-0 font-mono tabular-nums">
+                        {formatAuditTime(entry.timestampIso)}
+                      </span>
+                    </div>
+                    <p className="mt-0.5 font-sans leading-relaxed text-muted-foreground">
+                      {entry.summary}
+                    </p>
+                  </li>
+                ))}
+              </ul>
+            )}
           </section>
         </CardContent>
       </Card>

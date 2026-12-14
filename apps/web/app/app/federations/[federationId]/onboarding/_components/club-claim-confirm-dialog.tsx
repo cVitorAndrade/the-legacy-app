@@ -1,7 +1,6 @@
 "use client";
 
 import {
-  AlertTriangle,
   Coins,
   EyeOff,
   Lock,
@@ -31,14 +30,16 @@ interface ClubClaimConfirmDialogProps {
   club: OnboardingClub | null;
   federationName: string;
   isRosterMasked: boolean;
+  isSubmitting?: boolean;
   onOpenChange: (open: boolean) => void;
-  onConfirm: (simulateConflict?: boolean) => void;
+  onConfirm: () => void;
 }
 
 export function ClubClaimConfirmDialog({
   club,
   federationName,
   isRosterMasked,
+  isSubmitting = false,
   onOpenChange,
   onConfirm,
 }: ClubClaimConfirmDialogProps) {
@@ -172,40 +173,30 @@ export function ClubClaimConfirmDialog({
             </div>
           </div>
 
-          <DialogFooter className="shrink-0 flex-col-reverse gap-2.5 border-t border-border/60 bg-card/50 px-6 py-4 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:space-x-0">
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              onClick={() => onConfirm(true)}
-              className="h-9 cursor-pointer gap-1.5 font-heading text-[10px] font-bold uppercase tracking-widest text-quaternary hover:bg-quaternary/10 hover:text-quaternary focus-visible:ring-2 focus-visible:ring-ring"
-              title="Testa a rejeição por concorrência otimista quando outro técnico assume o clube primeiro"
-            >
-              <AlertTriangle className="size-3.5" aria-hidden="true" />
-              <span>Simular conflito</span>
-            </Button>
-
-            <div className="flex flex-col-reverse gap-2 sm:flex-row sm:items-center">
-              <DialogClose asChild>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="h-10 cursor-pointer border-border/80 bg-background/70 font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:bg-card hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
-                >
-                  Cancelar
-                </Button>
-              </DialogClose>
-
+          <DialogFooter className="shrink-0 flex-col-reverse gap-2.5 border-t border-border/60 bg-card/50 px-6 py-4 sm:flex-row sm:items-center sm:justify-end sm:space-x-0">
+            <DialogClose asChild>
               <Button
                 type="button"
-                variant="default"
-                onClick={() => onConfirm(false)}
-                className="h-10 cursor-pointer gap-2 bg-primary px-5 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_35%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
+                variant="outline"
+                disabled={isSubmitting}
+                className="h-10 cursor-pointer border-border/80 bg-background/70 font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:bg-card hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
               >
-                <ShieldCheck className="size-4" aria-hidden="true" />
-                <span>Confirmar Vínculo</span>
+                Cancelar
               </Button>
-            </div>
+            </DialogClose>
+
+            <Button
+              type="button"
+              variant="default"
+              disabled={isSubmitting}
+              onClick={onConfirm}
+              className="h-10 cursor-pointer gap-2 bg-primary px-5 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_35%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card disabled:opacity-60"
+            >
+              <ShieldCheck className="size-4" aria-hidden="true" />
+              <span>
+                {isSubmitting ? "Confirmando..." : "Confirmar Vínculo"}
+              </span>
+            </Button>
           </DialogFooter>
         </DialogContent>
       )}

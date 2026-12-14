@@ -1,7 +1,8 @@
 "use client";
 
-import { type FormEvent, useEffect, useState } from "react";
+import { type FormEvent, useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
   Check,
   CheckCircle2,
   Copy,
@@ -14,6 +15,15 @@ import {
   Users,
 } from "lucide-react";
 import { Button } from "@repo/ui/components/ui/button";
+import {
+  Dialog,
+  DialogClose,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@repo/ui/components/ui/dialog";
 import { Input } from "@repo/ui/components/ui/input";
 import { cn } from "@repo/ui/lib/utils";
 import {
@@ -35,6 +45,8 @@ interface ClubDrawLobbyProps {
   simulation: ClubDrawSimulationResult | null;
   isDrawLocked: boolean;
   isAdminViewer: boolean;
+  canCheckIn?: boolean;
+  isMutating?: boolean;
   onToggleCheckIn: () => void;
   onApplySeed: (seed: string) => void;
   onRerollSeed: () => void;
@@ -51,6 +63,8 @@ export function ClubDrawLobby({
   simulation,
   isDrawLocked,
   isAdminViewer,
+  canCheckIn = true,
+  isMutating = false,
   onToggleCheckIn,
   onApplySeed,
   onRerollSeed,
@@ -58,10 +72,20 @@ export function ClubDrawLobby({
 }: ClubDrawLobbyProps) {
   const [seedInput, setSeedInput] = useState(drawSeed);
   const [seedCopied, setSeedCopied] = useState(false);
+  const [isConfirmLockOpen, setIsConfirmLockOpen] = useState(false);
+  const copyTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     setSeedInput(drawSeed);
   }, [drawSeed]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+    };
+  }, []);
 
   const currentParticipant = participants.find(
     (p) => p.memberId === currentUserId,
@@ -80,7 +104,10 @@ export function ClubDrawLobby({
     try {
       await navigator.clipboard.writeText(drawSeed);
       setSeedCopied(true);
-      window.setTimeout(() => setSeedCopied(false), 1800);
+      if (copyTimerRef.current !== null) {
+        window.clearTimeout(copyTimerRef.current);
+      }
+      copyTimerRef.current = window.setTimeout(() => setSeedCopied(false), 1800);
     } catch {
       // Ignora erro de clipboard
     }
@@ -123,12 +150,13 @@ export function ClubDrawLobby({
               </p>
             </div>
 
-            {!isDrawLocked && (
+            {!isDrawLocked && canCheckIn && (
               <Button
                 type="button"
+                disabled={isMutating}
                 onClick={onToggleCheckIn}
                 className={cn(
-                  "h-10 shrink-0 cursor-pointer gap-2 px-5 font-heading text-xs font-bold uppercase tracking-widest focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card",
+                  "h-10 shrink-0 cursor-pointer gap-2 px-5 font-heading text-xs font-bold uppercase tracking-widest focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card disabled:opacity-60",
                   isCurrentUserCheckedIn
                     ? "border border-primary/45 bg-primary/15 text-primary hover:bg-primary/25 hover:text-primary"
                     : "bg-primary text-primary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_35%,transparent)] hover:bg-primary/90 hover:text-primary-foreground",
@@ -136,9 +164,11 @@ export function ClubDrawLobby({
               >
                 <CheckCircle2 className="size-4" aria-hidden="true" />
                 <span>
-                  {isCurrentUserCheckedIn
-                    ? "Presença Confirmada (Sair)"
-                    : "Confirmar Presença no Lobby"}
+                  {isMutating
+                    ? "Atualizando..."
+                    : isCurrentUserCheckedIn
+                      ? "Presença Confirmada (Sair)"
+                      : "Confirmar Presença no Lobby"}
                 </span>
               </Button>
             )}
@@ -240,7 +270,7 @@ export function ClubDrawLobby({
             <p className="mt-0.5 font-sans text-xs text-muted-foreground">
               {isAdminViewer
                 ? "Ajuste ou re-sorteie a seed abaixo e clique em 'Executar e Travar Sorteio Oficial' para vincular todos os técnicos confirmados."
-                : "Apenas o organizador executa e trava o sorteio oficial. Alterne para 'Visão Organizador' no topo para testar a execução."}
+                : "Apenas a comissão organizadora executa e trava o sorteio oficial. O resultado auditável ficará disponível aqui assim que o sorteio for travado."}
             </p>
           </div>
 
@@ -292,7 +322,8 @@ export function ClubDrawLobby({
                 type="submit"
                 variant="outline"
                 size="sm"
-                className="h-9 cursor-pointer font-heading text-[10px] font-bold uppercase tracking-widest"
+                disabled={isMutating}
+                className="h-9 cursor-pointer font-heading text-[10px] font-bold uppercase tracking-widest disabled:opacity-60"
               >
                 Aplicar
               </Button>
@@ -300,8 +331,9 @@ export function ClubDrawLobby({
                 type="button"
                 variant="outline"
                 size="sm"
+                disabled={isMutating}
                 onClick={onRerollSeed}
-                className="h-9 cursor-pointer gap-1.5 font-heading text-[10px] font-bold uppercase tracking-widest"
+                className="h-9 cursor-pointer gap-1.5 font-heading text-[10px] font-bold uppercase tracking-widest disabled:opacity-60"
               >
                 <RefreshCw className="size-3.5" aria-hidden="true" />
                 <span>Nova Seed</span>
@@ -310,12 +342,16 @@ export function ClubDrawLobby({
 
             <Button
               type="button"
-              disabled={!simulation || simulation.pairs.length === 0}
-              onClick={onLockDraw}
-              className="h-9 cursor-pointer gap-2 bg-primary px-4 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_30%,transparent)] hover:bg-primary/90 hover:text-primary-foreground"
+              disabled={isMutating || !simulation || simulation.pairs.length === 0}
+              onClick={() => setIsConfirmLockOpen(true)}
+              className="h-9 cursor-pointer gap-2 bg-primary px-4 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_30%,transparent)] hover:bg-primary/90 hover:text-primary-foreground disabled:opacity-60"
             >
               <Lock className="size-3.5" aria-hidden="true" />
-              <span>Executar e Travar Sorteio Oficial</span>
+              <span>
+                {isMutating
+                  ? "Processando..."
+                  : "Executar e Travar Sorteio Oficial"}
+              </span>
             </Button>
           </div>
         )}
@@ -379,6 +415,91 @@ export function ClubDrawLobby({
           </p>
         )}
       </div>
+
+      {/* Confirmação explícita para operação irreversível de travar o sorteio */}
+      <Dialog open={isConfirmLockOpen} onOpenChange={setIsConfirmLockOpen}>
+        <DialogContent className="max-w-lg border border-border bg-bento-card p-6 shadow-2xl">
+          <DialogHeader className="space-y-2 text-left">
+            <div className="flex w-fit items-center gap-1.5 rounded-sm border border-quaternary/45 bg-quaternary/12 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-quaternary">
+              <AlertTriangle className="size-3.5" aria-hidden="true" />
+              <span>Ação Irreversível</span>
+            </div>
+            <DialogTitle className="font-heading text-xl font-black uppercase tracking-tight text-foreground">
+              Confirmar e Travar Sorteio Oficial?
+            </DialogTitle>
+            <DialogDescription className="font-sans text-xs leading-relaxed text-muted-foreground">
+              Ao confirmar, o servidor executará e travará o sorteio para esta
+              temporada, vinculando atomicamente{" "}
+              <strong className="font-semibold text-foreground">
+                {simulation?.pairs.length ?? 0} técnico(s)
+              </strong>{" "}
+              aos respectivos clubes, abrindo os mandatos oficiais e
+              descongelando a economia das equipes sorteadas. Esta operação não
+              pode ser desfeita.
+            </DialogDescription>
+          </DialogHeader>
+
+          <dl className="grid grid-cols-2 gap-3 rounded-lg border border-border/70 bg-background/60 p-3.5 text-xs tabular-nums">
+            <div>
+              <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                Seed Auditável
+              </dt>
+              <dd className="mt-0.5 font-mono font-bold text-primary">
+                {drawSeed}
+              </dd>
+            </div>
+            <div>
+              <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                Fingerprint (Hash)
+              </dt>
+              <dd className="mt-0.5 font-mono font-bold text-foreground">
+                {simulation?.fingerprint ?? "—"}
+              </dd>
+            </div>
+            <div>
+              <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                Confirmados no Lobby
+              </dt>
+              <dd className="mt-0.5 font-heading font-bold text-foreground">
+                {checkedInCount} técnico(s)
+              </dd>
+            </div>
+            <div>
+              <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                Clubes no Pote
+              </dt>
+              <dd className="mt-0.5 font-heading font-bold text-foreground">
+                {vacantClubs.length} clube(s)
+              </dd>
+            </div>
+          </dl>
+
+          <DialogFooter className="flex-col-reverse gap-2 sm:flex-row sm:items-center sm:justify-end sm:space-x-0">
+            <DialogClose asChild>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={isMutating}
+                className="h-9 cursor-pointer border-border/80 bg-background/70 font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:bg-card hover:text-foreground"
+              >
+                Cancelar
+              </Button>
+            </DialogClose>
+            <Button
+              type="button"
+              disabled={isMutating || !simulation || simulation.pairs.length === 0}
+              onClick={() => {
+                setIsConfirmLockOpen(false);
+                onLockDraw();
+              }}
+              className="h-9 cursor-pointer gap-2 bg-primary px-4 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground disabled:opacity-60"
+            >
+              <Lock className="size-3.5" aria-hidden="true" />
+              <span>Confirmar e Travar Sorteio</span>
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

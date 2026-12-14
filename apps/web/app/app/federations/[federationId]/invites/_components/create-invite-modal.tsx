@@ -46,9 +46,14 @@ interface CreateInviteModalProps {
   federationName: string;
   vacantClubs: readonly OnboardingClub[];
   clubsWithActiveInviteIds: ReadonlySet<string>;
+  isSubmitting?: boolean;
   onCreateInvite: (
     input: CreateInviteInput,
   ) =>
+    | Promise<
+        | { ok: true; invite: FederationInvite }
+        | { ok: false; violations: CreateInviteViolation[] }
+      >
     | { ok: true; invite: FederationInvite }
     | { ok: false; violations: CreateInviteViolation[] };
 }
@@ -85,6 +90,7 @@ export function CreateInviteModal({
   federationName,
   vacantClubs,
   clubsWithActiveInviteIds,
+  isSubmitting = false,
   onCreateInvite,
 }: CreateInviteModalProps) {
   const firstEligibleVacantClub =
@@ -158,8 +164,9 @@ export function CreateInviteModal({
     }
   };
 
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
+    if (isSubmitting) return;
 
     const parsedMaxUses =
       kind === "club_locked"
@@ -180,7 +187,7 @@ export function CreateInviteModal({
       expiresInHours,
     };
 
-    const result = onCreateInvite(input);
+    const result = await onCreateInvite(input);
     if (!result.ok) {
       setViolations(result.violations);
       return;
@@ -557,10 +564,11 @@ export function CreateInviteModal({
             <Button
               type="submit"
               variant="default"
-              className="h-10 cursor-pointer gap-2 bg-primary px-5 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_35%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
+              disabled={isSubmitting}
+              className="h-10 cursor-pointer gap-2 bg-primary px-5 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_35%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card disabled:opacity-60"
             >
               <KeyRound className="size-4" aria-hidden="true" />
-              <span>Emitir Convite</span>
+              <span>{isSubmitting ? "Emitindo..." : "Emitir Convite"}</span>
             </Button>
           </DialogFooter>
         </form>
