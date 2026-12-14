@@ -130,6 +130,7 @@ model OptionFileSnapshot {
   clubsJson          Json
   playersJson        Json
   squadsJson         Json
+  formationsJson     Json?
   warningsJson       Json
   uploadedByUserId   String?
   createdAt          DateTime @db.Timestamptz(3)
@@ -194,7 +195,8 @@ model Federation {
   clubs              Club[]
   seasonClubs        SeasonClub[]
   players                Player[]
-  clubPlayers            ClubPlayer[]
+  clubPlayers               ClubPlayer[]
+  squadGamePlans            SquadGamePlan[]
   clubFinancialAccounts     ClubFinancialAccount[]
   financialLedgerEntries    FinancialLedgerEntry[]
   financeIdempotencyRecords FinanceIdempotencyRecord[]
@@ -443,8 +445,9 @@ model Season {
   federation     Federation          @relation(fields: [federationId], references: [id], onDelete: Cascade)
   competitions   Competition[]
   seasonClubs    SeasonClub[]
-  clubPlayers    ClubPlayer[]
-  startedTenures     ClubManagerTenure[]     @relation("TenureStartedSeason")
+  clubPlayers            ClubPlayer[]
+  squadGamePlans         SquadGamePlan[]
+  startedTenures         ClubManagerTenure[]     @relation("TenureStartedSeason")
   endedTenures       ClubManagerTenure[]     @relation("TenureEndedSeason")
   preferenceRequests ClubPreferenceRequest[]
   clubChangeRequests     ClubChangeRequest[]
@@ -590,6 +593,7 @@ model Club {
   inviteRedemptions FederationInviteRedemption[]
   clubPlayers               ClubPlayer[]            @relation("ClubSquadPlayers")
   loanedOutPlayers          ClubPlayer[]            @relation("ClubLoanedOutPlayers")
+  squadGamePlans            SquadGamePlan[]
   assignedPreferenceReqs    ClubPreferenceRequest[] @relation("PreferenceAssignedClub")
   currentClubChangeRequests ClubChangeRequest[]     @relation("ChangeRequestCurrentClub")
   targetClubChangeRequests  ClubChangeRequest[]     @relation("ChangeRequestTargetClub")
@@ -671,10 +675,11 @@ model ClubPlayer {
   shirtNumber    Int
   acquiredPrice  BigInt   @default(0)
   salary         BigInt   @default(0)
-  isPreAllocated Boolean  @default(false)
-  isOnLoan       Boolean  @default(false)
-  loanFromClubId String?
-  releaseClause  BigInt?
+  isPreAllocated  Boolean  @default(false)
+  isOnLoan        Boolean  @default(false)
+  loanFromClubId  String?
+  transferListing String   @default("none")
+  releaseClause   BigInt?
   closingOverall Int?
   closingAge     Int?
   createdAt      DateTime @db.Timestamptz(3)
@@ -691,6 +696,32 @@ model ClubPlayer {
   @@index([federationId, seasonId, clubId])
   @@index([loanFromClubId])
   @@map("club_players")
+}
+
+model SquadGamePlan {
+  id                    String   @id
+  federationId          String
+  seasonId              String
+  clubId                String
+  activePlanId          String   @default("plan_a")
+  starterPlayerIdsJson  Json
+  setPiecesJson         Json
+  quickStrategiesJson   Json
+  cbOverlapStarterIndex Int      @default(0)
+  strategyAuto          Boolean  @default(false)
+  plansJson             Json
+  version               Int      @default(1)
+  createdAt             DateTime @db.Timestamptz(3)
+  updatedAt             DateTime @updatedAt @db.Timestamptz(3)
+
+  federation Federation @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season     Season     @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  club       Club       @relation(fields: [clubId], references: [id], onDelete: Cascade)
+
+  @@unique([seasonId, clubId])
+  @@index([federationId, seasonId])
+  @@index([clubId])
+  @@map("squad_game_plans")
 }
 
 model ClubFinancialAccount {
