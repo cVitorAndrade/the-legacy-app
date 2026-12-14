@@ -6,7 +6,12 @@ import {
   GetClubsRosterStatsUseCase,
   ListSeasonClubsUseCase,
 } from './application/use-cases/club-queries/club-queries.use-case';
+import {
+  CloseClubManagerTenureUseCase,
+  OpenClubManagerTenureUseCase,
+} from './application/use-cases/manage-club-tenure/manage-club-tenure.use-case';
 import { ProvisionSeasonClubsUseCase } from './application/use-cases/provision-season-clubs/provision-season-clubs.use-case';
+import { UpdateClubEconomyUseCase } from './application/use-cases/update-club-economy/update-club-economy.use-case';
 import { ClubManagerTenureRepository } from './domain/repositories/club-manager-tenure.repository';
 import { ClubPlayerRepository } from './domain/repositories/club-player.repository';
 import { ClubRepository } from './domain/repositories/club.repository';
@@ -34,6 +39,9 @@ import { PrismaClubRepository } from './infrastructure/database/prisma/repositor
     FindClubsByIdsUseCase,
     CountClubsBySeasonsUseCase,
     GetClubsRosterStatsUseCase,
+    UpdateClubEconomyUseCase,
+    OpenClubManagerTenureUseCase,
+    CloseClubManagerTenureUseCase,
   ],
   exports: [
     ClubRepository,
@@ -44,6 +52,9 @@ import { PrismaClubRepository } from './infrastructure/database/prisma/repositor
     FindClubsByIdsUseCase,
     CountClubsBySeasonsUseCase,
     GetClubsRosterStatsUseCase,
+    UpdateClubEconomyUseCase,
+    OpenClubManagerTenureUseCase,
+    CloseClubManagerTenureUseCase,
   ],
 })
 export class ClubModule {}

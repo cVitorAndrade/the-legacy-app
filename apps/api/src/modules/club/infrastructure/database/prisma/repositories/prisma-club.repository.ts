@@ -4,6 +4,7 @@ import { SeasonClub } from 'src/modules/club/domain/entities/season-club.entity'
 import {
   ClubRepository,
   SeasonClubWithClub,
+  UpdateClubEconomyStateInput,
 } from 'src/modules/club/domain/repositories/club.repository';
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
 import { PrismaClubMapper } from '../mappers/prisma-club.mapper';
@@ -28,6 +29,43 @@ export class PrismaClubRepository implements ClubRepository {
         PrismaClubMapper.toSeasonClubPersistence(seasonClub),
       ),
     });
+  }
+
+  async findById(federationId: string, clubId: string): Promise<Club | null> {
+    const raw = await this.prismaService.club.findFirst({
+      where: {
+        id: clubId,
+        federationId,
+      },
+    });
+    if (!raw) return null;
+    return PrismaClubMapper.toDomain(raw);
+  }
+
+  async updateEconomyState(
+    input: UpdateClubEconomyStateInput,
+  ): Promise<Club | null> {
+    // Regra: FED-MEM-03, FED-MEM-07 — atualização otimista por version + tenant isolation
+    const result = await this.prismaService.club.updateMany({
+      where: {
+        id: input.clubId,
+        federationId: input.federationId,
+        ...(input.expectedVersion !== undefined
+          ? { version: input.expectedVersion }
+          : {}),
+      },
+      data: {
+        isEconomyFrozen: input.isEconomyFrozen,
+        version: { increment: 1 },
+        updatedAt: input.updatedAt,
+      },
+    });
+
+    if (result.count === 0) {
+      return null;
+    }
+
+    return this.findById(input.federationId, input.clubId);
   }
 
   async findManyBySeason(

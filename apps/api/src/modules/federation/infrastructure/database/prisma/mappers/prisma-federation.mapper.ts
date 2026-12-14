@@ -1,9 +1,11 @@
 import {
   Federation as PrismaFederation,
   FederationInvite as PrismaFederationInvite,
+  FederationInviteRedemption as PrismaFederationInviteRedemption,
   FederationMember as PrismaFederationMember,
   Prisma,
 } from '@repo/database';
+import { FederationInviteRedemption } from 'src/modules/federation/domain/entities/federation-invite-redemption.entity';
 import { FederationInvite } from 'src/modules/federation/domain/entities/federation-invite.entity';
 import { FederationMember } from 'src/modules/federation/domain/entities/federation-member.entity';
 import { Federation } from 'src/modules/federation/domain/entities/federation.entity';
@@ -297,6 +299,45 @@ export class PrismaFederationMapper {
         version: raw.version,
         createdAt: raw.createdAt,
         updatedAt: raw.updatedAt,
+      },
+      raw.id,
+    );
+  }
+
+  static toInviteRedemptionPersistence(
+    redemption: FederationInviteRedemption,
+  ): Prisma.FederationInviteRedemptionUncheckedCreateInput {
+    return {
+      id: redemption.id,
+      federationId: redemption.federationId,
+      inviteId: redemption.inviteId,
+      userId: redemption.userId,
+      memberId: redemption.memberId,
+      assignedClubId: redemption.assignedClubId,
+      assignedRole: redemption.assignedRole,
+      redeemedAt: redemption.redeemedAt,
+    };
+  }
+
+  static toInviteRedemptionDomain(
+    raw: PrismaFederationInviteRedemption,
+  ): FederationInviteRedemption {
+    if (!VALID_ROLES.has(raw.assignedRole)) {
+      throw new DomainError(
+        `assignedRole corrompido no resgate de convite: "${raw.assignedRole}".`,
+        { code: 'INVALID_INVITE_REDEMPTION' },
+      );
+    }
+
+    return new FederationInviteRedemption(
+      {
+        federationId: raw.federationId,
+        inviteId: raw.inviteId,
+        userId: raw.userId,
+        memberId: raw.memberId,
+        assignedClubId: raw.assignedClubId,
+        assignedRole: raw.assignedRole as FederationMemberRole,
+        redeemedAt: raw.redeemedAt,
       },
       raw.id,
     );

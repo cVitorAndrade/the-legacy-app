@@ -12,6 +12,7 @@ import {
 } from 'src/modules/federation/domain/enums/federation.enum';
 import { FederationMemberRepository } from 'src/modules/federation/domain/repositories/federation-member.repository';
 import { FederationRepository } from 'src/modules/federation/domain/repositories/federation.repository';
+import { shouldMaskClubRoster } from 'src/modules/federation/domain/services/roster-visibility.service';
 import { FindActiveSeasonByFederationUseCase } from 'src/modules/season/application/use-cases/find-active-season-by-federation/find-active-season-by-federation.use-case';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
 import {
@@ -231,6 +232,7 @@ export class GetFederationDashboardUseCase {
         clubsCount: comp.clubsCount,
       }));
 
+    const isPreDrawnRoster = !deriveIsLiveDraftPending(season);
     const currencySymbol = federation.currencySymbol;
     const clubs: FederationDashboardClubItem[] = seasonClubs.map((club) => {
       const division = club.divisionCompetitionId
@@ -238,6 +240,15 @@ export class GetFederationDashboardUseCase {
         : null;
       const manager = memberByClubId.get(club.id) ?? null;
       const rosterStats = rosterStatsByClub.get(club.id);
+      // Regra: FED-MEM-02 — garante que GET /dashboard respeita hidePreDrawnRoster server-side
+      const maskRoster = shouldMaskClubRoster({
+        hidePreDrawnRoster: federation.clubAssignmentPolicy.hidePreDrawnRoster,
+        isPreDrawnRoster,
+        assignmentMode: federation.clubAssignmentPolicy.mode,
+        viewerRole: currentMember.member.role,
+        viewerClubId: currentMember.member.clubId,
+        clubId: club.id,
+      });
 
       return {
         id: club.id,
@@ -250,15 +261,17 @@ export class GetFederationDashboardUseCase {
         divisionLevel: division?.divisionLevel ?? 1,
         budget: toSafeMonetaryNumber(club.initialBudget),
         currencySymbol,
-        averageOvr: rosterStats?.averageOvr ?? null,
+        averageOvr: maskRoster ? null : (rosterStats?.averageOvr ?? null),
         squadCount: rosterStats?.squadCount ?? 0,
-        highlightPlayers: (rosterStats?.highlightPlayers ?? []).map((hp) => ({
-          id: hp.playerId,
-          name: hp.name,
-          position: hp.position,
-          overall: hp.overall,
-          isPreAllocated: hp.isPreAllocated,
-        })),
+        highlightPlayers: maskRoster
+          ? []
+          : (rosterStats?.highlightPlayers ?? []).map((hp) => ({
+              id: hp.playerId,
+              name: hp.name,
+              position: hp.position,
+              overall: hp.overall,
+              isPreAllocated: hp.isPreAllocated,
+            })),
         standing: null,
         isEconomyFrozen: club.isEconomyFrozen,
         managerId: manager?.member.userId ?? null,
@@ -339,14 +352,23 @@ export class GetFederationDashboardUseCase {
         occupancyPercent,
       },
       recentAuditLogs: auditLogs.map((log) => {
-        const actor = log.actorUserId
-          ? (memberByUserId.get(log.actorUserId)?.userName ?? 'Sistema')
-          : 'Sistema';
+        const metadata = log.metadata ?? {};
+        const actor =
+          (log.actorUserId
+            ? memberByUserId.get(log.actorUserId)?.userName
+            : undefined) ??
+          (typeof metadata['actorName'] === 'string'
+            ? metadata['actorName']
+            : 'Sistema');
+        const summary =
+          typeof metadata['summary'] === 'string'
+            ? metadata['summary']
+            : formatAuditSummary(log.action, log.entityType);
         return {
           id: log.id,
           action: log.action,
           actorName: actor,
-          summary: formatAuditSummary(log.action, log.entityType),
+          summary,
           timestampIso: log.createdAt.toISOString(),
         };
       }),

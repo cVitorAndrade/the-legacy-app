@@ -24,6 +24,8 @@ describe('ProvisionSeasonClubsUseCase', () => {
     {
       createMany: createManyClubs,
       createManySeasonClubs,
+      findById: jest.fn(),
+      updateEconomyState: jest.fn(),
       findManyBySeason: jest.fn(),
       findByIds: jest.fn(),
       findSeasonClubsByClubIds: jest.fn(),

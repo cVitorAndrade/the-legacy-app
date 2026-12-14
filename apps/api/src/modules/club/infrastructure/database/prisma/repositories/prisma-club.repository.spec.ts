@@ -7,7 +7,9 @@ import { PrismaClubRepository } from './prisma-club.repository';
 
 describe('PrismaClubRepository & PrismaClubPlayerRepository', () => {
   const clubCreateMany = jest.fn();
+  const clubFindFirst = jest.fn();
   const clubFindMany = jest.fn();
+  const clubUpdateMany = jest.fn();
   const seasonClubCreateMany = jest.fn();
   const seasonClubFindMany = jest.fn();
   const seasonClubGroupBy = jest.fn();
@@ -17,7 +19,9 @@ describe('PrismaClubRepository & PrismaClubPlayerRepository', () => {
   const prismaService = {
     club: {
       createMany: clubCreateMany,
+      findFirst: clubFindFirst,
       findMany: clubFindMany,
+      updateMany: clubUpdateMany,
     },
     seasonClub: {
       createMany: seasonClubCreateMany,
@@ -91,6 +95,57 @@ describe('PrismaClubRepository & PrismaClubPlayerRepository', () => {
       where: {
         federationId: { in: ['fed-1'] },
         id: { in: ['club-1'] },
+      },
+    });
+  });
+
+  it('FED-MEM-03 & FED-MEM-07: findById e updateEconomyState filtram por federationId e aplicam versão otimista', async () => {
+    const now = new Date('2026-12-14T00:00:00.000Z');
+    clubFindFirst.mockResolvedValueOnce(null);
+    expect(await clubRepo.findById('fed-1', 'missing')).toBeNull();
+
+    clubUpdateMany.mockResolvedValueOnce({ count: 0 });
+    expect(
+      await clubRepo.updateEconomyState({
+        federationId: 'fed-1',
+        clubId: 'club-1',
+        isEconomyFrozen: false,
+        expectedVersion: 1,
+        updatedAt: now,
+      }),
+    ).toBeNull();
+
+    clubUpdateMany.mockResolvedValueOnce({ count: 1 });
+    clubFindFirst.mockResolvedValueOnce({
+      id: 'club-1',
+      federationId: 'fed-1',
+      optClubIndex: 10,
+      name: 'Arsenal',
+      abbreviation: 'ASN',
+      logoUrl: null,
+      primaryColor: null,
+      secondaryColor: null,
+      isEconomyFrozen: false,
+      version: 2,
+      createdAt: now,
+      updatedAt: now,
+    });
+
+    const updated = await clubRepo.updateEconomyState({
+      federationId: 'fed-1',
+      clubId: 'club-1',
+      isEconomyFrozen: false,
+      expectedVersion: 1,
+      updatedAt: now,
+    });
+    expect(updated?.isEconomyFrozen).toBe(false);
+    expect(updated?.version).toBe(2);
+    expect(clubUpdateMany).toHaveBeenLastCalledWith({
+      where: { id: 'club-1', federationId: 'fed-1', version: 1 },
+      data: {
+        isEconomyFrozen: false,
+        version: { increment: 1 },
+        updatedAt: now,
       },
     });
   });

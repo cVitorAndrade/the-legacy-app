@@ -1,4 +1,9 @@
 import { Injectable } from '@nestjs/common';
+import {
+  ClubAlreadyClaimedError,
+  FederationJoinNotAllowedError,
+  MemberNotFoundError,
+} from 'src/modules/federation/application/errors/federation-onboarding.errors';
 import { FederationMember } from 'src/modules/federation/domain/entities/federation-member.entity';
 import {
   FederationMemberRepository,
@@ -8,6 +13,47 @@ import {
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
 import { PrismaFederationMapper } from '../mappers/prisma-federation.mapper';
 
+function extractUniqueConstraintHint(error: unknown): string {
+  if (typeof error !== 'object' || error === null) {
+    return '';
+  }
+  const err = error as {
+    code?: unknown;
+    message?: unknown;
+    meta?: {
+      target?: unknown;
+      constraint?: unknown;
+      driverAdapterError?: {
+        cause?: {
+          originalMessage?: unknown;
+          constraint?: { fields?: unknown };
+        };
+      };
+    };
+  };
+  if (err.code !== 'P2002') {
+    return '';
+  }
+  const parts: string[] = [];
+  if (Array.isArray(err.meta?.target)) {
+    parts.push(err.meta.target.map(String).join(','));
+  } else if (typeof err.meta?.target === 'string') {
+    parts.push(err.meta.target);
+  }
+  const driverFields = err.meta?.driverAdapterError?.cause?.constraint?.fields;
+  if (Array.isArray(driverFields)) {
+    parts.push(driverFields.map(String).join(','));
+  }
+  const originalMsg = err.meta?.driverAdapterError?.cause?.originalMessage;
+  if (typeof originalMsg === 'string') {
+    parts.push(originalMsg);
+  }
+  if (typeof err.message === 'string') {
+    parts.push(err.message);
+  }
+  return parts.join(' ').toLowerCase() || 'p2002';
+}
+
 @Injectable()
 export class PrismaFederationMemberRepository
   implements FederationMemberRepository
@@ -15,9 +61,66 @@ export class PrismaFederationMemberRepository
   constructor(private readonly prismaService: PrismaService) {}
 
   async create(member: FederationMember): Promise<void> {
-    await this.prismaService.federationMember.create({
-      data: PrismaFederationMapper.toMemberPersistence(member),
+    try {
+      await this.prismaService.federationMember.create({
+        data: PrismaFederationMapper.toMemberPersistence(member),
+      });
+    } catch (error: unknown) {
+      const hint = extractUniqueConstraintHint(error);
+      if (hint) {
+        if (hint.includes('clubid')) {
+          throw new ClubAlreadyClaimedError();
+        }
+        throw new FederationJoinNotAllowedError(
+          'ALREADY_FEDERATION_MEMBER',
+          'Você já é membro desta federação.',
+          'CONFLICT',
+        );
+      }
+      throw error;
+    }
+  }
+
+  async update(member: FederationMember): Promise<void> {
+    try {
+      const result = await this.prismaService.federationMember.updateMany({
+        where: {
+          id: member.id,
+          federationId: member.federationId,
+        },
+        data: {
+          clubId: member.clubId,
+          role: member.role,
+          status: member.status,
+          bindingOrigin: member.bindingOrigin,
+          waitlistPosition: member.waitlistPosition,
+          updatedAt: member.updatedAt,
+        },
+      });
+      if (result.count !== 1) {
+        throw new MemberNotFoundError();
+      }
+    } catch (error: unknown) {
+      const hint = extractUniqueConstraintHint(error);
+      if (hint && hint.includes('clubid')) {
+        throw new ClubAlreadyClaimedError();
+      }
+      throw error;
+    }
+  }
+
+  async findById(
+    federationId: string,
+    memberId: string,
+  ): Promise<FederationMember | null> {
+    const raw = await this.prismaService.federationMember.findFirst({
+      where: {
+        id: memberId,
+        federationId,
+      },
     });
+    if (!raw) return null;
+    return PrismaFederationMapper.toMemberDomain(raw);
   }
 
   async findByUserAndFederation(
@@ -29,6 +132,23 @@ export class PrismaFederationMemberRepository
         federationId_userId: {
           federationId,
           userId,
+        },
+      },
+    });
+
+    if (!raw) return null;
+    return PrismaFederationMapper.toMemberDomain(raw);
+  }
+
+  async findByClubId(
+    federationId: string,
+    clubId: string,
+  ): Promise<FederationMember | null> {
+    const raw = await this.prismaService.federationMember.findUnique({
+      where: {
+        federationId_clubId: {
+          federationId,
+          clubId,
         },
       },
     });
@@ -74,7 +194,7 @@ export class PrismaFederationMemberRepository
           },
         },
       },
-      orderBy: { joinedAt: 'asc' },
+      orderBy: [{ joinedAt: 'asc' }, { id: 'asc' }],
     });
 
     return rows.map((row) => ({
@@ -104,5 +224,62 @@ export class PrismaFederationMemberRepository
     }
 
     return map;
+  }
+
+  async lockFederationForWaitlist(federationId: string): Promise<void> {
+    // Regra: FED-MEM-06 — serializa alterações concorrentes de fila FIFO dentro da transação ativa
+    await this.prismaService.$queryRaw`
+      SELECT id FROM federations
+      WHERE id = ${federationId}
+      FOR UPDATE
+    `;
+  }
+
+  async findMaxWaitlistPosition(federationId: string): Promise<number> {
+    const agg = await this.prismaService.federationMember.aggregate({
+      where: {
+        federationId,
+        status: 'waitlist',
+        waitlistPosition: { not: null },
+      },
+      _max: {
+        waitlistPosition: true,
+      },
+    });
+    return agg._max.waitlistPosition ?? 0;
+  }
+
+  async compactWaitlistPositions(
+    federationId: string,
+    updatedAt: Date,
+  ): Promise<void> {
+    const entries = await this.prismaService.federationMember.findMany({
+      where: {
+        federationId,
+        status: 'waitlist',
+      },
+      orderBy: [
+        { waitlistPosition: 'asc' },
+        { joinedAt: 'asc' },
+        { id: 'asc' },
+      ],
+      select: { id: true, waitlistPosition: true },
+    });
+
+    for (let index = 0; index < entries.length; index += 1) {
+      const expectedPosition = index + 1;
+      if (entries[index].waitlistPosition !== expectedPosition) {
+        await this.prismaService.federationMember.updateMany({
+          where: {
+            id: entries[index].id,
+            federationId,
+          },
+          data: {
+            waitlistPosition: expectedPosition,
+            updatedAt,
+          },
+        });
+      }
+    }
   }
 }

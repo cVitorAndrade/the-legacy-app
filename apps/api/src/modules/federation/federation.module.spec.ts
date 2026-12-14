@@ -8,11 +8,42 @@ import { SecurityModule } from 'src/shared/infrastructure/http/security.module';
 import { SharedKernelModule } from 'src/shared/infrastructure/shared-kernel.module';
 import { DeployFederationUseCase } from './application/use-cases/deploy-federation/deploy-federation.use-case';
 import { GetFederationDashboardUseCase } from './application/use-cases/get-federation-dashboard/get-federation-dashboard.use-case';
+import { CreateFederationInviteUseCase } from './application/use-cases/invites/create-federation-invite.use-case';
+import { ListFederationInvitesUseCase } from './application/use-cases/invites/list-federation-invites.use-case';
+import { PreviewFederationInviteUseCase } from './application/use-cases/invites/preview-federation-invite.use-case';
+import { RedeemFederationInviteUseCase } from './application/use-cases/invites/redeem-federation-invite.use-case';
+import { RevokeFederationInviteUseCase } from './application/use-cases/invites/revoke-federation-invite.use-case';
+import { RotateFederationInviteUseCase } from './application/use-cases/invites/rotate-federation-invite.use-case';
 import { ListPublicFederationsUseCase } from './application/use-cases/list-public-federations/list-public-federations.use-case';
 import { ListUserFederationsUseCase } from './application/use-cases/list-user-federations/list-user-federations.use-case';
+import {
+  ClaimClubUseCase,
+  ManageWaitlistAndSpectatorUseCase,
+} from './application/use-cases/onboarding/claim-and-waitlist.use-case';
+import { GetFederationOnboardingUseCase } from './application/use-cases/onboarding/get-federation-onboarding.use-case';
+import { ManageClubChangesUseCase } from './application/use-cases/onboarding/manage-club-changes.use-case';
+import { ManageClubDrawUseCase } from './application/use-cases/onboarding/manage-club-draw.use-case';
+import { ManageClubPreferencesUseCase } from './application/use-cases/onboarding/manage-club-preferences.use-case';
+import {
+  JoinFederationUseCase,
+  ManageJoinRequestsUseCase,
+} from './application/use-cases/onboarding/manage-join-requests.use-case';
+import { ClubChangeRequestRepository } from './domain/repositories/club-change-request.repository';
+import { ClubDrawSessionRepository } from './domain/repositories/club-draw-session.repository';
+import { ClubPreferenceRequestRepository } from './domain/repositories/club-preference-request.repository';
+import { FederationJoinRequestRepository } from './domain/repositories/federation-join-request.repository';
 import { FederationRepository } from './domain/repositories/federation.repository';
 import { FederationModule } from './federation.module';
+import { PrismaClubChangeRequestRepository } from './infrastructure/database/prisma/repositories/prisma-club-change-request.repository';
+import { PrismaClubDrawSessionRepository } from './infrastructure/database/prisma/repositories/prisma-club-draw-session.repository';
+import { PrismaClubPreferenceRequestRepository } from './infrastructure/database/prisma/repositories/prisma-club-preference-request.repository';
+import { PrismaFederationJoinRequestRepository } from './infrastructure/database/prisma/repositories/prisma-federation-join-request.repository';
 import { PrismaFederationRepository } from './infrastructure/database/prisma/repositories/prisma-federation.repository';
+import {
+  FederationInvitesController,
+  InvitesController,
+} from './infrastructure/http/controllers/federation-invites.controller';
+import { FederationOnboardingController } from './infrastructure/http/controllers/federation-onboarding.controller';
 import { FederationController } from './infrastructure/http/controllers/federation.controller';
 import { MeFederationsController } from './infrastructure/http/controllers/me-federations.controller';
 
@@ -75,6 +106,65 @@ describe('FederationModule', () => {
     );
     expect(moduleRef.get(MeFederationsController)).toBeInstanceOf(
       MeFederationsController,
+    );
+    expect(moduleRef.get(FederationJoinRequestRepository)).toBeInstanceOf(
+      PrismaFederationJoinRequestRepository,
+    );
+    expect(moduleRef.get(ClubPreferenceRequestRepository)).toBeInstanceOf(
+      PrismaClubPreferenceRequestRepository,
+    );
+    expect(moduleRef.get(ClubChangeRequestRepository)).toBeInstanceOf(
+      PrismaClubChangeRequestRepository,
+    );
+    expect(moduleRef.get(ClubDrawSessionRepository)).toBeInstanceOf(
+      PrismaClubDrawSessionRepository,
+    );
+    expect(moduleRef.get(ListFederationInvitesUseCase)).toBeInstanceOf(
+      ListFederationInvitesUseCase,
+    );
+    expect(moduleRef.get(CreateFederationInviteUseCase)).toBeInstanceOf(
+      CreateFederationInviteUseCase,
+    );
+    expect(moduleRef.get(RevokeFederationInviteUseCase)).toBeInstanceOf(
+      RevokeFederationInviteUseCase,
+    );
+    expect(moduleRef.get(RotateFederationInviteUseCase)).toBeInstanceOf(
+      RotateFederationInviteUseCase,
+    );
+    expect(moduleRef.get(PreviewFederationInviteUseCase)).toBeInstanceOf(
+      PreviewFederationInviteUseCase,
+    );
+    expect(moduleRef.get(RedeemFederationInviteUseCase)).toBeInstanceOf(
+      RedeemFederationInviteUseCase,
+    );
+    expect(moduleRef.get(JoinFederationUseCase)).toBeInstanceOf(
+      JoinFederationUseCase,
+    );
+    expect(moduleRef.get(ManageJoinRequestsUseCase)).toBeInstanceOf(
+      ManageJoinRequestsUseCase,
+    );
+    expect(moduleRef.get(GetFederationOnboardingUseCase)).toBeInstanceOf(
+      GetFederationOnboardingUseCase,
+    );
+    expect(moduleRef.get(ClaimClubUseCase)).toBeInstanceOf(ClaimClubUseCase);
+    expect(moduleRef.get(ManageWaitlistAndSpectatorUseCase)).toBeInstanceOf(
+      ManageWaitlistAndSpectatorUseCase,
+    );
+    expect(moduleRef.get(ManageClubPreferencesUseCase)).toBeInstanceOf(
+      ManageClubPreferencesUseCase,
+    );
+    expect(moduleRef.get(ManageClubDrawUseCase)).toBeInstanceOf(
+      ManageClubDrawUseCase,
+    );
+    expect(moduleRef.get(ManageClubChangesUseCase)).toBeInstanceOf(
+      ManageClubChangesUseCase,
+    );
+    expect(moduleRef.get(FederationInvitesController)).toBeInstanceOf(
+      FederationInvitesController,
+    );
+    expect(moduleRef.get(InvitesController)).toBeInstanceOf(InvitesController);
+    expect(moduleRef.get(FederationOnboardingController)).toBeInstanceOf(
+      FederationOnboardingController,
     );
 
     await moduleRef.close();
