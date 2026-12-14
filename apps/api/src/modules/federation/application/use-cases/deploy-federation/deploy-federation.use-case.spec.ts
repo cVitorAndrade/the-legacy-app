@@ -11,6 +11,7 @@ import { FederationInviteRepository } from 'src/modules/federation/domain/reposi
 import { FederationMemberRepository } from 'src/modules/federation/domain/repositories/federation-member.repository';
 import { FederationRepository } from 'src/modules/federation/domain/repositories/federation.repository';
 import { OptionFileSnapshotNotFoundError } from 'src/modules/option-file/application/errors/option-file-snapshot-not-found.error';
+import { InitializeClubFinancialAccountsUseCase } from 'src/modules/finance/application/use-cases/initialize-club-financial-accounts/initialize-club-financial-accounts.use-case';
 import { GetDefaultOptionFileCatalogUseCase } from 'src/modules/option-file/application/use-cases/get-default-option-file-catalog/get-default-option-file-catalog.use-case';
 import { GetOptionFileSnapshotUseCase } from 'src/modules/option-file/application/use-cases/get-option-file-snapshot/get-option-file-snapshot.use-case';
 import { OptionFileSnapshot } from 'src/modules/option-file/domain/entities/option-file-snapshot.entity';
@@ -158,6 +159,7 @@ describe('DeployFederationUseCase', () => {
 
   const createSeasonUseCase = new CreateSeasonUseCase({
     create: seasonCreate,
+    findManyByFederation: jest.fn(),
     findLatestByFederation: jest.fn(),
     findLatestByFederationIds: jest.fn(),
   } as SeasonRepository);
@@ -189,9 +191,14 @@ describe('DeployFederationUseCase', () => {
     {
       createMany: clubPlayerCreateMany,
       getRosterStatsByClubIds: jest.fn(),
+      listSeasonPayrollPlayers: jest.fn(),
     } as ClubPlayerRepository,
     randomStub,
   );
+
+  const initFinanceAccounts = jest
+    .fn()
+    .mockResolvedValue({ accountsCreated: 2, openingEntriesCreated: 2 });
 
   const provisionPlayersUseCase = new ProvisionFederationPlayersUseCase(
     {
@@ -240,6 +247,9 @@ describe('DeployFederationUseCase', () => {
     createSeasonUseCase,
     provisionCompetitionsUseCase,
     provisionClubsUseCase,
+    {
+      execute: initFinanceAccounts,
+    } as unknown as InitializeClubFinancialAccountsUseCase,
     provisionPlayersUseCase,
     { execute: snapGetById } as unknown as GetOptionFileSnapshotUseCase,
     {
@@ -419,7 +429,7 @@ describe('DeployFederationUseCase', () => {
       ]
     )[0];
     const clubPlayersArg = (
-      clubPlayerCreateMany.mock.calls[0] as [unknown[]]
+      clubPlayerCreateMany.mock.calls[0] as [Array<{ salary: bigint }>]
     )[0];
     expect(stagesArg).toHaveLength(4);
     expect(rulesArg).toHaveLength(1);
@@ -430,6 +440,18 @@ describe('DeployFederationUseCase', () => {
     expect(playersArg[0].overall).toBeGreaterThanOrEqual(79);
     expect(playersArg[0].baseOverall).toBe(playersArg[0].overall);
     expect(clubPlayersArg).toHaveLength(22);
+    // FIN-SAL-01: salário persistido deriva do OVR canônico recalculado (>= 79 -> >= 45_000n), nunca do 50 obsoleto (20_000n)
+    expect(clubPlayersArg.every((cp) => cp.salary >= 45_000n)).toBe(true);
+    expect(initFinanceAccounts).toHaveBeenCalledTimes(1);
+    const initCall = (
+      initFinanceAccounts.mock.calls[0] as [
+        { clubs: Array<{ clubName: string; initialBudget: bigint }> },
+      ]
+    )[0];
+    expect(initCall.clubs.map((c) => c.clubName)).toEqual([
+      'Arsenal',
+      'Chelsea',
+    ]);
     expect(invCreate).toHaveBeenCalledTimes(1);
     const createdInvite = (invCreate.mock.calls[0] as [{ label: string }])[0];
     expect(createdInvite.label).toBe('Convite Inicial');

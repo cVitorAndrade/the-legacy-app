@@ -15,6 +15,21 @@ export interface ClubRosterStats {
   highlightPlayers: ClubRosterHighlight[];
 }
 
+export interface ClubSquadPayrollPlayerRecord {
+  clubId: string;
+  playerId: string;
+  shirtNumber: number;
+  name: string;
+  registeredPosition: string;
+  overall: number;
+  age: number;
+  salary: bigint;
+  acquiredPrice: bigint;
+  isOnLoan: boolean;
+  loanFromClubId: string | null;
+  isPreAllocated: boolean;
+}
+
 export abstract class ClubPlayerRepository {
   abstract createMany(clubPlayers: ClubPlayer[]): Promise<void>;
   /** Regra: SQD-ELE-03 — `seasonIds` obrigatório para não agregar elencos de múltiplas temporadas. */
@@ -23,4 +38,9 @@ export abstract class ClubPlayerRepository {
     clubIds: string[],
     seasonIds: string[],
   ): Promise<Map<string, ClubRosterStats>>;
+  abstract listSeasonPayrollPlayers(
+    federationId: string,
+    seasonId: string,
+    clubIds?: string[],
+  ): Promise<ClubSquadPayrollPlayerRecord[]>;
 }

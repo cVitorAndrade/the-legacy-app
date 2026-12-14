@@ -3,6 +3,8 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { AppModule } from './../src/app.module';
 import { RedeemFederationInviteUseCase } from './../src/modules/federation/application/use-cases/invites/redeem-federation-invite.use-case';
 import { ClaimClubUseCase } from './../src/modules/federation/application/use-cases/onboarding/claim-and-waitlist.use-case';
+import { ClubFinancialAccountRepository } from './../src/modules/finance/domain/repositories/club-financial-account.repository';
+import { TransactionManagerService } from './../src/shared/application/database/protocols/transaction-manager.protocol';
 import { PrismaService } from './../src/shared/infrastructure/database/prisma/prisma.service';
 
 describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integration)', () => {
@@ -238,6 +240,12 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
       });
       await prisma.federationInvite.deleteMany({ where: { federationId } });
       await prisma.clubPlayer.deleteMany({ where: { federationId } });
+      await prisma.financeIdempotencyRecord.deleteMany({
+        where: { federationId },
+      });
+      await prisma.clubFinancialAccount.deleteMany({
+        where: { federationId },
+      });
       await prisma.seasonClub.deleteMany({ where: { federationId } });
       await prisma.federationMember.deleteMany({ where: { federationId } });
       await prisma.federation.deleteMany({ where: { id: federationId } });
@@ -1162,6 +1170,699 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
       });
       await prisma.user.deleteMany({
         where: { id: { in: [racer1Id, racer2Id, racer3Id, racer4Id] } },
+      });
+    }
+  });
+
+  it('FIN-LED-01..07 & FIN-ESC-01: triggers SQL append-only bloqueiam UPDATE/DELETE/TRUNCATE e CHECKs + índice único parcial protegem ledger e contas no PostgreSQL real', async () => {
+    class ExpectedRollbackSentinel extends Error {
+      constructor() {
+        super('EXPECTED_ROLLBACK');
+      }
+    }
+
+    const entry1Id = `test-fin-e1-${suffix}`;
+    const entry2Id = `test-fin-e2-${suffix}`;
+    const rev1Id = `test-fin-rev1-${suffix}`;
+
+    const runInSavepoint = async (
+      tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
+      spName: string,
+      work: () => Promise<unknown>,
+    ): Promise<Error | null> => {
+      await tx.$executeRawUnsafe(`SAVEPOINT ${spName}`);
+      try {
+        await work();
+        await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${spName}`);
+        return null;
+      } catch (err) {
+        await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT ${spName}`);
+        return err instanceof Error ? err : new Error(String(err));
+      }
+    };
+
+    let rolledBack = false;
+    try {
+      await prisma.$transaction(async (tx) => {
+        // 1. CHECKs em club_financial_accounts
+        const badAccBalance = await runInSavepoint(tx, 'sp_acc_bal', () =>
+          tx.clubFinancialAccount.create({
+            data: {
+              id: `test-acc-bad-bal-${suffix}`,
+              federationId,
+              clubId: club1Id,
+              accountingBalance: 500n,
+              availableBalance: 100n,
+              escrowReserved: 100n,
+              lastSequence: 0,
+              currentRoundNumber: 0,
+              version: 1,
+              createdAt: now,
+              updatedAt: now,
+            },
+          }),
+        );
+        expect(badAccBalance?.message).toMatch(
+          /club_financial_accounts_balance_identity_check/,
+        );
+
+        const badAccEscrow = await runInSavepoint(tx, 'sp_acc_esc', () =>
+          tx.clubFinancialAccount.create({
+            data: {
+              id: `test-acc-bad-esc-${suffix}`,
+              federationId,
+              clubId: club1Id,
+              accountingBalance: -1n,
+              availableBalance: 0n,
+              escrowReserved: -1n,
+              lastSequence: 0,
+              currentRoundNumber: 0,
+              version: 1,
+              createdAt: now,
+              updatedAt: now,
+            },
+          }),
+        );
+        expect(badAccEscrow?.message).toMatch(
+          /club_financial_accounts_escrow_non_negative_check/,
+        );
+
+        // 2. Insere dois lançamentos válidos no ledger dentro da transação que será revertida
+        await tx.financialLedgerEntry.createMany({
+          data: [
+            {
+              id: entry1Id,
+              federationId,
+              clubId: club1Id,
+              seasonId: season1Id,
+              sequence: 1,
+              direction: 'credit',
+              amount: 10_000_000n,
+              signedAmount: 10_000_000n,
+              escrowDelta: 0n,
+              category: 'opening_balance',
+              description: 'Abertura T1',
+              causeRef: 'opening:1',
+              counterpartyLabel: 'Tesouraria',
+              actorUserId: ownerId,
+              actorRole: 'system',
+              idempotencyKey: `e2e-open-${suffix}`,
+              requestPayloadHash: 'hash-1',
+              roundNumber: 0,
+              metadata: {},
+              createdAt: now,
+            },
+            {
+              id: entry2Id,
+              federationId,
+              clubId: club1Id,
+              seasonId: season1Id,
+              sequence: 2,
+              direction: 'debit',
+              amount: 1_000_000n,
+              signedAmount: -1_000_000n,
+              escrowDelta: 0n,
+              category: 'fine',
+              description: 'Multa teste',
+              causeRef: 'fine:1',
+              counterpartyLabel: 'Tesouraria',
+              actorUserId: ownerId,
+              actorRole: 'owner',
+              idempotencyKey: `e2e-fine-${suffix}`,
+              requestPayloadHash: 'hash-2',
+              roundNumber: 1,
+              metadata: {},
+              createdAt: now,
+            },
+          ],
+        });
+
+        // 3. Trigger FIN-LED-01: bloqueia UPDATE, DELETE e TRUNCATE
+        const updateErr = await runInSavepoint(
+          tx,
+          'sp_no_upd',
+          () =>
+            tx.$executeRaw`UPDATE financial_ledger_entries SET amount = 999 WHERE id = ${entry1Id}`,
+        );
+        expect(updateErr?.message).toMatch(/FIN-LED-01.*UPDATE is prohibited/);
+
+        const deleteErr = await runInSavepoint(
+          tx,
+          'sp_no_del',
+          () =>
+            tx.$executeRaw`DELETE FROM financial_ledger_entries WHERE id = ${entry1Id}`,
+        );
+        expect(deleteErr?.message).toMatch(/FIN-LED-01.*DELETE is prohibited/);
+
+        const truncErr = await runInSavepoint(tx, 'sp_no_trunc', () =>
+          tx.$executeRawUnsafe('TRUNCATE TABLE financial_ledger_entries'),
+        );
+        expect(truncErr?.message).toMatch(/FIN-LED-01.*TRUNCATE is prohibited/);
+
+        // Trigger em nível de statement bloqueia até UPDATE com 0 linhas afetadas
+        const zeroRowUpdErr = await runInSavepoint(
+          tx,
+          'sp_stmt_no_upd',
+          () =>
+            tx.$executeRaw`UPDATE financial_ledger_entries SET amount = 999 WHERE id = 'nonexistent-entry-id'`,
+        );
+        expect(zeroRowUpdErr?.message).toMatch(
+          /FIN-LED-01.*UPDATE is prohibited/,
+        );
+
+        // ON DELETE RESTRICT impede remover clube ou temporada que possua lançamentos financeiros
+        const restrictClubErr = await runInSavepoint(
+          tx,
+          'sp_restrict_club',
+          () => tx.club.delete({ where: { id: club1Id } }),
+        );
+        expect(restrictClubErr).not.toBeNull();
+
+        const restrictSeasonErr = await runInSavepoint(
+          tx,
+          'sp_restrict_season',
+          () => tx.season.delete({ where: { id: season1Id } }),
+        );
+        expect(restrictSeasonErr).not.toBeNull();
+
+        // 4. CHECKs FIN-LED-03, FIN-ESC-01, FIN-LED-02, FIN-LED-04, FIN-LED-07
+        const dupSeqErr = await runInSavepoint(tx, 'sp_dup_seq', () =>
+          tx.financialLedgerEntry.create({
+            data: {
+              id: `test-fin-dupseq-${suffix}`,
+              federationId,
+              clubId: club1Id,
+              seasonId: season1Id,
+              sequence: 1, // colide com entry1Id
+              direction: 'credit',
+              amount: 500n,
+              signedAmount: 500n,
+              escrowDelta: 0n,
+              category: 'admin_adjustment',
+              description: 'Seq duplicada',
+              causeRef: 'bad:seq',
+              counterpartyLabel: 'Admin',
+              actorRole: 'owner',
+              idempotencyKey: `e2e-dupseq-${suffix}`,
+              requestPayloadHash: 'h',
+              metadata: {},
+              createdAt: now,
+            },
+          }),
+        );
+        expect((dupSeqErr as { code?: string })?.code).toBe('P2002');
+
+        const dupKeyErr = await runInSavepoint(tx, 'sp_dup_key', () =>
+          tx.financialLedgerEntry.create({
+            data: {
+              id: `test-fin-dupkey-${suffix}`,
+              federationId,
+              clubId: club1Id,
+              seasonId: season1Id,
+              sequence: 99,
+              direction: 'credit',
+              amount: 500n,
+              signedAmount: 500n,
+              escrowDelta: 0n,
+              category: 'admin_adjustment',
+              description: 'Key duplicada',
+              causeRef: 'bad:key',
+              counterpartyLabel: 'Admin',
+              actorRole: 'owner',
+              idempotencyKey: `e2e-open-${suffix}`, // colide com entry1Id
+              requestPayloadHash: 'h',
+              metadata: {},
+              createdAt: now,
+            },
+          }),
+        );
+        expect((dupKeyErr as { code?: string })?.code).toBe('P2002');
+
+        const zeroSeqErr = await runInSavepoint(tx, 'sp_zero_seq', () =>
+          tx.financialLedgerEntry.create({
+            data: {
+              id: `test-fin-seq0-${suffix}`,
+              federationId,
+              clubId: club1Id,
+              seasonId: season1Id,
+              sequence: 0,
+              direction: 'credit',
+              amount: 500n,
+              signedAmount: 500n,
+              escrowDelta: 0n,
+              category: 'admin_adjustment',
+              description: 'Seq zero',
+              causeRef: 'bad:seq0',
+              counterpartyLabel: 'Admin',
+              actorRole: 'owner',
+              idempotencyKey: `e2e-seq0-${suffix}`,
+              requestPayloadHash: 'h',
+              metadata: {},
+              createdAt: now,
+            },
+          }),
+        );
+        expect(zeroSeqErr?.message).toMatch(
+          /financial_ledger_entries_sequence_positive_check/,
+        );
+
+        const badCatErr = await runInSavepoint(tx, 'sp_bad_cat', () =>
+          tx.financialLedgerEntry.create({
+            data: {
+              id: `test-fin-cat-${suffix}`,
+              federationId,
+              clubId: club1Id,
+              seasonId: season1Id,
+              sequence: 3,
+              direction: 'credit',
+              amount: 500n,
+              signedAmount: 500n,
+              escrowDelta: 0n,
+              category: 'unknown_cat',
+              description: 'Categoria inválida',
+              causeRef: 'bad:cat',
+              counterpartyLabel: 'Admin',
+              actorRole: 'owner',
+              idempotencyKey: `e2e-cat-${suffix}`,
+              requestPayloadHash: 'h',
+              metadata: {},
+              createdAt: now,
+            },
+          }),
+        );
+        expect(badCatErr?.message).toMatch(
+          /financial_ledger_entries_category_check/,
+        );
+
+        const badRoleErr = await runInSavepoint(tx, 'sp_bad_role', () =>
+          tx.financialLedgerEntry.create({
+            data: {
+              id: `test-fin-role-${suffix}`,
+              federationId,
+              clubId: club1Id,
+              seasonId: season1Id,
+              sequence: 3,
+              direction: 'credit',
+              amount: 500n,
+              signedAmount: 500n,
+              escrowDelta: 0n,
+              category: 'admin_adjustment',
+              description: 'Papel inválido',
+              causeRef: 'bad:role',
+              counterpartyLabel: 'Admin',
+              actorRole: 'hacker',
+              idempotencyKey: `e2e-role-${suffix}`,
+              requestPayloadHash: 'h',
+              metadata: {},
+              createdAt: now,
+            },
+          }),
+        );
+        expect(badRoleErr?.message).toMatch(
+          /financial_ledger_entries_actor_role_check/,
+        );
+
+        const badDescErr = await runInSavepoint(tx, 'sp_bad_desc', () =>
+          tx.financialLedgerEntry.create({
+            data: {
+              id: `test-fin-desc-${suffix}`,
+              federationId,
+              clubId: club1Id,
+              seasonId: season1Id,
+              sequence: 3,
+              direction: 'credit',
+              amount: 500n,
+              signedAmount: 500n,
+              escrowDelta: 0n,
+              category: 'admin_adjustment',
+              description: '   ',
+              causeRef: 'bad:desc',
+              counterpartyLabel: 'Admin',
+              actorRole: 'owner',
+              idempotencyKey: `e2e-desc-${suffix}`,
+              requestPayloadHash: 'h',
+              metadata: {},
+              createdAt: now,
+            },
+          }),
+        );
+        expect(badDescErr?.message).toMatch(
+          /financial_ledger_entries_description_length_check/,
+        );
+
+        const badIdemLenErr = await runInSavepoint(tx, 'sp_bad_idemlen', () =>
+          tx.financialLedgerEntry.create({
+            data: {
+              id: `test-fin-idemlen-${suffix}`,
+              federationId,
+              clubId: club1Id,
+              seasonId: season1Id,
+              sequence: 3,
+              direction: 'credit',
+              amount: 500n,
+              signedAmount: 500n,
+              escrowDelta: 0n,
+              category: 'admin_adjustment',
+              description: 'Chave curta',
+              causeRef: 'bad:idem',
+              counterpartyLabel: 'Admin',
+              actorRole: 'owner',
+              idempotencyKey: 'abc',
+              requestPayloadHash: 'h',
+              metadata: {},
+              createdAt: now,
+            },
+          }),
+        );
+        expect(badIdemLenErr?.message).toMatch(
+          /financial_ledger_entries_idempotency_length_check/,
+        );
+
+        const badRevLinkErr = await runInSavepoint(tx, 'sp_bad_revlink', () =>
+          tx.financialLedgerEntry.create({
+            data: {
+              id: `test-fin-revlink-${suffix}`,
+              federationId,
+              clubId: club1Id,
+              seasonId: season1Id,
+              sequence: 3,
+              direction: 'credit',
+              amount: 500n,
+              signedAmount: 500n,
+              escrowDelta: 0n,
+              category: 'reversal',
+              description: 'Estorno sem origem',
+              causeRef: 'bad:revlink',
+              counterpartyLabel: 'Admin',
+              actorRole: 'owner',
+              idempotencyKey: `e2e-revlink-${suffix}`,
+              requestPayloadHash: 'h',
+              reversedEntryId: null,
+              metadata: {},
+              createdAt: now,
+            },
+          }),
+        );
+        expect(badRevLinkErr?.message).toMatch(
+          /financial_ledger_entries_reversal_link_check/,
+        );
+
+        // 4b. finance_idempotency_records PK + CHECK constraints (FIN-LED-04)
+        const cmdKey = `e2e-cmd-idem-${suffix}`;
+        await tx.financeIdempotencyRecord.create({
+          data: {
+            idempotencyKey: cmdKey,
+            federationId,
+            operation: 'bill_payroll_round',
+            requestPayloadHash: 'a'.repeat(64),
+            responseJson: { billedClubsCount: 1 },
+            createdAt: now,
+          },
+        });
+        const dupCmdErr = await runInSavepoint(tx, 'sp_dup_cmd', () =>
+          tx.financeIdempotencyRecord.create({
+            data: {
+              idempotencyKey: cmdKey,
+              federationId,
+              operation: 'bill_payroll_round',
+              requestPayloadHash: 'b'.repeat(64),
+              responseJson: {},
+              createdAt: now,
+            },
+          }),
+        );
+        expect((dupCmdErr as { code?: string })?.code).toBe('P2002');
+
+        const badCmdHashErr = await runInSavepoint(tx, 'sp_bad_cmdhash', () =>
+          tx.financeIdempotencyRecord.create({
+            data: {
+              idempotencyKey: `e2e-cmd-badhash-${suffix}`,
+              federationId,
+              operation: 'bill_payroll_round',
+              requestPayloadHash: 'short',
+              responseJson: {},
+              createdAt: now,
+            },
+          }),
+        );
+        expect(badCmdHashErr?.message).toMatch(
+          /finance_idempotency_records_hash_length_check/,
+        );
+
+        const zeroAmtErr = await runInSavepoint(tx, 'sp_zero_amt', () =>
+          tx.financialLedgerEntry.create({
+            data: {
+              id: `test-fin-zero-${suffix}`,
+              federationId,
+              clubId: club1Id,
+              seasonId: season1Id,
+              sequence: 3,
+              direction: 'credit',
+              amount: 0n,
+              signedAmount: 0n,
+              escrowDelta: 0n,
+              category: 'admin_adjustment',
+              description: 'Zero invalido',
+              causeRef: 'bad:1',
+              counterpartyLabel: 'Admin',
+              actorRole: 'owner',
+              idempotencyKey: `e2e-zero-${suffix}`,
+              requestPayloadHash: 'h',
+              metadata: {},
+              createdAt: now,
+            },
+          }),
+        );
+        expect(zeroAmtErr?.message).toMatch(
+          /financial_ledger_entries_amount_positive_check/,
+        );
+
+        const badSignedErr = await runInSavepoint(tx, 'sp_bad_sign', () =>
+          tx.financialLedgerEntry.create({
+            data: {
+              id: `test-fin-sign-${suffix}`,
+              federationId,
+              clubId: club1Id,
+              seasonId: season1Id,
+              sequence: 3,
+              direction: 'credit',
+              amount: 500n,
+              signedAmount: -500n,
+              escrowDelta: 0n,
+              category: 'admin_adjustment',
+              description: 'Sinal invertido',
+              causeRef: 'bad:2',
+              counterpartyLabel: 'Admin',
+              actorRole: 'owner',
+              idempotencyKey: `e2e-sign-${suffix}`,
+              requestPayloadHash: 'h',
+              metadata: {},
+              createdAt: now,
+            },
+          }),
+        );
+        expect(badSignedErr?.message).toMatch(
+          /financial_ledger_entries_signed_amount_check/,
+        );
+
+        const badEscrowDeltaErr = await runInSavepoint(tx, 'sp_bad_esc', () =>
+          tx.financialLedgerEntry.create({
+            data: {
+              id: `test-fin-esc-${suffix}`,
+              federationId,
+              clubId: club1Id,
+              seasonId: season1Id,
+              sequence: 3,
+              direction: 'debit',
+              amount: 500n,
+              signedAmount: -500n,
+              escrowDelta: 500n,
+              category: 'admin_adjustment',
+              description: 'Escrow indevido',
+              causeRef: 'bad:3',
+              counterpartyLabel: 'Admin',
+              actorRole: 'owner',
+              idempotencyKey: `e2e-esc-${suffix}`,
+              requestPayloadHash: 'h',
+              metadata: {},
+              createdAt: now,
+            },
+          }),
+        );
+        expect(badEscrowDeltaErr?.message).toMatch(
+          /financial_ledger_entries_escrow_delta_check/,
+        );
+
+        // 5. FIN-LED-02: primeiro estorno passa; segundo estorno para o mesmo reversedEntryId falha no índice único parcial
+        await tx.financialLedgerEntry.create({
+          data: {
+            id: rev1Id,
+            federationId,
+            clubId: club1Id,
+            seasonId: season1Id,
+            sequence: 3,
+            direction: 'credit',
+            amount: 1_000_000n,
+            signedAmount: 1_000_000n,
+            escrowDelta: 0n,
+            category: 'reversal',
+            description: 'Estorno 1',
+            causeRef: `reversal:${entry2Id}`,
+            counterpartyLabel: 'Tesouraria',
+            actorRole: 'owner',
+            idempotencyKey: `e2e-rev1-${suffix}`,
+            requestPayloadHash: 'h-rev-1',
+            reversedEntryId: entry2Id,
+            metadata: {},
+            createdAt: now,
+          },
+        });
+
+        const dupRevErr = await runInSavepoint(tx, 'sp_dup_rev', () =>
+          tx.financialLedgerEntry.create({
+            data: {
+              id: `test-fin-rev2-${suffix}`,
+              federationId,
+              clubId: club1Id,
+              seasonId: season1Id,
+              sequence: 4,
+              direction: 'credit',
+              amount: 1_000_000n,
+              signedAmount: 1_000_000n,
+              escrowDelta: 0n,
+              category: 'reversal',
+              description: 'Estorno duplicado',
+              causeRef: `reversal:${entry2Id}`,
+              counterpartyLabel: 'Tesouraria',
+              actorRole: 'owner',
+              idempotencyKey: `e2e-rev2-${suffix}`,
+              requestPayloadHash: 'h-rev-2',
+              reversedEntryId: entry2Id,
+              metadata: {},
+              createdAt: now,
+            },
+          }),
+        );
+        expect(dupRevErr).not.toBeNull();
+        expect(
+          (dupRevErr as { code?: string }).code === 'P2002' ||
+            /financial_ledger_entries_unique_reversal_idx/.test(
+              dupRevErr?.message ?? '',
+            ),
+        ).toBe(true);
+
+        throw new ExpectedRollbackSentinel();
+      });
+    } catch (err) {
+      if (err instanceof ExpectedRollbackSentinel) {
+        rolledBack = true;
+      } else {
+        throw err;
+      }
+    }
+
+    expect(rolledBack).toBe(true);
+    const leakedEntries = await prisma.financialLedgerEntry.count({
+      where: { federationId },
+    });
+    expect(leakedEntries).toBe(0);
+  });
+
+  it('consistencia-e-concorrencia: lock pessimista ordenado FOR UPDATE em club_financial_accounts serializa transferências cruzadas paralelas sem deadlock', async () => {
+    const acc1Id = `test-lock-acc1-${suffix}`;
+    const acc2Id = `test-lock-acc2-${suffix}`;
+    const sortedIds = [club1Id, club2Id].sort((a, b) => a.localeCompare(b));
+
+    await prisma.clubFinancialAccount.createMany({
+      data: [
+        {
+          id: acc1Id,
+          federationId,
+          clubId: club1Id,
+          accountingBalance: 50_000_000n,
+          availableBalance: 50_000_000n,
+          escrowReserved: 0n,
+          lastSequence: 1,
+          currentRoundNumber: 0,
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: acc2Id,
+          federationId,
+          clubId: club2Id,
+          accountingBalance: 50_000_000n,
+          availableBalance: 50_000_000n,
+          escrowReserved: 0n,
+          lastSequence: 1,
+          currentRoundNumber: 0,
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+    });
+
+    try {
+      // Duas transferências cruzadas simultâneas usando o repositório real e TransactionManagerService (CLS)
+      const accountRepo = moduleFixture.get(ClubFinancialAccountRepository);
+      const txManager = moduleFixture.get(TransactionManagerService);
+
+      const executeLockedTransferViaRepo = async (
+        fromClubId: string,
+        toClubId: string,
+        amount: bigint,
+      ) =>
+        txManager.execute(async () => {
+          const locked = await accountRepo.lockAccountsForUpdate(federationId, [
+            fromClubId,
+            toClubId,
+          ]);
+          expect(locked.map((a) => a.clubId)).toEqual(sortedIds);
+
+          const from = locked.find((a) => a.clubId === fromClubId)!;
+          const to = locked.find((a) => a.clubId === toClubId)!;
+
+          await accountRepo.save(
+            from.applyDelta({
+              signedAmount: -amount,
+              escrowDelta: 0n,
+              nextSequence: from.lastSequence + 1,
+              updatedAt: now,
+            }),
+          );
+          await accountRepo.save(
+            to.applyDelta({
+              signedAmount: amount,
+              escrowDelta: 0n,
+              nextSequence: to.lastSequence + 1,
+              updatedAt: now,
+            }),
+          );
+        });
+
+      await Promise.all([
+        executeLockedTransferViaRepo(club1Id, club2Id, 10_000_000n),
+        executeLockedTransferViaRepo(club2Id, club1Id, 4_000_000n),
+      ]);
+
+      const after = await prisma.clubFinancialAccount.findMany({
+        where: { federationId, clubId: { in: [club1Id, club2Id] } },
+      });
+      const c1 = after.find((r) => r.clubId === club1Id)!;
+      const c2 = after.find((r) => r.clubId === club2Id)!;
+
+      expect(c1.availableBalance).toBe(44_000_000n);
+      expect(c2.availableBalance).toBe(56_000_000n);
+      expect(c1.availableBalance + c2.availableBalance).toBe(100_000_000n);
+      expect(c1.lastSequence).toBe(3);
+      expect(c2.lastSequence).toBe(3);
+      expect(c1.version).toBe(3);
+      expect(c2.version).toBe(3);
+    } finally {
+      await prisma.clubFinancialAccount.deleteMany({
+        where: { id: { in: [acc1Id, acc2Id] } },
       });
     }
   });

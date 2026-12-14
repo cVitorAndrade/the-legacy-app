@@ -34,6 +34,7 @@ describe('ProvisionSeasonClubsUseCase', () => {
     {
       createMany: createManyClubPlayers,
       getRosterStatsByClubIds: jest.fn(),
+      listSeasonPayrollPlayers: jest.fn(),
     } as ClubPlayerRepository,
     randomStub,
   );

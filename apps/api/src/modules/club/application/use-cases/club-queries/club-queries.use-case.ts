@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import {
   ClubPlayerRepository,
   ClubRosterStats,
+  ClubSquadPayrollPlayerRecord,
 } from 'src/modules/club/domain/repositories/club-player.repository';
 import { ClubRepository } from 'src/modules/club/domain/repositories/club.repository';
 import {
@@ -80,6 +81,23 @@ export class GetClubsRosterStatsUseCase {
       federationIds,
       clubIds,
       seasonIds,
+    );
+  }
+}
+
+@Injectable()
+export class ListSeasonSquadPayrollUseCase {
+  constructor(private readonly clubPlayerRepository: ClubPlayerRepository) {}
+
+  async execute(
+    federationId: string,
+    seasonId: string,
+    clubIds?: string[],
+  ): Promise<ClubSquadPayrollPlayerRecord[]> {
+    return this.clubPlayerRepository.listSeasonPayrollPlayers(
+      federationId,
+      seasonId,
+      clubIds,
     );
   }
 }

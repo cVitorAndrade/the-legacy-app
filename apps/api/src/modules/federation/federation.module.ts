@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { ClubModule } from 'src/modules/club/club.module';
 import { CompetitionModule } from 'src/modules/competition/competition.module';
+import { FinanceModule } from 'src/modules/finance/finance.module';
 import { OptionFileModule } from 'src/modules/option-file/option-file.module';
 import { PlayerModule } from 'src/modules/player/player.module';
 import { SeasonModule } from 'src/modules/season/season.module';
@@ -57,6 +58,7 @@ import { MeFederationsController } from './infrastructure/http/controllers/me-fe
     CompetitionModule,
     ClubModule,
     PlayerModule,
+    FinanceModule,
   ],
   controllers: [
     FederationController,

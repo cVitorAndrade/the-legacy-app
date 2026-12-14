@@ -43,6 +43,14 @@ export class PrismaSeasonRepository implements SeasonRepository {
     return PrismaSeasonMapper.toDomain(raw);
   }
 
+  async findManyByFederation(federationId: string): Promise<Season[]> {
+    const rows = await this.prismaService.season.findMany({
+      where: { federationId },
+      orderBy: { number: 'desc' },
+    });
+    return rows.map((row) => PrismaSeasonMapper.toDomain(row));
+  }
+
   async findLatestByFederationIds(
     federationIds: string[],
   ): Promise<Map<string, Season>> {
