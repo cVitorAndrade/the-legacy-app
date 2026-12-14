@@ -4,12 +4,14 @@ import { useRef, type KeyboardEvent } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
+  Calendar,
   ClipboardList,
   Dumbbell,
+  Eye,
   FileSpreadsheet,
-  Gamepad2,
   Gavel,
   LayoutDashboard,
+  Loader2,
   Shield,
   SlidersHorizontal,
   Users,
@@ -22,20 +24,21 @@ import {
   AvatarImage,
 } from "@repo/ui/components/ui/avatar";
 import { Button } from "@repo/ui/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@repo/ui/components/ui/select";
 import { cn } from "@repo/ui/lib/utils";
 import { useActiveFederation } from "../../../../../../components/active-federation-provider";
+import type { GetClubSquadApiResponse } from "../../../../../../types/squad";
+import { getSafeImageUrl } from "../../../_components/federation-types";
 import {
-  getFederationInitials,
-  getSafeImageUrl,
-} from "../../../_components/federation-types";
-import type { OnboardingClub } from "../../../_shared/club-assignment";
-import type { FederationOnboardingScenario } from "../../onboarding/_components/onboarding-mock-data";
-import {
-  FORMATION_MAP,
   formatSquadCurrency,
   SQUAD_VIEW_DESCRIPTORS,
-  type SquadFederationRules,
-  type SquadGamePlan,
+  type SquadGamePlanUi,
   type SquadKpiSummary,
   type SquadViewTab,
 } from "./squad-engine";
@@ -47,37 +50,38 @@ const TAB_ICONS: Record<SquadViewTab, LucideIcon> = {
 };
 
 interface SquadHeaderProps {
-  scenario: FederationOnboardingScenario;
-  activeClub: OnboardingClub | null;
-  rules: SquadFederationRules | null;
-  activePlan: SquadGamePlan | null;
+  apiData: GetClubSquadApiResponse;
+  activePlan: SquadGamePlanUi | null;
   kpiSummary: SquadKpiSummary | null;
   activeTab: SquadViewTab;
+  showTabs: boolean;
   onSelectTab: (tab: SquadViewTab) => void;
-  isMemberOfFederation: boolean;
-  isDraftLocked: boolean;
+  onSelectClub: (clubId: string) => void;
+  onSelectSeason: (seasonId: string) => void;
+  canManageSquad: boolean;
+  isSaving: boolean;
+  isLoading: boolean;
 }
 
 export function SquadHeader({
-  scenario,
-  activeClub,
-  rules,
+  apiData,
   activePlan,
   kpiSummary,
   activeTab,
+  showTabs,
   onSelectTab,
-  isMemberOfFederation,
-  isDraftLocked,
+  onSelectClub,
+  onSelectSeason,
+  canManageSquad,
+  isSaving,
+  isLoading,
 }: SquadHeaderProps) {
   const { selectFederation } = useActiveFederation();
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
-  const safeAvatarUrl = getSafeImageUrl(
-    activeClub?.logoUrl || scenario.logo,
-  );
-  const avatarFallback = activeClub
-    ? activeClub.abbreviation
-    : getFederationInitials(scenario.federationName);
+  const { federation, season, seasons, club, clubs } = apiData;
+  const safeAvatarUrl = getSafeImageUrl(club.logoUrl ?? undefined);
+  const avatarFallback = club.abbreviation.slice(0, 3).toUpperCase();
 
   const handleTabKeyDown = (
     event: KeyboardEvent<HTMLButtonElement>,
@@ -85,15 +89,10 @@ export function SquadHeader({
   ) => {
     const total = SQUAD_VIEW_DESCRIPTORS.length;
     let nextIndex: number | null = null;
-    if (event.key === "ArrowRight") {
-      nextIndex = (index + 1) % total;
-    } else if (event.key === "ArrowLeft") {
-      nextIndex = (index - 1 + total) % total;
-    } else if (event.key === "Home") {
-      nextIndex = 0;
-    } else if (event.key === "End") {
-      nextIndex = total - 1;
-    }
+    if (event.key === "ArrowRight") nextIndex = (index + 1) % total;
+    else if (event.key === "ArrowLeft") nextIndex = (index - 1 + total) % total;
+    else if (event.key === "Home") nextIndex = 0;
+    else if (event.key === "End") nextIndex = total - 1;
 
     if (nextIndex !== null) {
       event.preventDefault();
@@ -121,23 +120,15 @@ export function SquadHeader({
             <span>Federações</span>
           </Link>
           <span aria-hidden="true">/</span>
-          {isMemberOfFederation ? (
-            <button
-              type="button"
-              onClick={() =>
-                selectFederation(scenario.federationId, {
-                  navigateTo: "dashboard",
-                })
-              }
-              className="cursor-pointer font-heading font-bold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {scenario.federationName}
-            </button>
-          ) : (
-            <span className="font-heading font-bold uppercase tracking-wider text-muted-foreground">
-              {scenario.federationName}
-            </span>
-          )}
+          <button
+            type="button"
+            onClick={() =>
+              selectFederation(federation.id, { navigateTo: "dashboard" })
+            }
+            className="cursor-pointer font-heading font-bold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {federation.name}
+          </button>
           <span aria-hidden="true">/</span>
           <span
             aria-current="page"
@@ -154,7 +145,18 @@ export function SquadHeader({
             size="sm"
             className="h-8 gap-1.5 border-border/80 bg-bento-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:bg-card hover:text-primary"
           >
-            <Link href={`/app/federations/${scenario.federationId}/training`}>
+            <Link href={`/app/federations/${federation.id}/finances`}>
+              <Wallet className="size-3.5 text-quaternary" aria-hidden="true" />
+              <span>Finanças</span>
+            </Link>
+          </Button>
+          <Button
+            asChild
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 border-border/80 bg-bento-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:bg-card hover:text-primary"
+          >
+            <Link href={`/app/federations/${federation.id}/training`}>
               <Dumbbell className="size-3.5 text-primary" aria-hidden="true" />
               <span>Treinos</span>
             </Link>
@@ -165,7 +167,7 @@ export function SquadHeader({
             size="sm"
             className="h-8 gap-1.5 border-border/80 bg-bento-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:bg-card hover:text-secondary"
           >
-            <Link href={`/app/federations/${scenario.federationId}/market`}>
+            <Link href={`/app/federations/${federation.id}/market`}>
               <Gavel className="size-3.5 text-secondary" aria-hidden="true" />
               <span>Mercado</span>
             </Link>
@@ -201,21 +203,18 @@ export function SquadHeader({
         <div className="relative z-10 flex flex-col gap-4 p-5 sm:p-6">
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div className="flex min-w-0 items-start gap-3.5 sm:gap-4">
-              <Avatar className="size-14 shrink-0 rounded-xl border border-primary/40 bg-card shadow-lg sm:size-16">
+              <Avatar
+                className="size-14 shrink-0 rounded-xl border bg-card shadow-lg sm:size-16"
+                style={{ borderColor: club.primaryColor }}
+              >
                 {safeAvatarUrl && (
                   <AvatarImage
                     src={safeAvatarUrl}
-                    alt={
-                      activeClub
-                        ? `Escudo de ${activeClub.name}`
-                        : `Escudo de ${scenario.federationName}`
-                    }
-                    className={
-                      activeClub ? "object-contain p-1.5" : "object-cover"
-                    }
+                    alt={`Escudo de ${club.name}`}
+                    className="object-contain p-1.5"
                   />
                 )}
-                <AvatarFallback className="rounded-xl bg-primary/12 font-heading text-base font-black uppercase text-primary">
+                <AvatarFallback className="rounded-xl bg-primary/14 font-heading text-base font-black uppercase text-foreground">
                   {avatarFallback}
                 </AvatarFallback>
               </Avatar>
@@ -225,216 +224,212 @@ export function SquadHeader({
                   <span
                     className={cn(
                       "inline-flex items-center gap-1.5 rounded-sm border px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest tabular-nums",
-                      isDraftLocked
+                      season.isLiveDraftPending
                         ? "border-secondary/45 bg-secondary/12 text-secondary"
-                        : "border-primary/40 bg-primary/12 text-primary",
+                        : !canManageSquad
+                          ? "border-quaternary/45 bg-quaternary/12 text-quaternary"
+                          : "border-primary/40 bg-primary/12 text-primary",
                     )}
                   >
-                    <span
-                      aria-hidden="true"
-                      className={cn(
-                        "size-1.5 rounded-full motion-safe:animate-pulse",
-                        isDraftLocked ? "bg-secondary" : "bg-primary",
-                      )}
-                    />
+                    {isSaving || isLoading ? (
+                      <Loader2
+                        className="size-3 motion-safe:animate-spin"
+                        aria-hidden="true"
+                      />
+                    ) : !canManageSquad && !season.isLiveDraftPending ? (
+                      <Eye className="size-3" aria-hidden="true" />
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className={cn(
+                          "size-1.5 rounded-full motion-safe:animate-pulse",
+                          season.isLiveDraftPending
+                            ? "bg-secondary"
+                            : "bg-primary",
+                        )}
+                      />
+                    )}
                     <span>
-                      {isDraftLocked
-                        ? "Pré-Temporada • Draft Pendente"
-                        : activePlan
-                          ? `${activePlan.shortLabel} • ${FORMATION_MAP[activePlan.formationId].shortName}`
-                          : "Prancheta Ativa"}
+                      {isSaving
+                        ? "Salvando no PES 6..."
+                        : isLoading
+                          ? "Atualizando elenco..."
+                          : season.isLiveDraftPending
+                            ? "Pré-Temporada • Draft Pendente"
+                            : !canManageSquad
+                              ? season.isReadOnly
+                                ? "Histórico • Somente Leitura"
+                                : "Inspeção • Somente Leitura"
+                              : activePlan
+                                ? `${activePlan.shortLabel} • ${activePlan.formationId === "custom" ? "Personalizada" : activePlan.formationId}`
+                                : "Prancheta Ativa"}
                     </span>
                   </span>
 
                   <span className="rounded-sm border border-border/80 bg-background/75 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground">
-                    {scenario.seasonLabel}
+                    {club.divisionName}
                   </span>
 
-                  <span className="inline-flex items-center gap-1 rounded-sm border border-border/80 bg-background/75 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-                    <Gamepad2
-                      className="size-3 text-primary"
-                      aria-hidden="true"
-                    />
-                    <span>{scenario.patchLabel}</span>
+                  <span className="rounded-sm border border-border/80 bg-background/75 px-2 py-0.5 font-mono text-[10px] font-bold text-muted-foreground">
+                    {club.managerName
+                      ? `Téc. ${club.managerName}`
+                      : "Clube sem técnico"}
                   </span>
                 </div>
 
-                <h1 className="font-heading text-3xl font-black uppercase leading-none tracking-tighter text-foreground sm:text-4xl">
-                  Central de{" "}
-                  <span className="text-accent-foreground drop-shadow-[0_0_8px_color-mix(in_srgb,var(--primary)_55%,transparent)]">
-                    Elenco
-                  </span>
+                <h1 className="truncate font-heading text-2xl font-black uppercase tracking-tight text-foreground sm:text-3xl">
+                  {club.name}
                 </h1>
 
-                <p className="max-w-2xl font-sans text-xs leading-relaxed text-muted-foreground sm:text-sm">
-                  {activeClub ? (
-                    <>
-                      Monte a escalação do{" "}
-                      <strong className="text-foreground">
-                        {activeClub.name}
-                      </strong>{" "}
-                      no gramado, alterne planos de jogo, ajuste posições livres
-                      PES 6 e gerencie contratos e bolas paradas.
-                    </>
-                  ) : (
-                    <>
-                      Central oficial de escalação, táticas e gestão contratual
-                      de{" "}
-                      <strong className="text-foreground">
-                        {scenario.federationName}
-                      </strong>
-                      .
-                    </>
-                  )}
+                <p className="font-sans text-xs text-muted-foreground">
+                  {federation.name} • {season.name} • Layout 364B PES 6 pronto
+                  para exportação `.opt`.
                 </p>
               </div>
             </div>
 
-            {/* Pílulas de Regulamento e Saúde do Elenco */}
-            {kpiSummary && rules && (
-              <div className="flex shrink-0 flex-wrap gap-1.5 lg:max-w-sm lg:justify-end">
-                <span className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-background/75 px-2.5 py-1 font-mono text-[10px] font-semibold text-foreground tabular-nums">
-                  <Users className="size-3 text-primary" aria-hidden="true" />
-                  <span>
-                    {kpiSummary.totalPlayersCount}/{rules.maxSquadSize} atletas
-                  </span>
-                </span>
-
-                <span className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-background/75 px-2.5 py-1 font-mono text-[10px] font-semibold text-muted-foreground tabular-nums">
-                  <Shield className="size-3 text-secondary" aria-hidden="true" />
-                  <span>OVR Médio {kpiSummary.averageSquadOverall}</span>
-                </span>
-
-                <span
-                  className={cn(
-                    "inline-flex items-center gap-1 rounded-md border px-2.5 py-1 font-mono text-[10px] font-semibold tabular-nums",
-                    kpiSummary.isOverSalaryCap
-                      ? "border-tertiary/55 bg-tertiary/12 text-tertiary"
-                      : "border-border/80 bg-background/75 text-muted-foreground",
-                  )}
-                >
-                  <Wallet
-                    className={cn(
-                      "size-3",
-                      kpiSummary.isOverSalaryCap
-                        ? "text-tertiary"
-                        : "text-quaternary",
-                    )}
-                    aria-hidden="true"
-                  />
-                  <span>
-                    Folha{" "}
-                    {formatSquadCurrency(
-                      kpiSummary.totalSalary,
-                      rules.currencySymbol,
-                    )}{" "}
-                    ({kpiSummary.salaryCapUsagePercent}%)
-                  </span>
-                </span>
-              </div>
-            )}
-          </div>
-
-          {/* Barra de Abas */}
-          {!isDraftLocked && activeClub && (
-            <div className="flex flex-col gap-3 border-t border-border/70 pt-3.5 sm:flex-row sm:items-center sm:justify-between">
-              <div
-                role="tablist"
-                aria-label="Visões da Central de Elenco"
-                className="flex flex-wrap items-center gap-2"
-              >
-                {SQUAD_VIEW_DESCRIPTORS.map((item, idx) => {
-                  const Icon = TAB_ICONS[item.key];
-                  const isActive = activeTab === item.key;
-                  const badgeValue =
-                    item.key === "tactics"
-                      ? activePlan
-                        ? FORMATION_MAP[activePlan.formationId].shortName
-                        : "XI"
-                      : item.key === "roster"
-                        ? String(kpiSummary?.totalPlayersCount ?? 0)
-                        : "3";
-
-                  return (
-                    <button
-                      key={item.key}
-                      ref={(el) => {
-                        tabRefs.current[idx] = el;
-                      }}
-                      id={`squad-tab-${item.key}`}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      aria-controls={`squad-tabpanel-${item.key}`}
-                      tabIndex={isActive ? 0 : -1}
-                      onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                      onClick={() => onSelectTab(item.key)}
-                      className={cn(
-                        "inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3.5 py-2 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                        isActive
-                          ? item.key === "tactics"
-                            ? "border-primary/65 bg-primary/14 text-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_18%,transparent)]"
-                            : item.key === "roster"
-                              ? "border-secondary/65 bg-secondary/14 text-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--secondary)_18%,transparent)]"
-                              : "border-quaternary/65 bg-quaternary/14 text-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--quaternary)_18%,transparent)]"
-                          : "border-border/75 bg-background/65 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground",
-                      )}
+            {/* Seletores de Clube e Temporada + KPIs compactos */}
+            <div className="flex flex-col items-stretch gap-3 lg:items-end">
+              <div className="flex flex-wrap items-center gap-2">
+                {clubs.length > 1 && (
+                  <Select value={club.id} onValueChange={onSelectClub}>
+                    <SelectTrigger
+                      aria-label="Selecionar clube para visualizar elenco"
+                      className="h-9 min-w-[200px] border-border/85 bg-card text-xs font-semibold"
                     >
-                      <Icon
-                        className={cn(
-                          "size-4",
-                          isActive
-                            ? item.key === "tactics"
-                              ? "text-primary"
-                              : item.key === "roster"
-                                ? "text-secondary"
-                                : "text-quaternary"
-                            : "text-muted-foreground",
-                        )}
+                      <Shield
+                        className="mr-1.5 size-3.5 text-primary"
                         aria-hidden="true"
                       />
-                      <span className="font-heading text-[11px] font-black uppercase tracking-wider">
-                        {item.label}
-                      </span>
-                      <span
-                        className={cn(
-                          "rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums",
-                          isActive
-                            ? item.key === "tactics"
-                              ? "border-primary/45 bg-primary/18 text-primary"
-                              : item.key === "roster"
-                                ? "border-secondary/45 bg-secondary/18 text-secondary"
-                                : "border-quaternary/45 bg-quaternary/18 text-quaternary"
-                            : "border-border/80 bg-card text-muted-foreground",
-                        )}
-                      >
-                        {badgeValue}
-                      </span>
-                    </button>
-                  );
-                })}
+                      <SelectValue placeholder="Clube..." />
+                    </SelectTrigger>
+                    <SelectContent className="max-h-72 border-border/85 bg-popover text-popover-foreground">
+                      {clubs.map((c) => (
+                        <SelectItem key={c.id} value={c.id}>
+                          {c.isMine ? "★ " : ""}
+                          {c.name} ({c.abbreviation}) — {c.divisionName}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
+
+                {seasons.length > 1 && (
+                  <Select value={season.id} onValueChange={onSelectSeason}>
+                    <SelectTrigger
+                      aria-label="Selecionar temporada"
+                      className="h-9 min-w-[155px] border-border/85 bg-card text-xs font-semibold"
+                    >
+                      <Calendar
+                        className="mr-1.5 size-3.5 text-secondary"
+                        aria-hidden="true"
+                      />
+                      <SelectValue placeholder="Temporada..." />
+                    </SelectTrigger>
+                    <SelectContent className="border-border/85 bg-popover text-popover-foreground">
+                      {seasons.map((s) => (
+                        <SelectItem key={s.id} value={s.id}>
+                          T{s.number} · {s.name}
+                          {s.status === "finished" ? " (Encerrada)" : ""}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                )}
               </div>
 
               {kpiSummary && (
-                <div className="hidden items-center gap-2 font-mono text-[10px] font-bold text-muted-foreground md:flex tabular-nums">
-                  <span>
-                    Idade média{" "}
-                    <strong className="text-foreground">
-                      {kpiSummary.averageAge} anos
-                    </strong>
-                  </span>
-                  <span aria-hidden="true">•</span>
-                  <span>
-                    Valor elenco{" "}
-                    <strong className="text-primary">
-                      {formatSquadCurrency(
-                        kpiSummary.totalMarketValue,
-                        rules?.currencySymbol ?? "€",
-                      )}
-                    </strong>
-                  </span>
+                <div className="grid grid-cols-3 gap-2">
+                  <div className="rounded-xl border border-border/80 bg-background/70 px-3 py-2 text-center">
+                    <span className="block font-heading text-[9px] font-bold uppercase tracking-widest text-muted-foreground">
+                      OVR XI
+                    </span>
+                    <span className="font-heading text-lg font-black tabular-nums text-primary">
+                      {kpiSummary.startingOverall}
+                    </span>
+                  </div>
+                  <div className="rounded-xl border border-border/80 bg-background/70 px-3 py-2 text-center">
+                    <span className="inline-flex items-center justify-center gap-1 font-heading text-[9px] font-bold uppercase tracking-widest text-muted-foreground">
+                      <Users className="size-2.5" aria-hidden="true" />
+                      <span>Elenco</span>
+                    </span>
+                    <span className="block font-heading text-lg font-black tabular-nums text-foreground">
+                      {kpiSummary.totalPlayersCount}
+                      <span className="text-xs font-semibold text-muted-foreground">
+                        /{apiData.summary.maxRosterSize}
+                      </span>
+                    </span>
+                  </div>
+                  <div className="rounded-xl border border-border/80 bg-background/70 px-3 py-2 text-center">
+                    <span className="block font-heading text-[9px] font-bold uppercase tracking-widest text-muted-foreground">
+                      Folha/Rod.
+                    </span>
+                    <span className="font-mono text-xs font-black tabular-nums text-quaternary">
+                      {season.salariesEnabled
+                        ? formatSquadCurrency(
+                            kpiSummary.totalSalary,
+                            federation.currencySymbol,
+                          )
+                        : "Isento"}
+                    </span>
+                  </div>
                 </div>
               )}
+            </div>
+          </div>
+
+          {/* Abas acessíveis (renderizadas apenas quando há tabpanel ativo) */}
+          {showTabs && (
+            <div
+              role="tablist"
+              aria-label="Seções da Central de Elenco"
+              className="grid grid-cols-1 gap-2 border-t border-border/75 pt-4 sm:grid-cols-3"
+            >
+              {SQUAD_VIEW_DESCRIPTORS.map((tab, index) => {
+                const Icon = TAB_ICONS[tab.key];
+                const isSelected = activeTab === tab.key;
+                return (
+                  <button
+                    key={tab.key}
+                    ref={(el) => {
+                      tabRefs.current[index] = el;
+                    }}
+                    id={`squad-tab-${tab.key}`}
+                    role="tab"
+                    type="button"
+                    aria-selected={isSelected}
+                    aria-controls={`squad-tabpanel-${tab.key}`}
+                    tabIndex={isSelected ? 0 : -1}
+                    onClick={() => onSelectTab(tab.key)}
+                    onKeyDown={(e) => handleTabKeyDown(e, index)}
+                    className={cn(
+                      "flex cursor-pointer items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      isSelected
+                        ? "border-primary/60 bg-primary/12 text-foreground shadow-sm"
+                        : "border-border/70 bg-background/55 text-muted-foreground hover:border-border hover:text-foreground",
+                    )}
+                  >
+                    <div
+                      className={cn(
+                        "flex size-9 shrink-0 items-center justify-center rounded-lg border",
+                        isSelected
+                          ? "border-primary/45 bg-primary/15 text-primary"
+                          : "border-border/75 bg-card text-muted-foreground",
+                      )}
+                    >
+                      <Icon className="size-4" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="truncate font-heading text-xs font-black uppercase tracking-wider text-foreground">
+                        {tab.label}
+                      </p>
+                      <p className="truncate font-sans text-[11px] text-muted-foreground">
+                        {tab.description}
+                      </p>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>

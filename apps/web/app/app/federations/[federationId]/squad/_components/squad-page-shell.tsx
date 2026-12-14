@@ -7,13 +7,15 @@ import {
   ArrowLeft,
   CheckCircle2,
   Dices,
+  EyeOff,
+  RefreshCw,
   Shield,
   UserCheck,
   X,
 } from "lucide-react";
 import { Button } from "@repo/ui/components/ui/button";
 import { cn } from "@repo/ui/lib/utils";
-import type { FederationOnboardingScenario } from "../../onboarding/_components/onboarding-mock-data";
+import FederationSquadLoading from "../loading";
 import { SquadContractsView } from "./squad-contracts-view";
 import { SquadHeader } from "./squad-header";
 import { SquadPitchCanvas } from "./squad-pitch-canvas";
@@ -59,7 +61,12 @@ function SquadStateNotice({
         : "text-primary";
 
   return (
-    <section className={cn("rounded-2xl border bg-bento-card p-6 sm:p-8", borderTone)}>
+    <section
+      className={cn(
+        "rounded-2xl border bg-bento-card p-6 sm:p-8",
+        borderTone,
+      )}
+    >
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-4">
           <div
@@ -98,32 +105,33 @@ function SquadStateNotice({
 
 interface SquadPageShellProps {
   federationId: string;
-  initialScenario: FederationOnboardingScenario | null;
-  initialTab?: string | null;
 }
 
-export function SquadPageShell({
-  federationId,
-  initialScenario,
-  initialTab = null,
-}: SquadPageShellProps) {
+export function SquadPageShell({ federationId }: SquadPageShellProps) {
   const {
-    isHydrated,
-    scenario,
-    activeClub,
-    rules,
-    canManageSquad,
-    isMemberOfFederation,
-    isDraftLocked,
+    isLoading,
+    isSaving,
+    loadError,
+    hasCustomQueryParams,
+    resetQueryParams,
+    apiData,
     squadState,
     activePlan,
     starterSlotByPlayerId,
     kpiSummary,
     sectorDepth,
+    canManageSquad,
+    isDraftLocked,
+    isRosterMasked,
     activeTab,
     setActiveTab,
+    selectClub,
+    selectSeason,
+    reloadSquad,
     pitchMode,
     setPitchMode,
+    selectedTacticalSlotIndex,
+    setSelectedTacticalSlotIndex,
     armedPlayerId,
     armedPlayer,
     toggleArmPlayer,
@@ -152,57 +160,80 @@ export function SquadPageShell({
     handleResetPositions,
     handleApplyBestLineup,
     handleApplyBestFormation,
+    handleToggleSlotAttackArrow,
+    handleUpdateSlotDefenseMentality,
+    handleUpdateTeamSettings,
     handleUpdateSetPiece,
     handleAutoAssignSetPieces,
-    handleUpdateInstructions,
+    handleUpdateQuickStrategySlot,
+    handleUpdateCbOverlap,
+    handleUpdateStrategyAuto,
     handleUpdateShirtNumber,
     handleUpdateTransferListing,
-  } = useFederationSquad({
-    federationId,
-    initialScenario,
-    initialTab,
-  });
+  } = useFederationSquad({ federationId });
 
-  if (!isHydrated) {
-    return (
-      <div
-        aria-busy="true"
-        aria-label="Carregando Central de Elenco"
-        className="flex flex-col gap-5 pb-10 pt-4"
-      >
-        <div className="h-44 rounded-2xl border border-border/60 bg-bento-card/80 motion-safe:animate-pulse" />
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:group-data-[state=expanded]/sidebar-wrapper:flex-col xl:group-data-[state=expanded]/sidebar-wrapper:flex-row">
-          <div className="h-[780px] flex-1 rounded-2xl border border-border/60 bg-bento-card/80 motion-safe:animate-pulse" />
-          <div className="h-[580px] w-full shrink-0 rounded-2xl border border-border/60 bg-bento-card/80 motion-safe:animate-pulse lg:w-72 lg:group-data-[state=expanded]/sidebar-wrapper:w-full xl:w-88 xl:group-data-[state=expanded]/sidebar-wrapper:w-84 2xl:w-92" />
-        </div>
-      </div>
-    );
+  if (isLoading && !apiData) {
+    return <FederationSquadLoading />;
   }
 
-  if (!scenario) {
+  if (loadError || !apiData) {
+    const isFederationMissing = loadError?.code === "FEDERATION_NOT_FOUND";
+    const isScopedNotFound =
+      hasCustomQueryParams &&
+      (loadError?.code === "SQUAD_CLUB_NOT_FOUND" ||
+        loadError?.code === "SQUAD_SEASON_NOT_FOUND" ||
+        loadError?.code === "RESOURCE_NOT_FOUND");
+
     return (
-      <div className="mx-auto mt-8 flex max-w-lg flex-col items-center justify-center rounded-xl border border-dashed border-border bg-bento-card px-6 py-14 text-center">
+      <div
+        role="alert"
+        className="mx-auto mt-8 flex max-w-lg flex-col items-center justify-center rounded-xl border border-dashed border-tertiary/55 bg-bento-card px-6 py-14 text-center"
+      >
         <Shield
-          className="mb-3 size-10 text-muted-foreground/70"
+          className="mb-3 size-10 text-tertiary/80"
           aria-hidden="true"
         />
         <h1 className="font-heading text-2xl font-black uppercase tracking-tight text-foreground">
-          Federação Não Encontrada
+          {isFederationMissing
+            ? "Federação Não Encontrada"
+            : "Não Foi Possível Carregar o Elenco"}
         </h1>
         <p className="mt-2 font-sans text-xs leading-relaxed text-muted-foreground">
-          Não localizamos a Central de Elenco desta federação nesta sessão.
-          Volte ao catálogo ou escolha uma federação ativa na sidebar.
+          {loadError?.message ??
+            "Não localizamos a Central de Elenco desta federação."}
         </p>
-        <Button
-          asChild
-          variant="default"
-          className="mt-5 h-10 bg-primary font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
-        >
-          <Link href="/app/federations">
-            <ArrowLeft className="size-4" aria-hidden="true" />
-            <span>Voltar para Federações</span>
-          </Link>
-        </Button>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2">
+          {isScopedNotFound && (
+            <Button
+              type="button"
+              onClick={resetQueryParams}
+              className="h-10 cursor-pointer gap-2 bg-primary font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+            >
+              <Shield className="size-4" aria-hidden="true" />
+              <span>Voltar ao Elenco Padrão</span>
+            </Button>
+          )}
+          {!isFederationMissing && !isScopedNotFound && (
+            <Button
+              type="button"
+              onClick={() => void reloadSquad()}
+              className="h-10 cursor-pointer gap-2 bg-primary font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+            >
+              <RefreshCw className="size-4" aria-hidden="true" />
+              <span>Tentar Novamente</span>
+            </Button>
+          )}
+          <Button
+            asChild
+            variant="outline"
+            className="h-10 border-border/80 bg-card font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:text-secondary"
+          >
+            <Link href="/app/federations">
+              <ArrowLeft className="size-4" aria-hidden="true" />
+              <span>Voltar para Federações</span>
+            </Link>
+          </Button>
+        </div>
       </div>
     );
   }
@@ -210,69 +241,99 @@ export function SquadPageShell({
   const inspectedStarterSlot = inspectedPlayer
     ? (starterSlotByPlayerId.get(inspectedPlayer.id) ?? null)
     : null;
+  const isSheetOpen = Boolean(inspectedPlayer && squadState && activePlan);
+  const showActiveTabs = Boolean(
+    !isDraftLocked && !isRosterMasked && squadState && activePlan && kpiSummary,
+  );
 
   return (
     <div className="flex flex-col gap-5 pb-12 pt-4">
       <SquadHeader
-        scenario={scenario}
-        activeClub={activeClub}
-        rules={rules}
+        apiData={apiData}
         activePlan={activePlan}
         kpiSummary={kpiSummary}
         activeTab={activeTab}
+        showTabs={showActiveTabs}
         onSelectTab={setActiveTab}
-        isMemberOfFederation={isMemberOfFederation}
-        isDraftLocked={isDraftLocked}
+        onSelectClub={selectClub}
+        onSelectSeason={selectSeason}
+        canManageSquad={canManageSquad}
+        isSaving={isSaving}
+        isLoading={isLoading}
       />
 
-      {/* Feedback reativo de ações (aria-live) */}
-      <div role="status" aria-live="polite" aria-atomic="true">
-        {feedback && (
-          <div
-            key={feedback.id}
-            className={cn(
-              "flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs",
-              feedback.tone === "primary"
-                ? "border-primary/45 bg-primary/12 text-foreground"
-                : feedback.tone === "secondary"
-                  ? "border-secondary/45 bg-secondary/12 text-foreground"
-                  : feedback.tone === "quaternary"
-                    ? "border-quaternary/45 bg-quaternary/12 text-foreground"
-                    : "border-tertiary/50 bg-tertiary/12 text-foreground",
-            )}
-          >
-            <div className="flex items-center gap-2.5">
-              {feedback.tone === "tertiary" ? (
-                <AlertTriangle
-                  className="size-4 shrink-0 text-tertiary"
-                  aria-hidden="true"
-                />
-              ) : (
-                <CheckCircle2
-                  className={cn(
-                    "size-4 shrink-0",
-                    feedback.tone === "primary"
-                      ? "text-primary"
-                      : feedback.tone === "secondary"
-                        ? "text-secondary"
-                        : "text-quaternary",
-                  )}
-                  aria-hidden="true"
-                />
+      {/* Feedback reativo de ações (suprimido enquanto o Sheet estiver aberto) */}
+      {!isSheetOpen && (
+        <div
+          role={feedback?.tone === "tertiary" ? "alert" : "status"}
+          aria-live={feedback?.tone === "tertiary" ? "assertive" : "polite"}
+          aria-atomic="true"
+        >
+          {feedback && (
+            <div
+              key={feedback.id}
+              className={cn(
+                "flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs",
+                feedback.tone === "primary"
+                  ? "border-primary/45 bg-primary/12 text-foreground"
+                  : feedback.tone === "secondary"
+                    ? "border-secondary/45 bg-secondary/12 text-foreground"
+                    : feedback.tone === "quaternary"
+                      ? "border-quaternary/45 bg-quaternary/12 text-foreground"
+                      : "border-tertiary/50 bg-tertiary/12 text-foreground",
               )}
-              <p className="font-sans font-medium">{feedback.message}</p>
-            </div>
-            <button
-              type="button"
-              aria-label="Fechar aviso"
-              onClick={dismissFeedback}
-              className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <X className="size-3.5" aria-hidden="true" />
-            </button>
-          </div>
-        )}
-      </div>
+              <div className="flex items-center gap-2.5">
+                {feedback.tone === "tertiary" ? (
+                  <AlertTriangle
+                    className="size-4 shrink-0 text-tertiary"
+                    aria-hidden="true"
+                  />
+                ) : (
+                  <CheckCircle2
+                    className={cn(
+                      "size-4 shrink-0",
+                      feedback.tone === "primary"
+                        ? "text-primary"
+                        : feedback.tone === "secondary"
+                          ? "text-secondary"
+                          : "text-quaternary",
+                    )}
+                    aria-hidden="true"
+                  />
+                )}
+                <p className="font-sans font-medium">{feedback.message}</p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {feedback.isVersionConflict && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => {
+                      dismissFeedback();
+                      void reloadSquad();
+                    }}
+                    className="h-7 cursor-pointer gap-1.5 border-tertiary/60 bg-tertiary/15 px-2.5 font-heading text-[10px] font-black uppercase tracking-wider text-tertiary hover:bg-tertiary/25"
+                  >
+                    <RefreshCw className="size-3" aria-hidden="true" />
+                    <span>Recarregar Prancheta</span>
+                  </Button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Fechar aviso"
+                  onClick={dismissFeedback}
+                  className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <X className="size-3.5" aria-hidden="true" />
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Estado 1: Draft Pendente */}
       {isDraftLocked ? (
@@ -283,12 +344,12 @@ export function SquadPageShell({
           icon={<Dices className="size-6" aria-hidden="true" />}
           description={
             <>
-              Assim que a distribuição de clubes e atletas de{" "}
+              Assim que o draft ao vivo de{" "}
               <strong className="text-foreground">
-                {scenario.federationName}
+                {apiData.federation.name}
               </strong>{" "}
-              for concluída, a prancheta tática abrirá com seu elenco completo
-              para escalar os 11 titulares e definir os planos de jogo.
+              for concluído, a prancheta PES 6 (364B) será liberada com os
+              atletas sorteados para escalar seus 11 titulares.
             </>
           }
           actions={
@@ -315,38 +376,76 @@ export function SquadPageShell({
             </>
           }
         />
-      ) : !activeClub || !squadState || !activePlan || !kpiSummary || !rules ? (
-        /* Estado 2: Usuário sem clube vinculado */
+      ) : isRosterMasked ? (
+        /* Estado 2: Elenco mascarado (FED-MEM-02: self_pick cego) */
+        <SquadStateNotice
+          tone="tertiary"
+          eyebrow="Sigilo de Pré-Sorteio (FED-MEM-02)"
+          title="Elenco Oculto Durante a Escolha de Clubes"
+          icon={<EyeOff className="size-6" aria-hidden="true" />}
+          description={
+            <>
+              A política desta federação oculta os elencos pré-sorteados de
+              clubes rivais enquanto o modo de escolha livre (self-pick) estiver
+              em sigilo.{" "}
+              {apiData.viewer.clubId
+                ? "Selecione seu próprio clube no menu acima para editar sua prancheta."
+                : "Assuma um clube no lobby para revelar e gerenciar seu elenco."}
+            </>
+          }
+          actions={
+            apiData.viewer.clubId ? (
+              <Button
+                type="button"
+                onClick={() => selectClub(apiData.viewer.clubId!)}
+                className="h-9 cursor-pointer gap-1.5 bg-primary px-4 font-heading text-[11px] font-black uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+              >
+                <Shield className="size-3.5" aria-hidden="true" />
+                <span>Abrir Meu Clube</span>
+              </Button>
+            ) : (
+              <Button
+                asChild
+                className="h-9 gap-1.5 bg-primary px-4 font-heading text-[11px] font-black uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+              >
+                <Link href={`/app/federations/${federationId}/onboarding`}>
+                  <UserCheck className="size-3.5" aria-hidden="true" />
+                  <span>Assumir Clube no Lobby</span>
+                </Link>
+              </Button>
+            )
+          }
+        />
+      ) : !squadState || !activePlan || !kpiSummary ? (
+        /* Estado 3: Elenco insuficiente (< 11 atletas) */
         <SquadStateNotice
           tone="primary"
-          eyebrow="Vínculo Necessário"
-          title="Assuma um Clube para Montar Sua Escalação"
+          eyebrow="Elenco Incompleto"
+          title="Aguardando Provisionamento de 11 Atletas"
           icon={<UserCheck className="size-6" aria-hidden="true" />}
           description={
             <>
-              A Central de Elenco é exclusiva para técnicos com clube vinculado
-              em{" "}
-              <strong className="text-foreground">
-                {scenario.federationName}
-              </strong>
-              . Conclua seu vínculo no lobby para acessar o gramado tático e
-              gerenciar contratos.
+              O clube{" "}
+              <strong className="text-foreground">{apiData.club.name}</strong>{" "}
+              possui atualmente {apiData.roster.length} atleta(s). O PES 6 exige
+              pelo menos 11 jogadores registrados para ativar a prancheta tática.
             </>
           }
           actions={
             <Button
               asChild
-              className="h-10 gap-2 bg-primary px-5 font-heading text-xs font-black uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+              variant="outline"
+              className="h-9 gap-1.5 border-border/80 bg-card px-4 font-heading text-[11px] font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:text-secondary"
             >
               <Link href={`/app/federations/${federationId}/onboarding`}>
-                <UserCheck className="size-4" aria-hidden="true" />
-                <span>Ir para Vínculo &amp; Clube</span>
+                <UserCheck className="size-3.5" aria-hidden="true" />
+                <span>Voltar ao Lobby</span>
               </Link>
             </Button>
           }
         />
       ) : (
-        /* Estado 3: Central de Elenco Ativa */
+        /* Estado 4: Central de Elenco Ativa */
         <div
           id={`squad-tabpanel-${activeTab}`}
           role="tabpanel"
@@ -357,24 +456,39 @@ export function SquadPageShell({
               <div className="min-w-0 flex-1">
                 <SquadPitchCanvas
                   activePlan={activePlan}
+                  setPieces={squadState.setPieces}
+                  cbOverlapStarterIndex={squadState.cbOverlapStarterIndex}
                   players={squadState.players}
                   kpiSummary={kpiSummary}
                   canManage={canManageSquad}
+                  isSaving={isSaving}
                   pitchMode={pitchMode}
                   onPitchModeChange={setPitchMode}
+                  selectedTacticalSlotIndex={selectedTacticalSlotIndex}
+                  onSelectTacticalSlot={setSelectedTacticalSlotIndex}
                   armedPlayer={armedPlayer}
                   draggingPlayerId={draggingPlayerId}
                   onClearArmedPlayer={clearArmedPlayer}
                   onToggleArmPlayer={toggleArmPlayer}
                   onDragStartPlayer={setDraggingPlayerId}
                   onDragEndPlayer={() => setDraggingPlayerId(null)}
-                  onSwitchPlan={handleSwitchPlan}
-                  onChangeFormation={handleChangeFormation}
-                  onAssignOrSwapToSlot={handleAssignOrSwapToSlot}
-                  onRepositionSlot={handleRepositionSlot}
-                  onResetPositions={handleResetPositions}
-                  onApplyBestLineup={handleApplyBestLineup}
-                  onApplyBestFormation={handleApplyBestFormation}
+                  onSwitchPlan={(id) => void handleSwitchPlan(id)}
+                  onChangeFormation={(f) => void handleChangeFormation(f)}
+                  onAssignOrSwapToSlot={(pid, idx) =>
+                    void handleAssignOrSwapToSlot(pid, idx)
+                  }
+                  onRepositionSlot={(idx, x, y) =>
+                    void handleRepositionSlot(idx, x, y)
+                  }
+                  onResetPositions={() => void handleResetPositions()}
+                  onApplyBestLineup={() => void handleApplyBestLineup()}
+                  onApplyBestFormation={() => void handleApplyBestFormation()}
+                  onToggleAttackArrow={(idx, mask) =>
+                    void handleToggleSlotAttackArrow(idx, mask)
+                  }
+                  onUpdateDefenseMentality={(idx, ment) =>
+                    void handleUpdateSlotDefenseMentality(idx, ment)
+                  }
                   onInspectPlayer={openPlayerInspector}
                 />
               </div>
@@ -386,6 +500,7 @@ export function SquadPageShell({
                   starterSlotByPlayerId={starterSlotByPlayerId}
                   kpiSummary={kpiSummary}
                   canManage={canManageSquad}
+                  isSaving={isSaving}
                   pitchMode={pitchMode}
                   armedPlayerId={armedPlayerId}
                   draggingPlayerId={draggingPlayerId}
@@ -398,7 +513,7 @@ export function SquadPageShell({
                   onLineupFilterChange={setLineupFilter}
                   onSortChange={setSortKey}
                   onToggleArmPlayer={toggleArmPlayer}
-                  onSwapPlayers={handleSwapPlayers}
+                  onSwapPlayers={(a, b) => void handleSwapPlayers(a, b)}
                   onDragStartPlayer={setDraggingPlayerId}
                   onDragEndPlayer={() => setDraggingPlayerId(null)}
                   onInspectPlayer={openPlayerInspector}
@@ -408,25 +523,41 @@ export function SquadPageShell({
           ) : activeTab === "roster" ? (
             <SquadContractsView
               squadState={squadState}
-              rules={rules}
+              currencySymbol={apiData.federation.currencySymbol}
+              salariesEnabled={apiData.season.salariesEnabled}
+              maxRosterSize={apiData.summary.maxRosterSize}
               kpiSummary={kpiSummary}
               starterSlotByPlayerId={starterSlotByPlayerId}
               canManage={canManageSquad}
+              isSaving={isSaving}
               onInspectPlayer={openPlayerInspector}
-              onUpdateTransferListing={handleUpdateTransferListing}
+              onUpdateTransferListing={(pid, listing) =>
+                void handleUpdateTransferListing(pid, listing)
+              }
             />
           ) : (
             <SquadStrategyView
-              federationId={scenario.federationId}
+              federationId={apiData.federation.id}
               squadState={squadState}
               activePlan={activePlan}
-              rules={rules}
               sectorDepth={sectorDepth}
               canManage={canManageSquad}
-              onSwitchPlan={handleSwitchPlan}
-              onUpdateSetPiece={handleUpdateSetPiece}
-              onAutoAssignSetPieces={handleAutoAssignSetPieces}
-              onUpdateInstructions={handleUpdateInstructions}
+              isSaving={isSaving}
+              onSwitchPlan={(id) => void handleSwitchPlan(id)}
+              onUpdateSetPiece={(role, pid) =>
+                void handleUpdateSetPiece(role, pid)
+              }
+              onAutoAssignSetPieces={() => void handleAutoAssignSetPieces()}
+              onUpdateTeamSettings={(patch) =>
+                void handleUpdateTeamSettings(patch)
+              }
+              onUpdateQuickStrategy={(btnIdx, code) =>
+                void handleUpdateQuickStrategySlot(btnIdx, code)
+              }
+              onUpdateCbOverlap={(idx) => void handleUpdateCbOverlap(idx)}
+              onUpdateStrategyAuto={(auto) =>
+                void handleUpdateStrategyAuto(auto)
+              }
               onJumpToPitch={() => setActiveTab("tactics")}
             />
           )}
@@ -435,18 +566,35 @@ export function SquadPageShell({
 
       {/* Drawer Lateral de Raio-X PES 6 & Gestão do Atleta */}
       <SquadPlayerSheet
-        federationId={scenario.federationId}
+        federationId={apiData.federation.id}
+        currencySymbol={apiData.federation.currencySymbol}
+        salariesEnabled={apiData.season.salariesEnabled}
         player={inspectedPlayer}
+        squadState={squadState}
         activePlan={activePlan}
         starterSlot={inspectedStarterSlot}
-        rules={rules}
         canManage={canManageSquad}
+        isSaving={isSaving}
         feedback={feedback}
         onDismissFeedback={dismissFeedback}
+        onReload={() => {
+          dismissFeedback();
+          void reloadSquad();
+        }}
         onClose={closePlayerInspector}
-        onUpdateShirtNumber={handleUpdateShirtNumber}
-        onUpdateTransferListing={handleUpdateTransferListing}
-        onUpdateSetPiece={handleUpdateSetPiece}
+        onUpdateShirtNumber={(pid, num) =>
+          void handleUpdateShirtNumber(pid, num)
+        }
+        onUpdateTransferListing={(pid, listing) =>
+          void handleUpdateTransferListing(pid, listing)
+        }
+        onUpdateSetPiece={(role, pid) => void handleUpdateSetPiece(role, pid)}
+        onToggleAttackArrow={(idx, mask) =>
+          void handleToggleSlotAttackArrow(idx, mask)
+        }
+        onUpdateDefenseMentality={(idx, ment) =>
+          void handleUpdateSlotDefenseMentality(idx, ment)
+        }
       />
     </div>
   );

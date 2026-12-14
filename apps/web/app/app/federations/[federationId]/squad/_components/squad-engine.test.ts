@@ -1,615 +1,393 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { OnboardingClub } from "../../../_shared/club-assignment";
-import { getCatalogOnboardingScenarioById } from "../../onboarding/_components/onboarding-mock-data";
+import type {
+  GetClubSquadApiResponse,
+  Pes6Attributes99,
+  Pes6Position,
+  SquadGamePlanApi,
+  SquadPlayerApi,
+} from "../../../../../../types/squad";
 import {
-  buildFederationTrainingPolicy,
-  buildInitialClubTrainingState,
-  cancelTrainingSession,
-  completeTrainingSession,
-} from "../../training/_components/training-engine";
-import {
+  FORMATIONS_CATALOG,
+  PES6_ATTACK_ARROW_DIRECTIONS,
+  PES6_FORMATION_PRESETS_RAW,
   applyBestFormationAndLineup,
   applyBestLineupForCurrentFormation,
   assignOrSwapPlayerToSlot,
   autoAssignAllSetPieces,
-  buildFederationSquadRules,
-  buildInitialClubSquadState,
   changeActiveFormation,
-  computeOptimalSlotsAssignment,
-  computeSectorDepth,
   computeSquadKpiSummary,
-  derivePes6RoleFromCoords,
-  evaluatePlayerAtRole,
-  FORMATIONS_CATALOG,
-  formatSquadCurrency,
-  getActiveGamePlan,
+  hydrateSquadStateFromApi,
+  pesToWebCoords,
   repositionPitchSlot,
-  resetActiveFormationPositions,
-  solveMaxWeightAssignment,
-  swapTwoPlayers,
-  switchSquadGamePlan,
-  syncTrainingEvolutionsIntoSquad,
-  updatePlayerShirtNumber,
-  updatePlayerTransferListing,
-  updateSetPieceAssignment,
-  updateTacticalInstructions,
-  type SquadActor,
+  serializeSquadStateToTacticsPayload,
+  toggleSlotAttackArrow,
+  updateActivePlanTeamSettings,
+  updateCbOverlapStarter,
+  updateQuickStrategySlot,
+  updateSlotDefenseMentality,
+  updateStrategyAuto,
+  webToPesCoordsForRole,
 } from "./squad-engine";
 
-const NOW_ISO = "2026-12-04T19:00:00.000Z";
-
-function getTestContext(federationId = "5") {
-  const scenario = getCatalogOnboardingScenarioById(federationId);
-  assert.ok(scenario, `Expected scenario ${federationId}`);
-  const club =
-    scenario.clubs.find((c) => c.id === scenario.initialMemberClubId) ??
-    scenario.clubs[0];
-  assert.ok(club, `Expected club for scenario ${federationId}`);
-  const rules = buildFederationSquadRules({
-    club,
-    seasonLabel: scenario.seasonLabel,
-  });
-  const actor: SquadActor = {
-    federationId: scenario.federationId,
-    clubId: club.id,
-    displayName: "Técnico Teste",
-    role: "member",
+function makeAttrs99(overrides?: Partial<Pes6Attributes99>): Pes6Attributes99 {
+  return {
+    attack: 78,
+    defense: 75,
+    balance: 77,
+    stamina: 80,
+    topSpeed: 79,
+    acceleration: 78,
+    response: 76,
+    agility: 77,
+    dribbleAccuracy: 78,
+    dribbleSpeed: 77,
+    shortPassAccuracy: 79,
+    shortPassSpeed: 76,
+    longPassAccuracy: 77,
+    longPassSpeed: 75,
+    shotAccuracy: 78,
+    shotPower: 79,
+    shotTechnique: 77,
+    freeKickAccuracy: 75,
+    curling: 76,
+    header: 74,
+    jump: 76,
+    technique: 80,
+    aggressiveness: 75,
+    mentality: 78,
+    goalkeepingSkills: 50,
+    teamwork: 79,
+    ...overrides,
   };
-  return { scenario, club, rules, actor };
 }
 
-describe("squad-engine", () => {
-  it("defines valid 11-slot PES 6 formations whose default coordinates match derivePes6RoleFromCoords", () => {
-    assert.ok(FORMATIONS_CATALOG.length >= 9);
-    for (const formation of FORMATIONS_CATALOG) {
-      assert.equal(formation.slots.length, 11, `${formation.id} must have 11 slots`);
-      const gkSlots = formation.slots.filter((s) => s.role === "GK");
-      assert.equal(gkSlots.length, 1, `${formation.id} must have exactly 1 GK`);
-      const slotIds = new Set(formation.slots.map((s) => s.slotId));
-      assert.equal(slotIds.size, 11);
-      for (const slot of formation.slots) {
-        assert.ok(slot.x >= 10 && slot.x <= 90, `${formation.id} x out of bounds`);
-        assert.ok(slot.y >= 10 && slot.y <= 92, `${formation.id} y out of bounds`);
-        assert.equal(
-          derivePes6RoleFromCoords(slot.x, slot.y, slot.role === "GK"),
-          slot.role,
-          `${formation.id}:${slot.slotId} default coords (${slot.x},${slot.y}) must derive ${slot.role}`,
-        );
-      }
-    }
+function makePlanFromPreset(
+  planId: "plan_a" | "plan_b" | "plan_c",
+  formationId: string,
+) {
+  const bytes = PES6_FORMATION_PRESETS_RAW[formationId] ?? [];
+  return {
+    planId,
+    formationId,
+    slots: Array.from({ length: 11 }, (_, idx) => ({
+      slotIndex: idx,
+      roleCode: bytes[20 + idx] ?? 0,
+      pesX: idx === 0 ? null : (bytes[2 * (idx - 1)] ?? 25),
+      pesY: idx === 0 ? null : (bytes[2 * (idx - 1) + 1] ?? 52),
+      attackArrows: 0,
+      defenseMentality: "normal" as const,
+    })),
+    teamSettings: {
+      backLine: "B" as const,
+      pressure: "B" as const,
+      offsideTrap: "B" as const,
+      counterAttack: "B" as const,
+    },
+  };
+}
+
+function makeApiFixture(): GetClubSquadApiResponse {
+  const positions: Pes6Position[] = [
+    "GK",
+    "CB",
+    "CB",
+    "SB",
+    "SB",
+    "DM",
+    "SM",
+    "SM",
+    "AM",
+    "CF",
+    "CF",
+    "GK",
+    "CB",
+    "CM",
+    "WF",
+    "CF",
+  ];
+  const roster: SquadPlayerApi[] = positions.map((pos, idx) => ({
+    clubPlayerId: `cp-${idx + 1}`,
+    id: `p-${idx + 1}`,
+    optPlayerId: 100 + idx,
+    optSlotIndex: idx,
+    shirtNumber: idx + 1,
+    name: `Jogador ${idx + 1}`,
+    shirtName: `J${idx + 1}`,
+    originalClubName: "FC Teste",
+    nationality: "Brazil",
+    nationalityCode: 45,
+    age: 24,
+    heightCm: 182,
+    weightKg: 76,
+    preferredFoot: idx % 3 === 0 ? "L" : "R",
+    favouredSide: "S",
+    injuryTolerance: "B",
+    registeredPosition: pos,
+    playablePositions: [pos],
+    attributes99: makeAttrs99({
+      freeKickAccuracy: idx === 8 ? 93 : 72,
+      shotAccuracy: idx === 9 ? 94 : 74,
+      mentality: idx === 1 ? 95 : 75,
+    }),
+    baseAttributes99: makeAttrs99(),
+    attributes8: {
+      condition: 6,
+      consistency: 6,
+      weakFootFrequency: 5,
+      weakFootAccuracy: 5,
+    },
+    baseAttributes8: {
+      condition: 6,
+      consistency: 6,
+      weakFootFrequency: 5,
+      weakFootAccuracy: 5,
+    },
+    specialSkills: ["drible"],
+    baseSpecialSkills: ["drible"],
+    overall: 85 - idx,
+    baseOverall: 85 - idx,
+    marketValue: 10_000_000,
+    acquiredPrice: 5_000_000,
+    salary: 200_000,
+    isPreAllocated: false,
+    isOnLoan: false,
+    loanFromClubId: null,
+    loanFromClubName: null,
+    transferListing: "none",
+    releaseClause: null,
+    closingOverall: null,
+    closingAge: null,
+    isRetired: false,
+  }));
+
+  const starters = roster.slice(0, 11).map((p) => p.id);
+  const gamePlan: SquadGamePlanApi = {
+    id: "sgp-1",
+    clubId: "club-1",
+    seasonId: "season-1",
+    activePlanId: "plan_a",
+    starterPlayerIds: starters,
+    setPieces: {
+      longFreeKick: starters[8] ?? "p-9",
+      shortFreeKick: starters[8] ?? "p-9",
+      leftCorner: starters[6] ?? "p-7",
+      rightCorner: starters[7] ?? "p-8",
+      penalty: starters[9] ?? "p-10",
+      captain: starters[1] ?? "p-2",
+    },
+    quickStrategies: [0, 7, 8, 10],
+    cbOverlapStarterIndex: 1,
+    strategyAuto: false,
+    plans: {
+      plan_a: makePlanFromPreset("plan_a", "4-4-2 A"),
+      plan_b: makePlanFromPreset("plan_b", "4-3-3 A"),
+      plan_c: makePlanFromPreset("plan_c", "5-3-2 A"),
+    },
+    version: 3,
+    updatedAtIso: "2026-12-14T18:00:00.000Z",
+  };
+
+  return {
+    federation: {
+      id: "fed-1",
+      name: "Liga PES 6",
+      slug: "liga-pes-6",
+      currencySymbol: "€",
+    },
+    season: {
+      id: "season-1",
+      number: 1,
+      name: "Temporada 1",
+      status: "in_progress",
+      isReadOnly: false,
+      isLiveDraftPending: false,
+      salariesEnabled: true,
+    },
+    seasons: [{ id: "season-1", number: 1, name: "Temporada 1", status: "in_progress" }],
+    viewer: { role: "member", clubId: "club-1", canEdit: true },
+    club: {
+      id: "club-1",
+      optClubIndex: 0,
+      name: "Arsenal",
+      abbreviation: "ARS",
+      primaryColor: "#ef4444",
+      secondaryColor: "#ffffff",
+      logoUrl: null,
+      divisionId: "div-1",
+      divisionName: "Série A",
+      divisionLevel: 1,
+      isEconomyFrozen: false,
+      managerUserId: "u-1",
+      managerName: "Técnico",
+      managerUsername: "tec",
+    },
+    clubs: [],
+    isRosterMasked: false,
+    roster,
+    gamePlan,
+    summary: {
+      rosterCount: 16,
+      maxRosterSize: 32,
+      totalPayrollPerRound: 3_200_000,
+      totalMarketValue: 160_000_000,
+      averageOverall: 77.5,
+      averageAge: 24,
+      startersAverageOverall: 80,
+      listedForSaleCount: 0,
+      listedForLoanCount: 0,
+      onLoanCount: 0,
+    },
+    recentAuditLogs: [],
+  };
+}
+
+describe("squad-engine (PES 6 364B)", () => {
+  it("SQD-TAC-01: expõe todos os 21 presets oficiais e hidrata/serializa estado sem perda", () => {
+    assert.equal(FORMATIONS_CATALOG.length, 21);
+    const state = hydrateSquadStateFromApi(makeApiFixture());
+    assert.ok(state);
+    assert.equal(state.version, 3);
+    assert.equal(state.plans.plan_a.slots.length, 11);
+
+    const payload = serializeSquadStateToTacticsPayload(state);
+    assert.equal(payload.expectedVersion, 3);
+    assert.equal(payload.starterPlayerIds.length, 11);
+    assert.deepEqual(payload.quickStrategies, [0, 7, 8, 10]);
   });
 
-  it("builds deterministic 18+ player squads (including generic fallback clubs) with integer monetary values and unique shirts", () => {
-    const { scenario, club } = getTestContext("5");
-    const first = buildInitialClubSquadState({
-      federationId: scenario.federationId,
-      club,
-      nowIso: NOW_ISO,
-    });
-    const second = buildInitialClubSquadState({
-      federationId: scenario.federationId,
-      club,
-      nowIso: NOW_ISO,
-    });
+  it("SQD-TAC-01: respeita limites de setas de ataque (máx 2 bits, GK apenas 0x11) e mentalidade defensiva", () => {
+    const state = hydrateSquadStateFromApi(makeApiFixture())!;
 
-    assert.deepEqual(first, second);
-    assert.ok(first.players.length >= 18);
-
-    const numbers = new Set(first.players.map((p) => p.shirtNumber));
-    assert.equal(numbers.size, first.players.length);
-
-    for (const player of first.players) {
-      assert.ok(Number.isInteger(player.salary));
-      assert.ok(Number.isInteger(player.marketValue));
-      assert.ok(Number.isInteger(player.releaseClause));
+    // GK rejeita seta diagonal (0x08) e aceita ataque ↑ (0x10) e defesa ↓ (0x01)
+    const gkDiag = toggleSlotAttackArrow(state, 0, 0x08);
+    assert.equal(gkDiag.ok, false);
+    const gkUp = toggleSlotAttackArrow(state, 0, 0x10);
+    assert.equal(gkUp.ok, true);
+    if (gkUp.ok) {
+      assert.equal(gkUp.state.plans.plan_a.slots[0]?.attackArrows, 0x10);
     }
 
-    // Clube genérico fora de CLUB_BENCH_SUPPLEMENTS também precisa montar >= 18 atletas balanceados
-    const genericClub: OnboardingClub = {
-      ...club,
-      id: "custom-fc-99",
-      name: "Atlético Genérico",
-      abbreviation: "ATG",
-      highlightPlayers: [],
-    };
-    const genericState = buildInitialClubSquadState({
-      federationId: scenario.federationId,
-      club: genericClub,
-      nowIso: NOW_ISO,
-    });
-    assert.ok(genericState.players.length >= 18);
-    assert.equal(
-      new Set(genericState.players.map((p) => p.shirtNumber)).size,
-      genericState.players.length,
-    );
-  });
+    // Linha aceita 2 setas e bloqueia a 3ª
+    const s1 = toggleSlotAttackArrow(state, 5, 0x10);
+    assert.equal(s1.ok, true);
+    if (!s1.ok) return;
+    const s2 = toggleSlotAttackArrow(s1.state, 5, 0x20);
+    assert.equal(s2.ok, true);
+    if (!s2.ok) return;
+    const s3 = toggleSlotAttackArrow(s2.state, 5, 0x08);
+    assert.equal(s3.ok, false);
 
-  it("solves maximum-weight bipartite matching optimally and guards empty, rectangular, negative, and non-finite matrices", () => {
-    // Caso onde guloso falha: ótimo é [1, 0] (91 + 90 = 181 > 162)
-    assert.deepEqual(
-      solveMaxWeightAssignment([
-        [92, 91],
-        [90, 70],
-      ]),
-      [1, 0],
-    );
-
-    // Matriz vazia
-    assert.deepEqual(solveMaxWeightAssignment([]), []);
-    assert.deepEqual(solveMaxWeightAssignment([[]]), [-1]);
-
-    // Matriz retangular (mais linhas que colunas) e pesos negativos
-    const rectMoreRows = solveMaxWeightAssignment([
-      [-10, 50],
-      [80, -20],
-      [10, 15],
-    ]);
-    assert.equal(rectMoreRows.length, 3);
-    assert.equal(rectMoreRows[0], 1);
-    assert.equal(rectMoreRows[1], 0);
-    assert.equal(rectMoreRows[2], -1);
-
-    // Valores não-finitos / linhas irregulares retornam fallback seguro sem loop infinito
-    assert.deepEqual(
-      solveMaxWeightAssignment([
-        [90, Number.NaN],
-        [80, 70],
-      ]),
-      [-1, -1],
-    );
-    assert.deepEqual(
-      solveMaxWeightAssignment([[90, 80], [70]]),
-      [-1, -1],
-    );
-  });
-
-  it("preserves overall + delta === effectiveOverall invariant even under clamp at 40", () => {
-    const lowOvrPlayer = {
-      overall: 52,
-      position: "CF" as const,
-      secondaryPositions: [],
-      positionCategory: "FWD" as const,
-    };
-    const gkEval = evaluatePlayerAtRole(lowOvrPlayer, "GK");
-    assert.equal(gkEval.effectiveOverall, 40);
-    assert.equal(lowOvrPlayer.overall + gkEval.delta, gkEval.effectiveOverall);
-    assert.equal(gkEval.fit, "out_of_position");
-  });
-
-  it("skips unavailable players when computing Best XI and proves Best Formation beats or ties all formations", () => {
-    const { scenario, club, actor } = getTestContext("5");
-    const baseState = buildInitialClubSquadState({
-      federationId: scenario.federationId,
-      club,
-      nowIso: NOW_ISO,
-    });
-
-    // Marca estrela titular como suspensa; Melhor XI deve deixá-la no banco
-    const starId = baseState.players[0]!.id;
-    const withSuspended = {
-      ...baseState,
-      players: baseState.players.map((p) =>
-        p.id === starId
-          ? { ...p, availability: "suspended" as const, unavailableReason: "Cartão vermelho" }
-          : p,
-      ),
-    };
-    const bestXi = applyBestLineupForCurrentFormation({
-      state: withSuspended,
-      actor,
-      nowIso: NOW_ISO,
-    });
-    assert.equal(bestXi.ok, true);
-    if (bestXi.ok) {
-      const starterIds = getActiveGamePlan(bestXi.state).slots.map((s) => s.playerId);
-      assert.equal(starterIds.includes(starId), false);
-    }
-
-    // Prova que applyBestFormationAndLineup iguala ou supera todas as formações do catálogo
-    const bestFormRes = applyBestFormationAndLineup({
-      state: baseState,
-      actor,
-      nowIso: NOW_ISO,
-    });
-    assert.equal(bestFormRes.ok, true);
-    if (bestFormRes.ok) {
-      const chosenPlan = getActiveGamePlan(bestFormRes.state);
-      const playerMap = new Map(baseState.players.map((p) => [p.id, p]));
-      const chosenSum = chosenPlan.slots.reduce((sum, slot) => {
-        const p = slot.playerId ? playerMap.get(slot.playerId) : undefined;
-        return sum + (p ? evaluatePlayerAtRole(p, slot.role).effectiveOverall : 0);
-      }, 0);
-
-      for (const formation of FORMATIONS_CATALOG) {
-        const alt = computeOptimalSlotsAssignment({
-          slots: formation.slots.map((s) => ({
-            slotId: s.slotId,
-            defaultRole: s.role,
-            role: s.role,
-            defaultX: s.x,
-            defaultY: s.y,
-            x: s.x,
-            y: s.y,
-            isCustomPosition: false,
-            playerId: null,
-          })),
-          players: baseState.players,
-        });
-        assert.ok(
-          chosenSum >= alt.totalEffectiveOverall,
-          `Best formation score (${chosenSum}) must be >= ${formation.id} (${alt.totalEffectiveOverall})`,
-        );
-      }
-    }
-  });
-
-  it("handles free-position editing, rejects NaN/GK/no-op moves, resets accurately, and keeps input immutable", () => {
-    const { scenario, club, actor } = getTestContext("5");
-    const state = buildInitialClubSquadState({
-      federationId: scenario.federationId,
-      club,
-      nowIso: NOW_ISO,
-    });
-    const beforeSnapshot = structuredClone(state);
-
-    const gkSlot = getActiveGamePlan(state).slots.find((s) => s.defaultRole === "GK")!;
-    const gkMove = repositionPitchSlot({
-      state,
-      actor,
-      slotId: gkSlot.slotId,
-      x: 50,
-      y: 40,
-      nowIso: NOW_ISO,
-    });
-    assert.equal(gkMove.ok, false);
-    if (!gkMove.ok) assert.equal(gkMove.code, "GK_POSITION_LOCKED");
-
-    const outfieldSlot = getActiveGamePlan(state).slots.find(
-      (s) => s.defaultRole !== "GK",
-    )!;
-
-    // Rejeita NaN / Infinity
-    const nanMove = repositionPitchSlot({
-      state,
-      actor,
-      slotId: outfieldSlot.slotId,
-      x: Number.NaN,
-      y: 40,
-      nowIso: NOW_ISO,
-    });
-    assert.equal(nanMove.ok, false);
-    if (!nanMove.ok) assert.equal(nanMove.code, "INVALID_COORDINATES");
-
-    // Mover para a mesma coordenada retorna NO_CHANGES
-    const noopMove = repositionPitchSlot({
-      state,
-      actor,
-      slotId: outfieldSlot.slotId,
-      x: outfieldSlot.x,
-      y: outfieldSlot.y,
-      nowIso: NOW_ISO,
-    });
-    assert.equal(noopMove.ok, false);
-    if (!noopMove.ok) assert.equal(noopMove.code, "NO_CHANGES");
-
-    // Mover 1 unidade já marca isCustomPosition = true e permite restaurar
-    const microMove = repositionPitchSlot({
-      state,
-      actor,
-      slotId: outfieldSlot.slotId,
-      x: outfieldSlot.x,
-      y: Math.min(82, outfieldSlot.y + 1),
-      nowIso: NOW_ISO,
-    });
-    assert.equal(microMove.ok, true);
-    if (microMove.ok) {
-      const movedSlot = getActiveGamePlan(microMove.state).slots.find(
-        (s) => s.slotId === outfieldSlot.slotId,
-      )!;
-      assert.equal(movedSlot.isCustomPosition, true);
-
-      const reset = resetActiveFormationPositions({
-        state: microMove.state,
-        actor,
-        nowIso: NOW_ISO,
-      });
-      assert.equal(reset.ok, true);
-      if (reset.ok) {
-        const restored = getActiveGamePlan(reset.state).slots.find(
-          (s) => s.slotId === outfieldSlot.slotId,
-        )!;
-        assert.equal(restored.y, outfieldSlot.defaultY);
-        assert.equal(restored.isCustomPosition, false);
-      }
-    }
-
-    // Imutabilidade do estado original
-    assert.deepEqual(state, beforeSnapshot);
-  });
-
-  it("enforces multi-tenant & club ownership guards, validates error codes, isolates Plans A/B/C, and sanitizes set pieces when captain is benched", () => {
-    const { scenario, club, rules, actor } = getTestContext("5");
-    let state = buildInitialClubSquadState({
-      federationId: scenario.federationId,
-      club,
-      nowIso: NOW_ISO,
-    });
-
-    // Bloqueia staff de OUTRA federação (isolamento multi-tenant)
-    const crossTenantAdmin: SquadActor = {
-      federationId: "999",
-      clubId: club.id,
-      displayName: "Admin Outra Liga",
-      role: "admin",
-    };
-    const crossTenantDenied = switchSquadGamePlan({
-      state,
-      actor: crossTenantAdmin,
-      planId: "plan_b",
-      nowIso: NOW_ISO,
-    });
-    assert.equal(crossTenantDenied.ok, false);
-    if (!crossTenantDenied.ok) assert.equal(crossTenantDenied.code, "FORBIDDEN_CLUB");
-
-    // Bloqueia intruso em swapTwoPlayers ANTES de vazar estado ou retornar NO_CHANGES
-    const intruder: SquadActor = {
-      federationId: scenario.federationId,
-      clubId: "other-club",
-      displayName: "Intruso",
-      role: "member",
-    };
-    const swapDenied = swapTwoPlayers({
-      state,
-      actor: intruder,
-      playerAId: "fake-1",
-      playerBId: "fake-1",
-      nowIso: NOW_ISO,
-    });
-    assert.equal(swapDenied.ok, false);
-    if (!swapDenied.ok) assert.equal(swapDenied.code, "FORBIDDEN_CLUB");
-
-    // IDs inexistentes em swapTwoPlayers retornam PLAYER_NOT_FOUND
-    const swapMissing = swapTwoPlayers({
-      state,
-      actor,
-      playerAId: "non-existent",
-      playerBId: state.players[0]!.id,
-      nowIso: NOW_ISO,
-    });
-    assert.equal(swapMissing.ok, false);
-    if (!swapMissing.ok) assert.equal(swapMissing.code, "PLAYER_NOT_FOUND");
-
-    // Staff da MESMA federação pode gerenciar
-    const sameTenantStaff: SquadActor = {
-      federationId: scenario.federationId,
-      clubId: null,
-      displayName: "Comissário",
-      role: "commissioner",
-    };
-    const planASnap = structuredClone(state.plans.plan_a);
-    const planCSnap = structuredClone(state.plans.plan_c);
-
-    // Mesmo plano retorna NO_CHANGES
-    const samePlan = switchSquadGamePlan({
-      state,
-      actor: sameTenantStaff,
-      planId: "plan_a",
-      nowIso: NOW_ISO,
-    });
-    assert.equal(samePlan.ok, false);
-    if (!samePlan.ok) assert.equal(samePlan.code, "NO_CHANGES");
-
-    // Alterar Plano B preserva Planos A e C intactos
-    const toB = switchSquadGamePlan({
-      state,
-      actor: sameTenantStaff,
-      planId: "plan_b",
-      nowIso: NOW_ISO,
-    });
-    assert.equal(toB.ok, true);
-    if (toB.ok) state = toB.state;
-
-    const formB = changeActiveFormation({
-      state,
-      actor,
-      formationId: "4-5-1",
-      nowIso: NOW_ISO,
-    });
-    assert.equal(formB.ok, true);
-    if (formB.ok) state = formB.state;
-
-    assert.deepEqual(state.plans.plan_a, planASnap);
-    assert.deepEqual(state.plans.plan_c, planCSnap);
-
-    // Substituir capitão pelo banco atualiza capitão automaticamente para um titular válido
-    const activePlan = getActiveGamePlan(state);
-    const starterIds = new Set(activePlan.slots.map((s) => s.playerId));
-    const benchPlayer = state.players.find((p) => !starterIds.has(p.id))!;
-
-    // Não permite atribuir reserva como capitão
-    const benchCap = updateSetPieceAssignment({
-      state,
-      actor,
-      role: "captain",
-      playerId: benchPlayer.id,
-      nowIso: NOW_ISO,
-    });
-    assert.equal(benchCap.ok, false);
-    if (!benchCap.ok) assert.equal(benchCap.code, "PLAYER_NOT_STARTER");
-
-    const captainId = activePlan.setPieces.captain!;
-    const captainSlot = activePlan.slots.find((s) => s.playerId === captainId)!;
-    const benchCaptainRes = assignOrSwapPlayerToSlot({
-      state,
-      actor,
-      playerId: benchPlayer.id,
-      targetSlotId: captainSlot.slotId,
-      nowIso: NOW_ISO,
-    });
-    assert.equal(benchCaptainRes.ok, true);
-    if (benchCaptainRes.ok) {
-      state = benchCaptainRes.state;
-      const newPlan = getActiveGamePlan(state);
-      const newStarters = new Set(newPlan.slots.map((s) => s.playerId));
-      assert.ok(newPlan.setPieces.captain);
-      assert.notEqual(newPlan.setPieces.captain, captainId);
-      assert.ok(newStarters.has(newPlan.setPieces.captain));
-    }
-
-    // Validação de camisa inválida
-    for (const badNum of [0, 100, 10.5, Number.NaN]) {
-      const badShirt = updatePlayerShirtNumber({
-        state,
-        actor,
-        playerId: state.players[0]!.id,
-        shirtNumber: badNum,
-        nowIso: NOW_ISO,
-      });
-      assert.equal(badShirt.ok, false);
-      if (!badShirt.ok) assert.equal(badShirt.code, "INVALID_SHIRT_NUMBER");
-    }
-
-    // Deduplicação e teto de 4 estratégias rápidas PES 6
-    const tactRes = updateTacticalInstructions({
-      state,
-      actor,
-      patch: {
-        quickStrategies: [
-          "wing_play",
-          "wing_play",
-          "counter_attack",
-          "side_swap",
-          "offside_trap",
-          "center_attack",
-        ],
-      },
-      nowIso: NOW_ISO,
-    });
-    assert.equal(tactRes.ok, true);
-    if (tactRes.ok) {
-      state = tactRes.state;
-      assert.deepEqual(getActiveGamePlan(state).instructions.quickStrategies, [
-        "wing_play",
-        "counter_attack",
-        "side_swap",
-        "offside_trap",
-      ]);
-    }
-
-    // Vitrine de mercado + cobradores automáticos + KPIs + formatCurrency
-    const listRes = updatePlayerTransferListing({
-      state,
-      actor,
-      playerId: benchPlayer.id,
-      listing: "for_loan",
-      nowIso: NOW_ISO,
-    });
-    assert.equal(listRes.ok, true);
-    if (listRes.ok) state = listRes.state;
-
-    const autoSp = autoAssignAllSetPieces({ state, actor, nowIso: NOW_ISO });
-    assert.equal(autoSp.ok, true);
-
-    const kpi = computeSquadKpiSummary(state, rules);
-    assert.equal(kpi.listedForMarketCount, 1);
-    assert.equal(computeSectorDepth(state.players).length, 4);
-
-    assert.equal(formatSquadCurrency(999_600, "€"), "€ 1M");
-    assert.equal(formatSquadCurrency(1_500_000, "€"), "€ 1,5M");
-    assert.equal(formatSquadCurrency(12_400_000, "€"), "€ 12,4M");
-    assert.equal(formatSquadCurrency(85_000, "€"), "€ 85k");
-  });
-
-  it("syncs pure-stat training evolutions, clears cancelled sessions, and blocks cross-federation training leaks", () => {
-    const { scenario, club } = getTestContext("5");
-    const policy = buildFederationTrainingPolicy({
-      federationId: scenario.federationId,
-      patchLabel: scenario.patchLabel,
-    });
-    const trainingInitial = buildInitialClubTrainingState({
-      federationId: scenario.federationId,
-      club,
-      policy,
-    });
-
-    const baseSquad = buildInitialClubSquadState({
-      federationId: scenario.federationId,
-      club,
-      nowIso: NOW_ISO,
-    });
-
-    // 1. Homologa sessão de atributos prontos (mesmo que overall inteiro não suba!)
-    const readySession = trainingInitial.sessions.find(
-      (s) => s.status === "ready_to_claim",
-    )!;
-    const beforePlayer = baseSquad.players.find(
-      (p) => p.id === readySession.playerId,
-    )!;
-    const claimed = completeTrainingSession({
-      state: trainingInitial,
-      policy,
-      actor: { clubId: club.id, displayName: "Técnico", role: "member" },
-      sessionId: readySession.id,
-      nowIso: NOW_ISO,
-    });
-    assert.equal(claimed.ok, true);
-    if (!claimed.ok) return;
-
-    const synced = syncTrainingEvolutionsIntoSquad(baseSquad, claimed.state);
-    const afterPlayer = synced.players.find((p) => p.id === readySession.playerId)!;
-    const completion = claimed.state.completedHistory[0]!;
-    for (const delta of completion.appliedDeltas) {
+    // Mentalidade defensiva
+    const defHigh = updateSlotDefenseMentality(s2.state, 5, "high");
+    assert.equal(defHigh.ok, true);
+    if (defHigh.ok) {
       assert.equal(
-        afterPlayer.attributes[delta.key],
-        delta.after,
-        `Trained stat ${delta.key} must reflect in squad`,
+        defHigh.state.plans.plan_a.slots[5]?.defenseMentality,
+        "high",
       );
-      assert.ok(afterPlayer.attributes[delta.key] > beforePlayer.attributes[delta.key]);
     }
-    // Sem compartilhamento de referência de attributes
-    const trainedRef = claimed.state.players.find(
-      (p) => p.id === readySession.playerId,
-    )!;
-    assert.notEqual(afterPlayer.attributes, trainedRef.attributes);
+  });
 
-    // 2. Cancela sessão ativa e confirma que isTrainingActive volta para false
-    const inProgress = claimed.state.sessions.find(
-      (s) => s.status === "in_progress",
-    )!;
-    const syncedWithActive = syncTrainingEvolutionsIntoSquad(
-      synced,
-      claimed.state,
-    );
-    assert.equal(
-      syncedWithActive.players.find((p) => p.id === inProgress.playerId)!
-        .isTrainingActive,
-      true,
-    );
-    const cancelled = cancelTrainingSession({
-      state: claimed.state,
-      actor: { clubId: club.id, displayName: "Técnico", role: "member" },
-      sessionId: inProgress.id,
-      nowIso: NOW_ISO,
+  it("SQD-TAC-01: conversões web↔pes respeitam clamping de setor/flanco e reposicionamento gera roleCode único", () => {
+    const clampedLb = webToPesCoordsForRole(8, 90, 10); // LB é DEF + left flank
+    assert.ok(clampedLb.pesX >= 2 && clampedLb.pesX <= 15);
+    assert.ok(clampedLb.pesY <= 50);
+
+    const webBack = pesToWebCoords(clampedLb.pesX, clampedLb.pesY);
+    assert.ok(webBack.x >= 4 && webBack.x <= 96);
+
+    // Zona de Líbero (SW: pesX <= 6) deve ser alcançável em y=86
+    const state = hydrateSquadStateFromApi(makeApiFixture())!;
+    const swMove = repositionPitchSlot(state, 1, 50, 86);
+    assert.equal(swMove.ok, true);
+    if (swMove.ok) {
+      const slot1 = swMove.state.plans.plan_a.slots[1];
+      assert.ok(slot1 && (slot1.roleCode === 4 || slot1.roleCode === 5));
+      assert.equal(slot1.role, "SW");
+      assert.equal(swMove.state.plans.plan_a.formationId, "custom");
+    }
+
+    const gkMove = repositionPitchSlot(state, 0, 50, 50);
+    assert.equal(gkMove.ok, false);
+
+    const moved = repositionPitchSlot(state, 8, 20, 22);
+    assert.equal(moved.ok, true);
+    if (moved.ok) {
+      const roles = moved.state.plans.plan_a.slots
+        .slice(1)
+        .map((s) => s.roleCode);
+      assert.equal(new Set(roles).size, 10);
+      // Exclusividade lateral LWB(15) vs LB(8)/LM(22) e RWB(16) vs RB(9)/RM(23)
+      const roleSet = new Set(roles);
+      assert.ok(!(roleSet.has(15) && (roleSet.has(8) || roleSet.has(22))));
+      assert.ok(!(roleSet.has(16) && (roleSet.has(9) || roleSet.has(23))));
+    }
+  });
+
+  it("SQD-TAC-01: orientação dos 8 bits de setas, Team Settings A/B/C e modo automático", () => {
+    // Bit 4 (0x10 = PES6 → ataque) deve apontar para cima (0°) na prancheta vertical
+    const upDir = PES6_ATTACK_ARROW_DIRECTIONS.find((d) => d.bit === 4);
+    assert.equal(upDir?.verticalDeg, 0);
+    assert.equal(upDir?.allowedForGk, true);
+    // Bit 0 (0x01 = PES6 ← defesa) deve apontar para baixo (180°) na prancheta vertical
+    const downDir = PES6_ATTACK_ARROW_DIRECTIONS.find((d) => d.bit === 0);
+    assert.equal(downDir?.verticalDeg, 180);
+    assert.equal(downDir?.allowedForGk, true);
+
+    const state = hydrateSquadStateFromApi(makeApiFixture())!;
+    const ts = updateActivePlanTeamSettings(state, {
+      backLine: "A",
+      offsideTrap: "C",
     });
-    assert.equal(cancelled.ok, true);
-    if (!cancelled.ok) return;
-    const syncedAfterCancel = syncTrainingEvolutionsIntoSquad(
-      syncedWithActive,
-      cancelled.state,
-    );
-    assert.equal(
-      syncedAfterCancel.players.find((p) => p.id === inProgress.playerId)!
-        .isTrainingActive,
-      false,
+    assert.equal(ts.ok, true);
+    if (ts.ok) {
+      assert.equal(ts.state.plans.plan_a.teamSettings.backLine, "A");
+      assert.equal(ts.state.plans.plan_a.teamSettings.offsideTrap, "C");
+    }
+
+    const auto = updateStrategyAuto(state, true);
+    assert.equal(auto.ok, true);
+    if (auto.ok) {
+      assert.equal(auto.state.strategyAuto, true);
+    }
+  });
+
+  it("SQD-TAC-01: troca titular/banco mantém cobradores válidos, otimiza melhor XI/formação e valida CB Overlap", () => {
+    const state = hydrateSquadStateFromApi(makeApiFixture())!;
+    const swapped = assignOrSwapPlayerToSlot(state, "p-14", 8);
+    assert.equal(swapped.ok, true);
+    if (!swapped.ok) return;
+    // p-9 era cobrador de faltas e saiu do time titular -> deve ser corrigido para um titular
+    assert.ok(
+      swapped.state.starterPlayerIds.includes(swapped.state.setPieces.shortFreeKick),
     );
 
-    // 3. Bloqueia sincronização cross-federation (mesmo clubId, federationId diferente)
-    const foreignTraining = {
-      ...claimed.state,
-      federationId: "other-fed-999",
-    };
-    const untouched = syncTrainingEvolutionsIntoSquad(baseSquad, foreignTraining);
-    assert.equal(untouched, baseSquad);
+    const bestXi = applyBestLineupForCurrentFormation(swapped.state);
+    assert.equal(bestXi.ok, true);
+
+    const bestForm = applyBestFormationAndLineup(swapped.state);
+    assert.equal(bestForm.ok, true);
+    if (bestForm.ok) {
+      const kpi = computeSquadKpiSummary(bestForm.state);
+      assert.equal(kpi.filledStartersCount, 11);
+      assert.ok(kpi.startingOverall >= 70);
+    }
+
+    const autoSp = autoAssignAllSetPieces(state);
+    assert.equal(autoSp.ok, true);
+    if (autoSp.ok) {
+      assert.equal(autoSp.state.setPieces.captain, "p-2");
+    }
+
+    // CB Overlap rejeita atacante (slot 9) e aceita zagueiro (slot 2)
+    assert.equal(updateCbOverlapStarter(state, 9).ok, false);
+    assert.equal(updateCbOverlapStarter(state, 2).ok, true);
+
+    // Quick strategy + formação
+    const qs = updateQuickStrategySlot(state, 0, 6);
+    assert.equal(qs.ok, true);
+    const f352 = changeActiveFormation(state, "3-5-2 A");
+    assert.equal(f352.ok, true);
   });
 });

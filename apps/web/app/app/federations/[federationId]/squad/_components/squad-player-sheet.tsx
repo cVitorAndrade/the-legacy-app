@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
   Check,
   CheckCircle2,
+  Compass,
   Crown,
   Dumbbell,
   Hash,
+  RefreshCw,
   Star,
   Tag,
   Wallet,
@@ -36,34 +38,38 @@ import {
   getRatingStyle,
   getRatingTextColor,
 } from "../../../../../../lib/utils";
-import {
-  getPlayerGroupAverage,
-  PES6_ATTRIBUTE_GROUPS,
-  PES6_ATTRIBUTES_CATALOG,
-  PES6_SPECIAL_SKILL_MAP,
-} from "../../training/_components/training-engine";
+import type { Pes6DefenseMentality } from "../../../../../../types/squad";
 import {
   evaluatePlayerAtRole,
   formatSquadCurrency,
+  getPlayerAttr99GroupAverage,
+  PES6_ATTR8_META,
+  PES6_ATTR99_GROUPS,
+  PES6_SPECIAL_SKILL_LABELS,
+  type ClubSquadState,
   type PitchSlotAssignment,
   type SetPieceRoleKey,
-  type SquadFederationRules,
-  type SquadGamePlan,
+  type SquadGamePlanUi,
   type SquadPlayer,
   type TacticalRoleCode,
   type TransferListingStatus,
 } from "./squad-engine";
+import { SquadSlotInstructions } from "./squad-slot-instructions";
 import type { SquadFeedbackBanner } from "./use-federation-squad";
 
 interface SquadPlayerSheetProps {
   federationId: string;
+  currencySymbol: string;
+  salariesEnabled: boolean;
   player: SquadPlayer | null;
-  activePlan: SquadGamePlan | null;
+  squadState: ClubSquadState | null;
+  activePlan: SquadGamePlanUi | null;
   starterSlot: PitchSlotAssignment | null;
-  rules: SquadFederationRules | null;
   canManage: boolean;
+  isSaving: boolean;
   feedback: SquadFeedbackBanner | null;
   onDismissFeedback: () => void;
+  onReload: () => void;
   onClose: () => void;
   onUpdateShirtNumber: (playerId: string, shirtNumber: number) => void;
   onUpdateTransferListing: (
@@ -71,41 +77,60 @@ interface SquadPlayerSheetProps {
     listing: TransferListingStatus,
   ) => void;
   onUpdateSetPiece: (role: SetPieceRoleKey, playerId: string) => void;
+  onToggleAttackArrow: (slotIndex: number, bitMask: number) => void;
+  onUpdateDefenseMentality: (
+    slotIndex: number,
+    mentality: Pes6DefenseMentality,
+  ) => void;
 }
+
+// TODO(fonte-unica): espelha PES6_SHIRT_NUMBER_MIN=1..PES6_SHIRT_NUMBER_MAX=99 do backend (SQD-ELE-02)
+const VALID_SHIRT_REGEX = /^(?:[1-9]|[1-9][0-9])$/;
+
+const FAVOURED_SIDE_LABELS: Readonly<Record<string, string>> = {
+  S: "Mesmo lado",
+  O: "Lado oposto",
+  B: "Ambos lados",
+};
 
 export function SquadPlayerSheet({
   federationId,
+  currencySymbol,
+  salariesEnabled,
   player,
+  squadState,
   activePlan,
   starterSlot,
-  rules,
   canManage,
+  isSaving,
   feedback,
   onDismissFeedback,
+  onReload,
   onClose,
   onUpdateShirtNumber,
   onUpdateTransferListing,
   onUpdateSetPiece,
+  onToggleAttackArrow,
+  onUpdateDefenseMentality,
 }: SquadPlayerSheetProps) {
-  const isOpen = Boolean(player && activePlan && rules);
+  const isOpen = Boolean(player && squadState && activePlan);
 
-  // Retém o último snapshot exibido durante a animação de fechamento do Sheet
   const [cachedSnapshot, setCachedSnapshot] = useState<{
     player: SquadPlayer;
-    activePlan: SquadGamePlan;
+    squadState: ClubSquadState;
+    activePlan: SquadGamePlanUi;
     starterSlot: PitchSlotAssignment | null;
-    rules: SquadFederationRules;
   } | null>(null);
 
   useEffect(() => {
-    if (player && activePlan && rules) {
-      setCachedSnapshot({ player, activePlan, starterSlot, rules });
+    if (player && squadState && activePlan) {
+      setCachedSnapshot({ player, squadState, activePlan, starterSlot });
     }
-  }, [player, activePlan, starterSlot, rules]);
+  }, [player, squadState, activePlan, starterSlot]);
 
   const displayed =
-    player && activePlan && rules
-      ? { player, activePlan, starterSlot, rules }
+    player && squadState && activePlan
+      ? { player, squadState, activePlan, starterSlot }
       : cachedSnapshot;
 
   return (
@@ -123,16 +148,22 @@ export function SquadPlayerSheet({
           <SquadPlayerSheetBody
             key={displayed.player.id}
             federationId={federationId}
+            currencySymbol={currencySymbol}
+            salariesEnabled={salariesEnabled}
             player={displayed.player}
+            squadState={displayed.squadState}
             activePlan={displayed.activePlan}
             starterSlot={displayed.starterSlot}
-            rules={displayed.rules}
             canManage={canManage}
+            isSaving={isSaving}
             feedback={isOpen ? feedback : null}
             onDismissFeedback={onDismissFeedback}
+            onReload={onReload}
             onUpdateShirtNumber={onUpdateShirtNumber}
             onUpdateTransferListing={onUpdateTransferListing}
             onUpdateSetPiece={onUpdateSetPiece}
+            onToggleAttackArrow={onToggleAttackArrow}
+            onUpdateDefenseMentality={onUpdateDefenseMentality}
           />
         </SheetContent>
       )}
@@ -142,38 +173,52 @@ export function SquadPlayerSheet({
 
 interface SquadPlayerSheetBodyProps {
   federationId: string;
+  currencySymbol: string;
+  salariesEnabled: boolean;
   player: SquadPlayer;
-  activePlan: SquadGamePlan;
+  squadState: ClubSquadState;
+  activePlan: SquadGamePlanUi;
   starterSlot: PitchSlotAssignment | null;
-  rules: SquadFederationRules;
   canManage: boolean;
+  isSaving: boolean;
   feedback: SquadFeedbackBanner | null;
   onDismissFeedback: () => void;
+  onReload: () => void;
   onUpdateShirtNumber: (playerId: string, shirtNumber: number) => void;
   onUpdateTransferListing: (
     playerId: string,
     listing: TransferListingStatus,
   ) => void;
   onUpdateSetPiece: (role: SetPieceRoleKey, playerId: string) => void;
+  onToggleAttackArrow: (slotIndex: number, bitMask: number) => void;
+  onUpdateDefenseMentality: (
+    slotIndex: number,
+    mentality: Pes6DefenseMentality,
+  ) => void;
 }
-
-const VALID_SHIRT_REGEX = /^(?:[1-9]|[1-9][0-9])$/;
 
 function SquadPlayerSheetBody({
   federationId,
+  currencySymbol,
+  salariesEnabled,
   player,
+  squadState,
   activePlan,
   starterSlot,
-  rules,
   canManage,
+  isSaving,
   feedback,
   onDismissFeedback,
+  onReload,
   onUpdateShirtNumber,
   onUpdateTransferListing,
   onUpdateSetPiece,
+  onToggleAttackArrow,
+  onUpdateDefenseMentality,
 }: SquadPlayerSheetBodyProps) {
   const [shirtInput, setShirtInput] = useState(String(player.shirtNumber));
   const [shirtError, setShirtError] = useState<string | null>(null);
+  const shirtInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     setShirtInput(String(player.shirtNumber));
@@ -181,15 +226,20 @@ function SquadPlayerSheetBody({
   }, [player.shirtNumber]);
 
   const posStyle = getPlayerPositionStyle(player.position);
-  const isCaptain = activePlan.setPieces.captain === player.id;
-  const isPenaltyTaker = activePlan.setPieces.penalty === player.id;
-  const isFreeKickTaker = activePlan.setPieces.shortFreeKick === player.id;
+  const isCaptain = squadState.setPieces.captain === player.id;
+  const isPenaltyTaker = squadState.setPieces.penalty === player.id;
+  const isFreeKickTaker = squadState.setPieces.shortFreeKick === player.id;
 
   const trimmedShirt = shirtInput.trim();
   const isShirtFormatValid = VALID_SHIRT_REGEX.test(trimmedShirt);
-  const parsedShirt = isShirtFormatValid ? Number.parseInt(trimmedShirt, 10) : NaN;
+  const parsedShirt = isShirtFormatValid
+    ? Number.parseInt(trimmedShirt, 10)
+    : NaN;
   const canSubmitShirt =
-    canManage && isShirtFormatValid && parsedShirt !== player.shirtNumber;
+    canManage &&
+    !isSaving &&
+    isShirtFormatValid &&
+    parsedShirt !== player.shirtNumber;
 
   const affinityRoles: TacticalRoleCode[] = [
     player.position,
@@ -200,9 +250,10 @@ function SquadPlayerSheetBody({
     event.preventDefault();
     if (!isShirtFormatValid) {
       setShirtError("Digite um número inteiro entre 1 e 99.");
+      shirtInputRef.current?.focus();
       return;
     }
-    if (parsedShirt === player.shirtNumber) {
+    if (parsedShirt === player.shirtNumber || isSaving) {
       setShirtError(null);
       return;
     }
@@ -232,7 +283,7 @@ function SquadPlayerSheetBody({
             </span>
             {starterSlot ? (
               <span className="rounded-sm border border-primary/45 bg-primary/14 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider text-primary">
-                Titular • {starterSlot.role}
+                Titular • {starterSlot.role} ({activePlan.shortLabel})
               </span>
             ) : (
               <span className="rounded-sm border border-border/80 bg-card px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
@@ -253,10 +304,13 @@ function SquadPlayerSheetBody({
                 #{player.shirtNumber} {player.name}
               </SheetTitle>
               <SheetDescription className="mt-0.5 font-sans text-xs text-muted-foreground">
-                {player.age} anos • Pé{" "}
-                {player.preferredFoot === "left" ? "Canhoto" : "Destro"} •{" "}
-                {player.matchesSeason}J / {player.goalsSeason}G /{" "}
-                {player.assistsSeason}A
+                {player.nationality} • {player.age} anos
+                {player.heightCm ? ` • ${player.heightCm}cm` : ""}
+                {player.weightKg ? ` / ${player.weightKg}kg` : ""} • Pé{" "}
+                {player.preferredFoot === "left" ? "Canhoto" : "Destro"} (
+                {FAVOURED_SIDE_LABELS[player.favouredSide] ??
+                  player.favouredSide}
+                )
               </SheetDescription>
             </div>
 
@@ -276,13 +330,17 @@ function SquadPlayerSheetBody({
           </div>
         </SheetHeader>
 
-        {/* Feedback acessível dentro do Sheet modal (visível e anunciado por leitores de tela) */}
-        <div role="status" aria-live="polite" aria-atomic="true">
+        {/* Feedback acessível único enquanto o Sheet está aberto */}
+        <div
+          role={feedback?.tone === "tertiary" ? "alert" : "status"}
+          aria-live={feedback?.tone === "tertiary" ? "assertive" : "polite"}
+          aria-atomic="true"
+        >
           {feedback && (
             <div
               key={feedback.id}
               className={cn(
-                "flex items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs",
+                "flex flex-wrap items-center justify-between gap-2 rounded-xl border px-3 py-2 text-xs",
                 feedback.tone === "primary"
                   ? "border-primary/45 bg-primary/12 text-foreground"
                   : feedback.tone === "secondary"
@@ -300,14 +358,7 @@ function SquadPlayerSheetBody({
                   />
                 ) : (
                   <CheckCircle2
-                    className={cn(
-                      "size-3.5 shrink-0",
-                      feedback.tone === "primary"
-                        ? "text-primary"
-                        : feedback.tone === "secondary"
-                          ? "text-secondary"
-                          : "text-quaternary",
-                    )}
+                    className="size-3.5 shrink-0 text-primary"
                     aria-hidden="true"
                   />
                 )}
@@ -315,45 +366,61 @@ function SquadPlayerSheetBody({
                   {feedback.message}
                 </p>
               </div>
-              <button
-                type="button"
-                aria-label="Fechar aviso"
-                onClick={onDismissFeedback}
-                className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-              >
-                <X className="size-3" aria-hidden="true" />
-              </button>
+              <div className="flex items-center gap-1.5">
+                {feedback.isVersionConflict && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={onReload}
+                    className="h-7 cursor-pointer gap-1 border-tertiary/60 bg-tertiary/15 px-2 font-heading text-[10px] font-black uppercase tracking-wider text-tertiary hover:bg-tertiary/25"
+                  >
+                    <RefreshCw className="size-3" aria-hidden="true" />
+                    <span>Recarregar</span>
+                  </Button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Fechar aviso"
+                  onClick={onDismissFeedback}
+                  className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <X className="size-3" aria-hidden="true" />
+                </button>
+              </div>
             </div>
           )}
         </div>
 
-        {/* Gestão Rápida do Atleta (Camisa, Mercado, Funções, CT) */}
+        {/* Gestão Rápida do Atleta */}
         <div className="space-y-3 rounded-xl border border-border/80 bg-background/75 p-4">
           <h3 className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
             Gestão do Atleta
           </h3>
 
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-            {/* Editar Camisa em <form> com suporte a Enter e validação explícita */}
             <form onSubmit={handleSaveShirt} className="space-y-1.5" noValidate>
               <label
                 htmlFor="sheet-shirt-number"
                 className="inline-flex items-center gap-1 font-heading text-[10px] font-bold uppercase tracking-wider text-muted-foreground"
               >
                 <Hash className="size-3" aria-hidden="true" />
-                <span>Número da Camisa</span>
+                <span>Camisa (1–99)</span>
               </label>
               <div className="flex items-center gap-1.5">
                 <Input
+                  ref={shirtInputRef}
                   id="sheet-shirt-number"
                   type="number"
                   inputMode="numeric"
                   min={1}
                   max={99}
                   step={1}
-                  disabled={!canManage}
+                  disabled={!canManage || isSaving}
                   aria-invalid={Boolean(shirtError)}
-                  aria-describedby={shirtError ? "sheet-shirt-error" : undefined}
+                  aria-describedby={
+                    shirtError ? "sheet-shirt-number-error" : undefined
+                  }
                   value={shirtInput}
                   onChange={(e) => {
                     setShirtInput(e.target.value);
@@ -369,32 +436,31 @@ function SquadPlayerSheetBody({
                   className="h-8 cursor-pointer gap-1 border-primary/50 bg-primary/12 px-2.5 font-heading text-[10px] font-black uppercase text-primary hover:bg-primary/20 hover:text-primary disabled:opacity-45"
                 >
                   <Check className="size-3" aria-hidden="true" />
-                  <span>Salvar</span>
+                  <span>{isSaving ? "..." : "Salvar"}</span>
                 </Button>
               </div>
               {shirtError && (
                 <p
-                  id="sheet-shirt-error"
+                  id="sheet-shirt-number-error"
                   role="alert"
-                  className="font-sans text-[10px] font-medium text-tertiary"
+                  className="font-sans text-[10px] text-tertiary"
                 >
                   {shirtError}
                 </p>
               )}
             </form>
 
-            {/* Status de Mercado */}
             <div className="space-y-1.5">
               <span
                 id="sheet-market-status-label"
                 className="inline-flex items-center gap-1 font-heading text-[10px] font-bold uppercase tracking-wider text-muted-foreground"
               >
                 <Tag className="size-3" aria-hidden="true" />
-                <span>Status de Mercado</span>
+                <span>Status de Vitrine</span>
               </span>
               <Select
                 value={player.transferListing}
-                disabled={!canManage}
+                disabled={!canManage || isSaving}
                 onValueChange={(val) =>
                   onUpdateTransferListing(
                     player.id,
@@ -417,12 +483,11 @@ function SquadPlayerSheetBody({
             </div>
           </div>
 
-          {/* Atalhos de Funções em Campo */}
           {canManage && starterSlot && (
             <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-3">
               <button
                 type="button"
-                disabled={isCaptain}
+                disabled={isCaptain || isSaving}
                 onClick={() => onUpdateSetPiece("captain", player.id)}
                 className={cn(
                   "cursor-pointer rounded-md border px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default",
@@ -431,11 +496,11 @@ function SquadPlayerSheetBody({
                     : "border-border/80 bg-card text-muted-foreground hover:border-quaternary/50 hover:text-quaternary",
                 )}
               >
-                {isCaptain ? "★ Capitão Atual" : "Definir Capitão"}
+                {isCaptain ? "★ Capitão" : "Definir Capitão"}
               </button>
               <button
                 type="button"
-                disabled={isFreeKickTaker}
+                disabled={isFreeKickTaker || isSaving}
                 onClick={() => onUpdateSetPiece("shortFreeKick", player.id)}
                 className={cn(
                   "cursor-pointer rounded-md border px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default",
@@ -444,11 +509,11 @@ function SquadPlayerSheetBody({
                     : "border-border/80 bg-card text-muted-foreground hover:border-secondary/50 hover:text-secondary",
                 )}
               >
-                {isFreeKickTaker ? "Cobrador de Faltas" : "Bater Faltas"}
+                {isFreeKickTaker ? "Faltas Curtas" : "Bater Faltas"}
               </button>
               <button
                 type="button"
-                disabled={isPenaltyTaker}
+                disabled={isPenaltyTaker || isSaving}
                 onClick={() => onUpdateSetPiece("penalty", player.id)}
                 className={cn(
                   "cursor-pointer rounded-md border px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default",
@@ -457,17 +522,33 @@ function SquadPlayerSheetBody({
                     : "border-border/80 bg-card text-muted-foreground hover:border-primary/50 hover:text-primary",
                 )}
               >
-                {isPenaltyTaker ? "Cobrador de Pênaltis" : "Bater Pênaltis"}
+                {isPenaltyTaker ? "Pênaltis" : "Bater Pênaltis"}
               </button>
             </div>
           )}
 
-          {/* Atalho para Treinos */}
+          {/* Instrução Individual 364B quando for Titular (reutiliza componente DRY) */}
+          {starterSlot && (
+            <div className="space-y-2.5 border-t border-border/60 pt-3">
+              <div className="flex items-center gap-1 font-heading text-[10px] font-bold uppercase tracking-widest text-secondary">
+                <Compass className="size-3" aria-hidden="true" />
+                <span>Instruções PES 6 ({activePlan.shortLabel})</span>
+              </div>
+              <SquadSlotInstructions
+                slot={starterSlot}
+                playerLabel={player.name}
+                canManage={canManage}
+                isSaving={isSaving}
+                compact
+                onToggleAttackArrow={onToggleAttackArrow}
+                onUpdateDefenseMentality={onUpdateDefenseMentality}
+              />
+            </div>
+          )}
+
           <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-3">
             <span className="font-sans text-[11px] text-muted-foreground">
-              {player.isTrainingActive
-                ? `Em evolução no CT (${player.trainingDrillLabel ?? "Ativo"})`
-                : "Evolua atributos ou desbloqueie estrelas no CT"}
+              Evolua atributos e posições no Centro de Treinamento
             </span>
             <Button
               asChild
@@ -488,31 +569,69 @@ function SquadPlayerSheetBody({
           <div className="rounded-xl border border-border/75 bg-card/65 p-3">
             <span className="inline-flex items-center gap-1 font-heading text-[9px] font-bold uppercase tracking-widest text-muted-foreground">
               <Wallet className="size-2.5 text-quaternary" aria-hidden="true" />
-              <span>Salário</span>
+              <span>Salário/Rod.</span>
             </span>
             <p className="mt-1 font-mono text-xs font-bold text-foreground tabular-nums">
-              {formatSquadCurrency(player.salary, rules.currencySymbol)}
+              {salariesEnabled
+                ? formatSquadCurrency(player.salary, currencySymbol)
+                : "Isento"}
             </p>
           </div>
           <div className="rounded-xl border border-border/75 bg-card/65 p-3">
             <span className="font-heading text-[9px] font-bold uppercase tracking-widest text-muted-foreground">
-              Valor Mercado
+              Valor Ref.
             </span>
             <p className="mt-1 font-mono text-xs font-bold text-secondary tabular-nums">
-              {formatSquadCurrency(player.marketValue, rules.currencySymbol)}
+              {formatSquadCurrency(player.marketValue, currencySymbol)}
             </p>
           </div>
           <div className="rounded-xl border border-border/75 bg-card/65 p-3">
             <span className="font-heading text-[9px] font-bold uppercase tracking-widest text-muted-foreground">
-              Multa
+              Toler. Lesão
             </span>
-            <p className="mt-1 font-mono text-xs font-bold text-foreground tabular-nums">
-              {formatSquadCurrency(player.releaseClause, rules.currencySymbol)}
+            <p className="mt-1 font-heading text-sm font-black text-foreground">
+              Grau {player.injuryTolerance}
             </p>
           </div>
         </div>
 
-        {/* Mapa de Afinidade Posicional */}
+        {/* 4 Atributos 1–8 do PES 6 */}
+        <div className="rounded-xl border border-border/80 bg-card/65 p-4">
+          <h3 className="mb-2.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+            Índices PES 6 (Escala 1–8)
+          </h3>
+          <div className="grid grid-cols-2 gap-2.5">
+            {PES6_ATTR8_META.map((item) => {
+              const val = player.attributes8[item.key];
+              const delta = val - player.baseAttributes8[item.key];
+              return (
+                <div
+                  key={item.key}
+                  className="flex items-center justify-between rounded-lg border border-border/70 bg-background/60 px-3 py-2"
+                >
+                  <span className="font-sans text-[11px] text-muted-foreground">
+                    {item.label}
+                  </span>
+                  <span className="font-mono text-xs font-black text-foreground tabular-nums">
+                    {val}/8
+                    {delta !== 0 && (
+                      <span
+                        className={cn(
+                          "ml-1 text-[10px]",
+                          delta > 0 ? "text-primary" : "text-tertiary",
+                        )}
+                      >
+                        {delta > 0 ? `+${delta}` : delta}
+                      </span>
+                    )}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Posições Compatíveis */}
         <div className="space-y-2 rounded-xl border border-border/80 bg-card/65 p-4">
           <h3 className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
             Posições Compatíveis (PES 6)
@@ -553,30 +672,29 @@ function SquadPlayerSheetBody({
                 className="inline-flex items-center gap-1 rounded-md border border-quaternary/45 bg-quaternary/12 px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider text-quaternary"
               >
                 <Star className="size-3 fill-current" aria-hidden="true" />
-                <span>{PES6_SPECIAL_SKILL_MAP[skillId]?.label ?? skillId}</span>
+                <span>{PES6_SPECIAL_SKILL_LABELS[skillId] ?? skillId}</span>
               </span>
             ))}
             {player.specialSkills.length === 0 && (
               <p className="font-sans text-xs text-muted-foreground">
-                Nenhuma estrela especial desbloqueada ainda.
+                Nenhuma estrela especial desbloqueada.
               </p>
             )}
           </div>
         </div>
 
-        {/* Raio-X Completo de Atributos PES 6 */}
+        {/* 26 Atributos Técnicos 1–99 do PES 6 */}
         <div className="space-y-3">
           <h3 className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-            Atributos Técnicos PES 6
+            Atributos Técnicos PES 6 (26 × 1–99)
           </h3>
 
           <div className="space-y-2.5">
-            {PES6_ATTRIBUTE_GROUPS.map((group) => {
-              const groupAttrs = PES6_ATTRIBUTES_CATALOG.filter(
-                (attr) => attr.group === group.key,
+            {PES6_ATTR99_GROUPS.map((group) => {
+              const avg = getPlayerAttr99GroupAverage(
+                player.attributes99,
+                group.key,
               );
-              const avg = getPlayerGroupAverage(player.attributes, group.key);
-
               return (
                 <div
                   key={group.key}
@@ -597,9 +715,11 @@ function SquadPlayerSheetBody({
                   </div>
 
                   <div className="grid grid-cols-1 gap-2">
-                    {groupAttrs.map((attr) => {
-                      const val = player.attributes[attr.key];
+                    {group.attrs.map((attr) => {
+                      const val = player.attributes99[attr.key];
+                      const delta = val - player.baseAttributes99[attr.key];
                       const ratingStyle = getRatingStyle(val);
+                      const scaleX = Math.max(0, Math.min(1, val / 99));
                       return (
                         <div key={attr.key} className="space-y-1">
                           <div className="flex items-center justify-between text-[11px]">
@@ -613,6 +733,18 @@ function SquadPlayerSheetBody({
                               )}
                             >
                               {val}
+                              {delta !== 0 && (
+                                <span
+                                  className={cn(
+                                    "ml-1 text-[10px]",
+                                    delta > 0
+                                      ? "text-primary"
+                                      : "text-tertiary",
+                                  )}
+                                >
+                                  {delta > 0 ? `+${delta}` : delta}
+                                </span>
+                              )}
                             </span>
                           </div>
                           <div
@@ -624,7 +756,7 @@ function SquadPlayerSheetBody({
                                 "h-full w-full origin-left rounded-full",
                                 ratingStyle.bg,
                               )}
-                              style={{ transform: `scaleX(${val / 99})` }}
+                              style={{ transform: `scaleX(${scaleX})` }}
                             />
                           </div>
                         </div>
