@@ -7,8 +7,9 @@ import {
   Banknote,
   Building2,
   Calculator,
+  Calendar,
   Coins,
-  FastForward,
+  Eye,
   Gavel,
   Landmark,
   LayoutDashboard,
@@ -26,14 +27,25 @@ import {
   AvatarImage,
 } from "@repo/ui/components/ui/avatar";
 import { Button } from "@repo/ui/components/ui/button";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@repo/ui/components/ui/select";
 import { cn } from "@repo/ui/lib/utils";
 import { useActiveFederation } from "../../../../../../components/active-federation-provider";
+import type {
+  FederationFinancesOverviewApiResponse,
+  FinanceSeasonOptionApi,
+  LeagueClubFinanceRowApi,
+} from "../../../../../../lib/finances.api";
 import {
   getFederationInitials,
   getSafeImageUrl,
 } from "../../../_components/federation-types";
-import type { OnboardingClub } from "../../../_shared/club-assignment";
-import type { FederationOnboardingScenario } from "../../onboarding/_components/onboarding-mock-data";
+import type { FinanceRole } from "../../../../../../types/finances";
 import {
   FINANCE_VIEW_DESCRIPTORS,
   formatFinanceCompact,
@@ -43,6 +55,7 @@ import {
   type FinanceViewTab,
   type LedgerBalanceSummary,
 } from "./finance-engine";
+import type { ActiveInspectedClubInfo } from "./use-federation-finances";
 
 const TAB_ICONS: Record<FinanceViewTab, LucideIcon> = {
   overview: TrendingUp,
@@ -53,61 +66,90 @@ const TAB_ICONS: Record<FinanceViewTab, LucideIcon> = {
 };
 
 interface FinancesHeaderProps {
-  scenario: FederationOnboardingScenario;
-  activeClub: OnboardingClub | null;
+  federation: FederationFinancesOverviewApiResponse["federation"];
+  seasons: FinanceSeasonOptionApi[];
+  selectedSeasonId: string | null;
+  onSelectSeason: (seasonId: string | null) => void;
+  activeSeasonName: string;
+  inspectableClubs: LeagueClubFinanceRowApi[];
+  totalClubsCount: number;
+  activeClub: ActiveInspectedClubInfo | null;
+  selectedClubId: string | null;
+  onSelectClub: (clubId: string) => void;
+  viewerRole: FinanceRole;
+  viewerClubId: string | null;
+  isViewingOtherClub: boolean;
   policy: FederationFinancePolicy;
   financeState: ClubFinanceState | null;
   balances: LedgerBalanceSummary | null;
   payroll: ClubPayrollSummary | null;
   activeTab: FinanceViewTab;
   onSelectTab: (tab: FinanceViewTab) => void;
-  isMemberOfFederation: boolean;
+  hasLedgerError?: boolean;
   isDraftLocked: boolean;
-  isStaffOrAdmin: boolean;
+  canWriteTreasury: boolean;
   isEconomyFrozen: boolean;
+  isMutating: boolean;
   onOpenAdjustmentDialog: () => void;
-  onOpenSettlementDialog: () => void;
+  onOpenPayrollDialog: () => void;
 }
 
 export function FinancesHeader({
-  scenario,
+  federation,
+  seasons,
+  selectedSeasonId,
+  onSelectSeason,
+  activeSeasonName,
+  inspectableClubs,
+  totalClubsCount,
   activeClub,
+  selectedClubId,
+  onSelectClub,
+  viewerRole,
+  viewerClubId,
+  isViewingOtherClub,
   policy,
   financeState,
   balances,
   payroll,
   activeTab,
   onSelectTab,
-  isMemberOfFederation,
+  hasLedgerError = false,
   isDraftLocked,
-  isStaffOrAdmin,
+  canWriteTreasury,
   isEconomyFrozen,
+  isMutating,
   onOpenAdjustmentDialog,
-  onOpenSettlementDialog,
+  onOpenPayrollDialog,
 }: FinancesHeaderProps) {
   const { selectFederation } = useActiveFederation();
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
 
   const safeAvatarUrl = getSafeImageUrl(
-    activeClub?.logoUrl || scenario.logo,
+    activeClub?.logoUrl || federation.logoUrl || undefined,
   );
   const avatarFallback = activeClub
     ? activeClub.abbreviation
-    : getFederationInitials(scenario.federationName);
+    : getFederationInitials(federation.name);
 
-  const canOperateTreasury =
-    isStaffOrAdmin &&
+  const canOperateAdjustment =
+    canWriteTreasury &&
     policy.economyEnabled &&
+    policy.manualAdminAdjustmentEnabled &&
     !isDraftLocked &&
     !isEconomyFrozen &&
     Boolean(activeClub && financeState);
 
-  const canSettleRound =
-    canOperateTreasury &&
-    Boolean(
-      financeState &&
-        financeState.currentRoundNumber < policy.totalSeasonRounds,
-    );
+  const canBillPayroll =
+    canWriteTreasury &&
+    policy.economyEnabled &&
+    !isDraftLocked &&
+    (policy.salariesEnabled ||
+      policy.fixedRoundRevenueEnabled ||
+      policy.negativeBalanceRoundFineEnabled);
+
+  const showClubSelector = inspectableClubs.length > 1;
+  const showSeasonSelector = seasons.length > 1;
 
   const handleTabKeyDown = (
     event: KeyboardEvent<HTMLButtonElement>,
@@ -151,23 +193,17 @@ export function FinancesHeader({
             <span>Federações</span>
           </Link>
           <span aria-hidden="true">/</span>
-          {isMemberOfFederation ? (
-            <button
-              type="button"
-              onClick={() =>
-                selectFederation(scenario.federationId, {
-                  navigateTo: "dashboard",
-                })
-              }
-              className="cursor-pointer font-heading font-bold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              {scenario.federationName}
-            </button>
-          ) : (
-            <span className="font-heading font-bold uppercase tracking-wider text-muted-foreground">
-              {scenario.federationName}
-            </span>
-          )}
+          <button
+            type="button"
+            onClick={() =>
+              selectFederation(federation.id, {
+                navigateTo: "dashboard",
+              })
+            }
+            className="cursor-pointer font-heading font-bold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            {federation.name}
+          </button>
           <span aria-hidden="true">/</span>
           <span
             aria-current="page"
@@ -184,7 +220,7 @@ export function FinancesHeader({
             size="sm"
             className="h-8 gap-1.5 border-border/80 bg-bento-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:bg-card hover:text-primary"
           >
-            <Link href={`/app/federations/${scenario.federationId}/squad`}>
+            <Link href={`/app/federations/${federation.id}/squad`}>
               <Shirt className="size-3.5 text-primary" aria-hidden="true" />
               <span>Elenco</span>
             </Link>
@@ -195,7 +231,7 @@ export function FinancesHeader({
             size="sm"
             className="h-8 gap-1.5 border-border/80 bg-bento-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:bg-card hover:text-secondary"
           >
-            <Link href={`/app/federations/${scenario.federationId}/market`}>
+            <Link href={`/app/federations/${federation.id}/market`}>
               <Gavel className="size-3.5 text-secondary" aria-hidden="true" />
               <span>Mercado</span>
             </Link>
@@ -238,7 +274,7 @@ export function FinancesHeader({
                     alt={
                       activeClub
                         ? `Escudo de ${activeClub.name}`
-                        : `Escudo de ${scenario.federationName}`
+                        : `Escudo de ${federation.name}`
                     }
                     className={
                       activeClub ? "object-contain p-1.5" : "object-cover"
@@ -289,7 +325,7 @@ export function FinancesHeader({
                   </span>
 
                   <span className="rounded-sm border border-border/80 bg-background/75 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground">
-                    {scenario.seasonLabel}
+                    {activeSeasonName}
                   </span>
 
                   <span className="inline-flex items-center gap-1 rounded-sm border border-border/80 bg-background/75 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
@@ -304,6 +340,13 @@ export function FinancesHeader({
                     <span className="inline-flex items-center gap-1 rounded-sm border border-primary/30 bg-background/75 px-2 py-0.5 font-mono text-[10px] font-semibold text-primary">
                       <Lock className="size-2.5" aria-hidden="true" />
                       <span>Append-Only</span>
+                    </span>
+                  )}
+
+                  {viewerRole === "commissioner" && (
+                    <span className="inline-flex items-center gap-1 rounded-sm border border-secondary/40 bg-secondary/12 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider text-secondary">
+                      <Eye className="size-2.5" aria-hidden="true" />
+                      <span>Comissário • Leitura</span>
                     </span>
                   )}
                 </div>
@@ -331,7 +374,7 @@ export function FinancesHeader({
                       Panorama financeiro, regras econômicas e tesouraria
                       oficial da federação{" "}
                       <strong className="text-foreground">
-                        {scenario.federationName}
+                        {federation.name}
                       </strong>
                       .
                     </>
@@ -340,7 +383,7 @@ export function FinancesHeader({
               </div>
             </div>
 
-            {/* Pílulas de Telemetria + Ações de Tesouraria Staff */}
+            {/* Pílulas de Telemetria + Ações de Tesouraria (owner/admin) */}
             <div className="flex shrink-0 flex-col items-start gap-2 lg:items-end">
               {balances && payroll && (
                 <div className="flex flex-wrap gap-1.5 lg:justify-end">
@@ -402,13 +445,14 @@ export function FinancesHeader({
                 </div>
               )}
 
-              {canOperateTreasury && (
+              {(canOperateAdjustment || canBillPayroll) && (
                 <div className="flex flex-wrap items-center gap-2 pt-0.5">
-                  {policy.manualAdminAdjustmentEnabled && (
+                  {canOperateAdjustment && (
                     <Button
                       type="button"
                       size="sm"
                       variant="outline"
+                      disabled={isMutating}
                       onClick={onOpenAdjustmentDialog}
                       className="h-8 cursor-pointer gap-1.5 border-quaternary/50 bg-quaternary/10 px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-quaternary hover:bg-quaternary/20 hover:text-quaternary"
                     >
@@ -417,21 +461,16 @@ export function FinancesHeader({
                     </Button>
                   )}
 
-                  {canSettleRound && (
+                  {canBillPayroll && (
                     <Button
                       type="button"
                       size="sm"
-                      onClick={onOpenSettlementDialog}
+                      disabled={isMutating}
+                      onClick={onOpenPayrollDialog}
                       className="h-8 cursor-pointer gap-1.5 bg-primary px-3 font-heading text-[10px] font-black uppercase tracking-widest text-primary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_24%,transparent)] hover:bg-primary/90 hover:text-primary-foreground"
                     >
-                      <FastForward className="size-3.5" aria-hidden="true" />
-                      <span>
-                        Fechar Rodada{" "}
-                        {String((financeState?.currentRoundNumber ?? 0) + 1).padStart(
-                          2,
-                          "0",
-                        )}
-                      </span>
+                      <Banknote className="size-3.5" aria-hidden="true" />
+                      <span>Cobrar Folha</span>
                     </Button>
                   )}
                 </div>
@@ -439,8 +478,93 @@ export function FinancesHeader({
             </div>
           </div>
 
+          {/* Seletores de Clube Inspecionado + Temporada (FIN-LED-08) */}
+          {(showClubSelector || showSeasonSelector || isViewingOtherClub) &&
+            policy.economyEnabled && (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border/75 bg-background/60 px-3.5 py-2.5">
+                <div className="flex flex-wrap items-center gap-3">
+                  {showClubSelector && (
+                    <div className="flex items-center gap-2">
+                      <span className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                        Clube:
+                      </span>
+                      <Select
+                        value={selectedClubId ?? ""}
+                        onValueChange={onSelectClub}
+                      >
+                        <SelectTrigger
+                          aria-label="Selecionar clube para inspecionar finanças"
+                          className="h-8 min-w-[210px] border-border/80 bg-card text-xs font-medium"
+                        >
+                          <SelectValue placeholder="Selecione um clube" />
+                        </SelectTrigger>
+                        <SelectContent className="border-border/85 bg-popover text-popover-foreground">
+                          {inspectableClubs.map((club) => (
+                            <SelectItem key={club.clubId} value={club.clubId}>
+                              {club.clubName} ({club.divisionName})
+                              {club.isCurrentUserClub ? " • Seu Clube" : ""}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+
+                  {showSeasonSelector && (
+                    <div className="flex items-center gap-2">
+                      <Calendar
+                        className="size-3.5 text-secondary"
+                        aria-hidden="true"
+                      />
+                      <span className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                        Temporada:
+                      </span>
+                      <Select
+                        value={selectedSeasonId ?? "all"}
+                        onValueChange={(value) =>
+                          onSelectSeason(value === "all" ? null : value)
+                        }
+                      >
+                        <SelectTrigger
+                          aria-label="Filtrar lançamentos por temporada"
+                          className="h-8 min-w-[180px] border-border/80 bg-card text-xs font-medium"
+                        >
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent className="border-border/85 bg-popover text-popover-foreground">
+                          <SelectItem value="all">
+                            Histórico Contínuo (Todas)
+                          </SelectItem>
+                          {seasons.map((season) => (
+                            <SelectItem key={season.id} value={season.id}>
+                              T{season.number} • {season.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  )}
+                </div>
+
+                {isViewingOtherClub && viewerClubId && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() => onSelectClub(viewerClubId)}
+                    className="h-7 cursor-pointer border-primary/45 bg-primary/10 px-2.5 font-heading text-[10px] font-bold uppercase tracking-wider text-primary hover:bg-primary/20 hover:text-primary"
+                  >
+                    Voltar ao Meu Clube
+                  </Button>
+                )}
+              </div>
+            )}
+
           {/* Barra de Abas */}
-          {policy.economyEnabled && !isDraftLocked && activeClub && (
+          {policy.economyEnabled &&
+            !isDraftLocked &&
+            !hasLedgerError &&
+            activeClub && (
             <div className="flex flex-col gap-3 border-t border-border/70 pt-3.5 sm:flex-row sm:items-center sm:justify-between">
               <div
                 role="tablist"
@@ -456,7 +580,7 @@ export function FinancesHeader({
                       : item.key === "payroll"
                         ? `${payroll?.totalPlayersCount ?? 0}`
                         : item.key === "league"
-                          ? String(scenario.clubs.length)
+                          ? String(totalClubsCount)
                           : null;
 
                   return (

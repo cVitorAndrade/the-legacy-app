@@ -1,10 +1,14 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useState } from "react";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { useForm } from "react-hook-form";
+import z from "zod";
 import {
   AlertTriangle,
   CheckCircle2,
   Fingerprint,
+  Loader2,
   Lock,
   ReceiptText,
   RotateCcw,
@@ -21,26 +25,47 @@ import {
 } from "@repo/ui/components/ui/sheet";
 import { cn } from "@repo/ui/lib/utils";
 import {
+  FINANCE_MAX_DESCRIPTION_LENGTH,
+  FINANCE_MIN_DESCRIPTION_LENGTH,
+} from "../../../../../../types/finances";
+import {
   formatFinanceCurrency,
   formatLedgerTimestampBr,
   formatSignedFinanceCurrency,
-  LEDGER_CATEGORY_META,
+  getLedgerCategoryMeta,
   type FederationFinancePolicy,
-  type FinanceActionResult,
   type FinancialLedgerEntry,
   type LedgerBalanceSummary,
 } from "./finance-engine";
+import type { FinanceAsyncActionOutcome } from "./use-federation-finances";
+
+const reverseEntrySchema = z.object({
+  reason: z
+    .string()
+    .trim()
+    .min(
+      FINANCE_MIN_DESCRIPTION_LENGTH,
+      `Informe uma justificativa clara (mínimo ${FINANCE_MIN_DESCRIPTION_LENGTH} caracteres).`,
+    )
+    .max(
+      FINANCE_MAX_DESCRIPTION_LENGTH,
+      `A justificativa deve ter no máximo ${FINANCE_MAX_DESCRIPTION_LENGTH} caracteres.`,
+    ),
+});
+
+type ReverseEntryFormValues = z.infer<typeof reverseEntrySchema>;
 
 interface FinanceEntrySheetProps {
   entry: FinancialLedgerEntry | null;
   policy: FederationFinancePolicy | null;
   balances: LedgerBalanceSummary | null;
   canReverse: boolean;
+  isSubmitting: boolean;
   onClose: () => void;
   onReverseEntry: (
     targetEntryId: string,
     reason: string,
-  ) => FinanceActionResult;
+  ) => Promise<FinanceAsyncActionOutcome>;
 }
 
 export function FinanceEntrySheet({
@@ -48,6 +73,7 @@ export function FinanceEntrySheet({
   policy,
   balances,
   canReverse,
+  isSubmitting,
   onClose,
   onReverseEntry,
 }: FinanceEntrySheetProps) {
@@ -57,37 +83,62 @@ export function FinanceEntrySheet({
     policy: FederationFinancePolicy;
     balances: LedgerBalanceSummary;
   } | null>(null);
-  const [reverseReason, setReverseReason] = useState("");
-  const [reverseError, setReverseError] = useState<string | null>(null);
+  const [awaitingFinalConfirm, setAwaitingFinalConfirm] = useState(false);
+  const [serverError, setServerError] = useState<string | null>(null);
+
+  const {
+    register,
+    handleSubmit,
+    reset,
+    setError,
+    formState: { errors },
+  } = useForm<ReverseEntryFormValues>({
+    resolver: zodResolver(reverseEntrySchema),
+    defaultValues: { reason: "" },
+  });
+
+  const entryId = entry?.id ?? null;
 
   useEffect(() => {
     if (entry && policy && balances) {
       setCached({ entry, policy, balances });
-      setReverseReason("");
-      setReverseError(null);
     }
   }, [entry, policy, balances]);
+
+  // Reseta o formulário apenas quando muda o lançamento inspecionado (evita apagar digitação em re-renders)
+  useEffect(() => {
+    reset({ reason: "" });
+    setAwaitingFinalConfirm(false);
+    setServerError(null);
+  }, [entryId, reset]);
 
   const displayed =
     entry && policy && balances ? { entry, policy, balances } : cached;
 
-  const handleSubmitReverse = (e: FormEvent) => {
-    e.preventDefault();
-    if (!displayed) return;
-    const clean = reverseReason.trim();
-    if (clean.length < 4) {
-      setReverseError(
-        "Informe uma justificativa clara (mínimo 4 caracteres) para registrar o estorno.",
-      );
+  const onValidSubmit = async (values: ReverseEntryFormValues) => {
+    if (!displayed || isSubmitting) return;
+    setServerError(null);
+
+    // Passo explícito de confirmação para ação irreversível (estados-de-interface.md)
+    if (!awaitingFinalConfirm) {
+      setAwaitingFinalConfirm(true);
       return;
     }
-    const result = onReverseEntry(displayed.entry.id, clean);
+
+    const result = await onReverseEntry(displayed.entry.id, values.reason);
     if (!result.ok) {
-      setReverseError(result.message);
+      if (result.code === "INVALID_REASON") {
+        setError("reason", { type: "server", message: result.message });
+        setAwaitingFinalConfirm(false);
+      } else {
+        setServerError(result.message);
+      }
       return;
     }
-    setReverseReason("");
-    setReverseError(null);
+
+    reset({ reason: "" });
+    setAwaitingFinalConfirm(false);
+    setServerError(null);
     onClose();
   };
 
@@ -95,7 +146,7 @@ export function FinanceEntrySheet({
     <Sheet
       open={isOpen}
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !isSubmitting) onClose();
       }}
     >
       {displayed && (
@@ -112,7 +163,7 @@ export function FinanceEntrySheet({
                 </span>
               </span>
               <span className="rounded-sm border border-border/80 bg-background/75 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
-                {LEDGER_CATEGORY_META[displayed.entry.category].label}
+                {getLedgerCategoryMeta(displayed.entry.category).label}
               </span>
             </div>
 
@@ -129,7 +180,11 @@ export function FinanceEntrySheet({
             <div className="rounded-xl border border-border/80 bg-background/70 p-4 tabular-nums">
               <div className="flex items-baseline justify-between gap-2">
                 <span className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-                  Movimentação ({displayed.entry.direction === "credit" ? "Crédito" : "Débito"})
+                  Movimentação (
+                  {displayed.entry.direction === "credit"
+                    ? "Crédito"
+                    : "Débito"}
+                  )
                 </span>
                 <span
                   className={cn(
@@ -152,9 +207,11 @@ export function FinanceEntrySheet({
                 </span>
                 <span className="font-mono font-bold text-foreground">
                   {formatFinanceCurrency(
-                    displayed.balances.runningBalanceById.get(
-                      displayed.entry.id,
-                    ) ?? 0,
+                    displayed.entry.runningBalance ??
+                      displayed.balances.runningBalanceById.get(
+                        displayed.entry.id,
+                      ) ??
+                      0,
                     displayed.policy.currencySymbol,
                   )}
                 </span>
@@ -176,7 +233,8 @@ export function FinanceEntrySheet({
             </div>
 
             {/* Status de Estorno */}
-            {displayed.balances.reversedEntryIds.has(displayed.entry.id) && (
+            {(displayed.entry.isReversed ||
+              displayed.balances.reversedEntryIds.has(displayed.entry.id)) && (
               <div className="flex items-start gap-2.5 rounded-xl border border-quaternary/50 bg-quaternary/12 p-3.5 text-xs">
                 <RotateCcw
                   className="mt-0.5 size-4 shrink-0 text-quaternary"
@@ -269,13 +327,14 @@ export function FinanceEntrySheet({
               </dl>
             </section>
 
-            {/* Fluxo de Estorno para Staff/Admin */}
+            {/* Fluxo de Estorno para owner/admin com confirmação explícita em 2 etapas */}
             {canReverse &&
               displayed.entry.category !== "opening_balance" &&
               displayed.entry.category !== "reversal" &&
+              !displayed.entry.isReversed &&
               !displayed.balances.reversedEntryIds.has(displayed.entry.id) && (
                 <form
-                  onSubmit={handleSubmitReverse}
+                  onSubmit={handleSubmit(onValidSubmit)}
                   className="space-y-3 rounded-xl border border-quaternary/45 bg-quaternary/8 p-4"
                 >
                   <div className="flex items-start gap-2">
@@ -305,21 +364,66 @@ export function FinanceEntrySheet({
                       htmlFor="reverse-reason-input"
                       className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground"
                     >
-                      Justificativa Obrigatória
+                      Justificativa Obrigatória ({FINANCE_MIN_DESCRIPTION_LENGTH}
+                      –{FINANCE_MAX_DESCRIPTION_LENGTH} caracteres)
                     </Label>
                     <Input
                       id="reverse-reason-input"
-                      value={reverseReason}
-                      onChange={(e) => {
-                        setReverseReason(e.target.value);
-                        if (reverseError) setReverseError(null);
-                      }}
-                      placeholder="Ex.: Súmula corrigida pela comissão arbitral"
+                      disabled={isSubmitting}
+                      aria-invalid={Boolean(errors.reason) || undefined}
+                      aria-describedby={
+                        errors.reason ? "reverse-reason-error" : undefined
+                      }
+                      placeholder="Ex.: Correção de lançamento aprovada pela administração"
                       className="h-9 border-border/80 bg-background/85 text-xs"
+                      {...register("reason", {
+                        onChange: () => {
+                          if (awaitingFinalConfirm) {
+                            setAwaitingFinalConfirm(false);
+                          }
+                          if (serverError) setServerError(null);
+                        },
+                      })}
                     />
+                    {errors.reason && (
+                      <p
+                        id="reverse-reason-error"
+                        role="alert"
+                        className="flex items-center gap-1.5 font-sans text-[11px] text-tertiary"
+                      >
+                        <AlertTriangle
+                          className="size-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>{errors.reason.message}</span>
+                      </p>
+                    )}
                   </div>
 
-                  {reverseError && (
+                  {awaitingFinalConfirm && (
+                    <div
+                      role="status"
+                      className="rounded-lg border border-tertiary/50 bg-tertiary/10 p-3 text-[11px] text-foreground"
+                    >
+                      <p className="font-heading font-black uppercase tracking-wider text-tertiary">
+                        Ação Irreversível — Confirme o Estorno
+                      </p>
+                      <p className="mt-1 font-sans text-muted-foreground">
+                        Um estorno gravado no ledger append-only não pode ser
+                        apagado nem estornado novamente. Clique em confirmar
+                        para registrar{" "}
+                        <strong className="font-mono text-foreground">
+                          {formatSignedFinanceCurrency(
+                            -displayed.entry.signedAmount,
+                            displayed.policy.currencySymbol,
+                          )}
+                        </strong>
+                        .
+                      </p>
+                    </div>
+                  )}
+
+                  {serverError && (
                     <p
                       role="alert"
                       className="flex items-center gap-1.5 font-sans text-[11px] text-tertiary"
@@ -328,18 +432,50 @@ export function FinanceEntrySheet({
                         className="size-3.5 shrink-0"
                         aria-hidden="true"
                       />
-                      <span>{reverseError}</span>
+                      <span>{serverError}</span>
                     </p>
                   )}
 
-                  <Button
-                    type="submit"
-                    variant="outline"
-                    className="h-9 w-full cursor-pointer gap-1.5 border-quaternary/60 bg-quaternary/15 font-heading text-[11px] font-black uppercase tracking-widest text-quaternary hover:bg-quaternary/25 hover:text-quaternary"
-                  >
-                    <RotateCcw className="size-3.5" aria-hidden="true" />
-                    <span>Confirmar Estorno Imutável</span>
-                  </Button>
+                  <div className="flex items-center gap-2">
+                    {awaitingFinalConfirm && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        disabled={isSubmitting}
+                        onClick={() => setAwaitingFinalConfirm(false)}
+                        className="h-9 cursor-pointer border-border/80 bg-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest"
+                      >
+                        Voltar
+                      </Button>
+                    )}
+                    <Button
+                      type="submit"
+                      variant="outline"
+                      disabled={isSubmitting}
+                      className={cn(
+                        "h-9 flex-1 cursor-pointer gap-1.5 font-heading text-[11px] font-black uppercase tracking-widest",
+                        awaitingFinalConfirm
+                          ? "border-tertiary/65 bg-tertiary/20 text-tertiary hover:bg-tertiary/30 hover:text-tertiary"
+                          : "border-quaternary/60 bg-quaternary/15 text-quaternary hover:bg-quaternary/25 hover:text-quaternary",
+                      )}
+                    >
+                      {isSubmitting ? (
+                        <Loader2
+                          className="size-3.5 motion-safe:animate-spin"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <RotateCcw className="size-3.5" aria-hidden="true" />
+                      )}
+                      <span>
+                        {isSubmitting
+                          ? "Registrando Estorno..."
+                          : awaitingFinalConfirm
+                            ? "Confirmar Estorno Irreversível"
+                            : "Revisar Estorno"}
+                      </span>
+                    </Button>
+                  </div>
                 </form>
               )}
           </div>
