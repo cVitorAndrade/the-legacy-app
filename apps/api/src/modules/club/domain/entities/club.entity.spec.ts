@@ -75,6 +75,7 @@ describe('Club, SeasonClub & ClubPlayer Entities', () => {
       isPreAllocated: true,
       isOnLoan: true,
       loanFromClubId: 'club-origin',
+      transferListing: 'for_sale',
       closingOverall: 88,
       closingAge: 26,
     });
@@ -82,8 +83,21 @@ describe('Club, SeasonClub & ClubPlayer Entities', () => {
     expect(cp.isPreAllocated).toBe(true);
     expect(cp.isOnLoan).toBe(true);
     expect(cp.loanFromClubId).toBe('club-origin');
+    expect(cp.transferListing).toBe('for_sale');
     expect(cp.closingOverall).toBe(88);
     expect(cp.closingAge).toBe(26);
+
+    expect(
+      () =>
+        new ClubPlayer({
+          federationId: 'fed-1',
+          seasonId: 'season-1',
+          clubId: 'club-1',
+          playerId: 'player-1',
+          shirtNumber: 10,
+          transferListing: 'invalid_listing' as unknown as 'none',
+        }),
+    ).toThrow(DomainError);
 
     expect(
       () =>

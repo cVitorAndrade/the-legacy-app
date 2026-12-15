@@ -3,9 +3,9 @@
 import Link from "next/link";
 import {
   AlertTriangle,
-  CheckCircle2,
   Compass,
   Crown,
+  Gamepad2,
   Gavel,
   History,
   Layers,
@@ -27,30 +27,25 @@ import {
   getPlayerPositionStyle,
   getRatingTextColor,
 } from "../../../../../../lib/utils";
+import type {
+  Pes6TeamSettingLevel,
+  SquadTeamSettings364BApi,
+} from "../../../../../../types/squad";
 import {
   computeSquadKpiSummary,
-  FORMATION_MAP,
   GAME_PLAN_META,
   getSetPieceRoleTopStatHint,
-  PES6_QUICK_STRATEGIES,
+  isCenterBackRoleCode,
+  PES6_QUICK_STRATEGY_BUTTONS,
+  PES6_QUICK_STRATEGY_OPTIONS,
+  PES6_TEAM_SETTINGS_META,
   SET_PIECE_ROLE_LABELS,
-  TACTICAL_BUILDUP_LABELS,
-  TACTICAL_LINE_LABELS,
-  TACTICAL_MENTALITY_LABELS,
-  TACTICAL_PRESSING_LABELS,
   type ClubSquadState,
   type GamePlanId,
-  type Pes6QuickStrategyId,
   type SectorDepthEntry,
   type SetPieceRoleKey,
-  type SquadFederationRules,
-  type SquadGamePlan,
+  type SquadGamePlanUi,
   type SquadPlayer,
-  type TacticalBuildUp,
-  type TacticalInstructions,
-  type TacticalLineHeight,
-  type TacticalMentality,
-  type TacticalPressing,
 } from "./squad-engine";
 
 const SET_PIECE_KEYS: readonly SetPieceRoleKey[] = [
@@ -65,14 +60,17 @@ const SET_PIECE_KEYS: readonly SetPieceRoleKey[] = [
 interface SquadStrategyViewProps {
   federationId: string;
   squadState: ClubSquadState;
-  activePlan: SquadGamePlan;
-  rules: SquadFederationRules;
+  activePlan: SquadGamePlanUi;
   sectorDepth: SectorDepthEntry[];
   canManage: boolean;
+  isSaving: boolean;
   onSwitchPlan: (planId: GamePlanId) => void;
   onUpdateSetPiece: (role: SetPieceRoleKey, playerId: string) => void;
   onAutoAssignSetPieces: () => void;
-  onUpdateInstructions: (patch: Partial<TacticalInstructions>) => void;
+  onUpdateTeamSettings: (patch: Partial<SquadTeamSettings364BApi>) => void;
+  onUpdateQuickStrategy: (buttonIndex: 0 | 1 | 2 | 3, code: number) => void;
+  onUpdateCbOverlap: (starterIndex: number) => void;
+  onUpdateStrategyAuto: (strategyAuto: boolean) => void;
   onJumpToPitch: () => void;
 }
 
@@ -87,53 +85,271 @@ export function SquadStrategyView({
   federationId,
   squadState,
   activePlan,
-  rules,
   sectorDepth,
   canManage,
+  isSaving,
   onSwitchPlan,
   onUpdateSetPiece,
   onAutoAssignSetPieces,
-  onUpdateInstructions,
+  onUpdateTeamSettings,
+  onUpdateQuickStrategy,
+  onUpdateCbOverlap,
+  onUpdateStrategyAuto,
   onJumpToPitch,
 }: SquadStrategyViewProps) {
+  const controlsDisabled = !canManage || isSaving;
   const playerMap = new Map<string, SquadPlayer>(
     squadState.players.map((p) => [p.id, p]),
   );
 
-  const starters = activePlan.slots
-    .map((slot) => (slot.playerId ? playerMap.get(slot.playerId) : undefined))
+  const starters = squadState.starterPlayerIds
+    .map((id) => playerMap.get(id))
     .filter((p): p is SquadPlayer => Boolean(p));
 
-  const toggleQuickStrategy = (strategyId: Pes6QuickStrategyId) => {
-    const current = activePlan.instructions.quickStrategies;
-    const exists = current.includes(strategyId);
-    if (exists) {
-      onUpdateInstructions({
-        quickStrategies: current.filter((id) => id !== strategyId),
-      });
-    } else if (current.length < 4) {
-      onUpdateInstructions({
-        quickStrategies: [...current, strategyId],
-      });
-    }
-  };
+  const cbEligibleSlots = activePlan.slots.filter(
+    (slot) =>
+      slot.slotIndex >= 1 &&
+      slot.slotIndex <= 10 &&
+      isCenterBackRoleCode(slot.roleCode) &&
+      slot.playerId !== null,
+  );
 
   return (
     <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-      {/* Coluna Principal: Bolas Paradas + Instruções PES 6 */}
+      {/* Coluna Principal: Ajustes A/B/C + Estratégias Rápidas + Bolas Paradas */}
       <div className="space-y-5 xl:col-span-8">
-        {/* Capitão & Cobradores de Bola Parada */}
+        {/* 1. Ajustes Coletivos do Plano Ativo (PES 6: A / B / C por plano) */}
+        <section className="overflow-hidden rounded-2xl border border-border/85 bg-bento-card shadow-xl">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/75 bg-card/65 px-5 py-4">
+            <div className="flex items-center gap-2">
+              <SlidersHorizontal
+                className="size-4 text-secondary"
+                aria-hidden="true"
+              />
+              <div>
+                <h2 className="font-heading text-xs font-black uppercase tracking-widest text-foreground">
+                  Ajustes Coletivos PES 6 — {activePlan.shortLabel} (
+                  {activePlan.pes6Name})
+                </h2>
+                <p className="font-sans text-[11px] text-muted-foreground">
+                  Configurações gravadas diretamente no bloco de 82 bytes deste
+                  plano (`A`, `B` ou `C`).
+                </p>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 p-5 sm:grid-cols-2">
+            {PES6_TEAM_SETTINGS_META.map((setting) => {
+              const currentLevel = activePlan.teamSettings[setting.key];
+              return (
+                <div
+                  key={setting.key}
+                  className="space-y-2 rounded-xl border border-border/75 bg-background/65 p-3.5"
+                >
+                  <span
+                    id={`team-setting-${setting.key}`}
+                    className="block font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground"
+                  >
+                    {setting.label}
+                  </span>
+                  <div
+                    role="group"
+                    aria-labelledby={`team-setting-${setting.key}`}
+                    className="grid grid-cols-3 gap-1.5"
+                  >
+                    {(["A", "B", "C"] as Pes6TeamSettingLevel[]).map(
+                      (level) => {
+                        const isSelected = currentLevel === level;
+                        return (
+                          <button
+                            key={level}
+                            type="button"
+                            disabled={controlsDisabled}
+                            aria-pressed={isSelected}
+                            onClick={() =>
+                              onUpdateTeamSettings({ [setting.key]: level })
+                            }
+                            className={cn(
+                              "cursor-pointer rounded-lg border px-2 py-2 font-heading text-[10px] font-black uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default",
+                              isSelected
+                                ? "border-secondary/65 bg-secondary/15 text-secondary"
+                                : "border-border/75 bg-card text-muted-foreground hover:border-border hover:text-foreground",
+                            )}
+                          >
+                            {setting.levels[level]}
+                          </button>
+                        );
+                      },
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* 2. Estratégias Rápidas D-Pad PES 6 (○, ×, △, □) + CB Overlap + Auto/Manual */}
+        <section className="overflow-hidden rounded-2xl border border-border/85 bg-bento-card shadow-xl">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/75 bg-card/65 px-5 py-4">
+            <div className="flex items-center gap-2">
+              <Gamepad2 className="size-4 text-primary" aria-hidden="true" />
+              <div>
+                <h2 className="font-heading text-xs font-black uppercase tracking-widest text-foreground">
+                  Estratégias Rápidas PES 6 (Botões ○ × △ □)
+                </h2>
+                <p className="font-sans text-[11px] text-muted-foreground">
+                  Configuração do clube gravada nos offsets `+102..+107` da
+                  `.opt` (válida nos 3 planos).
+                </p>
+              </div>
+            </div>
+
+            <div
+              role="group"
+              aria-label="Modo de acionamento das estratégias"
+              className="inline-flex rounded-lg border border-border/80 bg-background/80 p-0.5"
+            >
+              <button
+                type="button"
+                disabled={controlsDisabled}
+                aria-pressed={!squadState.strategyAuto}
+                onClick={() => onUpdateStrategyAuto(false)}
+                className={cn(
+                  "cursor-pointer rounded-md px-2.5 py-1 font-heading text-[10px] font-black uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default",
+                  !squadState.strategyAuto
+                    ? "bg-primary text-primary-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                Manual
+              </button>
+              <button
+                type="button"
+                disabled={controlsDisabled}
+                aria-pressed={squadState.strategyAuto}
+                onClick={() => onUpdateStrategyAuto(true)}
+                className={cn(
+                  "cursor-pointer rounded-md px-2.5 py-1 font-heading text-[10px] font-black uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default",
+                  squadState.strategyAuto
+                    ? "bg-secondary text-secondary-foreground"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                Automático
+              </button>
+            </div>
+          </div>
+
+          <div className="space-y-4 p-5">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              {PES6_QUICK_STRATEGY_BUTTONS.map((btn) => {
+                const currentCode = squadState.quickStrategies[btn.index];
+                const meta = PES6_QUICK_STRATEGY_OPTIONS.find(
+                  (o) => o.code === currentCode,
+                );
+                return (
+                  <div
+                    key={btn.index}
+                    className="space-y-2 rounded-xl border border-border/75 bg-background/65 p-3.5"
+                  >
+                    <div className="flex items-center gap-2">
+                      <span className="flex size-6 items-center justify-center rounded-full border border-primary/50 bg-primary/12 font-mono text-xs font-black text-primary">
+                        {btn.symbol}
+                      </span>
+                      <span className="font-heading text-xs font-black uppercase tracking-wider text-foreground">
+                        {btn.label}
+                      </span>
+                    </div>
+
+                    <Select
+                      value={String(currentCode)}
+                      disabled={controlsDisabled}
+                      onValueChange={(val) =>
+                        onUpdateQuickStrategy(btn.index, Number(val))
+                      }
+                    >
+                      <SelectTrigger
+                        aria-label={`Estratégia do ${btn.label}`}
+                        className="h-9 border-border/80 bg-card text-xs font-semibold"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent className="border-border/85 bg-popover text-popover-foreground">
+                        {PES6_QUICK_STRATEGY_OPTIONS.map((opt) => (
+                          <SelectItem key={opt.code} value={String(opt.code)}>
+                            {opt.code} · {opt.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+
+                    {meta && (
+                      <p className="font-sans text-[11px] leading-snug text-muted-foreground">
+                        {meta.description}
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Seletor de Zagueiro Surpresa (CB Overlap) */}
+            <div className="flex flex-col gap-2.5 rounded-xl border border-border/75 bg-background/65 p-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="space-y-0.5">
+                <h3 className="font-heading text-xs font-black uppercase tracking-wider text-foreground">
+                  Zagueiro Surpresa (CB Overlap)
+                </h3>
+                <p className="font-sans text-[11px] text-muted-foreground">
+                  Escolha qual zagueiro (CB/SW) sobe ao ataque quando a
+                  estratégia código 6 for acionada no PES 6.
+                </p>
+              </div>
+              <Select
+                value={String(squadState.cbOverlapStarterIndex)}
+                disabled={controlsDisabled}
+                onValueChange={(val) => onUpdateCbOverlap(Number(val))}
+              >
+                <SelectTrigger
+                  aria-label="Selecionar zagueiro para CB Overlap"
+                  className="h-9 min-w-[220px] border-border/80 bg-card text-xs font-semibold"
+                >
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="border-border/85 bg-popover text-popover-foreground">
+                  <SelectItem value="0">Desativado (Nenhum)</SelectItem>
+                  {cbEligibleSlots.map((slot) => {
+                    const p = slot.playerId
+                      ? playerMap.get(slot.playerId)
+                      : null;
+                    return (
+                      <SelectItem
+                        key={slot.slotIndex}
+                        value={String(slot.slotIndex)}
+                      >
+                        #{p?.shirtNumber ?? slot.slotIndex}{" "}
+                        {p?.name ?? `Slot ${slot.slotIndex}`} ({slot.role})
+                      </SelectItem>
+                    );
+                  })}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+        </section>
+
+        {/* 3. Capitão & Cobradores de Bola Parada (nível clube — offsets +111..+116) */}
         <section className="overflow-hidden rounded-2xl border border-border/85 bg-bento-card shadow-xl">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/75 bg-card/65 px-5 py-4">
             <div className="flex items-center gap-2">
               <Crown className="size-4 text-quaternary" aria-hidden="true" />
               <div>
                 <h2 className="font-heading text-xs font-black uppercase tracking-widest text-foreground">
-                  Capitão &amp; Bolas Paradas — {activePlan.shortLabel}
+                  Capitão &amp; Bolas Paradas do Clube
                 </h2>
                 <p className="font-sans text-[11px] text-muted-foreground">
-                  Escolha entre os 11 titulares ativos ou deixe o motor PES 6
-                  otimizar pelos atributos.
+                  Compartilhado entre os 3 planos (como no bloco de 364B do PES
+                  6). Escolha entre os 11 titulares.
                 </p>
               </div>
             </div>
@@ -143,6 +359,7 @@ export function SquadStrategyView({
                 type="button"
                 variant="outline"
                 size="sm"
+                disabled={isSaving}
                 onClick={onAutoAssignSetPieces}
                 className="h-8 cursor-pointer gap-1.5 border-primary/50 bg-primary/10 px-3 font-heading text-[10px] font-black uppercase tracking-widest text-primary hover:bg-primary/20 hover:text-primary"
               >
@@ -152,10 +369,10 @@ export function SquadStrategyView({
             )}
           </div>
 
-          <div className="grid grid-cols-1 gap-3 p-5 sm:grid-cols-2 md:group-data-[state=expanded]/sidebar-wrapper:grid-cols-1 lg:group-data-[state=expanded]/sidebar-wrapper:grid-cols-2">
+          <div className="grid grid-cols-1 gap-3 p-5 sm:grid-cols-2">
             {SET_PIECE_KEYS.map((roleKey) => {
               const meta = SET_PIECE_ROLE_LABELS[roleKey];
-              const assignedId = activePlan.setPieces[roleKey] ?? "";
+              const assignedId = squadState.setPieces[roleKey] ?? "";
               const assignedPlayer = assignedId
                 ? (playerMap.get(assignedId) ?? null)
                 : null;
@@ -165,25 +382,23 @@ export function SquadStrategyView({
                   key={roleKey}
                   className="flex flex-col gap-2.5 rounded-xl border border-border/75 bg-background/65 p-3.5"
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="space-y-0.5">
-                      <div className="flex items-center gap-1.5">
-                        <span className="rounded-sm border border-quaternary/45 bg-quaternary/14 px-1.5 py-0.5 font-mono text-[9px] font-black text-quaternary">
-                          {meta.shortBadge}
-                        </span>
-                        <h3 className="font-heading text-xs font-black uppercase tracking-wider text-foreground">
-                          {meta.label}
-                        </h3>
-                      </div>
-                      <p className="font-sans text-[11px] text-muted-foreground">
-                        {meta.description}
-                      </p>
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-1.5">
+                      <span className="rounded-sm border border-quaternary/45 bg-quaternary/14 px-1.5 py-0.5 font-mono text-[9px] font-black text-quaternary">
+                        {meta.shortBadge}
+                      </span>
+                      <h3 className="font-heading text-xs font-black uppercase tracking-wider text-foreground">
+                        {meta.label}
+                      </h3>
                     </div>
+                    <p className="font-sans text-[11px] text-muted-foreground">
+                      {meta.description}
+                    </p>
                   </div>
 
                   <Select
                     value={assignedId}
-                    disabled={!canManage || starters.length === 0}
+                    disabled={controlsDisabled || starters.length === 0}
                     onValueChange={(val) => onUpdateSetPiece(roleKey, val)}
                   >
                     <SelectTrigger
@@ -195,8 +410,8 @@ export function SquadStrategyView({
                     <SelectContent className="border-border/85 bg-popover text-popover-foreground">
                       {starters.map((player) => (
                         <SelectItem key={player.id} value={player.id}>
-                          #{player.shirtNumber} {player.name} ({player.position})
-                          — {getSetPieceRoleTopStatHint(player, roleKey)}
+                          #{player.shirtNumber} {player.name} ({player.position}
+                          ) — {getSetPieceRoleTopStatHint(player, roleKey)}
                         </SelectItem>
                       ))}
                     </SelectContent>
@@ -222,246 +437,10 @@ export function SquadStrategyView({
             })}
           </div>
         </section>
-
-        {/* Instruções Táticas & Estratégias Rápidas PES 6 */}
-        <section className="overflow-hidden rounded-2xl border border-border/85 bg-bento-card shadow-xl">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/75 bg-card/65 px-5 py-4">
-            <div className="flex items-center gap-2">
-              <SlidersHorizontal
-                className="size-4 text-secondary"
-                aria-hidden="true"
-              />
-              <div>
-                <h2 className="font-heading text-xs font-black uppercase tracking-widest text-foreground">
-                  Postura &amp; Estratégias PES 6 — {activePlan.shortLabel}
-                </h2>
-                <p className="font-sans text-[11px] text-muted-foreground">
-                  Ajuste postura de ataque/defesa e até 4 estratégias rápidas do
-                  plano tático ativo.
-                </p>
-              </div>
-            </div>
-          </div>
-
-          <div className="space-y-5 p-5">
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 md:group-data-[state=expanded]/sidebar-wrapper:grid-cols-1 lg:group-data-[state=expanded]/sidebar-wrapper:grid-cols-2">
-              {/* Mentalidade */}
-              <div className="space-y-2">
-                <span
-                  id="tactics-mentality-label"
-                  className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground"
-                >
-                  Postura da Equipe
-                </span>
-                <div
-                  role="group"
-                  aria-labelledby="tactics-mentality-label"
-                  className="grid grid-cols-3 gap-1.5"
-                >
-                  {(
-                    ["defensive", "balanced", "attacking"] as TacticalMentality[]
-                  ).map((val) => (
-                    <button
-                      key={val}
-                      type="button"
-                      disabled={!canManage}
-                      aria-pressed={activePlan.instructions.mentality === val}
-                      onClick={() => onUpdateInstructions({ mentality: val })}
-                      className={cn(
-                        "cursor-pointer rounded-lg border px-2 py-2 font-heading text-[10px] font-black uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default",
-                        activePlan.instructions.mentality === val
-                          ? "border-primary/65 bg-primary/15 text-primary"
-                          : "border-border/75 bg-background/65 text-muted-foreground hover:border-border hover:text-foreground",
-                      )}
-                    >
-                      {TACTICAL_MENTALITY_LABELS[val]}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Linha Defensiva */}
-              <div className="space-y-2">
-                <span
-                  id="tactics-line-label"
-                  className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground"
-                >
-                  Altura da Linha Defensiva
-                </span>
-                <div
-                  role="group"
-                  aria-labelledby="tactics-line-label"
-                  className="grid grid-cols-3 gap-1.5"
-                >
-                  {(["low", "medium", "high"] as TacticalLineHeight[]).map(
-                    (val) => (
-                      <button
-                        key={val}
-                        type="button"
-                        disabled={!canManage}
-                        aria-pressed={
-                          activePlan.instructions.defensiveLine === val
-                        }
-                        onClick={() =>
-                          onUpdateInstructions({ defensiveLine: val })
-                        }
-                        className={cn(
-                          "cursor-pointer rounded-lg border px-2 py-2 font-heading text-[10px] font-black uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default",
-                          activePlan.instructions.defensiveLine === val
-                            ? "border-secondary/65 bg-secondary/15 text-secondary"
-                            : "border-border/75 bg-background/65 text-muted-foreground hover:border-border hover:text-foreground",
-                        )}
-                      >
-                        {TACTICAL_LINE_LABELS[val]}
-                      </button>
-                    ),
-                  )}
-                </div>
-              </div>
-
-              {/* Pressão */}
-              <div className="space-y-2">
-                <span
-                  id="tactics-pressing-label"
-                  className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground"
-                >
-                  Pressão na Marcação
-                </span>
-                <div
-                  role="group"
-                  aria-labelledby="tactics-pressing-label"
-                  className="grid grid-cols-3 gap-1.5"
-                >
-                  {(
-                    [
-                      "conservative",
-                      "balanced",
-                      "high_press",
-                    ] as TacticalPressing[]
-                  ).map((val) => (
-                    <button
-                      key={val}
-                      type="button"
-                      disabled={!canManage}
-                      aria-pressed={activePlan.instructions.pressing === val}
-                      onClick={() => onUpdateInstructions({ pressing: val })}
-                      className={cn(
-                        "cursor-pointer rounded-lg border px-2 py-2 font-heading text-[10px] font-black uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default",
-                        activePlan.instructions.pressing === val
-                          ? "border-quaternary/65 bg-quaternary/15 text-quaternary"
-                          : "border-border/75 bg-background/65 text-muted-foreground hover:border-border hover:text-foreground",
-                      )}
-                    >
-                      {TACTICAL_PRESSING_LABELS[val]}
-                    </button>
-                  ))}
-                </div>
-              </div>
-
-              {/* Construção */}
-              <div className="space-y-2">
-                <span
-                  id="tactics-buildup-label"
-                  className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground"
-                >
-                  Estilo de Construção
-                </span>
-                <div
-                  role="group"
-                  aria-labelledby="tactics-buildup-label"
-                  className="grid grid-cols-3 gap-1.5"
-                >
-                  {(["counter", "balanced", "possession"] as TacticalBuildUp[]).map(
-                    (val) => (
-                      <button
-                        key={val}
-                        type="button"
-                        disabled={!canManage}
-                        aria-pressed={activePlan.instructions.buildUp === val}
-                        onClick={() => onUpdateInstructions({ buildUp: val })}
-                        className={cn(
-                          "cursor-pointer rounded-lg border px-2 py-2 font-heading text-[10px] font-black uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-default",
-                          activePlan.instructions.buildUp === val
-                            ? "border-primary/65 bg-primary/15 text-primary"
-                            : "border-border/75 bg-background/65 text-muted-foreground hover:border-border hover:text-foreground",
-                        )}
-                      >
-                        {TACTICAL_BUILDUP_LABELS[val]}
-                      </button>
-                    ),
-                  )}
-                </div>
-              </div>
-            </div>
-
-            {/* Estratégias Rápidas PES 6 (máx 4) */}
-            <div className="space-y-2.5 border-t border-border/70 pt-4">
-              <div className="flex items-center justify-between gap-2">
-                <span
-                  id="tactics-quick-strategies-label"
-                  className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground"
-                >
-                  Estratégias Rápidas (D-Pad PES 6)
-                </span>
-                <span className="font-mono text-[10px] font-bold text-secondary tabular-nums">
-                  {activePlan.instructions.quickStrategies.length}/4 ativas
-                </span>
-              </div>
-
-              <div
-                role="group"
-                aria-labelledby="tactics-quick-strategies-label"
-                className="grid grid-cols-1 gap-2.5 sm:grid-cols-2 lg:grid-cols-3"
-              >
-                {PES6_QUICK_STRATEGIES.map((strategy) => {
-                  const isActive =
-                    activePlan.instructions.quickStrategies.includes(
-                      strategy.id,
-                    );
-                  const limitReached =
-                    !isActive &&
-                    activePlan.instructions.quickStrategies.length >= 4;
-
-                  return (
-                    <button
-                      key={strategy.id}
-                      type="button"
-                      disabled={!canManage || limitReached}
-                      aria-pressed={isActive}
-                      onClick={() => toggleQuickStrategy(strategy.id)}
-                      className={cn(
-                        "flex cursor-pointer flex-col gap-1 rounded-xl border p-3 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50",
-                        isActive
-                          ? "border-primary/65 bg-primary/12 text-foreground"
-                          : "border-border/75 bg-background/60 text-muted-foreground hover:border-border hover:text-foreground",
-                      )}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-heading text-xs font-black uppercase tracking-wider text-foreground">
-                          {strategy.label}
-                        </span>
-                        {isActive && (
-                          <CheckCircle2
-                            className="size-3.5 shrink-0 text-primary"
-                            aria-hidden="true"
-                          />
-                        )}
-                      </div>
-                      <p className="font-sans text-[11px] leading-snug text-muted-foreground">
-                        {strategy.description}
-                      </p>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        </section>
       </div>
 
-      {/* Coluna Lateral: Planos A/B/C + Profundidade por Setor + Log */}
+      {/* Coluna Lateral: Planos A/B/C + Profundidade por Setor + Log Real */}
       <div className="space-y-5 xl:col-span-4">
-        {/* Comparativo Planos de Jogo */}
         <section className="overflow-hidden rounded-2xl border border-border/85 bg-bento-card shadow-xl">
           <div className="flex items-center justify-between gap-2 border-b border-border/75 bg-card/65 px-4 py-3.5">
             <div className="flex items-center gap-2">
@@ -483,11 +462,10 @@ export function SquadStrategyView({
             {GAME_PLAN_META.map((meta) => {
               const plan = squadState.plans[meta.id];
               const isSelected = squadState.activePlanId === meta.id;
-              const planKpi = computeSquadKpiSummary(
-                { ...squadState, activePlanId: meta.id },
-                rules,
-              );
-              const form = FORMATION_MAP[plan.formationId];
+              const planKpi = computeSquadKpiSummary({
+                ...squadState,
+                activePlanId: meta.id,
+              });
 
               return (
                 <div
@@ -505,8 +483,10 @@ export function SquadStrategyView({
                         {plan.name}
                       </p>
                       <p className="font-mono text-[10px] text-muted-foreground">
-                        {form.name} •{" "}
-                        {TACTICAL_MENTALITY_LABELS[plan.instructions.mentality]}
+                        {plan.formationId} • Lin:{plan.teamSettings.backLine} ·
+                        Pre:{plan.teamSettings.pressure} · Imp:
+                        {plan.teamSettings.offsideTrap} · CA:
+                        {plan.teamSettings.counterAttack}
                       </p>
                     </div>
                     <span
@@ -521,17 +501,16 @@ export function SquadStrategyView({
 
                   <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border/55 pt-2">
                     <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                      ATA {planKpi.attackRating} • MEI {planKpi.midfieldRating} •
-                      DEF {planKpi.defenseRating}
+                      ATA {planKpi.attackRating} • MEI {planKpi.midfieldRating}{" "}
+                      • DEF {planKpi.defenseRating}
                     </span>
                     {!isSelected ? (
                       <button
                         type="button"
-                        disabled={!canManage}
                         onClick={() => onSwitchPlan(meta.id)}
-                        className="cursor-pointer rounded-md border border-border/80 bg-card px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider text-foreground hover:border-primary/55 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
+                        className="cursor-pointer rounded-md border border-border/80 bg-card px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider text-foreground hover:border-primary/55 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >
-                        Ativar
+                        {canManage ? "Ativar" : "Visualizar"}
                       </button>
                     ) : (
                       <span className="inline-flex items-center gap-1 font-heading text-[10px] font-black uppercase tracking-wider text-primary">
@@ -555,7 +534,10 @@ export function SquadStrategyView({
                 Profundidade do Elenco
               </h2>
             </div>
-            <Shield className="size-3.5 text-muted-foreground" aria-hidden="true" />
+            <Shield
+              className="size-3.5 text-muted-foreground"
+              aria-hidden="true"
+            />
           </div>
 
           <div className="space-y-3 p-4">
@@ -598,11 +580,11 @@ export function SquadStrategyView({
 
                   <div className="flex items-center gap-2">
                     {sector.status === "shortage" && (
-                      <span
-                        title="Setor com poucos jogadores"
-                        className="inline-flex items-center gap-0.5 rounded-sm border border-tertiary/50 bg-tertiary/12 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-tertiary"
-                      >
-                        <AlertTriangle className="size-2.5" aria-hidden="true" />
+                      <span className="inline-flex items-center gap-0.5 rounded-sm border border-tertiary/50 bg-tertiary/12 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-tertiary">
+                        <AlertTriangle
+                          className="size-2.5"
+                          aria-hidden="true"
+                        />
                         <span>Carência</span>
                       </span>
                     )}
@@ -633,32 +615,42 @@ export function SquadStrategyView({
           </div>
         </section>
 
-        {/* Histórico Auditável da Prancheta */}
+        {/* Histórico Real Auditável */}
         <section className="overflow-hidden rounded-2xl border border-border/85 bg-bento-card shadow-xl">
           <div className="flex items-center gap-2 border-b border-border/75 bg-card/65 px-4 py-3.5">
-            <History className="size-4 text-muted-foreground" aria-hidden="true" />
+            <History
+              className="size-4 text-muted-foreground"
+              aria-hidden="true"
+            />
             <h2 className="font-heading text-xs font-black uppercase tracking-widest text-foreground">
-              Histórico Recente
+              Auditoria Recente
             </h2>
           </div>
 
-          <ul className="divide-y divide-border/55 px-4 py-2">
-            {squadState.auditLog.slice(0, 6).map((entry) => (
-              <li key={entry.id} className="space-y-0.5 py-2.5">
-                <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-muted-foreground">
-                  <span className="truncate font-bold text-foreground/85">
-                    {entry.actorName}
-                  </span>
-                  <span className="shrink-0 tabular-nums">
-                    {formatAuditDate(entry.timestampIso)}
-                  </span>
-                </div>
-                <p className="font-sans text-[11px] leading-snug text-muted-foreground">
-                  {entry.summary}
-                </p>
-              </li>
-            ))}
-          </ul>
+          {squadState.auditLog.length === 0 ? (
+            <p className="p-4 font-sans text-xs text-muted-foreground">
+              Nenhuma alteração tática ou de camisa registrada ainda nesta
+              temporada.
+            </p>
+          ) : (
+            <ul className="divide-y divide-border/55 px-4 py-2">
+              {squadState.auditLog.slice(0, 8).map((entry) => (
+                <li key={entry.id} className="space-y-0.5 py-2.5">
+                  <div className="flex items-center justify-between gap-2 font-mono text-[10px] text-muted-foreground">
+                    <span className="truncate font-bold text-foreground/85">
+                      {entry.actorName}
+                    </span>
+                    <span className="shrink-0 tabular-nums">
+                      {formatAuditDate(entry.timestampIso)}
+                    </span>
+                  </div>
+                  <p className="font-sans text-[11px] leading-snug text-muted-foreground">
+                    {entry.summary}
+                  </p>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       </div>
     </div>

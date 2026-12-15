@@ -9,6 +9,12 @@ import {
   Pes6SpecialSkill,
 } from 'src/shared/domain/pes6/pes6-player.constants';
 import {
+  Pes6DefenseMentality,
+  Pes6TeamSettingLevel,
+  encodeDefenseMentality,
+  encodeTeamSettingLevel,
+} from 'src/shared/domain/pes6/pes6-tactics.constants';
+import {
   OF_KEY,
   OF_KEY_PC,
   OPT_BASE_PLAYER_START,
@@ -24,9 +30,19 @@ import {
   OPT_EDIT_PLAYER_START,
   OPT_EMPTY_SHIRT_BYTE,
   OPT_FORMATIONS_START,
+  OPT_FORMATION_CB_OVERLAP_OFFSET,
   OPT_FORMATION_CLUB_TEAM_BASE,
+  OPT_FORMATION_PLANS_OFFSET,
+  OPT_FORMATION_PLAN_ARROWS_OFFSET,
+  OPT_FORMATION_PLAN_DEF_MENTALITY_OFFSET,
+  OPT_FORMATION_PLAN_ROLES_OFFSET,
+  OPT_FORMATION_PLAN_SIZE,
+  OPT_FORMATION_PLAN_TEAM_SETTINGS_OFFSET,
+  OPT_FORMATION_QUICK_STRATEGIES_OFFSET,
   OPT_FORMATION_RECORD_SIZE,
+  OPT_FORMATION_SET_PIECES_OFFSET,
   OPT_FORMATION_SLOT_PERM_OFFSET,
+  OPT_FORMATION_STRATEGY_AUTO_OFFSET,
   OPT_PAYLOAD_LENGTH,
   OPT_PLAYER_ATTR99_BYTE_ORDER,
   OPT_PLAYER_GROWTH_TYPE_OFFSET,
@@ -86,6 +102,37 @@ export interface SyntheticSquadSpec {
     optPlayerId: number;
     shirtNumber: number;
   }>;
+}
+
+export interface SyntheticFormationPlanSpec {
+  slots: Array<{
+    slotIndex: number;
+    roleCode: number;
+    pesX?: number;
+    pesY?: number;
+    attackArrows?: number;
+    defenseMentality?: Pes6DefenseMentality;
+  }>;
+  teamSettings?: {
+    backLine: Pes6TeamSettingLevel;
+    pressure: Pes6TeamSettingLevel;
+    offsideTrap: Pes6TeamSettingLevel;
+    counterAttack: Pes6TeamSettingLevel;
+  };
+}
+
+export interface SyntheticFormationSpec {
+  optClubIndex: number;
+  quickStrategies?: [number, number, number, number];
+  cbOverlapStarterIndex?: number;
+  strategyAuto?: boolean;
+  /** Índices físicos gravados diretamente em +111..+116 (como no binário PES 6). */
+  rawSetPieces?: [number, number, number, number, number, number];
+  plans?: [
+    SyntheticFormationPlanSpec?,
+    SyntheticFormationPlanSpec?,
+    SyntheticFormationPlanSpec?,
+  ];
 }
 
 const POSITION_TO_REG_POS_CODE: Readonly<Record<Pes6Position, number>> =
@@ -168,6 +215,7 @@ export function buildSyntheticPlainPayload(params: {
   clubs?: SyntheticClubSpec[];
   players?: SyntheticPlayerSpec[];
   squads?: SyntheticSquadSpec[];
+  formations?: SyntheticFormationSpec[];
 }): Uint8Array {
   const payload = new Uint8Array(OPT_PAYLOAD_LENGTH);
   const view = new DataView(
@@ -308,6 +356,82 @@ export function buildSyntheticPlainPayload(params: {
     }
   }
 
+  for (const formation of params.formations ?? []) {
+    const formTeam = OPT_FORMATION_CLUB_TEAM_BASE + formation.optClubIndex;
+    const base = OPT_FORMATIONS_START + OPT_FORMATION_RECORD_SIZE * formTeam;
+
+    if (formation.quickStrategies) {
+      for (let i = 0; i < 4; i++) {
+        payload[base + OPT_FORMATION_QUICK_STRATEGIES_OFFSET + i] =
+          formation.quickStrategies[i] & 0xff;
+      }
+    }
+
+    if (formation.cbOverlapStarterIndex !== undefined) {
+      payload[base + OPT_FORMATION_CB_OVERLAP_OFFSET] =
+        formation.cbOverlapStarterIndex & 0xff;
+    }
+
+    if (formation.strategyAuto !== undefined) {
+      payload[base + OPT_FORMATION_STRATEGY_AUTO_OFFSET] =
+        formation.strategyAuto ? 1 : 0;
+    }
+
+    if (formation.rawSetPieces) {
+      for (let i = 0; i < 6; i++) {
+        payload[base + OPT_FORMATION_SET_PIECES_OFFSET + i] =
+          formation.rawSetPieces[i] & 0xff;
+      }
+    }
+
+    if (formation.plans) {
+      for (let alt = 0; alt < 3; alt++) {
+        const plan = formation.plans[alt];
+        if (!plan) continue;
+        const planBase =
+          base + OPT_FORMATION_PLANS_OFFSET + alt * OPT_FORMATION_PLAN_SIZE;
+        for (const slot of plan.slots) {
+          payload[planBase + OPT_FORMATION_PLAN_ROLES_OFFSET + slot.slotIndex] =
+            slot.roleCode & 0xff;
+          if (slot.slotIndex > 0) {
+            if (slot.pesX !== undefined) {
+              payload[planBase + 2 * (slot.slotIndex - 1)] = slot.pesX & 0xff;
+            }
+            if (slot.pesY !== undefined) {
+              payload[planBase + 2 * (slot.slotIndex - 1) + 1] =
+                slot.pesY & 0xff;
+            }
+          }
+          if (slot.attackArrows !== undefined) {
+            payload[
+              planBase + OPT_FORMATION_PLAN_ARROWS_OFFSET + slot.slotIndex
+            ] = slot.attackArrows & 0xff;
+          }
+          if (slot.defenseMentality !== undefined) {
+            payload[
+              planBase +
+                OPT_FORMATION_PLAN_DEF_MENTALITY_OFFSET +
+                slot.slotIndex
+            ] = encodeDefenseMentality(slot.defenseMentality);
+          }
+        }
+        if (plan.teamSettings) {
+          const tsBase = planBase + OPT_FORMATION_PLAN_TEAM_SETTINGS_OFFSET;
+          payload[tsBase] = encodeTeamSettingLevel(plan.teamSettings.backLine);
+          payload[tsBase + 1] = encodeTeamSettingLevel(
+            plan.teamSettings.pressure,
+          );
+          payload[tsBase + 2] = encodeTeamSettingLevel(
+            plan.teamSettings.offsideTrap,
+          );
+          payload[tsBase + 3] = encodeTeamSettingLevel(
+            plan.teamSettings.counterAttack,
+          );
+        }
+      }
+    }
+  }
+
   return payload;
 }
 
@@ -315,6 +439,7 @@ export function buildSyntheticPcOptBuffer(params: {
   clubs?: SyntheticClubSpec[];
   players?: SyntheticPlayerSpec[];
   squads?: SyntheticSquadSpec[];
+  formations?: SyntheticFormationSpec[];
 }): Uint8Array {
   const payload = finalizeUnwrappedPayload(buildSyntheticPlainPayload(params));
   for (let i = 0; i < OPT_PAYLOAD_LENGTH; i++) {

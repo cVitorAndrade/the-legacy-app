@@ -4,6 +4,7 @@ import { AppModule } from './../src/app.module';
 import { RedeemFederationInviteUseCase } from './../src/modules/federation/application/use-cases/invites/redeem-federation-invite.use-case';
 import { ClaimClubUseCase } from './../src/modules/federation/application/use-cases/onboarding/claim-and-waitlist.use-case';
 import { ClubFinancialAccountRepository } from './../src/modules/finance/domain/repositories/club-financial-account.repository';
+import { SquadGamePlanRepository } from './../src/modules/squad/domain/repositories/squad-game-plan.repository';
 import { TransactionManagerService } from './../src/shared/application/database/protocols/transaction-manager.protocol';
 import { PrismaService } from './../src/shared/infrastructure/database/prisma/prisma.service';
 
@@ -1864,6 +1865,363 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
       await prisma.clubFinancialAccount.deleteMany({
         where: { id: { in: [acc1Id, acc2Id] } },
       });
+    }
+  });
+
+  it('SQD-TAC-01 & SQD-ELE-02: PostgreSQL reforça CHECKs de squad_game_plans, transferListing e realiza troca atômica de camisa sem violar UNIQUE/CHECK', async () => {
+    const player2Id = `test-player-2-${suffix}`;
+    const cp1Id = `test-cp-swap-1-${suffix}`;
+    const cp2Id = `test-cp-swap-2-${suffix}`;
+    const sgpId = `test-sgp-1-${suffix}`;
+
+    const baseAttrs99 = {
+      attack: 75,
+      defense: 75,
+      balance: 75,
+      stamina: 75,
+      topSpeed: 75,
+      acceleration: 75,
+      response: 75,
+      agility: 75,
+      dribbleAccuracy: 75,
+      dribbleSpeed: 75,
+      shortPassAccuracy: 75,
+      shortPassSpeed: 75,
+      longPassAccuracy: 75,
+      longPassSpeed: 75,
+      shotAccuracy: 75,
+      shotPower: 75,
+      shotTechnique: 75,
+      freeKickAccuracy: 75,
+      curling: 75,
+      header: 75,
+      jump: 75,
+      technique: 75,
+      aggressiveness: 75,
+      mentality: 75,
+      goalkeepingSkills: 50,
+      teamwork: 75,
+    };
+    const baseAttrs8 = {
+      condition: 6,
+      consistency: 6,
+      weakFootFrequency: 5,
+      weakFootAccuracy: 5,
+    };
+
+    await prisma.player.create({
+      data: {
+        id: player2Id,
+        federationId,
+        optPlayerId: 902,
+        name: 'Swap Partner Player',
+        nationality: 'Brazil',
+        age: 23,
+        preferredFoot: 'R',
+        favouredSide: 'S',
+        injuryTolerance: 'B',
+        registeredPosition: 'CF',
+        playablePositions: ['CF'],
+        overall: 80,
+        baseOverall: 80,
+        attributes99: baseAttrs99,
+        baseAttributes99: baseAttrs99,
+        attributes8: baseAttrs8,
+        baseAttributes8: baseAttrs8,
+        specialSkills: [],
+        baseSpecialSkills: [],
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+
+    await prisma.clubPlayer.createMany({
+      data: [
+        {
+          id: cp1Id,
+          federationId,
+          seasonId: season1Id,
+          clubId: club1Id,
+          playerId: player1Id,
+          shirtNumber: 10,
+          transferListing: 'none',
+          createdAt: now,
+          updatedAt: now,
+        },
+        {
+          id: cp2Id,
+          federationId,
+          seasonId: season1Id,
+          clubId: club1Id,
+          playerId: player2Id,
+          shirtNumber: 7,
+          transferListing: 'for_sale',
+          createdAt: now,
+          updatedAt: now,
+        },
+      ],
+    });
+
+    try {
+      // CHECK de transferListing inválido deve falhar no PostgreSQL
+      await expect(
+        prisma.clubPlayer.update({
+          where: { id: cp1Id },
+          data: { transferListing: 'invalid_status' },
+        }),
+      ).rejects.toThrow(/club_players_transfer_listing_check/);
+
+      // Troca atômica de camisa via repositório real (player1 #10 <-> player2 #7)
+      const squadRepo = moduleFixture.get(SquadGamePlanRepository);
+      const txManager = moduleFixture.get(TransactionManagerService);
+      const swapResult = await txManager.execute(() =>
+        squadRepo.updatePlayerShirtNumberAtomicSwap({
+          federationId,
+          seasonId: season1Id,
+          clubId: club1Id,
+          playerId: player1Id,
+          newShirtNumber: 7,
+          tempFreeShirtNumber: 99,
+          updatedAt: now,
+        }),
+      );
+
+      expect(swapResult).toEqual({
+        playerId: player1Id,
+        playerName: 'Adriano',
+        previousShirtNumber: 10,
+        newShirtNumber: 7,
+        swappedWithPlayerId: player2Id,
+        swappedWithPlayerName: 'Swap Partner Player',
+      });
+
+      const [after1, after2] = await Promise.all([
+        prisma.clubPlayer.findUnique({ where: { id: cp1Id } }),
+        prisma.clubPlayer.findUnique({ where: { id: cp2Id } }),
+      ]);
+      expect(after1?.shirtNumber).toBe(7);
+      expect(after2?.shirtNumber).toBe(10);
+
+      // Concorrência real (FOR UPDATE): duas trocas paralelas entre os mesmos jogadores não causam P2002 nem deadlock
+      const [concurrentA, concurrentB] = await Promise.all([
+        txManager.execute(() =>
+          squadRepo.updatePlayerShirtNumberAtomicSwap({
+            federationId,
+            seasonId: season1Id,
+            clubId: club1Id,
+            playerId: player1Id,
+            newShirtNumber: 10,
+            tempFreeShirtNumber: null,
+            updatedAt: now,
+          }),
+        ),
+        txManager.execute(() =>
+          squadRepo.updatePlayerShirtNumberAtomicSwap({
+            federationId,
+            seasonId: season1Id,
+            clubId: club1Id,
+            playerId: player2Id,
+            newShirtNumber: 9,
+            tempFreeShirtNumber: null,
+            updatedAt: now,
+          }),
+        ),
+      ]);
+      expect(concurrentA).not.toBeNull();
+      expect(concurrentB).not.toBeNull();
+      const [afterConc1, afterConc2] = await Promise.all([
+        prisma.clubPlayer.findUnique({ where: { id: cp1Id } }),
+        prisma.clubPlayer.findUnique({ where: { id: cp2Id } }),
+      ]);
+      expect(afterConc1?.shirtNumber).toBeDefined();
+      expect(afterConc2?.shirtNumber).toBeDefined();
+      expect(afterConc1?.shirtNumber).not.toBe(afterConc2?.shirtNumber);
+
+      // squad_game_plans: gravação válida + bloqueio de duplicidade [seasonId, clubId] e CHECKs SQL
+      const validStarters = Array.from(
+        { length: 11 },
+        (_, i) => `starter-${i + 1}`,
+      );
+      await prisma.squadGamePlan.create({
+        data: {
+          id: sgpId,
+          federationId,
+          seasonId: season1Id,
+          clubId: club1Id,
+          activePlanId: 'plan_a',
+          starterPlayerIdsJson: validStarters,
+          setPiecesJson: { captain: 'starter-1' },
+          quickStrategiesJson: [0, 1, 2, 3],
+          cbOverlapStarterIndex: 1,
+          strategyAuto: false,
+          plansJson: { plan_a: {}, plan_b: {}, plan_c: {} },
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      // Duplicidade [seasonId, clubId]
+      await expect(
+        prisma.squadGamePlan.create({
+          data: {
+            id: `test-sgp-dup-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            clubId: club1Id,
+            activePlanId: 'plan_b',
+            starterPlayerIdsJson: validStarters,
+            setPiecesJson: { captain: 'starter-1' },
+            quickStrategiesJson: [0, 0, 0, 0],
+            cbOverlapStarterIndex: 0,
+            strategyAuto: false,
+            plansJson: { plan_a: {}, plan_b: {}, plan_c: {} },
+            version: 1,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      // CHECK activePlanId inválido
+      await expect(
+        prisma.squadGamePlan.create({
+          data: {
+            id: `test-sgp-bad-plan-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            clubId: club2Id,
+            activePlanId: 'plan_z',
+            starterPlayerIdsJson: validStarters,
+            setPiecesJson: { captain: 'starter-1' },
+            quickStrategiesJson: [0, 0, 0, 0],
+            cbOverlapStarterIndex: 0,
+            strategyAuto: false,
+            plansJson: { plan_a: {}, plan_b: {}, plan_c: {} },
+            version: 1,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/squad_game_plans_active_plan_check/);
+
+      // CHECK starterPlayerIdsJson > 11
+      await expect(
+        prisma.squadGamePlan.create({
+          data: {
+            id: `test-sgp-bad-starters-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            clubId: club2Id,
+            activePlanId: 'plan_a',
+            starterPlayerIdsJson: Array.from(
+              { length: 12 },
+              (_, i) => `starter-${i + 1}`,
+            ),
+            setPiecesJson: { captain: 'starter-1' },
+            quickStrategiesJson: [0, 0, 0, 0],
+            cbOverlapStarterIndex: 0,
+            strategyAuto: false,
+            plansJson: { plan_a: {}, plan_b: {}, plan_c: {} },
+            version: 1,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/squad_game_plans_starters_array_check/);
+
+      // CHECK quickStrategiesJson != 4
+      await expect(
+        prisma.squadGamePlan.create({
+          data: {
+            id: `test-sgp-bad-quick-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            clubId: club2Id,
+            activePlanId: 'plan_a',
+            starterPlayerIdsJson: validStarters,
+            setPiecesJson: { captain: 'starter-1' },
+            quickStrategiesJson: [0, 1],
+            cbOverlapStarterIndex: 0,
+            strategyAuto: false,
+            plansJson: { plan_a: {}, plan_b: {}, plan_c: {} },
+            version: 1,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/squad_game_plans_quick_strategies_check/);
+
+      // CHECK cbOverlapStarterIndex > 10 e < 0
+      await expect(
+        prisma.squadGamePlan.create({
+          data: {
+            id: `test-sgp-bad-cb-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            clubId: club2Id,
+            activePlanId: 'plan_a',
+            starterPlayerIdsJson: validStarters,
+            setPiecesJson: { captain: 'starter-1' },
+            quickStrategiesJson: [0, 0, 0, 0],
+            cbOverlapStarterIndex: 11,
+            strategyAuto: false,
+            plansJson: { plan_a: {}, plan_b: {}, plan_c: {} },
+            version: 1,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/squad_game_plans_cb_overlap_range_check/);
+
+      await expect(
+        prisma.squadGamePlan.create({
+          data: {
+            id: `test-sgp-bad-cb-neg-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            clubId: club2Id,
+            activePlanId: 'plan_a',
+            starterPlayerIdsJson: validStarters,
+            setPiecesJson: { captain: 'starter-1' },
+            quickStrategiesJson: [0, 0, 0, 0],
+            cbOverlapStarterIndex: -1,
+            strategyAuto: false,
+            plansJson: { plan_a: {}, plan_b: {}, plan_c: {} },
+            version: 1,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/squad_game_plans_cb_overlap_range_check/);
+
+      // CHECK version < 1
+      await expect(
+        prisma.squadGamePlan.create({
+          data: {
+            id: `test-sgp-bad-ver-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            clubId: club2Id,
+            activePlanId: 'plan_a',
+            starterPlayerIdsJson: validStarters,
+            setPiecesJson: { captain: 'starter-1' },
+            quickStrategiesJson: [0, 0, 0, 0],
+            cbOverlapStarterIndex: 0,
+            strategyAuto: false,
+            plansJson: { plan_a: {}, plan_b: {}, plan_c: {} },
+            version: 0,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/squad_game_plans_version_positive_check/);
+    } finally {
+      await prisma.squadGamePlan.deleteMany({ where: { id: sgpId } });
+      await prisma.clubPlayer.deleteMany({
+        where: { id: { in: [cp1Id, cp2Id] } },
+      });
+      await prisma.player.deleteMany({ where: { id: player2Id } });
     }
   });
 });

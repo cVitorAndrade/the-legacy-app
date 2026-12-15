@@ -1,5 +1,8 @@
 import { ClubPlayer as PrismaClubPlayer, Prisma } from '@repo/database';
-import { ClubPlayer } from 'src/modules/club/domain/entities/club-player.entity';
+import {
+  ClubPlayer,
+  ClubPlayerTransferListing,
+} from 'src/modules/club/domain/entities/club-player.entity';
 
 export class PrismaClubPlayerMapper {
   static toPersistence(
@@ -18,6 +21,7 @@ export class PrismaClubPlayerMapper {
       isPreAllocated: clubPlayer.isPreAllocated,
       isOnLoan: clubPlayer.isOnLoan,
       loanFromClubId: clubPlayer.loanFromClubId,
+      transferListing: clubPlayer.transferListing,
       releaseClause: clubPlayer.releaseClause,
       closingOverall: clubPlayer.closingOverall,
       closingAge: clubPlayer.closingAge,
@@ -40,6 +44,9 @@ export class PrismaClubPlayerMapper {
         isPreAllocated: raw.isPreAllocated,
         isOnLoan: raw.isOnLoan,
         loanFromClubId: raw.loanFromClubId,
+        transferListing:
+          (raw.transferListing as ClubPlayerTransferListing | undefined) ??
+          'none',
         releaseClause: raw.releaseClause,
         closingOverall: raw.closingOverall,
         closingAge: raw.closingAge,

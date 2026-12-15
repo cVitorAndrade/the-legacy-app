@@ -65,6 +65,7 @@ describe('PrismaOptionFileSnapshotRepository', () => {
       clubsJson: [],
       playersJson: [],
       squadsJson: [],
+      formationsJson: null,
       warningsJson: [],
       uploadedByUserId: null,
       createdAt: now,

@@ -39,6 +39,10 @@ import {
 import { EnqueueOutboxEventUseCase } from 'src/modules/outbox/application/use-cases/enqueue-outbox-event/enqueue-outbox-event.use-case';
 import { ProvisionFederationPlayersUseCase } from 'src/modules/player/application/use-cases/provision-federation-players/provision-federation-players.use-case';
 import { CreateSeasonUseCase } from 'src/modules/season/application/use-cases/create-season/create-season.use-case';
+import {
+  InitializeClubSquadGamePlanItem,
+  InitializeClubSquadGamePlansUseCase,
+} from 'src/modules/squad/application/use-cases/initialize-club-squad-game-plans/initialize-club-squad-game-plans.use-case';
 import { TransactionManagerService } from 'src/shared/application/database/protocols/transaction-manager.protocol';
 import { FederationLaunchMode } from 'src/shared/domain/enums/federation-launch-mode.enum';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
@@ -311,6 +315,7 @@ export class DeployFederationUseCase {
     private readonly provisionSeasonCompetitionsUseCase: ProvisionSeasonCompetitionsUseCase,
     private readonly provisionSeasonClubsUseCase: ProvisionSeasonClubsUseCase,
     private readonly initializeClubFinancialAccountsUseCase: InitializeClubFinancialAccountsUseCase,
+    private readonly initializeClubSquadGamePlansUseCase: InitializeClubSquadGamePlansUseCase,
     private readonly provisionFederationPlayersUseCase: ProvisionFederationPlayersUseCase,
     private readonly getOptionFileSnapshotUseCase: GetOptionFileSnapshotUseCase,
     private readonly getDefaultOptionFileCatalogUseCase: GetDefaultOptionFileCatalogUseCase,
@@ -926,6 +931,54 @@ export class DeployFederationUseCase {
           initialBudget: club.initialBudget,
         })),
       });
+
+      // Regra: SQD-TAC-01 — inicializa planos táticos 364B para clubes com elenco já provisionado (>= 11 atletas)
+      if (clubPlayersInput.length > 0) {
+        const formationByOptClubIndex = new Map(
+          (snapshot.formations ?? []).map((f) => [f.optClubIndex, f]),
+        );
+        const squadPlanItems: InitializeClubSquadGamePlanItem[] = [];
+        for (const { sourceClubId, optClub } of selectedOptClubs) {
+          const clubId = provisionedClubs.clubIdByOptIndex.get(
+            optClub.optClubIndex,
+          );
+          if (!clubId) continue;
+          const assignedSourcePlayers =
+            playersBySourceClubId.get(sourceClubId) ?? [];
+          if (assignedSourcePlayers.length < 11) continue;
+
+          squadPlanItems.push({
+            clubId,
+            optFormation:
+              formationByOptClubIndex.get(optClub.optClubIndex) ?? null,
+            // Elenco pré-sorteado não preserva ordem física da .opt: escolhe XI ótimo com GK no slot 0
+            preserveOptStarterSlots: false,
+            roster: assignedSourcePlayers.map((sourcePlayerId, slotIndex) => {
+              const optPlayer = selectedPlayerBySourceId.get(sourcePlayerId)!;
+              const persistedPlayer = provisionedPlayersByOptId.get(
+                optPlayer.optPlayerId,
+              )!;
+              return {
+                playerId: persistedPlayer.id,
+                optSlotIndex: slotIndex,
+                registeredPosition: optPlayer.registeredPosition,
+                playablePositions: optPlayer.playablePositions,
+                overall: persistedPlayer.overall,
+                attributes99: optPlayer.attributes99,
+              };
+            }),
+          });
+        }
+
+        if (squadPlanItems.length > 0) {
+          await this.initializeClubSquadGamePlansUseCase.execute({
+            federationId,
+            seasonId,
+            clubs: squadPlanItems,
+            createdAt: now,
+          });
+        }
+      }
 
       await this.federationInviteRepository.create(invite);
 

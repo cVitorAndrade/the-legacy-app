@@ -10,6 +10,7 @@ import {
   OptParseWarning,
   OptPlatform,
   ParsedOptClub,
+  ParsedOptFormation,
   ParsedOptPlayer,
   ParsedOptSquad,
 } from 'src/modules/option-file/domain/types/opt-snapshot.types';
@@ -75,6 +76,10 @@ export class PrismaOptionFileSnapshotMapper {
       clubsJson: snapshot.clubs as unknown as Prisma.InputJsonValue,
       playersJson: snapshot.players as unknown as Prisma.InputJsonValue,
       squadsJson: snapshot.squads as unknown as Prisma.InputJsonValue,
+      formationsJson:
+        snapshot.formations.length > 0
+          ? (snapshot.formations as unknown as Prisma.InputJsonValue)
+          : Prisma.DbNull,
       warningsJson: snapshot.warnings as unknown as Prisma.InputJsonValue,
       uploadedByUserId: snapshot.uploadedByUserId,
       createdAt: snapshot.createdAt,
@@ -111,6 +116,13 @@ export class PrismaOptionFileSnapshotMapper {
           'playersJson',
         ),
         squads: parseJsonArray<ParsedOptSquad>(raw.squadsJson, 'squadsJson'),
+        formations:
+          raw.formationsJson === null
+            ? []
+            : parseJsonArray<ParsedOptFormation>(
+                raw.formationsJson,
+                'formationsJson',
+              ),
         warnings: parseJsonArray<OptParseWarning>(
           raw.warningsJson,
           'warningsJson',
