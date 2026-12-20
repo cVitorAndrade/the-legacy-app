@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
@@ -9,6 +10,14 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
+import {
+  DRAFT_SURPLUS_LABELS,
+  computeOpeningBidByOvr,
+  formatDraftCurrency,
+  formatDraftRuleViolation,
+  type DraftPlayer,
+  type DraftRoomState,
+} from "@repo/draft-core";
 import { Button } from "@repo/ui/components/ui/button";
 import { Input } from "@repo/ui/components/ui/input";
 import { ScrollArea } from "@repo/ui/components/ui/scroll-area";
@@ -25,22 +34,14 @@ import {
   getPlayerPositionStyle,
   getRatingTextColor,
 } from "../../../../../../lib/utils";
-import {
-  DRAFT_SURPLUS_LABELS,
-  type DraftPlayer,
-} from "../../../new/draft/_components/draft-types";
-import {
-  computeOpeningBidByOvr,
-  formatDraftCurrency,
-  formatDraftRuleViolation,
-  type DraftRoomState,
-} from "./draft-room-engine";
 import type {
   DraftPoolSectorFilter,
   DraftPoolSortKey,
   EnrichedPoolPlayer,
   PendingDraftAction,
 } from "./use-federation-draft-room";
+
+const POOL_PAGE_SIZE = 60;
 
 const SECTOR_PILLS: ReadonlyArray<{
   key: DraftPoolSectorFilter;
@@ -67,7 +68,8 @@ interface DraftPoolPanelProps {
   sortKey: DraftPoolSortKey;
   onSortChange: (sort: DraftPoolSortKey) => void;
   isUsersTurn: boolean;
-  hasUserClub: boolean;
+  hasOperatingClub: boolean;
+  canManageShortlist: boolean;
   pendingAction: PendingDraftAction | null;
   onToggleShortlist: (playerId: string) => void;
   onSelectCandidate: (player: DraftPlayer) => void;
@@ -87,12 +89,16 @@ export function DraftPoolPanel({
   sortKey,
   onSortChange,
   isUsersTurn,
-  hasUserClub,
+  hasOperatingClub,
+  canManageShortlist,
   pendingAction,
   onToggleShortlist,
   onSelectCandidate,
 }: DraftPoolPanelProps) {
+  const [visibleLimit, setVisibleLimit] = useState(POOL_PAGE_SIZE);
   const isAuctionMode = roomState.config.draftMode === "opening_auction";
+  const visiblePool = filteredPool.slice(0, visibleLimit);
+  const remainingCount = Math.max(0, filteredPool.length - visiblePool.length);
   const isCompleted = roomState.status === "completed";
   const isBusy = pendingAction !== null;
 
@@ -137,14 +143,14 @@ export function DraftPoolPanel({
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder="Buscar atleta, posição, país ou clube base..."
               aria-label="Buscar atleta na pool do draft"
-              className="h-9 border-border/80 bg-background/80 pl-9 pr-8 text-xs"
+              className="h-9 border-border/80 bg-background/80 pl-9 pr-10 text-xs"
             />
             {searchQuery.length > 0 && (
               <button
                 type="button"
                 aria-label="Limpar busca"
                 onClick={() => onSearchChange("")}
-                className="absolute right-2 top-1/2 flex size-6 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="absolute right-1 top-1/2 flex size-8 -translate-y-1/2 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <X className="size-3.5" aria-hidden="true" />
               </button>
@@ -199,7 +205,7 @@ export function DraftPoolPanel({
             })}
           </div>
 
-          {hasUserClub && !isCompleted && (
+          {hasOperatingClub && !isCompleted && (
             <label
               htmlFor="draft-pool-only-eligible"
               className="flex cursor-pointer items-center gap-2 text-[11px] text-muted-foreground"
@@ -237,7 +243,7 @@ export function DraftPoolPanel({
       ) : (
         <ScrollArea className="w-full [&>[data-radix-scroll-area-viewport]]:max-h-[620px] [&>[data-radix-scroll-area-viewport]>div]:block!">
           <div className="divide-y divide-border/55">
-            {filteredPool.map((entry) => {
+            {visiblePool.map((entry) => {
               const { player, isShortlisted, dryRun } = entry;
               const posStyle = getPlayerPositionStyle(player.position);
               const isEligible = dryRun ? dryRun.valid : true;
@@ -311,7 +317,7 @@ export function DraftPoolPanel({
                         <span>{player.nationality}</span>
                         <span aria-hidden="true">•</span>
                         <span className="truncate">{player.originalClub}</span>
-                        {hasUserClub && dryRun && (
+                        {hasOperatingClub && dryRun && (
                           <>
                             <span aria-hidden="true">•</span>
                             {isEligible ? (
@@ -346,33 +352,35 @@ export function DraftPoolPanel({
                   </div>
 
                   {/* Ações do atleta */}
-                  {hasUserClub && !isCompleted && (
+                  {hasOperatingClub && !isCompleted && (
                     <div className="flex shrink-0 items-center justify-end gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        aria-label={`Fila de prioridades: ${player.name}`}
-                        aria-pressed={isShortlisted}
-                        onClick={() => onToggleShortlist(player.id)}
-                        className={cn(
-                          "h-8 cursor-pointer gap-1 px-2.5 font-heading text-[10px] font-bold uppercase tracking-wider",
-                          isShortlisted
-                            ? "border-quaternary/55 bg-quaternary/14 text-quaternary hover:bg-quaternary/20 hover:text-quaternary"
-                            : "border-border/80 bg-background/70 text-muted-foreground hover:border-quaternary/45 hover:text-quaternary",
-                        )}
-                      >
-                        <Star
+                      {canManageShortlist && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          aria-label={`Fila de prioridades: ${player.name}`}
+                          aria-pressed={isShortlisted}
+                          onClick={() => onToggleShortlist(player.id)}
                           className={cn(
-                            "size-3.5",
-                            isShortlisted && "fill-current",
+                            "h-8 cursor-pointer gap-1 px-2.5 font-heading text-[10px] font-bold uppercase tracking-wider",
+                            isShortlisted
+                              ? "border-quaternary/55 bg-quaternary/14 text-quaternary hover:bg-quaternary/20 hover:text-quaternary"
+                              : "border-border/80 bg-background/70 text-muted-foreground hover:border-quaternary/45 hover:text-quaternary",
                           )}
-                          aria-hidden="true"
-                        />
-                        <span className="hidden sm:inline">
-                          {isShortlisted ? "Na Fila" : "Fila"}
-                        </span>
-                      </Button>
+                        >
+                          <Star
+                            className={cn(
+                              "size-3.5",
+                              isShortlisted && "fill-current",
+                            )}
+                            aria-hidden="true"
+                          />
+                          <span className="hidden sm:inline">
+                            {isShortlisted ? "Na Fila" : "Fila"}
+                          </span>
+                        </Button>
+                      )}
 
                       {roomState.status === "live" && (
                         <Button
@@ -424,6 +432,21 @@ export function DraftPoolPanel({
                 </div>
               );
             })}
+            {remainingCount > 0 && (
+              <div className="flex items-center justify-center px-4 py-3.5">
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() =>
+                    setVisibleLimit((prev) => prev + POOL_PAGE_SIZE)
+                  }
+                  className="h-8 cursor-pointer border-border/80 bg-card px-4 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:text-primary"
+                >
+                  Mostrar mais atletas ({remainingCount} restantes)
+                </Button>
+              </div>
+            )}
           </div>
         </ScrollArea>
       )}

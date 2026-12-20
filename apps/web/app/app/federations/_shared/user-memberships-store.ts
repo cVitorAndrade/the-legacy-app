@@ -1,12 +1,9 @@
 import { FEDERATIONS_MOCK_DATA } from "../_components/federation-mock-data";
 import { getCatalogOnboardingScenarioById } from "../[federationId]/onboarding/_components/onboarding-mock-data";
 import {
-  applyCompletedDraftToClubs,
-  applyCompletedDraftToScenario,
   loadDeployedWizardScenario,
   loadStoredOnboardingPatch,
 } from "./federation-invites-store";
-import { loadCompletedDraftSummary } from "../[federationId]/draft/_components/draft-room-store";
 import {
   ACTIVE_FEDERATION_STORAGE_KEY,
   USER_MEMBERSHIPS_UPDATED_EVENT,
@@ -29,18 +26,10 @@ export function loadAllUserMembershipsClient(): UserFederationMembership[] {
   // 1. Federação recém-provisionada localmente no Passo 06 do Wizard (sempre no topo se existir)
   const deployed = loadDeployedWizardScenario();
   if (deployed) {
-    const completedDraft = loadCompletedDraftSummary(deployed.federationId);
     const rawPatch = loadStoredOnboardingPatch(deployed.federationId);
-    const mergedPatch =
-      rawPatch && completedDraft
-        ? {
-            ...rawPatch,
-            clubs: applyCompletedDraftToClubs(rawPatch.clubs, completedDraft),
-          }
-        : rawPatch;
     const membership = buildMembershipFromScenarioAndPatch({
-      scenario: applyCompletedDraftToScenario(deployed.scenario, completedDraft),
-      patch: mergedPatch,
+      scenario: deployed.scenario,
+      patch: rawPatch,
       isDeployedFromWizard: true,
     });
     if (membership) {
@@ -55,18 +44,10 @@ export function loadAllUserMembershipsClient(): UserFederationMembership[] {
     const scenario = getCatalogOnboardingScenarioById(federation.id);
     if (!scenario) continue;
 
-    const completedDraft = loadCompletedDraftSummary(federation.id);
     const rawPatch = loadStoredOnboardingPatch(federation.id);
-    const mergedPatch =
-      rawPatch && completedDraft
-        ? {
-            ...rawPatch,
-            clubs: applyCompletedDraftToClubs(rawPatch.clubs, completedDraft),
-          }
-        : rawPatch;
     const membership = buildMembershipFromScenarioAndPatch({
-      scenario: applyCompletedDraftToScenario(scenario, completedDraft),
-      patch: mergedPatch,
+      scenario,
+      patch: rawPatch,
       isDeployedFromWizard: false,
     });
 

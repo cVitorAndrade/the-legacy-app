@@ -24,7 +24,7 @@ import {
   loadActiveFederationId,
   saveActiveFederationId,
 } from "../app/app/federations/_shared/user-memberships-store";
-import { DRAFT_ROOM_UPDATED_EVENT } from "../app/app/federations/[federationId]/draft/_components/draft-room-store";
+import { DRAFT_ROOM_UPDATED_EVENT } from "../lib/draft.api";
 import { getMyFederationsClient } from "../lib/federations.api";
 import { useAuthStore } from "../store/auth.store";
 

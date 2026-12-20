@@ -17,10 +17,12 @@ import {
   SelectableOptionGroup,
 } from "../../_shared/selectable-option-card";
 import { ToggleSettingRow } from "../../_shared/toggle-setting-row";
-import type {
-  DraftConfig,
-  DraftExecutionTiming,
-  DraftMode,
+import {
+  MAX_POST_DEPLOY_REROLLS,
+  MIN_POST_DEPLOY_REROLLS,
+  type DraftConfig,
+  type DraftExecutionTiming,
+  type DraftMode,
 } from "./draft-types";
 
 interface DraftModeSectionProps {
@@ -226,8 +228,8 @@ export function DraftModeSection({
                   onChange={(value) =>
                     onUpdateConfig({ maxPostDeployRerolls: value })
                   }
-                  min={1}
-                  max={5}
+                  min={MIN_POST_DEPLOY_REROLLS}
+                  max={MAX_POST_DEPLOY_REROLLS}
                   step={1}
                   suffix="x"
                   tone="secondary"

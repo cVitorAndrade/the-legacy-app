@@ -104,6 +104,7 @@ export function DraftTurnCountdown({
 
   return (
     <span
+      role="timer"
       className={cn(
         "inline-flex items-center gap-1.5 font-heading font-black tabular-nums",
         isPaused
