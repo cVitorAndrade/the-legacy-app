@@ -66,7 +66,7 @@ Camadas que devem aplicar a regra: **UI** (feedback), **API** (DTO/guard), **Dom
 | FED-MEM-05 | `club_draw`: sorteio determinístico por seed auditável (potes por divisão opcionais), com check-ins (incluindo `owner`/`admin`/`commissioner` que optarem por comandar clube via check-in) e resultado persistidos (`club_draw_sessions` / `club_draw_checkins`). | Dom + BD | ADR 0004; produto-e-dominio (Filiação) | implementada |
 | FED-MEM-06 | Com todos os clubes ocupados, fila FIFO quando `allowWaitlistWhenFull`.                                                   | Dom                        | produto-e-dominio (Filiação) | implementada |
 | FED-MEM-07 | Clube vago tem economia congelada até ser assumido.                                                                       | Dom                        | produto-e-dominio (Filiação) | implementada |
-| FED-MEM-08 | Com draft ao vivo, o vínculo de clube ocorre antes da abertura da sala de draft.                                          | Dom                        | produto-e-dominio (Filiação) | documentada |
+| FED-MEM-08 | Com draft ao vivo, o vínculo de clube ocorre antes da abertura da sala de draft; o organizador (`owner`/`admin`) pode optar explicitamente no Lobby por abrir com clubes vagos (`allowVacantClubs`), caso em que o sistema executa auto-pick no timeout e o organizador também pode operar escolhas/nomeações para clubes vagos. | UI + API + Dom + BD | Decisão Onda 3B; produto-e-dominio (Filiação) | implementada |
 | FED-MEM-09 | `owner`, `admin` e `commissioner` podem comandar 1 clube normalmente mantendo seu `role` administrativo (`role` é independente de `clubId`). | Dom + BD | ADR 0004; produto-e-dominio (Filiação) | implementada |
 | FED-MEM-10 | Técnico vinculado não pode largar ou trocar de clube por conta própria; envia solicitação (`club_change_requests`) para aprovação de `owner`/`admin`. | UI + Dom + BD | ADR 0004; produto-e-dominio (Filiação) | implementada |
 | FED-MEM-11 | Todo vínculo/desvinculação de técnico a um clube registra histórico em `club_manager_tenures`, com no máximo 1 mandato ativo (`endedAt IS NULL`) por clube e por membro. | Dom + BD (índice parcial) | ADR 0004; produto-e-dominio (Filiação) | implementada |
@@ -168,18 +168,19 @@ Camadas que devem aplicar a regra: **UI** (feedback), **API** (DTO/guard), **Dom
 
 ## DRF — Draft
 
-| ID         | Regra                                                                                                                                     | Reforço esperado  | Fonte                     | Status      |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ------------------------- | ----------- |
-| DRF-CFG-01 | Configuração versionada e imutável a partir do início do draft; mudar regra = nova versão.                                                | Dom + BD          | draft-engine              | documentada |
-| DRF-VAL-01 | O motor avalia todas as regras e devolve todas as violações com severidade `error` (bloqueante, incluindo qualquer risco de inviabilidade) ou `warning` (estritamente informativo). | Dom (função pura) | ADR 0006; draft-engine    | documentada |
-| DRF-VAL-02 | A UI pode simular; o backend sempre revalida ao confirmar.                                                                                | UI + Dom          | AGENTS.md inv. 3          | documentada |
-| DRF-QUO-01 | Cotas exatas por categoria posicional (`GK`, `DEF`, `MID`, `FWD`).                                                                        | UI + Dom          | produto-e-dominio (Draft) | documentada |
-| DRF-OVR-01 | Faixas mínimas de Overall configuráveis por liga.                                                                                         | UI + Dom          | produto-e-dominio (Draft) | documentada |
-| DRF-VIA-01 | Nenhuma escolha (manual, auto-pick ou lance) pode deixar o clube ou a sala sem combinação válida de `Posição × Faixa de OVR`.             | UI + Dom          | produto-e-dominio (Draft) | documentada |
-| DRF-VIA-02 | Viabilidade conjunta inicial validada no setup antes de abrir a sala.                                                                     | UI + Dom          | produto-e-dominio (Draft) | documentada |
-| DRF-FIN-01 | No leilão de abertura, o teto de lance reserva o custo mínimo real das vagas e faixas restantes e valida a viabilidade financeira global. | UI + Dom          | produto-e-dominio (Draft) | documentada |
-| DRF-TMO-01 | Timeout do turno executa auto-pick válido (priorizando a fila pessoal elegível), mesmo com `skip_turn`.                                   | Dom + fila        | produto-e-dominio (Draft) | documentada |
-| DRF-AUD-01 | Cada decisão registra regra, resultado e versão da configuração.                                                                          | Dom + BD          | draft-engine              | documentada |
+| ID         | Regra                                                                                                                                     | Reforço esperado  | Fonte                     | Status       |
+| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ------------------------- | ------------ |
+| DRF-CFG-01 | Configuração versionada e imutável a partir do início do draft; mudar regra = nova versão.                                                | Dom + BD          | draft-engine              | implementada |
+| DRF-VAL-01 | O motor avalia todas as regras e devolve todas as violações com severidade `error` (bloqueante, incluindo qualquer risco de inviabilidade) ou `warning` (estritamente informativo). | Dom (função pura) | ADR 0006; draft-engine    | implementada |
+| DRF-VAL-02 | A UI pode simular via `@repo/draft-core`; o backend sempre revalida ao confirmar com o mesmo motor compartilhado.                         | UI + Dom          | AGENTS.md inv. 3          | implementada |
+| DRF-QUO-01 | Cotas exatas por categoria posicional (`GK`, `DEF`, `MID`, `FWD`).                                                                        | UI + Dom          | produto-e-dominio (Draft) | implementada |
+| DRF-OVR-01 | Faixas mínimas de Overall configuráveis por liga.                                                                                         | UI + Dom          | produto-e-dominio (Draft) | implementada |
+| DRF-VIA-01 | Nenhuma escolha (manual, auto-pick ou lance) pode deixar o clube ou a sala sem combinação válida de `Posição × Faixa de OVR`.             | UI + Dom          | produto-e-dominio (Draft) | implementada |
+| DRF-VIA-02 | Viabilidade conjunta inicial validada no setup antes de abrir a sala.                                                                     | UI + Dom          | produto-e-dominio (Draft) | implementada |
+| DRF-FIN-01 | No leilão de abertura, o teto de lance reserva o custo mínimo real das vagas e faixas restantes e valida a viabilidade financeira global. | UI + Dom + BD (`finance`) | produto-e-dominio (Draft) | implementada |
+| DRF-TMO-01 | Timeout do turno executa auto-pick válido (priorizando a fila pessoal elegível), mesmo com `skip_turn`, agendado via BullMQ no servidor.  | Dom + fila        | produto-e-dominio (Draft) | implementada |
+| DRF-AUD-01 | Cada decisão registra regra, resultado e versão da configuração em `draft_room_events` (`sequence` monotônico) e `outbox_events`.         | Dom + BD          | draft-engine              | implementada |
+| DRF-AUT-01 | Controles da Sala de Draft (alterar modo no lobby, abrir, pausar, retomar, forçar timeout, liquidar lote, re-sortear `balanced_auto`, concluir e operar clubes vagos quando `allowVacantClubs = true`) são restritos a `owner` e `admin`; `commissioner` possui acesso somente leitura nos controles da sala e atua normalmente apenas pelo próprio clube vinculado. | UI + API + Dom | Decisão Onda 3B           | implementada |
 
 ## OPT — Option File
 
