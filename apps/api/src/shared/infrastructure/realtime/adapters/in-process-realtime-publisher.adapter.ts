@@ -21,6 +21,9 @@ export class InProcessRealtimePublisherAdapter implements RealtimePublisher {
   publish(message: RealtimeBroadcastEvent): void {
     const handler = this.broadcasters.get(message.namespace);
     if (!handler) {
+      this.logger.warn(
+        `Nenhum broadcaster registrado para namespace "${message.namespace}" ao publicar "${message.event}" (sala "${message.room}").`,
+      );
       return;
     }
     try {

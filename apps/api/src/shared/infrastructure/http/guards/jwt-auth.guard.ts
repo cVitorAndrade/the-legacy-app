@@ -1,31 +1,14 @@
 import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import {
+  RawAccessTokenClaims,
+  parseAuthenticatedAccessTokenClaims,
+} from 'src/shared/application/authorization/helpers/parse-access-token-claims';
 import { AuthTokenProvider } from 'src/shared/application/cryptography/protocols/auth-token.protocol';
 import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 import { AuthenticatedRequest } from '../types/authenticated-request.type';
 import { UnauthenticatedError } from 'src/shared/application/authorization/errors/unauthenticated.error';
 import { InvalidAccessTokenError } from 'src/shared/application/authorization/errors/invalid-access-token.error';
-import { PlatformRole } from 'src/shared/application/authorization/types/authenticated-user.type';
-
-interface AccessTokenPayload {
-  sub?: unknown;
-  email?: unknown;
-  name?: unknown;
-  username?: unknown;
-  role?: unknown;
-  sessionId?: unknown;
-}
-
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().length > 0;
-}
-
-function parsePlatformRole(value: unknown): PlatformRole | null {
-  if (value === 'ADMIN' || value === 'USER') {
-    return value;
-  }
-  return null;
-}
 
 function extractBearerToken(authorizationHeader?: string): string | null {
   if (!authorizationHeader) {
@@ -69,34 +52,20 @@ export class JwtAuthGuard implements CanActivate {
       throw new UnauthenticatedError();
     }
 
-    let payload: AccessTokenPayload;
+    let payload: RawAccessTokenClaims;
     try {
       payload =
-        this.authTokenProvider.verifyAccessToken<AccessTokenPayload>(token);
+        this.authTokenProvider.verifyAccessToken<RawAccessTokenClaims>(token);
     } catch {
       throw new InvalidAccessTokenError();
     }
 
-    const role = parsePlatformRole(payload.role);
-    if (
-      !isNonEmptyString(payload.sub) ||
-      !isNonEmptyString(payload.email) ||
-      !isNonEmptyString(payload.name) ||
-      !isNonEmptyString(payload.username) ||
-      !isNonEmptyString(payload.sessionId) ||
-      !role
-    ) {
+    const user = parseAuthenticatedAccessTokenClaims(payload);
+    if (!user) {
       throw new InvalidAccessTokenError();
     }
 
-    request.user = {
-      id: payload.sub,
-      email: payload.email,
-      name: payload.name,
-      username: payload.username,
-      role,
-      sessionId: payload.sessionId,
-    };
+    request.user = user;
 
     return true;
   }

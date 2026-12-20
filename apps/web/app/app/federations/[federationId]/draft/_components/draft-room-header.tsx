@@ -46,8 +46,9 @@ const TAB_ICONS: Record<DraftRoomViewTab, LucideIcon> = {
 const CONNECTION_LABELS: Record<DraftConnectionState, string> = {
   connected: "Tempo Real Conectado",
   connecting: "Conectando à Sala...",
-  reconnecting: "Reconectando...",
-  disconnected: "Desconectado",
+  reconnecting: "Reconectando (contingência)...",
+  offline: "Sem conexão (Offline)",
+  disconnected: "Desconectado (contingência)",
   syncing: "Confirmando no servidor...",
 };
 
@@ -57,8 +58,10 @@ interface DraftRoomHeaderProps {
   activeTab: DraftRoomViewTab;
   onSelectTab: (tab: DraftRoomViewTab) => void;
   connectionState: DraftConnectionState;
+  isSyncStale?: boolean;
   isMemberOfFederation: boolean;
   onReconnectSocket?: () => void;
+  onSyncNow?: () => void;
 }
 
 export const DraftRoomHeader = memo(function DraftRoomHeader({
@@ -67,8 +70,10 @@ export const DraftRoomHeader = memo(function DraftRoomHeader({
   activeTab,
   onSelectTab,
   connectionState,
+  isSyncStale = false,
   isMemberOfFederation,
   onReconnectSocket,
+  onSyncNow,
 }: DraftRoomHeaderProps) {
   const { selectFederation } = useActiveFederation();
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
@@ -286,45 +291,81 @@ export const DraftRoomHeader = memo(function DraftRoomHeader({
 
             {/* Telemetria de Servidor + Snapshot */}
             <div className="flex shrink-0 flex-col items-start gap-2 lg:items-end">
-              <div
-                role="status"
-                aria-live="polite"
-                aria-atomic="true"
-                className="flex items-center gap-2 rounded-lg border border-border/80 bg-background/75 px-3 py-2"
-              >
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    "size-2 rounded-full",
-                    connectionState === "connected"
-                      ? "bg-primary motion-safe:animate-pulse"
-                      : connectionState === "disconnected"
-                        ? "bg-tertiary"
-                        : "bg-quaternary motion-safe:animate-pulse",
-                  )}
-                />
-                <div className="flex flex-col">
-                  <span className="font-heading text-[10px] font-bold uppercase tracking-widest text-foreground">
-                    {CONNECTION_LABELS[connectionState]}
-                  </span>
-                  <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                    Seed {roomState.config.seed} • #
-                    {roomState.config.snapshotFingerprint.slice(0, 8)}
-                  </span>
-                </div>
-                {connectionState === "disconnected" && onReconnectSocket && (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={onReconnectSocket}
-                    className="ml-1 h-7 cursor-pointer gap-1 border-tertiary/50 bg-tertiary/10 px-2 font-heading text-[9px] font-bold uppercase tracking-wider text-tertiary hover:bg-tertiary/20 hover:text-tertiary"
-                  >
-                    <RefreshCw className="size-3" aria-hidden="true" />
-                    <span>Reconectar</span>
-                  </Button>
-                )}
-              </div>
+              {(() => {
+                const isCompletedRoom = roomState.status === "completed";
+                const isSocketConnected = connectionState === "connected";
+                const isSyncOnlyAction = isSocketConnected && isSyncStale;
+                const shouldShowAction =
+                  !isCompletedRoom &&
+                  connectionState !== "syncing" &&
+                  (connectionState === "disconnected" ||
+                    connectionState === "reconnecting" ||
+                    connectionState === "offline" ||
+                    isSyncOnlyAction);
+                const statusLabel = isCompletedRoom
+                  ? "Sala Encerrada"
+                  : isSyncOnlyAction
+                    ? "Sincronização pendente..."
+                    : CONNECTION_LABELS[connectionState];
+
+                return (
+                  <div className="flex items-center gap-2 rounded-lg border border-border/80 bg-background/75 px-3 py-2">
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "size-2 rounded-full",
+                        isCompletedRoom
+                          ? "bg-primary"
+                          : isSocketConnected && !isSyncStale
+                            ? "bg-primary motion-safe:animate-pulse"
+                            : connectionState === "disconnected" ||
+                                connectionState === "offline"
+                              ? "bg-tertiary"
+                              : "bg-quaternary motion-safe:animate-pulse",
+                      )}
+                    />
+                    <div className="flex flex-col">
+                      <span
+                        role="status"
+                        aria-live={
+                          connectionState === "syncing" ? "off" : "polite"
+                        }
+                        aria-atomic="true"
+                        className="font-heading text-[10px] font-bold uppercase tracking-widest text-foreground"
+                      >
+                        {statusLabel}
+                      </span>
+                      <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                        Seed {roomState.config.seed} • #
+                        {roomState.config.snapshotFingerprint.slice(0, 8)}
+                      </span>
+                    </div>
+                    {shouldShowAction &&
+                      (isSyncOnlyAction ? onSyncNow : onReconnectSocket) && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={
+                            isSyncOnlyAction ? onSyncNow : onReconnectSocket
+                          }
+                          className={cn(
+                            "ml-1 h-8 cursor-pointer gap-1 px-2.5 font-heading text-[10px] font-bold uppercase tracking-wider",
+                            connectionState === "disconnected" ||
+                              connectionState === "offline"
+                              ? "border-tertiary/50 bg-tertiary/10 text-tertiary hover:bg-tertiary/20 hover:text-tertiary"
+                              : "border-quaternary/50 bg-quaternary/10 text-quaternary hover:bg-quaternary/20 hover:text-quaternary",
+                          )}
+                        >
+                          <RefreshCw className="size-3" aria-hidden="true" />
+                          <span>
+                            {isSyncOnlyAction ? "Sincronizar" : "Reconectar"}
+                          </span>
+                        </Button>
+                      )}
+                  </div>
+                );
+              })()}
 
               <div className="flex flex-wrap gap-1.5">
                 <span className="inline-flex items-center gap-1 rounded-md border border-border/75 bg-background/65 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">

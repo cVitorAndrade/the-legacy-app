@@ -18,7 +18,10 @@ import {
   MinLength,
 } from 'class-validator';
 import {
+  DRAFT_MAX_EVENTS_LIMIT,
+  DRAFT_MAX_HANDSHAKE_ID_LENGTH,
   DRAFT_MAX_IDEMPOTENCY_KEY_LENGTH,
+  DRAFT_MAX_SEQUENCE_INT4,
   DRAFT_MIN_IDEMPOTENCY_KEY_LENGTH,
   DRAFT_MODES,
 } from 'src/modules/draft/domain/enums/draft.enum';
@@ -27,27 +30,28 @@ import type { DraftSessionMode } from 'src/modules/draft/domain/enums/draft.enum
 export class GetDraftRoomQueryDto {
   @IsOptional()
   @IsString()
-  @MaxLength(64)
+  @MaxLength(DRAFT_MAX_HANDSHAKE_ID_LENGTH)
   seasonId?: string;
 }
 
 export class ListDraftEventsQueryDto {
   @IsOptional()
   @IsString()
-  @MaxLength(64)
+  @MaxLength(DRAFT_MAX_HANDSHAKE_ID_LENGTH)
   seasonId?: string;
 
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(0)
+  @Max(DRAFT_MAX_SEQUENCE_INT4)
   afterSequence?: number;
 
   @IsOptional()
   @Type(() => Number)
   @IsInt()
   @Min(1)
-  @Max(200)
+  @Max(DRAFT_MAX_EVENTS_LIMIT)
   limit?: number;
 }
 

@@ -207,6 +207,19 @@ describe('DraftRoomOrchestratorService (DRF-*, AUC-*, FED-MEM-08, FIN-ESC-01, SQ
     const storedEvents: DraftRoomEventPersistedRecord[] = [];
 
     const contextPort: jest.Mocked<DraftFederationContextPort> = {
+      resolveActiveSeasonId: jest
+        .fn()
+        .mockImplementation(
+          (params: { federationId: string; seasonId?: string }) => {
+            if (params.federationId !== context.federation.id) {
+              return Promise.resolve(null);
+            }
+            if (params.seasonId && params.seasonId !== context.season.id) {
+              return Promise.resolve(null);
+            }
+            return Promise.resolve(context.season.id);
+          },
+        ),
       loadFederationDraftContext: jest.fn().mockImplementation(() =>
         Promise.resolve({
           ...context,
@@ -1036,5 +1049,82 @@ describe('DraftRoomOrchestratorService (DRF-*, AUC-*, FED-MEM-08, FIN-ESC-01, SQ
     );
     expect(club1Picks).toHaveLength(6);
     expect(club2Picks).toHaveLength(6);
+  });
+
+  it('AUC-RT-01: getDraftRealtimeCursor e listDraftEvents usam consulta leve de temporada sem carregar contexto completo', async () => {
+    const h = createHarness();
+
+    const emptyCursor = await h.orchestrator.getDraftRealtimeCursor({
+      federationId: 'fed-1',
+      seasonId: 'season-1',
+    });
+    expect(emptyCursor).toEqual({
+      sessionId: null,
+      currentSequence: 1,
+      serverNowMs: nowMs,
+    });
+
+    const emptyEvents = await h.orchestrator.listDraftEvents({
+      federationId: 'fed-1',
+      actorUserId: 'user-1',
+      actorName: 'Técnico 1',
+      actorRole: FederationMemberRole.MEMBER,
+      actorClubId: 'club-1',
+    });
+    expect(emptyEvents).toEqual({
+      sessionId: null,
+      currentSequence: 1,
+      serverNowMs: nowMs,
+      events: [],
+    });
+
+    await h.orchestrator.startDraftRoom({
+      federationId: 'fed-1',
+      actorUserId: 'owner-1',
+      actorName: 'Dono',
+      actorRole: FederationMemberRole.OWNER,
+      actorClubId: null,
+      allowVacantClubs: false,
+    });
+
+    h.contextPort.loadFederationDraftContext.mockClear();
+
+    const liveCursor = await h.orchestrator.getDraftRealtimeCursor({
+      federationId: 'fed-1',
+      seasonId: 'season-1',
+    });
+    expect(liveCursor.sessionId).toBeTruthy();
+    expect(liveCursor.currentSequence).toBeGreaterThanOrEqual(2);
+    expect(h.contextPort.loadFederationDraftContext.mock.calls).toHaveLength(0);
+
+    const eventsRes = await h.orchestrator.listDraftEvents({
+      federationId: 'fed-1',
+      actorUserId: 'user-1',
+      actorName: 'Técnico 1',
+      actorRole: FederationMemberRole.MEMBER,
+      actorClubId: 'club-1',
+      afterSequence: 1,
+      limit: 500, // clampado para DRAFT_MAX_EVENTS_LIMIT (200)
+    });
+    expect(eventsRes.sessionId).toBe(liveCursor.sessionId);
+    expect(eventsRes.currentSequence).toBe(liveCursor.currentSequence);
+    expect(eventsRes.events.length).toBeGreaterThan(0);
+    expect(h.contextPort.resolveActiveSeasonId.mock.calls).toContainEqual([
+      {
+        federationId: 'fed-1',
+        seasonId: undefined,
+      },
+    ]);
+    expect(h.contextPort.loadFederationDraftContext.mock.calls).toHaveLength(0);
+
+    await expect(
+      h.orchestrator.listDraftEvents({
+        federationId: 'fed-unknown',
+        actorUserId: 'user-1',
+        actorName: 'Técnico 1',
+        actorRole: FederationMemberRole.MEMBER,
+        actorClubId: 'club-1',
+      }),
+    ).rejects.toMatchObject({ code: 'DRAFT_SEASON_NOT_FOUND' });
   });
 });

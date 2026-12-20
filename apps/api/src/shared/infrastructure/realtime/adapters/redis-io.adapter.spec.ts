@@ -1,4 +1,6 @@
 import { INestApplicationContext } from '@nestjs/common';
+import { IoAdapter } from '@nestjs/platform-socket.io';
+import type { Server, ServerOptions } from 'socket.io';
 import { EnvConfig } from 'src/shared/infrastructure/env/protocols/env-config.protocol';
 import { RedisIoAdapter } from './redis-io.adapter';
 
@@ -41,5 +43,44 @@ describe('RedisIoAdapter', () => {
 
     await expect(adapter.connectToRedisIfConfigured()).resolves.toBe(false);
     await adapter.disconnectRedis();
+  });
+
+  it('AUC-RT-01 / PLT-TEN-02: configura heartbeat ágil sem connectionStateRecovery em memória e garante cleanup no close', async () => {
+    const appStub = {} as INestApplicationContext;
+    const adapter = new RedisIoAdapter(appStub, createEnvStub());
+    const fakeServer = { adapter: jest.fn() } as unknown as Server;
+    const createSpy = jest
+      .spyOn(IoAdapter.prototype, 'createIOServer')
+      .mockReturnValue(fakeServer);
+    const closeSpy = jest
+      .spyOn(IoAdapter.prototype, 'close')
+      .mockRejectedValueOnce(new Error('close failure'));
+    const disconnectSpy = jest.spyOn(adapter, 'disconnectRedis');
+
+    try {
+      const server = adapter.createIOServer(0);
+      expect(server).toBe(fakeServer);
+      const passedOptions = createSpy.mock.calls[0]?.[1] as ServerOptions;
+      expect(passedOptions).toEqual(
+        expect.objectContaining<Partial<ServerOptions>>({
+          pingInterval: 10_000,
+          pingTimeout: 8_000,
+          connectTimeout: 10_000,
+          cors: {
+            origin: 'http://localhost:3000',
+            credentials: true,
+          },
+        }),
+      );
+      expect(passedOptions.connectionStateRecovery).toBeUndefined();
+
+      await expect(
+        adapter.close(fakeServer as unknown as Parameters<IoAdapter['close']>[0]),
+      ).rejects.toThrow('close failure');
+      expect(disconnectSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      createSpy.mockRestore();
+      closeSpy.mockRestore();
+    }
   });
 });

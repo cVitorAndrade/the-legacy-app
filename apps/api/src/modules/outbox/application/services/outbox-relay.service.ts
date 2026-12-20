@@ -1,4 +1,9 @@
-import { Injectable, Logger, OnModuleDestroy } from '@nestjs/common';
+import {
+  BeforeApplicationShutdown,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+} from '@nestjs/common';
 import { OutboxEvent } from 'src/modules/outbox/domain/entities/outbox-event.entity';
 import { OutboxEventRepository } from 'src/modules/outbox/domain/repositories/outbox-event.repository';
 import { TransactionManagerService } from 'src/shared/application/database/protocols/transaction-manager.protocol';
@@ -17,7 +22,9 @@ const RELAY_BATCH_SIZE = 50;
  * Regra: consistencia-e-concorrencia / AUC-RT-01.
  */
 @Injectable()
-export class OutboxRelayService implements OnModuleDestroy {
+export class OutboxRelayService
+  implements BeforeApplicationShutdown, OnModuleDestroy
+{
   private readonly logger = new Logger(OutboxRelayService.name);
   private readonly handlers = new Map<string, OutboxEventHandler[]>();
   private pollTimer: ReturnType<typeof setInterval> | null = null;
@@ -131,10 +138,22 @@ export class OutboxRelayService implements OnModuleDestroy {
     }
   }
 
-  onModuleDestroy(): void {
+  private stopSafetyPolling(): void {
     if (this.pollTimer !== null) {
       clearInterval(this.pollTimer);
       this.pollTimer = null;
     }
+  }
+
+  /**
+   * Interrompe o polling antes de `onModuleDestroy` dos gateways WebSocket,
+   * evitando reivindicar eventos enquanto broadcasters já estão sendo desregistrados.
+   */
+  beforeApplicationShutdown(): void {
+    this.stopSafetyPolling();
+  }
+
+  onModuleDestroy(): void {
+    this.stopSafetyPolling();
   }
 }

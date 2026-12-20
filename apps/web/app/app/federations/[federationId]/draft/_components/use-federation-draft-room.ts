@@ -24,6 +24,7 @@ import {
   type PositionCategory,
 } from "@repo/draft-core";
 import { useActiveFederation } from "../../../../../../components/active-federation-provider";
+import { ensureFreshAccessToken } from "../../../../../../lib/api";
 import {
   DRAFT_ROOM_UPDATED_EVENT,
   changeLobbyDraftModeApi,
@@ -96,6 +97,7 @@ export interface UseFederationDraftRoomResult {
   loadError: string | null;
   reloadRoom: () => void;
   reconnectSocket: () => void;
+  syncRoomNow: () => void;
   roomState: DraftRoomState | null;
   seasonStatus: "draft" | "active" | "finished" | null;
   vacantClubs: DraftVacantClubApi[];
@@ -115,6 +117,7 @@ export interface UseFederationDraftRoomResult {
   kpis: DraftRoomKpiSummary | null;
   isUsersTurn: boolean;
   connectionState: DraftConnectionState;
+  isSyncStale: boolean;
   serverOffsetMs: number;
   pendingAction: PendingDraftAction | null;
   feedback: DraftRoomFeedback | null;
@@ -142,15 +145,24 @@ export interface UseFederationDraftRoomResult {
   handleResumeDraft: () => void;
   handleConfirmPick: () => void;
   handlePlaceAuctionBid: (amount: number) => void;
-  handleSettleAuctionLot: () => void;
+  handleSettleAuctionLot: (expectedLotId?: string) => void;
   handleTimerExpired: () => void;
-  handleForceTimeoutAutoPick: () => void;
+  handleForceTimeoutAutoPick: (opts?: {
+    expectedSlotIndex?: number;
+    expectedLotId?: string;
+  }) => void;
   handleRerollBalanced: (customSeed?: string) => void;
   handleFinalizeDraft: () => void;
   handleToggleShortlist: (playerId: string) => void;
   handleMoveShortlist: (playerId: string, direction: "up" | "down") => void;
   validateUserBidDryRun: (amount: number) => DraftPickValidationResult | null;
 }
+
+const DRAFT_FALLBACK_POLL_INTERVAL_MS = 4_000;
+const DRAFT_EVENT_SYNC_MIN_JITTER_MS = 60;
+const DRAFT_EVENT_SYNC_MAX_JITTER_MS = 180;
+const DRAFT_CLOCK_OFFSET_HYSTERESIS_MS = 250;
+const DRAFT_TIMER_EXPIRED_RETRY_DELAYS_MS = [350, 1_500, 3_500] as const;
 
 function createRandomToken(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
@@ -190,7 +202,9 @@ export function useFederationDraftRoom(params: {
   const [allowVacantClubsDraft, setAllowVacantClubsDraft] = useState(false);
   const [socketStatus, setSocketStatus] =
     useState<DraftSocketConnectionStatus>("connecting");
+  const [isSyncStale, setIsSyncStale] = useState(false);
   const [serverOffsetMs, setServerOffsetMs] = useState(0);
+  const serverOffsetCalibratedRef = useRef(false);
 
   const liveQueryTab = !isLoading
     ? searchParams.get("tab")
@@ -219,23 +233,56 @@ export function useFederationDraftRoom(params: {
 
   // Controle de concorrência de ressincronização (AUC-RT-01)
   const refreshInFlightRef = useRef(false);
+  const loadRequestSeqRef = useRef(0);
   const pendingSilentRefreshRef = useRef(false);
   const highestSeenSequenceRef = useRef(0);
   const socketHandleRef = useRef<DraftRoomSocketHandle | null>(null);
+  const silentSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const timerExpiredRetryTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>(
+    [],
+  );
   const lastIdempotencyIntentRef = useRef<{
     signature: string;
     key: string;
   } | null>(null);
+
+  const clearScheduledSyncTimers = useCallback(() => {
+    if (silentSyncTimerRef.current !== null) {
+      clearTimeout(silentSyncTimerRef.current);
+      silentSyncTimerRef.current = null;
+    }
+    for (const timer of timerExpiredRetryTimersRef.current) {
+      clearTimeout(timer);
+    }
+    timerExpiredRetryTimersRef.current = [];
+  }, []);
 
   useEffect(() => {
     mountedRef.current = true;
     activeFederationIdRef.current = federationId;
     highestSeenSequenceRef.current = 0;
     pendingSilentRefreshRef.current = false;
+    serverOffsetCalibratedRef.current = false;
     return () => {
       mountedRef.current = false;
+      clearScheduledSyncTimers();
     };
-  }, [federationId]);
+  }, [clearScheduledSyncTimers, federationId]);
+
+  // Evita re-renderizar a árvore inteira e resetar o setInterval do countdown por jitter pequeno de RTT
+  const updateServerOffset = useCallback((nextOffsetMs: number) => {
+    if (!mountedRef.current || !Number.isFinite(nextOffsetMs)) return;
+    if (!serverOffsetCalibratedRef.current) {
+      serverOffsetCalibratedRef.current = true;
+      setServerOffsetMs(nextOffsetMs);
+      return;
+    }
+    setServerOffsetMs((prev) =>
+      Math.abs(nextOffsetMs - prev) >= DRAFT_CLOCK_OFFSET_HYSTERESIS_MS
+        ? nextOffsetMs
+        : prev,
+    );
+  }, []);
 
   const pushFeedback = useCallback(
     (
@@ -280,16 +327,24 @@ export function useFederationDraftRoom(params: {
       }
 
       const prevStatus = prev?.roomState.status;
+      const prevSequence = prev?.roomState.sequence ?? 0;
       apiDataRef.current = next;
       highestSeenSequenceRef.current = Math.max(
         highestSeenSequenceRef.current,
         next.roomState.sequence,
       );
+      if (next.roomState.sequence > prevSequence) {
+        for (const timer of timerExpiredRetryTimersRef.current) {
+          clearTimeout(timer);
+        }
+        timerExpiredRetryTimersRef.current = [];
+      }
       setApiData(next);
       setShortlistOverride(null);
       setIsNotFound(false);
       setLoadError(null);
-      setServerOffsetMs(next.serverNowMs - Date.now());
+      setIsSyncStale(false);
+      updateServerOffset(next.serverNowMs - Date.now());
       if (next.allowVacantClubs) {
         setAllowVacantClubsDraft(true);
       }
@@ -304,7 +359,7 @@ export function useFederationDraftRoom(params: {
         router.refresh();
       }
     },
-    [federationId, router],
+    [federationId, router, updateServerOffset],
   );
 
   const loadRoomFromApi = useCallback(
@@ -329,6 +384,8 @@ export function useFederationDraftRoom(params: {
         return;
       }
 
+      const requestSeq = ++loadRequestSeqRef.current;
+      let wasNotFound = false;
       refreshInFlightRef.current = true;
       if (!opts?.silent) {
         setIsLoading(true);
@@ -338,32 +395,45 @@ export function useFederationDraftRoom(params: {
 
       try {
         const res = await fetchDraftRoom({ federationId });
+        if (requestSeq !== loadRequestSeqRef.current) return;
         applyServerSnapshot(res, { forceReplace: opts?.forceReplace });
       } catch (error) {
         if (
           !mountedRef.current ||
-          activeFederationIdRef.current !== federationId
+          activeFederationIdRef.current !== federationId ||
+          requestSeq !== loadRequestSeqRef.current
         ) {
           return;
         }
         const extracted = extractDraftApiError(error);
         if (extracted.status === 404) {
+          wasNotFound = true;
+          pendingSilentRefreshRef.current = false;
           setIsNotFound(true);
           setApiData(null);
           apiDataRef.current = null;
+          setIsSyncStale(false);
         } else if (!opts?.silent) {
           setLoadError(extracted.message);
+        } else {
+          setIsSyncStale(true);
         }
       } finally {
-        refreshInFlightRef.current = false;
-        if (mountedRef.current && !opts?.silent) {
-          setIsLoading(false);
-        }
-        if (mountedRef.current && pendingSilentRefreshRef.current) {
-          const currentSeq = apiDataRef.current?.roomState.sequence ?? 0;
-          pendingSilentRefreshRef.current = false;
-          if (highestSeenSequenceRef.current > currentSeq || opts?.silent) {
-            void loadRoomFromApi({ silent: true });
+        if (requestSeq === loadRequestSeqRef.current) {
+          refreshInFlightRef.current = false;
+          if (mountedRef.current && !opts?.silent) {
+            setIsLoading(false);
+          }
+          if (
+            mountedRef.current &&
+            !wasNotFound &&
+            pendingSilentRefreshRef.current
+          ) {
+            const currentSeq = apiDataRef.current?.roomState.sequence ?? 0;
+            pendingSilentRefreshRef.current = false;
+            if (highestSeenSequenceRef.current > currentSeq || opts?.silent) {
+              void loadRoomFromApi({ silent: true });
+            }
           }
         }
       }
@@ -382,12 +452,41 @@ export function useFederationDraftRoom(params: {
     void loadRoomFromApi({ forceReplace: true });
   }, [federationId, hasAccessToken, isAuthHydrated, loadRoomFromApi]);
 
-  // Assinatura Socket.IO em tempo real com JWT dinâmico e catch-up (AUC-RT-01)
+  const scheduleSilentSync = useCallback(
+    (jitterMs = 0) => {
+      if (!mountedRef.current) return;
+      if (jitterMs <= 0) {
+        if (silentSyncTimerRef.current !== null) {
+          clearTimeout(silentSyncTimerRef.current);
+          silentSyncTimerRef.current = null;
+        }
+        void loadRoomFromApi({ silent: true });
+        return;
+      }
+
+      if (silentSyncTimerRef.current !== null) {
+        // Já existe ressincronização coalescida agendada
+        return;
+      }
+
+      silentSyncTimerRef.current = setTimeout(() => {
+        silentSyncTimerRef.current = null;
+        if (mountedRef.current) {
+          void loadRoomFromApi({ silent: true });
+        }
+      }, jitterMs);
+    },
+    [loadRoomFromApi],
+  );
+
+  const isDraftCompleted = apiData?.roomState.status === "completed";
+
+  // Assinatura Socket.IO em tempo real com JWT single-flight, catch-up por sequence e reconexão (AUC-RT-01)
   useEffect(() => {
     if (!isAuthHydrated) {
       return;
     }
-    if (!hasAccessToken || isNotFound) {
+    if (!hasAccessToken || isNotFound || isDraftCompleted) {
       socketHandleRef.current = null;
       setSocketStatus("disconnected");
       return;
@@ -396,11 +495,7 @@ export function useFederationDraftRoom(params: {
     const handle = createDraftRoomSocket({
       federationId,
       getAccessToken: () => useAuthStore.getState().accessToken,
-      onAuthDisconnect: async () => {
-        // Dispara GET silencioso que passa pelo interceptor de refresh JWT de lib/api.ts
-        await loadRoomFromApi({ silent: true });
-        return Boolean(useAuthStore.getState().accessToken);
-      },
+      ensureAccessToken: ensureFreshAccessToken,
       handlers: {
         onStatusChange: (status) => {
           if (mountedRef.current) {
@@ -408,12 +503,28 @@ export function useFederationDraftRoom(params: {
           }
         },
         onClockOffset: (offset) => {
-          if (mountedRef.current) {
-            setServerOffsetMs(offset);
-          }
+          updateServerOffset(offset);
         },
-        onConnected: () => {
-          void loadRoomFromApi({ silent: true });
+        onConnected: (event) => {
+          const prev = apiDataRef.current;
+          if (typeof event.currentSequence === "number") {
+            highestSeenSequenceRef.current = Math.max(
+              highestSeenSequenceRef.current,
+              event.currentSequence,
+            );
+          }
+          const needsSnapshotRefresh =
+            !prev ||
+            (event.sessionId !== undefined &&
+              event.sessionId !== prev.sessionId) ||
+            typeof event.currentSequence !== "number" ||
+            event.currentSequence > prev.roomState.sequence;
+
+          if (needsSnapshotRefresh) {
+            scheduleSilentSync(0);
+          } else {
+            setIsSyncStale(false);
+          }
         },
         onStateChanged: (event) => {
           const currentSeq = apiDataRef.current?.roomState.sequence ?? 0;
@@ -421,7 +532,53 @@ export function useFederationDraftRoom(params: {
             highestSeenSequenceRef.current = event.sequence;
           }
           if (event.sequence > currentSeq) {
-            void loadRoomFromApi({ silent: true });
+            // Pequeno jitter/coalescing para evitar thundering herd em salas cheias
+            const jitterMs =
+              DRAFT_EVENT_SYNC_MIN_JITTER_MS +
+              Math.floor(
+                Math.random() *
+                  (DRAFT_EVENT_SYNC_MAX_JITTER_MS -
+                    DRAFT_EVENT_SYNC_MIN_JITTER_MS),
+              );
+            scheduleSilentSync(jitterMs);
+          }
+        },
+        onNetworkRecovered: () => {
+          scheduleSilentSync(0);
+        },
+        // Fluxo unificado de retorno à aba: usa apenas `draft:sync` (sem duplicar com `draft:ping`)
+        onVisibilityRecovered: (isSocketConnected) => {
+          const prev = apiDataRef.current;
+          const currentSeq = prev?.roomState.sequence ?? 0;
+          if (isSocketConnected && socketHandleRef.current) {
+            void socketHandleRef.current
+              .syncEvents(currentSeq)
+              .then((syncRes) => {
+                if (!mountedRef.current) return;
+                if (!syncRes) {
+                  scheduleSilentSync(0);
+                  return;
+                }
+                const latest = apiDataRef.current;
+                const hasGap =
+                  !latest ||
+                  (syncRes.sessionId !== undefined &&
+                    syncRes.sessionId !== latest.sessionId) ||
+                  (typeof syncRes.currentSequence === "number" &&
+                    syncRes.currentSequence > latest.roomState.sequence);
+                if (hasGap) {
+                  scheduleSilentSync(0);
+                } else {
+                  setIsSyncStale(false);
+                }
+              });
+          } else {
+            scheduleSilentSync(0);
+          }
+        },
+        onFatalError: (code) => {
+          if (code === "FEDERATION_NOT_FOUND" || code === "SEASON_NOT_FOUND") {
+            scheduleSilentSync(0);
           }
         },
       },
@@ -436,14 +593,57 @@ export function useFederationDraftRoom(params: {
     federationId,
     hasAccessToken,
     isAuthHydrated,
+    isDraftCompleted,
+    isNotFound,
+    scheduleSilentSync,
+    updateServerOffset,
+  ]);
+
+  // Redundância (fallback polling HTTP) sempre que o canal WebSocket estiver degradado/reconectando
+  useEffect(() => {
+    if (
+      !isAuthHydrated ||
+      !hasAccessToken ||
+      isNotFound ||
+      isDraftCompleted ||
+      socketStatus === "connected" ||
+      socketStatus === "offline"
+    ) {
+      return;
+    }
+
+    const pollInterval = window.setInterval(() => {
+      if (
+        !mountedRef.current ||
+        (typeof document !== "undefined" &&
+          document.visibilityState === "hidden") ||
+        (typeof navigator !== "undefined" && !navigator.onLine)
+      ) {
+        return;
+      }
+      void loadRoomFromApi({ silent: true });
+    }, DRAFT_FALLBACK_POLL_INTERVAL_MS);
+
+    return () => {
+      window.clearInterval(pollInterval);
+    };
+  }, [
+    hasAccessToken,
+    isAuthHydrated,
+    isDraftCompleted,
     isNotFound,
     loadRoomFromApi,
+    socketStatus,
   ]);
 
   const reconnectSocket = useCallback(() => {
     socketHandleRef.current?.reconnect();
-    void loadRoomFromApi({ silent: true });
-  }, [loadRoomFromApi]);
+    scheduleSilentSync(0);
+  }, [scheduleSilentSync]);
+
+  const syncRoomNow = useCallback(() => {
+    scheduleSilentSync(0);
+  }, [scheduleSilentSync]);
 
   const roomState = apiData?.roomState ?? null;
   const viewerRole: DraftViewerRole = apiData?.viewer.role ?? "member";
@@ -954,53 +1154,84 @@ export function useFederationDraftRoom(params: {
     [federationId, getOrCreateIntentKey, runServerMutation, userClubId],
   );
 
-  const handleSettleAuctionLot = useCallback(() => {
-    if (!canControlRoom) return;
-    const expectedLotId = apiDataRef.current?.roomState.activeAuction?.id;
-    void runServerMutation(
-      { kind: "settle", label: "Liquidando lote de leilão no servidor..." },
-      () => settleAuctionLotApi({ federationId, expectedLotId }),
-      (res) =>
-        res.roomState.status === "completed"
-          ? "Último lote liquidado! Draft concluído e temporada liberada."
-          : "Lote liquidado! Jogador transferido e caixa debitado atomicamente.",
-    );
-  }, [canControlRoom, federationId, runServerMutation]);
+  const handleSettleAuctionLot = useCallback(
+    (explicitExpectedLotId?: string) => {
+      if (!canControlRoom) return;
+      const expectedLotId =
+        explicitExpectedLotId ?? apiDataRef.current?.roomState.activeAuction?.id;
+      void runServerMutation(
+        { kind: "settle", label: "Liquidando lote de leilão no servidor..." },
+        () => settleAuctionLotApi({ federationId, expectedLotId }),
+        (res) =>
+          res.roomState.status === "completed"
+            ? "Último lote liquidado! Draft concluído e temporada liberada."
+            : "Lote liquidado! Jogador transferido e caixa debitado atomicamente.",
+      );
+    },
+    [canControlRoom, federationId, runServerMutation],
+  );
 
   /**
    * Regra: AUC-AUT-01 / DRF-TMO-01 — quando o relógio visual zera no navegador (para QUALQUER papel,
    * inclusive owner/admin), o cliente NUNCA dispara mutação destrutiva automaticamente; apenas
-   * ressincroniza o estado oficial do servidor enquanto o worker BullMQ processa o timeout.
+   * agenda ressincronizações curtas enquanto o worker BullMQ processa e commita o timeout no servidor.
    */
   const handleTimerExpired = useCallback(() => {
-    void loadRoomFromApi({ silent: true });
+    const baselineSequence = apiDataRef.current?.roomState.sequence ?? 0;
+    for (const timer of timerExpiredRetryTimersRef.current) {
+      clearTimeout(timer);
+    }
+    timerExpiredRetryTimersRef.current = DRAFT_TIMER_EXPIRED_RETRY_DELAYS_MS.map(
+      (delayMs) =>
+        setTimeout(() => {
+          if (!mountedRef.current) return;
+          const latest = apiDataRef.current?.roomState;
+          if (
+            !latest ||
+            latest.status !== "live" ||
+            latest.sequence > baselineSequence
+          ) {
+            return;
+          }
+          void loadRoomFromApi({ silent: true });
+        }, delayMs),
+    );
   }, [loadRoomFromApi]);
 
   /**
    * Ação administrativa explícita (acionada somente após confirmação manual do organizador).
+   * Recebe `expectedSlotIndex`/`expectedLotId` capturados ao abrir o diálogo (evita TOCTOU).
    */
-  const handleForceTimeoutAutoPick = useCallback(() => {
-    if (!canControlRoom) return;
-    const latest = apiDataRef.current?.roomState;
-    const expectedLotId = latest?.activeAuction?.id;
-    const expectedSlotIndex =
-      latest && !expectedLotId ? latest.currentSlotIndex : undefined;
+  const handleForceTimeoutAutoPick = useCallback(
+    (opts?: { expectedSlotIndex?: number; expectedLotId?: string }) => {
+      if (!canControlRoom) return;
+      const latest = apiDataRef.current?.roomState;
+      const expectedLotId =
+        opts?.expectedLotId ??
+        (opts?.expectedSlotIndex === undefined
+          ? latest?.activeAuction?.id
+          : undefined);
+      const expectedSlotIndex =
+        opts?.expectedSlotIndex ??
+        (latest && !expectedLotId ? latest.currentSlotIndex : undefined);
 
-    void runServerMutation(
-      {
-        kind: "timeout",
-        label: "Executando auto-pick / liquidação de timeout...",
-      },
-      () =>
-        resolveDraftTimeoutApi({
-          federationId,
-          forceAutoPick: true,
-          expectedSlotIndex,
-          expectedLotId,
-        }),
-      () => "Timeout processado oficialmente pelo servidor.",
-    );
-  }, [canControlRoom, federationId, runServerMutation]);
+      void runServerMutation(
+        {
+          kind: "timeout",
+          label: "Executando auto-pick / liquidação de timeout...",
+        },
+        () =>
+          resolveDraftTimeoutApi({
+            federationId,
+            forceAutoPick: true,
+            expectedSlotIndex,
+            expectedLotId,
+          }),
+        () => "Timeout processado oficialmente pelo servidor.",
+      );
+    },
+    [canControlRoom, federationId, runServerMutation],
+  );
 
   const handleRerollBalanced = useCallback(
     (customSeed?: string) => {
@@ -1150,6 +1381,7 @@ export function useFederationDraftRoom(params: {
     loadError,
     reloadRoom,
     reconnectSocket,
+    syncRoomNow,
     roomState,
     seasonStatus,
     vacantClubs,
@@ -1169,6 +1401,7 @@ export function useFederationDraftRoom(params: {
     kpis,
     isUsersTurn,
     connectionState,
+    isSyncStale,
     serverOffsetMs,
     pendingAction,
     feedback,

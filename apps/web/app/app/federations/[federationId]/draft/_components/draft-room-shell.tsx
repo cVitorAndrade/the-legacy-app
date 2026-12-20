@@ -40,8 +40,13 @@ interface DraftRoomShellProps {
 
 type PendingAdminConfirmation =
   | { kind: "finalize" }
-  | { kind: "settle"; playerName: string }
-  | { kind: "timeout"; isAuctionLot: boolean };
+  | { kind: "settle"; playerName: string; expectedLotId: string }
+  | {
+      kind: "timeout";
+      isAuctionLot: boolean;
+      expectedLotId?: string;
+      expectedSlotIndex?: number;
+    };
 
 export function DraftRoomShell({
   federationId,
@@ -53,6 +58,7 @@ export function DraftRoomShell({
     loadError,
     reloadRoom,
     reconnectSocket,
+    syncRoomNow,
     roomState,
     vacantClubs,
     allowVacantClubsDraft,
@@ -69,6 +75,7 @@ export function DraftRoomShell({
     kpis,
     isUsersTurn,
     connectionState,
+    isSyncStale,
     serverOffsetMs,
     pendingAction,
     feedback,
@@ -165,16 +172,32 @@ export function DraftRoomShell({
     roomState.config.draftMode === "balanced_auto" &&
     roomState.status === "live";
 
+  const isAdminConfirmTargetStale =
+    adminConfirm !== null &&
+    ((adminConfirm.kind === "settle" &&
+      roomState.activeAuction?.id !== adminConfirm.expectedLotId) ||
+      (adminConfirm.kind === "timeout" &&
+        (adminConfirm.isAuctionLot
+          ? roomState.activeAuction?.id !== adminConfirm.expectedLotId
+          : Boolean(roomState.activeAuction) ||
+            roomState.currentSlotIndex !== adminConfirm.expectedSlotIndex)));
+
   const executeAdminConfirmation = () => {
     const current = adminConfirm;
+    if (!current || pendingAction !== null || isAdminConfirmTargetStale) {
+      setAdminConfirm(null);
+      return;
+    }
     setAdminConfirm(null);
-    if (!current) return;
     if (current.kind === "finalize") {
       handleFinalizeDraft();
     } else if (current.kind === "settle") {
-      handleSettleAuctionLot();
+      handleSettleAuctionLot(current.expectedLotId);
     } else if (current.kind === "timeout") {
-      handleForceTimeoutAutoPick();
+      handleForceTimeoutAutoPick({
+        expectedLotId: current.expectedLotId,
+        expectedSlotIndex: current.expectedSlotIndex,
+      });
     }
   };
 
@@ -186,11 +209,13 @@ export function DraftRoomShell({
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         connectionState={connectionState}
+        isSyncStale={isSyncStale}
         isMemberOfFederation={isMemberOfFederation}
         onReconnectSocket={reconnectSocket}
+        onSyncNow={syncRoomNow}
       />
 
-      {/* Regiões live permanentemente montadas para anúncio confiável em NVDA/VoiceOver */}
+      {/* Regiões live fixas permanentemente montadas (sem alternar role/aria-live dinamicamente) */}
       <div className="space-y-2">
         <div role="status" aria-live="polite" aria-atomic="true">
           {pendingAction && (
@@ -206,12 +231,39 @@ export function DraftRoomShell({
           )}
         </div>
 
-        <div
-          role={feedback?.tone === "tertiary" ? "alert" : "status"}
-          aria-live={feedback?.tone === "tertiary" ? "assertive" : "polite"}
-          aria-atomic="true"
-        >
-          {feedback && (
+        <div role="alert" aria-live="assertive" aria-atomic="true">
+          {feedback && feedback.tone === "tertiary" && (
+            <div className="flex items-start justify-between gap-3 rounded-xl border border-tertiary/50 bg-tertiary/12 px-4 py-3 text-xs text-foreground">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle
+                  className="mt-0.5 size-4 shrink-0 text-tertiary"
+                  aria-hidden="true"
+                />
+                <div className="space-y-1">
+                  <p className="font-sans font-medium">{feedback.message}</p>
+                  {feedback.details && feedback.details.length > 0 && (
+                    <ul className="list-disc space-y-0.5 pl-4 font-sans text-[11px] text-muted-foreground">
+                      {feedback.details.map((detail, idx) => (
+                        <li key={`${feedback.id}-${idx}`}>{detail}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Fechar aviso"
+                onClick={dismissFeedback}
+                className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div role="status" aria-live="polite" aria-atomic="true">
+          {feedback && feedback.tone !== "tertiary" && (
             <div
               className={cn(
                 "flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-xs",
@@ -219,30 +271,21 @@ export function DraftRoomShell({
                   ? "border-primary/45 bg-primary/12 text-foreground"
                   : feedback.tone === "secondary"
                     ? "border-secondary/45 bg-secondary/12 text-foreground"
-                    : feedback.tone === "quaternary"
-                      ? "border-quaternary/45 bg-quaternary/12 text-foreground"
-                      : "border-tertiary/50 bg-tertiary/12 text-foreground",
+                    : "border-quaternary/45 bg-quaternary/12 text-foreground",
               )}
             >
               <div className="flex items-start gap-2.5">
-                {feedback.tone === "tertiary" ? (
-                  <AlertTriangle
-                    className="mt-0.5 size-4 shrink-0 text-tertiary"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <CheckCircle2
-                    className={cn(
-                      "mt-0.5 size-4 shrink-0",
-                      feedback.tone === "primary"
-                        ? "text-primary"
-                        : feedback.tone === "secondary"
-                          ? "text-secondary"
-                          : "text-quaternary",
-                    )}
-                    aria-hidden="true"
-                  />
-                )}
+                <CheckCircle2
+                  className={cn(
+                    "mt-0.5 size-4 shrink-0",
+                    feedback.tone === "primary"
+                      ? "text-primary"
+                      : feedback.tone === "secondary"
+                        ? "text-secondary"
+                        : "text-quaternary",
+                  )}
+                  aria-hidden="true"
+                />
                 <div className="space-y-1">
                   <p className="font-sans font-medium">{feedback.message}</p>
                   {feedback.details && feedback.details.length > 0 && (
@@ -285,15 +328,22 @@ export function DraftRoomShell({
         onPauseDraft={handlePauseDraft}
         onResumeDraft={handleResumeDraft}
         onTimerExpired={handleTimerExpired}
-        onForceTimeoutAutoPick={() =>
+        onForceTimeoutAutoPick={() => {
+          const isAuctionLot = Boolean(
+            roomState.config.draftMode === "opening_auction" &&
+              roomState.activeAuction,
+          );
           setAdminConfirm({
             kind: "timeout",
-            isAuctionLot: Boolean(
-              roomState.config.draftMode === "opening_auction" &&
-                roomState.activeAuction,
-            ),
-          })
-        }
+            isAuctionLot,
+            expectedLotId: isAuctionLot
+              ? roomState.activeAuction?.id
+              : undefined,
+            expectedSlotIndex: isAuctionLot
+              ? undefined
+              : roomState.currentSlotIndex,
+          });
+        }}
       />
 
       {/* Painel ativo conforme a aba selecionada */}
@@ -324,13 +374,14 @@ export function DraftRoomShell({
                       pendingAction={pendingAction}
                       validateUserBidDryRun={validateUserBidDryRun}
                       onPlaceBid={handlePlaceAuctionBid}
-                      onSettleLot={() =>
+                      onSettleLot={() => {
+                        if (!roomState.activeAuction) return;
                         setAdminConfirm({
                           kind: "settle",
-                          playerName:
-                            roomState.activeAuction?.playerName ?? "este atleta",
-                        })
-                      }
+                          playerName: roomState.activeAuction.playerName,
+                          expectedLotId: roomState.activeAuction.id,
+                        });
+                      }}
                     />
                   )}
 
@@ -420,13 +471,15 @@ export function DraftRoomShell({
                       : "Confirmar Auto-Pick Forçado"}
               </DialogTitle>
               <DialogDescription className="font-sans text-xs leading-relaxed text-muted-foreground">
-                {adminConfirm.kind === "finalize"
-                  ? "Esta ação grava definitivamente todos os elencos sorteados, cria os 3 planos táticos PES 6 de cada clube e libera a temporada como ativa. Não será possível re-sortear após confirmar."
-                  : adminConfirm.kind === "settle"
-                    ? `O martelo será batido imediatamente para ${adminConfirm.playerName}: o escrow do líder será convertido em débito definitivo no ledger financeiro e o atleta será transferido ao clube vencedor.`
-                    : adminConfirm.isAuctionLot
-                      ? "O lote aberto atual será liquidado imediatamente no servidor, debitando o saldo real do líder atual no ledger e transferindo o atleta."
-                      : "O servidor executará imediatamente um auto-pick válido para o clube da vez (priorizando a fila de prioridades), encerrando o turno atual de forma irreversível."}
+                {isAdminConfirmTargetStale
+                  ? "O turno ou lote selecionado já avançou em tempo real enquanto esta confirmação estava aberta. Feche este diálogo e confira o estado atual antes de agir."
+                  : adminConfirm.kind === "finalize"
+                    ? "Esta ação grava definitivamente todos os elencos sorteados, cria os 3 planos táticos PES 6 de cada clube e libera a temporada como ativa. Não será possível re-sortear após confirmar."
+                    : adminConfirm.kind === "settle"
+                      ? `O martelo será batido imediatamente para ${adminConfirm.playerName}: o escrow do líder será convertido em débito definitivo no ledger financeiro e o atleta será transferido ao clube vencedor.`
+                      : adminConfirm.isAuctionLot
+                        ? "O lote aberto atual será liquidado imediatamente no servidor, debitando o saldo real do líder atual no ledger e transferindo o atleta."
+                        : "O servidor executará imediatamente um auto-pick válido para o clube da vez (priorizando a fila de prioridades), encerrando o turno atual de forma irreversível."}
               </DialogDescription>
             </DialogHeader>
             <DialogFooter className="gap-2">
@@ -436,15 +489,18 @@ export function DraftRoomShell({
                 onClick={() => setAdminConfirm(null)}
                 className="cursor-pointer border-border/80 bg-card font-heading text-xs font-bold uppercase tracking-wider"
               >
-                Cancelar
+                {isAdminConfirmTargetStale ? "Fechar" : "Cancelar"}
               </Button>
-              <Button
-                type="button"
-                onClick={executeAdminConfirmation}
-                className="cursor-pointer bg-primary font-heading text-xs font-black uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
-              >
-                Confirmar Ação
-              </Button>
+              {!isAdminConfirmTargetStale && (
+                <Button
+                  type="button"
+                  disabled={pendingAction !== null}
+                  onClick={executeAdminConfirmation}
+                  className="cursor-pointer bg-primary font-heading text-xs font-black uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground disabled:opacity-50"
+                >
+                  Confirmar Ação
+                </Button>
+              )}
             </DialogFooter>
           </DialogContent>
         )}

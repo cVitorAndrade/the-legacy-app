@@ -86,6 +86,11 @@ export interface AssignDraftedClubPlayerInput {
 }
 
 export abstract class DraftFederationContextPort {
+  abstract resolveActiveSeasonId(params: {
+    federationId: string;
+    seasonId?: string;
+  }): Promise<string | null>;
+
   abstract loadFederationDraftContext(params: {
     federationId: string;
     seasonId?: string;

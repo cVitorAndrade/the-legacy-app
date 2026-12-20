@@ -90,6 +90,46 @@ export class PrismaDraftFederationContextAdapter
 {
   constructor(private readonly prismaService: PrismaService) {}
 
+  /**
+   * Consulta mínima para handshake WebSocket e catch-up (`AUC-RT-01`), evitando carregar
+   * milhares de jogadores/atributos/formações apenas para resolver o `seasonId` da sala.
+   * Regra: PLT-TEN-01 / PLT-TEN-02 — sempre escopado por `federationId`.
+   */
+  async resolveActiveSeasonId(params: {
+    federationId: string;
+    seasonId?: string;
+  }): Promise<string | null> {
+    if (params.seasonId) {
+      const requested = await this.prismaService.season.findFirst({
+        where: {
+          id: params.seasonId,
+          federationId: params.federationId,
+        },
+        select: { id: true },
+      });
+      return requested?.id ?? null;
+    }
+
+    const activeOrDraft = await this.prismaService.season.findFirst({
+      where: {
+        federationId: params.federationId,
+        status: { not: 'finished' },
+      },
+      orderBy: { number: 'desc' },
+      select: { id: true },
+    });
+    if (activeOrDraft) {
+      return activeOrDraft.id;
+    }
+
+    const latestSeason = await this.prismaService.season.findFirst({
+      where: { federationId: params.federationId },
+      orderBy: { number: 'desc' },
+      select: { id: true },
+    });
+    return latestSeason?.id ?? null;
+  }
+
   async loadFederationDraftContext(params: {
     federationId: string;
     seasonId?: string;

@@ -43,6 +43,10 @@ export type DraftAuctionLotStatus = (typeof DRAFT_AUCTION_LOT_STATUSES)[number];
 
 export const DRAFT_MIN_IDEMPOTENCY_KEY_LENGTH = 4;
 export const DRAFT_MAX_IDEMPOTENCY_KEY_LENGTH = 160;
+export const DRAFT_MAX_HANDSHAKE_ID_LENGTH = 64;
+export const DRAFT_MAX_SEQUENCE_INT4 = 2_147_483_647;
+export const DRAFT_DEFAULT_EVENTS_LIMIT = 100;
+export const DRAFT_MAX_EVENTS_LIMIT = 200;
 export const DRAFT_REALTIME_NAMESPACE = '/draft';
 
 export function buildDraftRealtimeRoomKey(

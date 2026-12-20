@@ -67,6 +67,12 @@ export class RedisIoAdapter extends IoAdapter {
 
   override createIOServer(port: number, options?: ServerOptions): Server {
     const server = super.createIOServer(port, {
+      // Detecção rápida de quedas silenciosas de rede (10s ping + 8s timeout em vez de 45s).
+      // Não habilita `connectionStateRecovery` em memória porque o catch-up durável e seguro
+      // por tenant (`PLT-TEN-02` / `AUC-RT-01`) usa PostgreSQL (`draft:connected` + `draft:sync`).
+      pingInterval: 10_000,
+      pingTimeout: 8_000,
+      connectTimeout: 10_000,
       ...options,
       cors: {
         origin: this.envConfig.getWebUrl(),

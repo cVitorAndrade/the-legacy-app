@@ -63,8 +63,19 @@ export interface DraftSocketStateChangedEvent {
 export interface DraftSocketConnectedEvent {
   federationId: string;
   seasonId: string;
+  sessionId?: string | null;
+  currentSequence?: number;
   room: string;
   serverNowMs: number;
+}
+
+export interface DraftSocketSyncResponse {
+  ok: boolean;
+  code?: string;
+  sessionId?: string | null;
+  currentSequence?: number;
+  serverNowMs: number;
+  events?: DraftRoomAuditEntry[];
 }
 
 export type ChangeLobbyDraftModePayload = {

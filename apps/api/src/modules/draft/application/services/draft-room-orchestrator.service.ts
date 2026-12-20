@@ -38,6 +38,8 @@ import { Random } from 'src/shared/domain/protocols/random.protocol';
 import { JsonObject } from 'src/shared/domain/types/json.type';
 import { DraftSession } from '../../domain/entities/draft-session.entity';
 import {
+  DRAFT_DEFAULT_EVENTS_LIMIT,
+  DRAFT_MAX_EVENTS_LIMIT,
   DRAFT_MAX_SHORTLIST_LENGTH,
   DRAFT_REALTIME_NAMESPACE,
   DraftPickOrigin,
@@ -425,18 +427,48 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
   }
 
   /**
+   * Cursor mínimo da sala para handshake Socket.IO (`AUC-RT-01`) sem carregar o snapshot completo.
+   */
+  async getDraftRealtimeCursor(params: {
+    federationId: string;
+    seasonId: string;
+  }): Promise<{
+    sessionId: string | null;
+    currentSequence: number;
+    serverNowMs: number;
+  }> {
+    const session = await this.draftRepo.findSessionBySeasonAndKind({
+      federationId: params.federationId,
+      seasonId: params.seasonId,
+      kind: 'initial',
+    });
+
+    return {
+      sessionId: session?.id ?? null,
+      currentSequence: session?.sequence ?? 1,
+      serverNowMs: this.clock.nowMs(),
+    };
+  }
+
+  /**
    * Catch-up incremental para reconexão Socket.IO (`AUC-RT-01`).
+   * Usa consulta leve de temporada em vez de carregar o catálogo inteiro de jogadores.
    */
   async listDraftEvents(
     input: DraftActorContext & { afterSequence?: number; limit?: number },
   ): Promise<DraftRoomEventsResponseDto> {
-    const context = await this.requireContext(
-      input.federationId,
-      input.seasonId,
-    );
+    // Regra: PLT-TEN-02 / AUC-RT-01 — temporada deve pertencer à federação autenticada
+    const resolvedSeasonId = await this.contextPort.resolveActiveSeasonId({
+      federationId: input.federationId,
+      seasonId: input.seasonId,
+    });
+    if (!resolvedSeasonId) {
+      throw new DraftSeasonNotFoundError();
+    }
+
     const session = await this.draftRepo.findSessionBySeasonAndKind({
-      federationId: context.federation.id,
-      seasonId: context.season.id,
+      federationId: input.federationId,
+      seasonId: resolvedSeasonId,
       kind: 'initial',
     });
 
@@ -449,11 +481,18 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
       };
     }
 
+    const clampedLimit = Math.max(
+      1,
+      Math.min(
+        input.limit ?? DRAFT_DEFAULT_EVENTS_LIMIT,
+        DRAFT_MAX_EVENTS_LIMIT,
+      ),
+    );
     const rows = await this.draftRepo.listRoomEvents({
-      federationId: context.federation.id,
+      federationId: input.federationId,
       sessionId: session.id,
       afterSequence: input.afterSequence,
-      limit: input.limit ?? 100,
+      limit: clampedLimit,
     });
 
     return {
