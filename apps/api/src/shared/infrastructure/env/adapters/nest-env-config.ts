@@ -48,4 +48,10 @@ export class NestEnvConfigAdapter implements EnvConfig {
   getOptStorageDir(): string {
     return this.configService.get('OPT_STORAGE_DIR', { infer: true });
   }
+
+  getRedisUrl(): string | null {
+    const raw = this.configService.get('REDIS_URL', { infer: true });
+    const trimmed = typeof raw === 'string' ? raw.trim() : '';
+    return trimmed.length > 0 ? trimmed : null;
+  }
 }

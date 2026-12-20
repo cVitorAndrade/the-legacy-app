@@ -13,32 +13,23 @@ import {
   LayoutDashboard,
   Lock,
   Radio,
+  RefreshCw,
   ShieldCheck,
   Shirt,
   Users,
   type LucideIcon,
 } from "lucide-react";
-import {
-  Avatar,
-  AvatarFallback,
-  AvatarImage,
-} from "@repo/ui/components/ui/avatar";
+import { Avatar, AvatarFallback } from "@repo/ui/components/ui/avatar";
 import { Button } from "@repo/ui/components/ui/button";
 import { cn } from "@repo/ui/lib/utils";
 import { useActiveFederation } from "../../../../../../components/active-federation-provider";
-import {
-  getFederationInitials,
-  getSafeImageUrl,
-} from "../../../_components/federation-types";
+import { getFederationInitials } from "../../../_components/federation-types";
 import {
   DRAFT_MODE_LABELS,
-  DRAFT_TIMEOUT_LABELS,
-  formatOvrAverage,
-} from "../../../new/draft/_components/draft-types";
-import type { FederationOnboardingScenario } from "../../onboarding/_components/onboarding-mock-data";
-import {
   DRAFT_ROOM_STATUS_LABELS,
   DRAFT_ROOM_VIEW_DESCRIPTORS,
+  DRAFT_TIMEOUT_LABELS,
+  formatOvrAverage,
   type DraftRoomKpiSummary,
   type DraftRoomState,
   type DraftRoomViewTab,
@@ -52,28 +43,40 @@ const TAB_ICONS: Record<DraftRoomViewTab, LucideIcon> = {
   audit: History,
 };
 
+const CONNECTION_LABELS: Record<DraftConnectionState, string> = {
+  connected: "Tempo Real Conectado",
+  connecting: "Conectando à Sala...",
+  reconnecting: "Reconectando (contingência)...",
+  offline: "Sem conexão (Offline)",
+  disconnected: "Desconectado (contingência)",
+  syncing: "Confirmando no servidor...",
+};
+
 interface DraftRoomHeaderProps {
-  scenario: FederationOnboardingScenario;
   roomState: DraftRoomState;
   kpis: DraftRoomKpiSummary;
   activeTab: DraftRoomViewTab;
   onSelectTab: (tab: DraftRoomViewTab) => void;
   connectionState: DraftConnectionState;
+  isSyncStale?: boolean;
   isMemberOfFederation: boolean;
+  onReconnectSocket?: () => void;
+  onSyncNow?: () => void;
 }
 
 export const DraftRoomHeader = memo(function DraftRoomHeader({
-  scenario,
   roomState,
   kpis,
   activeTab,
   onSelectTab,
   connectionState,
+  isSyncStale = false,
   isMemberOfFederation,
+  onReconnectSocket,
+  onSyncNow,
 }: DraftRoomHeaderProps) {
   const { selectFederation } = useActiveFederation();
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([]);
-  const safeLogo = getSafeImageUrl(scenario.logo);
 
   const statusTone =
     roomState.status === "live"
@@ -157,17 +160,17 @@ export const DraftRoomHeader = memo(function DraftRoomHeader({
             <button
               type="button"
               onClick={() =>
-                selectFederation(scenario.federationId, {
+                selectFederation(roomState.federationId, {
                   navigateTo: "dashboard",
                 })
               }
               className="cursor-pointer font-heading font-bold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              {scenario.federationName}
+              {roomState.federationName}
             </button>
           ) : (
             <span className="font-heading font-bold uppercase tracking-wider text-muted-foreground">
-              {scenario.federationName}
+              {roomState.federationName}
             </span>
           )}
           <span aria-hidden="true">/</span>
@@ -186,7 +189,7 @@ export const DraftRoomHeader = memo(function DraftRoomHeader({
             size="sm"
             className="h-8 gap-1.5 border-border/80 bg-bento-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:bg-card hover:text-secondary"
           >
-            <Link href={`/app/federations/${scenario.federationId}/squad`}>
+            <Link href={`/app/federations/${roomState.federationId}/squad`}>
               <Shirt className="size-3.5 text-secondary" aria-hidden="true" />
               <span>Elenco</span>
             </Link>
@@ -223,15 +226,8 @@ export const DraftRoomHeader = memo(function DraftRoomHeader({
           <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
             <div className="flex min-w-0 items-start gap-3.5 sm:gap-4">
               <Avatar className="size-14 shrink-0 rounded-xl border border-primary/40 bg-card shadow-lg sm:size-16">
-                {safeLogo && (
-                  <AvatarImage
-                    src={safeLogo}
-                    alt={`Escudo de ${scenario.federationName}`}
-                    className="object-cover"
-                  />
-                )}
                 <AvatarFallback className="rounded-xl bg-primary/12 font-heading text-base font-black uppercase text-primary">
-                  {getFederationInitials(scenario.federationName)}
+                  {getFederationInitials(roomState.federationName)}
                 </AvatarFallback>
               </Avatar>
 
@@ -259,7 +255,7 @@ export const DraftRoomHeader = memo(function DraftRoomHeader({
                   </span>
 
                   <span className="rounded-sm border border-border/80 bg-background/75 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground">
-                    {scenario.seasonLabel}
+                    {roomState.seasonLabel}
                   </span>
 
                   <span className="hidden items-center gap-1 rounded-sm border border-border/75 bg-background/65 px-2 py-0.5 font-mono text-[10px] text-muted-foreground sm:inline-flex">
@@ -267,7 +263,7 @@ export const DraftRoomHeader = memo(function DraftRoomHeader({
                       className="size-3 text-primary"
                       aria-hidden="true"
                     />
-                    <span>{scenario.patchLabel}</span>
+                    <span>{roomState.patchLabel}</span>
                   </span>
                 </div>
 
@@ -281,7 +277,7 @@ export const DraftRoomHeader = memo(function DraftRoomHeader({
                 <p className="max-w-2xl font-sans text-xs leading-relaxed text-muted-foreground sm:text-sm">
                   Distribuição oficial dos plantéis de{" "}
                   <strong className="text-foreground">
-                    {scenario.federationName}
+                    {roomState.federationName}
                   </strong>{" "}
                   com validação determinística das cotas posicionais, faixas de
                   Overall e snapshot imutável{" "}
@@ -295,33 +291,81 @@ export const DraftRoomHeader = memo(function DraftRoomHeader({
 
             {/* Telemetria de Servidor + Snapshot */}
             <div className="flex shrink-0 flex-col items-start gap-2 lg:items-end">
-              <div
-                role="status"
-                aria-live="polite"
-                aria-atomic="true"
-                className="flex items-center gap-2 rounded-lg border border-border/80 bg-background/75 px-3 py-2"
-              >
-                <span
-                  aria-hidden="true"
-                  className={cn(
-                    "size-2 rounded-full",
-                    connectionState === "syncing"
-                      ? "bg-quaternary motion-safe:animate-pulse"
-                      : "bg-primary motion-safe:animate-pulse",
-                  )}
-                />
-                <div className="flex flex-col">
-                  <span className="font-heading text-[10px] font-bold uppercase tracking-widest text-foreground">
-                    {connectionState === "syncing"
-                      ? "Confirmando no servidor..."
-                      : "Motor de Regras Sincronizado"}
-                  </span>
-                  <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                    Seed {roomState.config.seed} • #
-                    {roomState.config.snapshotFingerprint.slice(0, 8)}
-                  </span>
-                </div>
-              </div>
+              {(() => {
+                const isCompletedRoom = roomState.status === "completed";
+                const isSocketConnected = connectionState === "connected";
+                const isSyncOnlyAction = isSocketConnected && isSyncStale;
+                const shouldShowAction =
+                  !isCompletedRoom &&
+                  connectionState !== "syncing" &&
+                  (connectionState === "disconnected" ||
+                    connectionState === "reconnecting" ||
+                    connectionState === "offline" ||
+                    isSyncOnlyAction);
+                const statusLabel = isCompletedRoom
+                  ? "Sala Encerrada"
+                  : isSyncOnlyAction
+                    ? "Sincronização pendente..."
+                    : CONNECTION_LABELS[connectionState];
+
+                return (
+                  <div className="flex items-center gap-2 rounded-lg border border-border/80 bg-background/75 px-3 py-2">
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "size-2 rounded-full",
+                        isCompletedRoom
+                          ? "bg-primary"
+                          : isSocketConnected && !isSyncStale
+                            ? "bg-primary motion-safe:animate-pulse"
+                            : connectionState === "disconnected" ||
+                                connectionState === "offline"
+                              ? "bg-tertiary"
+                              : "bg-quaternary motion-safe:animate-pulse",
+                      )}
+                    />
+                    <div className="flex flex-col">
+                      <span
+                        role="status"
+                        aria-live={
+                          connectionState === "syncing" ? "off" : "polite"
+                        }
+                        aria-atomic="true"
+                        className="font-heading text-[10px] font-bold uppercase tracking-widest text-foreground"
+                      >
+                        {statusLabel}
+                      </span>
+                      <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                        Seed {roomState.config.seed} • #
+                        {roomState.config.snapshotFingerprint.slice(0, 8)}
+                      </span>
+                    </div>
+                    {shouldShowAction &&
+                      (isSyncOnlyAction ? onSyncNow : onReconnectSocket) && (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={
+                            isSyncOnlyAction ? onSyncNow : onReconnectSocket
+                          }
+                          className={cn(
+                            "ml-1 h-8 cursor-pointer gap-1 px-2.5 font-heading text-[10px] font-bold uppercase tracking-wider",
+                            connectionState === "disconnected" ||
+                              connectionState === "offline"
+                              ? "border-tertiary/50 bg-tertiary/10 text-tertiary hover:bg-tertiary/20 hover:text-tertiary"
+                              : "border-quaternary/50 bg-quaternary/10 text-quaternary hover:bg-quaternary/20 hover:text-quaternary",
+                          )}
+                        >
+                          <RefreshCw className="size-3" aria-hidden="true" />
+                          <span>
+                            {isSyncOnlyAction ? "Sincronizar" : "Reconectar"}
+                          </span>
+                        </Button>
+                      )}
+                  </div>
+                );
+              })()}
 
               <div className="flex flex-wrap gap-1.5">
                 <span className="inline-flex items-center gap-1 rounded-md border border-border/75 bg-background/65 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
@@ -358,11 +402,16 @@ export const DraftRoomHeader = memo(function DraftRoomHeader({
               </dt>
               <dd className="mt-1.5">
                 <p className="font-heading text-2xl font-black text-primary">
-                  {kpis.progressPercent}%
+                  {kpis.totalScheduledSlots === 0 &&
+                  roomState.status === "completed"
+                    ? "100%"
+                    : `${kpis.progressPercent}%`}
                 </p>
                 <p className="mt-0.5 font-sans text-[11px] text-muted-foreground">
-                  {kpis.completedSlots}/{kpis.totalScheduledSlots} picks •
-                  Rodada {kpis.currentRound}/{Math.max(1, kpis.totalRounds)}
+                  {kpis.totalScheduledSlots === 0 &&
+                  roomState.status === "completed"
+                    ? `${roomState.picks.length} atletas distribuídos • Sorteio Balanceado`
+                    : `${kpis.completedSlots}/${kpis.totalScheduledSlots} picks • Rodada ${kpis.currentRound}/${Math.max(1, kpis.totalRounds)}`}
                 </p>
               </dd>
             </div>

@@ -1,17 +1,27 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import {
   AlertTriangle,
   ArrowLeft,
   CheckCircle2,
   Loader2,
-  Shield,
+  RefreshCw,
   X,
 } from "lucide-react";
 import { Button } from "@repo/ui/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@repo/ui/components/ui/dialog";
 import { cn } from "@repo/ui/lib/utils";
-import type { FederationOnboardingScenario } from "../../onboarding/_components/onboarding-mock-data";
+import FederationDraftLoading from "../loading";
 import { DraftBalancedLivePanel } from "./draft-balanced-live-panel";
 import { DraftBoardView } from "./draft-board-view";
 import { DraftLiveAuctionStage } from "./draft-live-auction-stage";
@@ -25,35 +35,51 @@ import { useFederationDraftRoom } from "./use-federation-draft-room";
 
 interface DraftRoomShellProps {
   federationId: string;
-  initialScenario: FederationOnboardingScenario | null;
   initialTab?: string | null;
 }
 
+type PendingAdminConfirmation =
+  | { kind: "finalize" }
+  | { kind: "settle"; playerName: string; expectedLotId: string }
+  | {
+      kind: "timeout";
+      isAuctionLot: boolean;
+      expectedLotId?: string;
+      expectedSlotIndex?: number;
+    };
+
 export function DraftRoomShell({
   federationId,
-  initialScenario,
   initialTab = null,
 }: DraftRoomShellProps) {
   const {
-    isHydrated,
-    scenario,
+    isLoading,
+    isNotFound,
+    loadError,
+    reloadRoom,
+    reconnectSocket,
+    syncRoomNow,
     roomState,
+    vacantClubs,
+    allowVacantClubsDraft,
+    setAllowVacantClubsDraft,
     activeTab,
     setActiveTab,
-    isStaffOrAdmin,
+    canControlRoom,
     isMemberOfFederation,
-    userClubId,
+    operatingClubId,
+    isOperatingVacantClub,
+    canManageShortlist,
     userClubSummary,
     clubSummaries,
     kpis,
     isUsersTurn,
     connectionState,
+    isSyncStale,
     serverOffsetMs,
     pendingAction,
     feedback,
     dismissFeedback,
-    autoAdvanceRivals,
-    setAutoAdvanceRivals,
     searchQuery,
     setSearchQuery,
     sectorFilter,
@@ -68,7 +94,7 @@ export function DraftRoomShell({
     eligiblePoolCount,
     candidatePlayer,
     candidateValidation,
-    candidateSubmitError,
+    candidateSubmitErrors,
     openPickConfirm,
     closePickConfirm,
     handleChangeLobbyMode,
@@ -78,62 +104,66 @@ export function DraftRoomShell({
     handleConfirmPick,
     handlePlaceAuctionBid,
     handleSettleAuctionLot,
+    handleTimerExpired,
     handleForceTimeoutAutoPick,
-    handleSimulateSingleRivalTurn,
     handleRerollBalanced,
     handleFinalizeDraft,
-    handleResetToLivePreview,
     handleToggleShortlist,
     handleMoveShortlist,
     validateUserBidDryRun,
   } = useFederationDraftRoom({
     federationId,
-    initialScenario,
     initialTab,
   });
 
-  if (!isHydrated) {
-    return (
-      <div
-        role="status"
-        aria-busy="true"
-        aria-label="Carregando Sala de Draft"
-        className="flex flex-col gap-5 pb-10 pt-4"
-      >
-        <div className="h-52 rounded-2xl border border-border/60 bg-bento-card/80 motion-safe:animate-pulse" />
-        <div className="h-28 rounded-2xl border border-border/60 bg-bento-card/80 motion-safe:animate-pulse" />
-        <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1.45fr)_minmax(320px,0.85fr)]">
-          <div className="h-96 rounded-2xl border border-border/60 bg-bento-card/80 motion-safe:animate-pulse" />
-          <div className="h-96 rounded-2xl border border-border/60 bg-bento-card/80 motion-safe:animate-pulse" />
-        </div>
-      </div>
-    );
+  const [adminConfirm, setAdminConfirm] =
+    useState<PendingAdminConfirmation | null>(null);
+
+  if (isLoading) {
+    return <FederationDraftLoading />;
   }
 
-  if (!scenario || !roomState || !kpis) {
+  if (isNotFound) {
+    notFound();
+  }
+
+  if (loadError || !roomState || !kpis) {
     return (
-      <div className="mx-auto mt-8 flex max-w-lg flex-col items-center justify-center rounded-xl border border-dashed border-border bg-bento-card px-6 py-14 text-center">
-        <Shield
-          className="mb-3 size-10 text-muted-foreground/70"
+      <div
+        role="alert"
+        className="mx-auto mt-8 flex max-w-lg flex-col items-center justify-center rounded-2xl border border-tertiary/45 bg-bento-card px-6 py-12 text-center shadow-xl"
+      >
+        <AlertTriangle
+          className="mb-3 size-10 text-tertiary"
           aria-hidden="true"
         />
         <h1 className="font-heading text-2xl font-black uppercase tracking-tight text-foreground">
-          Federação Não Encontrada
+          Não Foi Possível Carregar a Sala de Draft
         </h1>
         <p className="mt-2 font-sans text-xs leading-relaxed text-muted-foreground">
-          Não localizamos a Sala de Draft desta federação nesta sessão. Volte ao
-          catálogo ou escolha uma federação ativa na sidebar.
+          {loadError ??
+            "Os dados da Sala de Draft não puderam ser carregados no servidor."}
         </p>
-        <Button
-          asChild
-          variant="default"
-          className="mt-5 h-10 bg-primary font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
-        >
-          <Link href="/app/federations">
-            <ArrowLeft className="size-4" aria-hidden="true" />
-            <span>Voltar para Federações</span>
-          </Link>
-        </Button>
+        <div className="mt-5 flex flex-wrap items-center justify-center gap-2.5">
+          <Button
+            type="button"
+            onClick={reloadRoom}
+            className="h-9 cursor-pointer gap-1.5 bg-primary px-4 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+          >
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            <span>Recarregar</span>
+          </Button>
+          <Button
+            asChild
+            variant="outline"
+            className="h-9 gap-1.5 border-border/80 bg-card px-4 font-heading text-xs font-bold uppercase tracking-widest text-foreground"
+          >
+            <Link href="/app/federations">
+              <ArrowLeft className="size-3.5" aria-hidden="true" />
+              <span>Federações</span>
+            </Link>
+          </Button>
+        </div>
       </div>
     );
   }
@@ -142,27 +172,54 @@ export function DraftRoomShell({
     roomState.config.draftMode === "balanced_auto" &&
     roomState.status === "live";
 
+  const isAdminConfirmTargetStale =
+    adminConfirm !== null &&
+    ((adminConfirm.kind === "settle" &&
+      roomState.activeAuction?.id !== adminConfirm.expectedLotId) ||
+      (adminConfirm.kind === "timeout" &&
+        (adminConfirm.isAuctionLot
+          ? roomState.activeAuction?.id !== adminConfirm.expectedLotId
+          : Boolean(roomState.activeAuction) ||
+            roomState.currentSlotIndex !== adminConfirm.expectedSlotIndex)));
+
+  const executeAdminConfirmation = () => {
+    const current = adminConfirm;
+    if (!current || pendingAction !== null || isAdminConfirmTargetStale) {
+      setAdminConfirm(null);
+      return;
+    }
+    setAdminConfirm(null);
+    if (current.kind === "finalize") {
+      handleFinalizeDraft();
+    } else if (current.kind === "settle") {
+      handleSettleAuctionLot(current.expectedLotId);
+    } else if (current.kind === "timeout") {
+      handleForceTimeoutAutoPick({
+        expectedLotId: current.expectedLotId,
+        expectedSlotIndex: current.expectedSlotIndex,
+      });
+    }
+  };
+
   return (
     <div className="flex flex-col gap-5 pb-12 pt-4">
       <DraftRoomHeader
-        scenario={scenario}
         roomState={roomState}
         kpis={kpis}
         activeTab={activeTab}
         onSelectTab={setActiveTab}
         connectionState={connectionState}
+        isSyncStale={isSyncStale}
         isMemberOfFederation={isMemberOfFederation}
+        onReconnectSocket={reconnectSocket}
+        onSyncNow={syncRoomNow}
       />
 
-      {/* Estado pendente (sem UI otimista) + feedback reativo acessível sem gap fantasma */}
-      {(pendingAction || feedback) && (
-        <div className="space-y-2">
+      {/* Regiões live fixas permanentemente montadas (sem alternar role/aria-live dinamicamente) */}
+      <div className="space-y-2">
+        <div role="status" aria-live="polite" aria-atomic="true">
           {pendingAction && (
-            <div
-              role="status"
-              aria-live="polite"
-              className="flex items-center gap-2.5 rounded-xl border border-quaternary/45 bg-quaternary/12 px-4 py-2.5 text-xs text-foreground"
-            >
+            <div className="flex items-center gap-2.5 rounded-xl border border-quaternary/45 bg-quaternary/12 px-4 py-2.5 text-xs text-foreground">
               <Loader2
                 className="size-4 shrink-0 motion-safe:animate-spin text-quaternary"
                 aria-hidden="true"
@@ -172,56 +229,86 @@ export function DraftRoomShell({
               </span>
             </div>
           )}
+        </div>
 
-          {feedback && (
-            <div
-              key={feedback.id}
-              role={feedback.tone === "tertiary" ? "alert" : "status"}
-              aria-live={feedback.tone === "tertiary" ? "assertive" : "polite"}
-              className={cn(
-                "flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs",
-                feedback.tone === "primary"
-                  ? "border-primary/45 bg-primary/12 text-foreground"
-                  : feedback.tone === "secondary"
-                    ? "border-secondary/45 bg-secondary/12 text-foreground"
-                    : feedback.tone === "quaternary"
-                      ? "border-quaternary/45 bg-quaternary/12 text-foreground"
-                      : "border-tertiary/50 bg-tertiary/12 text-foreground",
-              )}
-            >
-              <div className="flex items-center gap-2.5">
-                {feedback.tone === "tertiary" ? (
-                  <AlertTriangle
-                    className="size-4 shrink-0 text-tertiary"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <CheckCircle2
-                    className={cn(
-                      "size-4 shrink-0",
-                      feedback.tone === "primary"
-                        ? "text-primary"
-                        : feedback.tone === "secondary"
-                          ? "text-secondary"
-                          : "text-quaternary",
-                    )}
-                    aria-hidden="true"
-                  />
-                )}
-                <p className="font-sans font-medium">{feedback.message}</p>
+        <div role="alert" aria-live="assertive" aria-atomic="true">
+          {feedback && feedback.tone === "tertiary" && (
+            <div className="flex items-start justify-between gap-3 rounded-xl border border-tertiary/50 bg-tertiary/12 px-4 py-3 text-xs text-foreground">
+              <div className="flex items-start gap-2.5">
+                <AlertTriangle
+                  className="mt-0.5 size-4 shrink-0 text-tertiary"
+                  aria-hidden="true"
+                />
+                <div className="space-y-1">
+                  <p className="font-sans font-medium">{feedback.message}</p>
+                  {feedback.details && feedback.details.length > 0 && (
+                    <ul className="list-disc space-y-0.5 pl-4 font-sans text-[11px] text-muted-foreground">
+                      {feedback.details.map((detail, idx) => (
+                        <li key={`${feedback.id}-${idx}`}>{detail}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
               </div>
               <button
                 type="button"
                 aria-label="Fechar aviso"
                 onClick={dismissFeedback}
-                className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <X className="size-3.5" aria-hidden="true" />
               </button>
             </div>
           )}
         </div>
-      )}
+
+        <div role="status" aria-live="polite" aria-atomic="true">
+          {feedback && feedback.tone !== "tertiary" && (
+            <div
+              className={cn(
+                "flex items-start justify-between gap-3 rounded-xl border px-4 py-3 text-xs",
+                feedback.tone === "primary"
+                  ? "border-primary/45 bg-primary/12 text-foreground"
+                  : feedback.tone === "secondary"
+                    ? "border-secondary/45 bg-secondary/12 text-foreground"
+                    : "border-quaternary/45 bg-quaternary/12 text-foreground",
+              )}
+            >
+              <div className="flex items-start gap-2.5">
+                <CheckCircle2
+                  className={cn(
+                    "mt-0.5 size-4 shrink-0",
+                    feedback.tone === "primary"
+                      ? "text-primary"
+                      : feedback.tone === "secondary"
+                        ? "text-secondary"
+                        : "text-quaternary",
+                  )}
+                  aria-hidden="true"
+                />
+                <div className="space-y-1">
+                  <p className="font-sans font-medium">{feedback.message}</p>
+                  {feedback.details && feedback.details.length > 0 && (
+                    <ul className="list-disc space-y-0.5 pl-4 font-sans text-[11px] text-muted-foreground">
+                      {feedback.details.map((detail, idx) => (
+                        <li key={`${feedback.id}-${idx}`}>{detail}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+              </div>
+              <button
+                type="button"
+                aria-label="Fechar aviso"
+                onClick={dismissFeedback}
+                className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <X className="size-3.5" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
 
       {/* Faixa de turno / lobby / concluído sempre acessível no topo */}
       <DraftTurnBanner
@@ -229,19 +316,34 @@ export function DraftRoomShell({
         roomState={roomState}
         kpis={kpis}
         isUsersTurn={isUsersTurn}
-        isStaffOrAdmin={isStaffOrAdmin}
+        isOperatingVacantClub={isOperatingVacantClub}
+        canControlRoom={canControlRoom}
+        vacantClubs={vacantClubs}
+        allowVacantClubsDraft={allowVacantClubsDraft}
+        onToggleAllowVacantClubs={setAllowVacantClubsDraft}
         serverOffsetMs={serverOffsetMs}
         pendingAction={pendingAction}
-        autoAdvanceRivals={autoAdvanceRivals}
-        onToggleAutoAdvanceRivals={setAutoAdvanceRivals}
         onChangeLobbyMode={handleChangeLobbyMode}
         onStartDraft={handleStartDraft}
         onPauseDraft={handlePauseDraft}
         onResumeDraft={handleResumeDraft}
-        onForceTimeoutAutoPick={handleForceTimeoutAutoPick}
-        onSimulateSingleRivalTurn={handleSimulateSingleRivalTurn}
-        onFinalizeDraft={handleFinalizeDraft}
-        onResetToLivePreview={handleResetToLivePreview}
+        onTimerExpired={handleTimerExpired}
+        onForceTimeoutAutoPick={() => {
+          const isAuctionLot = Boolean(
+            roomState.config.draftMode === "opening_auction" &&
+              roomState.activeAuction,
+          );
+          setAdminConfirm({
+            kind: "timeout",
+            isAuctionLot,
+            expectedLotId: isAuctionLot
+              ? roomState.activeAuction?.id
+              : undefined,
+            expectedSlotIndex: isAuctionLot
+              ? undefined
+              : roomState.currentSlotIndex,
+          });
+        }}
       />
 
       {/* Painel ativo conforme a aba selecionada */}
@@ -255,10 +357,10 @@ export function DraftRoomShell({
             {isBalancedLive ? (
               <DraftBalancedLivePanel
                 roomState={roomState}
-                isStaffOrAdmin={isStaffOrAdmin}
+                canControlRoom={canControlRoom}
                 pendingAction={pendingAction}
                 onReroll={handleRerollBalanced}
-                onFinalize={handleFinalizeDraft}
+                onFinalize={() => setAdminConfirm({ kind: "finalize" })}
               />
             ) : (
               <>
@@ -267,13 +369,19 @@ export function DraftRoomShell({
                     <DraftLiveAuctionStage
                       roomState={roomState}
                       userClubSummary={userClubSummary}
-                      isStaffOrAdmin={isStaffOrAdmin}
+                      canControlRoom={canControlRoom}
                       serverOffsetMs={serverOffsetMs}
                       pendingAction={pendingAction}
                       validateUserBidDryRun={validateUserBidDryRun}
                       onPlaceBid={handlePlaceAuctionBid}
-                      onSettleLot={handleSettleAuctionLot}
-                      onSimulateRivalBid={handleSimulateSingleRivalTurn}
+                      onSettleLot={() => {
+                        if (!roomState.activeAuction) return;
+                        setAdminConfirm({
+                          kind: "settle",
+                          playerName: roomState.activeAuction.playerName,
+                          expectedLotId: roomState.activeAuction.id,
+                        });
+                      }}
                     />
                   )}
 
@@ -292,7 +400,8 @@ export function DraftRoomShell({
                     sortKey={sortKey}
                     onSortChange={setSortKey}
                     isUsersTurn={isUsersTurn}
-                    hasUserClub={Boolean(userClubId)}
+                    hasOperatingClub={Boolean(operatingClubId)}
+                    canManageShortlist={canManageShortlist}
                     pendingAction={pendingAction}
                     onToggleShortlist={handleToggleShortlist}
                     onSelectCandidate={openPickConfirm}
@@ -302,6 +411,8 @@ export function DraftRoomShell({
                     federationId={federationId}
                     roomState={roomState}
                     userClubSummary={userClubSummary}
+                    isOperatingVacantClub={isOperatingVacantClub}
+                    canManageShortlist={canManageShortlist}
                     shortlistPlayers={shortlistPlayers}
                     onToggleShortlist={handleToggleShortlist}
                     onMoveShortlist={handleMoveShortlist}
@@ -312,7 +423,12 @@ export function DraftRoomShell({
           </div>
         )}
 
-        {activeTab === "board" && <DraftBoardView roomState={roomState} />}
+        {activeTab === "board" && (
+          <DraftBoardView
+            roomState={roomState}
+            onGoToRosters={() => setActiveTab("rosters")}
+          />
+        )}
 
         {activeTab === "rosters" && (
           <DraftRostersView
@@ -329,11 +445,66 @@ export function DraftRoomShell({
         roomState={roomState}
         player={candidatePlayer}
         validation={candidateValidation}
-        submitError={candidateSubmitError}
+        submitErrors={candidateSubmitErrors}
         pendingAction={pendingAction}
         onClose={closePickConfirm}
         onConfirm={handleConfirmPick}
       />
+
+      {/* Confirmação explícita para ações administrativas irreversíveis (estados-de-interface.md) */}
+      <Dialog
+        open={adminConfirm !== null}
+        onOpenChange={(open) => {
+          if (!open) setAdminConfirm(null);
+        }}
+      >
+        {adminConfirm && (
+          <DialogContent className="border-border bg-bento-card sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle className="font-heading text-lg font-black uppercase tracking-tight text-foreground">
+                {adminConfirm.kind === "finalize"
+                  ? "Confirmar Encerramento do Draft"
+                  : adminConfirm.kind === "settle"
+                    ? "Confirmar Liquidação do Lote"
+                    : adminConfirm.isAuctionLot
+                      ? "Confirmar Liquidação Imediata"
+                      : "Confirmar Auto-Pick Forçado"}
+              </DialogTitle>
+              <DialogDescription className="font-sans text-xs leading-relaxed text-muted-foreground">
+                {isAdminConfirmTargetStale
+                  ? "O turno ou lote selecionado já avançou em tempo real enquanto esta confirmação estava aberta. Feche este diálogo e confira o estado atual antes de agir."
+                  : adminConfirm.kind === "finalize"
+                    ? "Esta ação grava definitivamente todos os elencos sorteados, cria os 3 planos táticos PES 6 de cada clube e libera a temporada como ativa. Não será possível re-sortear após confirmar."
+                    : adminConfirm.kind === "settle"
+                      ? `O martelo será batido imediatamente para ${adminConfirm.playerName}: o escrow do líder será convertido em débito definitivo no ledger financeiro e o atleta será transferido ao clube vencedor.`
+                      : adminConfirm.isAuctionLot
+                        ? "O lote aberto atual será liquidado imediatamente no servidor, debitando o saldo real do líder atual no ledger e transferindo o atleta."
+                        : "O servidor executará imediatamente um auto-pick válido para o clube da vez (priorizando a fila de prioridades), encerrando o turno atual de forma irreversível."}
+              </DialogDescription>
+            </DialogHeader>
+            <DialogFooter className="gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setAdminConfirm(null)}
+                className="cursor-pointer border-border/80 bg-card font-heading text-xs font-bold uppercase tracking-wider"
+              >
+                {isAdminConfirmTargetStale ? "Fechar" : "Cancelar"}
+              </Button>
+              {!isAdminConfirmTargetStale && (
+                <Button
+                  type="button"
+                  disabled={pendingAction !== null}
+                  onClick={executeAdminConfirmation}
+                  className="cursor-pointer bg-primary font-heading text-xs font-black uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground disabled:opacity-50"
+                >
+                  Confirmar Ação
+                </Button>
+              )}
+            </DialogFooter>
+          </DialogContent>
+        )}
+      </Dialog>
     </div>
   );
 }

@@ -43,6 +43,7 @@ apps/
     store/                # Zustand stores
 packages/
   database/               # Prisma 7 + PostgreSQL (@repo/database)
+  draft-core/             # motor puro compartilhado de regras e viabilidade do Draft (@repo/draft-core)
   ui/                     # design system compartilhado (@repo/ui)
 docs/
   ai/                     # documentação de domínio, arquitetura e formato OPT

@@ -5,6 +5,12 @@ import {
   getPes6PositionCategory,
   normalizePes6Position,
 } from 'src/shared/domain/pes6/pes6-player.constants';
+import {
+  DEFAULT_SHARED_OVR_SALARY_TIERS,
+  SharedOvrSalaryTier,
+  parseSharedOvrSalaryTiers,
+  resolveSharedSalaryPerRoundByOverall,
+} from 'src/shared/domain/pes6/pes6-salary.policy';
 import { JsonObject } from 'src/shared/domain/types/json.type';
 import { ClubFinancialAccount } from '../entities/club-financial-account.entity';
 import { FinancialLedgerEntry } from '../entities/financial-ledger-entry.entity';
@@ -30,12 +36,7 @@ import {
 } from '../enums/finance.enum';
 import { Money, bigIntToSafeMonetaryNumber } from '../value-objects/money.vo';
 
-export interface OvrSalaryTierPolicy {
-  id: string;
-  minOverall: number;
-  maxOverall: number;
-  salaryPerRound: bigint;
-}
+export type OvrSalaryTierPolicy = SharedOvrSalaryTier;
 
 export interface DivisionPositionPrizeTierPolicy {
   id: string;
@@ -217,23 +218,8 @@ export interface ReconciliationDiffResult {
   sequenceDiff: number;
 }
 
-export const DEFAULT_OVR_SALARY_TIERS: readonly OvrSalaryTierPolicy[] = [
-  {
-    id: 'ovr-tier-1',
-    minOverall: 90,
-    maxOverall: 99,
-    salaryPerRound: 250_000n,
-  },
-  {
-    id: 'ovr-tier-2',
-    minOverall: 85,
-    maxOverall: 89,
-    salaryPerRound: 150_000n,
-  },
-  { id: 'ovr-tier-3', minOverall: 80, maxOverall: 84, salaryPerRound: 90_000n },
-  { id: 'ovr-tier-4', minOverall: 75, maxOverall: 79, salaryPerRound: 45_000n },
-  { id: 'ovr-tier-5', minOverall: 60, maxOverall: 74, salaryPerRound: 20_000n },
-];
+export const DEFAULT_OVR_SALARY_TIERS: readonly OvrSalaryTierPolicy[] =
+  DEFAULT_SHARED_OVR_SALARY_TIERS;
 
 const SECTOR_LABELS: Record<Pes6PositionCategory, string> = {
   GK: 'Goleiros',
@@ -320,32 +306,7 @@ function readEnumValue<T extends string>(
 export function parseOvrSalaryTiers(
   rawConfig: JsonObject | null | undefined,
 ): OvrSalaryTierPolicy[] {
-  const rawTiers = rawConfig?.['ovrSalaryTiers'];
-  if (!Array.isArray(rawTiers) || rawTiers.length === 0) {
-    return DEFAULT_OVR_SALARY_TIERS.map((tier) => ({ ...tier }));
-  }
-
-  const parsed: OvrSalaryTierPolicy[] = [];
-  for (let index = 0; index < rawTiers.length; index += 1) {
-    const item = rawTiers[index];
-    if (!isRecord(item)) continue;
-    const minOverall = readSafeInt(item, 'minOverall', 60, 40, 99);
-    const maxOverall = readSafeInt(item, 'maxOverall', 99, minOverall, 99);
-    const salaryPerRound = readNonNegativeBigInt(
-      item,
-      'salaryPerRound',
-      20_000n,
-    );
-    const id =
-      typeof item['id'] === 'string' && item['id'].trim().length > 0
-        ? item['id'].trim()
-        : `ovr-tier-${index + 1}`;
-    parsed.push({ id, minOverall, maxOverall, salaryPerRound });
-  }
-
-  return parsed.length > 0
-    ? parsed
-    : DEFAULT_OVR_SALARY_TIERS.map((tier) => ({ ...tier }));
+  return parseSharedOvrSalaryTiers(rawConfig);
 }
 
 function createDefaultDivisionPositionPrizes(
@@ -423,26 +384,7 @@ export function resolveSalaryPerRoundByOverall(
   overall: number,
   tiers: readonly OvrSalaryTierPolicy[],
 ): { salaryPerRound: bigint; tierLabel: string } {
-  const intOvr = Math.trunc(overall);
-  for (const tier of tiers) {
-    if (intOvr >= tier.minOverall && intOvr <= tier.maxOverall) {
-      return {
-        salaryPerRound: tier.salaryPerRound >= 0n ? tier.salaryPerRound : 0n,
-        tierLabel: `OVR ${tier.minOverall}–${tier.maxOverall}`,
-      };
-    }
-  }
-
-  const sorted = [...tiers].sort((a, b) => a.minOverall - b.minOverall);
-  const fallback = sorted[0];
-  if (fallback) {
-    return {
-      salaryPerRound:
-        fallback.salaryPerRound >= 0n ? fallback.salaryPerRound : 0n,
-      tierLabel: `OVR ${fallback.minOverall}–${fallback.maxOverall}`,
-    };
-  }
-  return { salaryPerRound: 20_000n, tierLabel: 'Base' };
+  return resolveSharedSalaryPerRoundByOverall(overall, tiers);
 }
 
 export function estimatePlayerReferenceValue(overall: number): bigint {

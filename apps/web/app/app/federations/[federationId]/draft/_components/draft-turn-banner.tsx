@@ -2,13 +2,11 @@
 
 import Link from "next/link";
 import {
+  AlertTriangle,
   CheckCircle2,
-  FastForward,
-  Flag,
   Gavel,
   Pause,
   Play,
-  RotateCcw,
   Shield,
   Shirt,
   SkipForward,
@@ -24,13 +22,12 @@ import { Button } from "@repo/ui/components/ui/button";
 import { ScrollArea, ScrollBar } from "@repo/ui/components/ui/scroll-area";
 import { Switch } from "@repo/ui/components/ui/switch";
 import { cn } from "@repo/ui/lib/utils";
+import type { DraftVacantClubApi } from "../../../../../../types/draft";
 import { getSafeImageUrl } from "../../../_components/federation-types";
 import {
   DRAFT_MODE_LABELS,
-  type DraftMode,
-} from "../../../new/draft/_components/draft-types";
-import {
   POSITION_CATEGORY_LABELS,
+  type DraftMode,
   type DraftRoomKpiSummary,
   type DraftRoomState,
 } from "./draft-room-engine";
@@ -49,19 +46,19 @@ interface DraftTurnBannerProps {
   roomState: DraftRoomState;
   kpis: DraftRoomKpiSummary;
   isUsersTurn: boolean;
-  isStaffOrAdmin: boolean;
+  isOperatingVacantClub: boolean;
+  canControlRoom: boolean;
+  vacantClubs: DraftVacantClubApi[];
+  allowVacantClubsDraft: boolean;
+  onToggleAllowVacantClubs: (allow: boolean) => void;
   serverOffsetMs: number;
   pendingAction: PendingDraftAction | null;
-  autoAdvanceRivals: boolean;
-  onToggleAutoAdvanceRivals: (enabled: boolean) => void;
   onChangeLobbyMode: (mode: DraftMode) => void;
   onStartDraft: () => void;
   onPauseDraft: () => void;
   onResumeDraft: () => void;
+  onTimerExpired: () => void;
   onForceTimeoutAutoPick: () => void;
-  onSimulateSingleRivalTurn: () => void;
-  onFinalizeDraft: () => void;
-  onResetToLivePreview: () => void;
 }
 
 export function DraftTurnBanner({
@@ -69,19 +66,19 @@ export function DraftTurnBanner({
   roomState,
   kpis,
   isUsersTurn,
-  isStaffOrAdmin,
+  isOperatingVacantClub,
+  canControlRoom,
+  vacantClubs,
+  allowVacantClubsDraft,
+  onToggleAllowVacantClubs,
   serverOffsetMs,
   pendingAction,
-  autoAdvanceRivals,
-  onToggleAutoAdvanceRivals,
   onChangeLobbyMode,
   onStartDraft,
   onPauseDraft,
   onResumeDraft,
+  onTimerExpired,
   onForceTimeoutAutoPick,
-  onSimulateSingleRivalTurn,
-  onFinalizeDraft,
-  onResetToLivePreview,
 }: DraftTurnBannerProps) {
   const isBusy = pendingAction !== null;
 
@@ -102,12 +99,12 @@ export function DraftTurnBanner({
                 Elencos Definidos e Auditados ({roomState.picks.length} Atletas)
               </h2>
               <p className="max-w-2xl font-sans text-xs leading-relaxed text-muted-foreground">
-                Os plantéis foram sincronizados para todos os clubes com seed{" "}
+                Os plantéis e planos táticos PES 6 foram sincronizados no
+                servidor com seed{" "}
                 <strong className="font-mono text-foreground">
                   {roomState.config.seed}
                 </strong>
-                . A prancheta tática, treinos, calendário e tesouraria já estão
-                desbloqueados.
+                . A prancheta tática, treinos e tesouraria já estão liberados.
               </p>
             </div>
           </div>
@@ -122,19 +119,6 @@ export function DraftTurnBanner({
                 <span>Montar Escalação</span>
               </Link>
             </Button>
-
-            {isStaffOrAdmin && (
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={onResetToLivePreview}
-                className="h-9 cursor-pointer gap-1.5 border-border/80 bg-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground hover:border-secondary/50 hover:text-secondary"
-              >
-                <RotateCcw className="size-3.5" aria-hidden="true" />
-                <span>Testar Nova Sala</span>
-              </Button>
-            )}
           </div>
         </div>
       </section>
@@ -143,6 +127,9 @@ export function DraftTurnBanner({
 
   // 2. Estado Lobby (antes do snapshot travar)
   if (roomState.status === "lobby") {
+    const hasVacantClubs = vacantClubs.length > 0;
+    const startBlockedByVacant = hasVacantClubs && !allowVacantClubsDraft;
+
     return (
       <section className="rounded-2xl border border-secondary/45 bg-bento-card p-5 shadow-lg">
         <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
@@ -164,18 +151,19 @@ export function DraftTurnBanner({
                 <span className="font-mono text-foreground">
                   v{roomState.config.configVersion}
                 </span>{" "}
-                torna-se imutável e o relógio do turno #1 entra em vigor.
+                torna-se imutável e o relógio oficial do servidor entra em
+                vigor.
               </p>
             </div>
           </div>
 
-          {isStaffOrAdmin && (
+          {canControlRoom && (
             <div className="flex shrink-0 flex-wrap items-center gap-2">
               <Button
                 type="button"
-                disabled={isBusy}
+                disabled={isBusy || startBlockedByVacant}
                 onClick={onStartDraft}
-                className="h-10 cursor-pointer gap-2 bg-primary px-5 font-heading text-xs font-black uppercase tracking-widest text-primary-foreground shadow-[0_0_18px_color-mix(in_srgb,var(--primary)_28%,transparent)] hover:bg-primary/90 hover:text-primary-foreground"
+                className="h-10 cursor-pointer gap-2 bg-primary px-5 font-heading text-xs font-black uppercase tracking-widest text-primary-foreground shadow-[0_0_18px_color-mix(in_srgb,var(--primary)_28%,transparent)] hover:bg-primary/90 hover:text-primary-foreground disabled:cursor-not-allowed"
               >
                 <Play className="size-4" aria-hidden="true" />
                 <span>
@@ -188,7 +176,46 @@ export function DraftTurnBanner({
           )}
         </div>
 
-        {isStaffOrAdmin && (
+        {/* Regra: FED-MEM-08 — escolha explícita sobre clubes sem técnico vinculado */}
+        {hasVacantClubs && (
+          <div className="mt-4 flex flex-col gap-3 rounded-xl border border-quaternary/45 bg-quaternary/10 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2.5 text-xs">
+              <AlertTriangle
+                className="mt-0.5 size-4 shrink-0 text-quaternary"
+                aria-hidden="true"
+              />
+              <div>
+                <p className="font-heading text-[11px] font-black uppercase tracking-wider text-foreground">
+                  {vacantClubs.length} clube(s) ainda sem técnico vinculado
+                </p>
+                <p className="mt-0.5 font-sans text-[11px] text-muted-foreground">
+                  {vacantClubs.map((c) => c.name).join(", ")}.{" "}
+                  {canControlRoom
+                    ? "Você pode aguardar os vínculos ou habilitar a abertura com clubes vagos (admin ou auto-pick escolhem por eles)."
+                    : "O organizador pode aguardar todos os vínculos ou abrir o draft incluindo clubes vagos."}
+                </p>
+              </div>
+            </div>
+
+            {canControlRoom && (
+              <div className="flex shrink-0 items-center gap-2.5 rounded-lg border border-border/80 bg-background/70 px-3 py-2 text-xs text-foreground">
+                <Switch
+                  id="draft-allow-vacant-clubs"
+                  checked={allowVacantClubsDraft}
+                  onCheckedChange={onToggleAllowVacantClubs}
+                />
+                <label
+                  htmlFor="draft-allow-vacant-clubs"
+                  className="cursor-pointer font-sans font-medium"
+                >
+                  Incluir clubes vagos
+                </label>
+              </div>
+            )}
+          </div>
+        )}
+
+        {canControlRoom && (
           <div className="mt-4 flex flex-wrap items-center gap-2 border-t border-border/70 pt-3.5">
             <span className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
               Formato da Sala (ajustável antes de abrir):
@@ -260,7 +287,6 @@ export function DraftTurnBanner({
             : "border-border/85",
       )}
     >
-      {/* Região live discreta: anuncia apenas mudanças de turno/lote/pausa (nunca ticks de 1s) */}
       <p
         className="sr-only"
         role="status"
@@ -310,9 +336,11 @@ export function DraftTurnBanner({
                 <span>
                   {isAuctionLotOpen
                     ? "Lote em Disputa"
-                    : isUsersTurn
-                      ? "Sua Vez de Escolher!"
-                      : "Na Vez (On the Clock)"}
+                    : isOperatingVacantClub
+                      ? "Clube Vago • Ação Admin"
+                      : isUsersTurn
+                        ? "Sua Vez de Escolher!"
+                        : "Na Vez (On the Clock)"}
                 </span>
               </span>
 
@@ -335,22 +363,24 @@ export function DraftTurnBanner({
               {isAuctionLotOpen && roomState.activeAuction
                 ? `Leilão Aberto: ${roomState.activeAuction.playerName}`
                 : activeClub
-                  ? `${activeClub.name}${activeClub.isUserClub ? " (Seu Clube)" : ""}`
+                  ? `${activeClub.name}${activeClub.isUserClub ? " (Seu Clube)" : activeClub.managerId === null ? " (Clube Vago)" : ""}`
                   : "Aguardando próximo turno"}
             </h2>
             <p className="font-sans text-xs text-muted-foreground">
               {isAuctionLotOpen
-                ? "Qualquer clube com vaga e orçamento pode cobrir o lance antes do cronômetro zerar."
-                : isUsersTurn
-                  ? roomState.config.draftMode === "opening_auction"
-                    ? "Selecione um atleta da pool abaixo para nomear e abrir os lances na mesa."
-                    : "Escolha um atleta elegível na pool abaixo antes que o relógio oficial encerre."
-                  : `Comandado por ${activeClub?.managerName ?? "Técnico"} • Aguardando confirmação do servidor.`}
+                ? "Qualquer clube com vaga e orçamento pode cobrir o lance antes do cronômetro oficial zerar."
+                : isOperatingVacantClub
+                  ? "Este clube está sem técnico. Você pode escolher manualmente abaixo ou aguardar/forçar o auto-pick."
+                  : isUsersTurn
+                    ? roomState.config.draftMode === "opening_auction"
+                      ? "Selecione um atleta da pool abaixo para nomear e abrir os lances na mesa."
+                      : "Escolha um atleta elegível na pool abaixo antes que o relógio oficial encerre."
+                    : `Comandado por ${activeClub?.managerName ?? "Sem técnico (vago)"} • Aguardando confirmação em tempo real.`}
             </p>
           </div>
         </div>
 
-        {/* Relógio isolado + Controles de turno */}
+        {/* Relógio isolado + Controles administrativos (owner/admin) */}
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex flex-col items-end rounded-xl border border-border/80 bg-background/75 px-4 py-2">
             <span className="font-heading text-[9px] font-bold uppercase tracking-widest text-muted-foreground">
@@ -374,83 +404,55 @@ export function DraftTurnBanner({
                   ? roomState.config.auctionAntiSnipingWindowSec
                   : 15
               }
-              onExpired={onForceTimeoutAutoPick}
+              onExpired={onTimerExpired}
               className="text-2xl"
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {!isUsersTurn && !isPaused && (
+          {canControlRoom && (
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
                 variant="outline"
                 size="sm"
                 disabled={isBusy}
-                onClick={onSimulateSingleRivalTurn}
-                className="h-9 cursor-pointer gap-1.5 border-secondary/45 bg-secondary/10 px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-secondary hover:bg-secondary/20 hover:text-secondary"
+                onClick={isPaused ? onResumeDraft : onPauseDraft}
+                className="h-9 cursor-pointer gap-1.5 border-border/80 bg-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-quaternary/50 hover:text-quaternary"
               >
-                <FastForward className="size-3.5" aria-hidden="true" />
+                {isPaused ? (
+                  <>
+                    <Play className="size-3.5" aria-hidden="true" />
+                    <span>Retomar</span>
+                  </>
+                ) : (
+                  <>
+                    <Pause className="size-3.5" aria-hidden="true" />
+                    <span>Pausar</span>
+                  </>
+                )}
+              </Button>
+
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={isBusy || isPaused}
+                onClick={onForceTimeoutAutoPick}
+                className="h-9 cursor-pointer gap-1.5 border-border/80 bg-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-primary/45 hover:text-primary"
+              >
+                <SkipForward className="size-3.5" aria-hidden="true" />
                 <span>
-                  {isAuctionLotOpen ? "Simular Lance Rival" : "Avançar Rival"}
+                  {isAuctionLotOpen ? "Liquidar Lote" : "Forçar Auto-Pick"}
                 </span>
               </Button>
-            )}
-
-            {isStaffOrAdmin && (
-              <>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={isBusy}
-                  onClick={isPaused ? onResumeDraft : onPauseDraft}
-                  className="h-9 cursor-pointer gap-1.5 border-border/80 bg-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-quaternary/50 hover:text-quaternary"
-                >
-                  {isPaused ? (
-                    <>
-                      <Play className="size-3.5" aria-hidden="true" />
-                      <span>Retomar</span>
-                    </>
-                  ) : (
-                    <>
-                      <Pause className="size-3.5" aria-hidden="true" />
-                      <span>Pausar</span>
-                    </>
-                  )}
-                </Button>
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={isBusy || isPaused}
-                  onClick={onForceTimeoutAutoPick}
-                  className="h-9 cursor-pointer gap-1.5 border-border/80 bg-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-primary/45 hover:text-primary"
-                >
-                  <SkipForward className="size-3.5" aria-hidden="true" />
-                  <span>Forçar Auto-Pick</span>
-                </Button>
-
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={isBusy}
-                  onClick={onFinalizeDraft}
-                  className="h-9 cursor-pointer gap-1.5 border-primary/45 bg-primary/10 px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-primary hover:bg-primary/20 hover:text-primary"
-                >
-                  <Flag className="size-3.5" aria-hidden="true" />
-                  <span>Concluir Draft</span>
-                </Button>
-              </>
-            )}
-          </div>
+            </div>
+          )}
         </div>
       </div>
 
-      {/* Esteira horizontal de próximos picks + switch de ritmo dos rivais */}
-      <div className="mt-4 flex flex-col gap-3 border-t border-border/70 pt-3.5 lg:flex-row lg:items-center lg:justify-between">
-        <ScrollArea className="-mb-2 min-w-0 flex-1">
+      {/* Esteira horizontal de próximos picks */}
+      <div className="mt-4 border-t border-border/70 pt-3.5">
+        <ScrollArea className="-mb-2 w-full">
           <div className="flex w-max items-center gap-1.5 pb-2.5">
             <span className="mr-1 shrink-0 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
               Ordem:
@@ -485,15 +487,6 @@ export function DraftTurnBanner({
           </div>
           <ScrollBar orientation="horizontal" />
         </ScrollArea>
-
-        <label className="flex shrink-0 cursor-pointer items-center gap-2 text-[11px] text-muted-foreground">
-          <Switch
-            checked={autoAdvanceRivals}
-            onCheckedChange={onToggleAutoAdvanceRivals}
-            aria-label="Avançar turnos de clubes rivais automaticamente"
-          />
-          <span className="font-sans">Rivais automáticos</span>
-        </label>
       </div>
     </section>
   );

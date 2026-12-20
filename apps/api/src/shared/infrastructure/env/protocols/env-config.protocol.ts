@@ -8,4 +8,5 @@ export abstract class EnvConfig {
   abstract getRefreshTokenExpiresInMs(): number;
   abstract getWebUrl(): string;
   abstract getOptStorageDir(): string;
+  abstract getRedisUrl(): string | null;
 }

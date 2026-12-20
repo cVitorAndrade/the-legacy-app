@@ -24,18 +24,21 @@ describe('envSchema', () => {
       REFRESH_TOKEN_EXPIRES_IN_MS: 604_800_000,
       WEB_URL: 'http://localhost:3000',
       OPT_STORAGE_DIR: './uploads/opt',
+      REDIS_URL: '',
     });
   });
 
-  it('preserva NODE_ENV e OPT_STORAGE_DIR explícitos quando fornecidos', () => {
+  it('preserva NODE_ENV, OPT_STORAGE_DIR e REDIS_URL explícitos quando fornecidos', () => {
     const parsed = envSchema.parse({
       ...validRawEnv,
       NODE_ENV: 'production',
       OPT_STORAGE_DIR: '/var/data/opt',
+      REDIS_URL: 'redis://redis:6379',
     });
 
     expect(parsed.NODE_ENV).toBe('production');
     expect(parsed.OPT_STORAGE_DIR).toBe('/var/data/opt');
+    expect(parsed.REDIS_URL).toBe('redis://redis:6379');
   });
 
   it.each([

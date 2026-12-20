@@ -2,12 +2,11 @@
 
 import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
+import { refreshAccessTokenSingleFlight } from "../lib/api";
 import { useAuthStore } from "../store/auth.store";
-import { authApi } from "../lib/auth.api";
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const router = useRouter();
-  const setAccessToken = useAuthStore((s) => s.setAccessToken);
   const clearAuth = useAuthStore((s) => s.clearAuth);
   const setLoading = useAuthStore((s) => s.setLoading);
   const setHydrated = useAuthStore((s) => s.setHydrated);
@@ -19,18 +18,22 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
     const hydrate = async () => {
       try {
-        const { accessToken } = await authApi.refresh();
-        setAccessToken(accessToken);
+        await refreshAccessTokenSingleFlight({
+          emitSessionExpiredOnFailure: false,
+        });
       } catch {
-        clearAuth();
+        // Sem sessão ativa ou sem rede na carga inicial — estado permanece limpo sem redirecionar rotas públicas
+        if (!useAuthStore.getState().accessToken) {
+          clearAuth();
+        }
       } finally {
         setLoading(false);
         setHydrated(true);
       }
     };
 
-    hydrate();
-  }, []);
+    void hydrate();
+  }, [clearAuth, setHydrated, setLoading]);
 
   useEffect(() => {
     const handleExpired = () => {

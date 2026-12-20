@@ -2224,4 +2224,186 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
       await prisma.player.deleteMany({ where: { id: player2Id } });
     }
   });
+
+  it('DRF-CFG-01, DRF-VAL-01, AUC-CON-01 & AUC-RT-01: PostgreSQL reforça CHECKs e índices únicos parciais das tabelas de draft e serializa picks concorrentes', async () => {
+    const sessionId = `test-draft-sess-${suffix}`;
+    const lot1Id = `test-draft-lot-1-${suffix}`;
+    const pick1Id = `test-draft-pick-1-${suffix}`;
+
+    await prisma.draftSession.create({
+      data: {
+        id: sessionId,
+        federationId,
+        seasonId: season2Id,
+        kind: 'initial',
+        mode: 'opening_auction',
+        status: 'live',
+        allowVacantClubs: true,
+        configVersion: 1,
+        configSnapshotJson: { draftMode: 'opening_auction' },
+        snapshotFingerprint: 'fp-e2e',
+        clubOrderJson: [club1Id, club2Id],
+        scheduleJson: [],
+        currentSlotIndex: 0,
+        sequence: 1,
+        version: 1,
+        startedAt: now,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+
+    try {
+      // CHECK de ciclo de vida: live sem startedAt falha
+      await expect(
+        prisma.draftSession.create({
+          data: {
+            id: `test-draft-bad-lc-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            kind: 'initial',
+            mode: 'snake',
+            status: 'live',
+            configSnapshotJson: {},
+            snapshotFingerprint: 'fp',
+            clubOrderJson: [],
+            scheduleJson: [],
+            startedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/draft_sessions_lifecycle_check/);
+
+      // CHECK: pick skipped com playerId preenchido falha
+      await expect(
+        prisma.draftPick.create({
+          data: {
+            id: `test-pick-bad-skip-${suffix}`,
+            federationId,
+            sessionId,
+            seasonId: season2Id,
+            slotIndex: 0,
+            overallPickNumber: 1,
+            roundNumber: 1,
+            clubId: club1Id,
+            playerId: player1Id,
+            origin: 'skipped',
+            ruleVersion: 1,
+            idempotencyKey: `idem-bad-skip-${suffix}`,
+            actorName: 'Sistema',
+            createdAt: now,
+          },
+        }),
+      ).rejects.toThrow(/draft_picks_player_consistency_check/);
+
+      // Concorrência paralela real: dois picks simultâneos disputando o mesmo playerId -> apenas 1 vence, outro recebe P2002
+      const [resA, resB] = await Promise.allSettled([
+        prisma.draftPick.create({
+          data: {
+            id: pick1Id,
+            federationId,
+            sessionId,
+            seasonId: season2Id,
+            slotIndex: 0,
+            overallPickNumber: 1,
+            roundNumber: 1,
+            clubId: club1Id,
+            playerId: player1Id,
+            origin: 'manual_pick',
+            ruleVersion: 1,
+            idempotencyKey: `idem-race-a-${suffix}`,
+            actorName: 'Tec 1',
+            createdAt: now,
+          },
+        }),
+        prisma.draftPick.create({
+          data: {
+            id: `test-draft-pick-2-${suffix}`,
+            federationId,
+            sessionId,
+            seasonId: season2Id,
+            slotIndex: 1,
+            overallPickNumber: 2,
+            roundNumber: 1,
+            clubId: club2Id,
+            playerId: player1Id,
+            origin: 'manual_pick',
+            ruleVersion: 1,
+            idempotencyKey: `idem-race-b-${suffix}`,
+            actorName: 'Tec 2',
+            createdAt: now,
+          },
+        }),
+      ]);
+      const fulfilled = [resA, resB].filter((r) => r.status === 'fulfilled');
+      const rejected = [resA, resB].filter((r) => r.status === 'rejected');
+      expect(fulfilled).toHaveLength(1);
+      expect(rejected).toHaveLength(1);
+
+      // Índice único parcial: no máximo 1 lote open por sessão
+      await prisma.draftAuctionLot.create({
+        data: {
+          id: lot1Id,
+          federationId,
+          sessionId,
+          slotIndex: 0,
+          overallPickNumber: 1,
+          roundNumber: 1,
+          nominatedByClubId: club1Id,
+          playerId: player1Id,
+          status: 'open',
+          openingBid: 1_000_000n,
+          currentBid: 1_000_000n,
+          minIncrement: 500_000n,
+          leaderClubId: club1Id,
+          endsAt: new Date(now.getTime() + 45_000),
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      await expect(
+        prisma.draftAuctionLot.create({
+          data: {
+            id: `test-draft-lot-2-${suffix}`,
+            federationId,
+            sessionId,
+            slotIndex: 1,
+            overallPickNumber: 2,
+            roundNumber: 1,
+            nominatedByClubId: club2Id,
+            playerId: player1Id,
+            status: 'open',
+            openingBid: 1_000_000n,
+            currentBid: 1_000_000n,
+            minIncrement: 500_000n,
+            leaderClubId: club2Id,
+            endsAt: new Date(now.getTime() + 45_000),
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      // CHECK de lance positivo
+      await expect(
+        prisma.draftAuctionBid.create({
+          data: {
+            id: `test-draft-bid-zero-${suffix}`,
+            federationId,
+            sessionId,
+            lotId: lot1Id,
+            clubId: club1Id,
+            bidderName: 'Tec 1',
+            amount: 0n,
+            idempotencyKey: `idem-bid-zero-${suffix}`,
+            createdAt: now,
+          },
+        }),
+      ).rejects.toThrow(/draft_auction_bids_amount_positive_check/);
+    } finally {
+      await prisma.draftSession.deleteMany({ where: { id: sessionId } });
+    }
+  });
 });

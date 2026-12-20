@@ -23,21 +23,21 @@ import {
   getPlayerPositionStyle,
   getRatingTextColor,
 } from "../../../../../../lib/utils";
-import type { DraftPlayer } from "../../../new/draft/_components/draft-types";
 import {
   computeOpeningBidByOvr,
   formatDraftCurrency,
   formatDraftRuleViolation,
   type DraftPickValidationResult,
+  type DraftPlayer,
   type DraftRoomState,
-} from "./draft-room-engine";
+} from "@repo/draft-core";
 import type { PendingDraftAction } from "./use-federation-draft-room";
 
 interface DraftPickConfirmDialogProps {
   roomState: DraftRoomState;
   player: DraftPlayer | null;
   validation: DraftPickValidationResult | null;
-  submitError?: string | null;
+  submitErrors?: readonly string[];
   pendingAction: PendingDraftAction | null;
   onClose: () => void;
   onConfirm: () => void;
@@ -47,7 +47,7 @@ export function DraftPickConfirmDialog({
   roomState,
   player,
   validation,
-  submitError = null,
+  submitErrors = [],
   pendingAction,
   onClose,
   onConfirm,
@@ -174,11 +174,11 @@ export function DraftPickConfirmDialog({
                     : `${validation.errors.length} violações impedem esta escolha:`}
                 </p>
                 <ul className="space-y-1.5">
-                  {validation.errors.map((violation) => {
+                  {validation.errors.map((violation, idx) => {
                     const formatted = formatDraftRuleViolation(violation);
                     return (
                       <li
-                        key={violation.code}
+                        key={`${violation.code}-${violation.path ?? idx}`}
                         className="flex items-start gap-2 text-[11px] text-foreground"
                       >
                         <AlertCircle
@@ -200,11 +200,11 @@ export function DraftPickConfirmDialog({
 
             {validation.warnings.length > 0 && (
               <div className="space-y-1.5 rounded-xl border border-quaternary/45 bg-quaternary/10 p-3">
-                {validation.warnings.map((warning) => {
+                {validation.warnings.map((warning, idx) => {
                   const formatted = formatDraftRuleViolation(warning);
                   return (
                     <div
-                      key={warning.code}
+                      key={`${warning.code}-${warning.path ?? idx}`}
                       className="flex items-start gap-2 text-[11px] text-foreground"
                     >
                       <AlertTriangle
@@ -225,16 +225,20 @@ export function DraftPickConfirmDialog({
           </div>
         )}
 
-        {submitError && (
+        {submitErrors.length > 0 && (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-xl border border-tertiary/55 bg-tertiary/12 p-3 text-xs text-foreground"
+            className="space-y-1.5 rounded-xl border border-tertiary/55 bg-tertiary/12 p-3 text-xs text-foreground"
           >
-            <AlertCircle
-              className="mt-0.5 size-4 shrink-0 text-tertiary"
-              aria-hidden="true"
-            />
-            <span>{submitError}</span>
+            {submitErrors.map((errMsg, idx) => (
+              <div key={`submit-err-${idx}`} className="flex items-start gap-2">
+                <AlertCircle
+                  className="mt-0.5 size-4 shrink-0 text-tertiary"
+                  aria-hidden="true"
+                />
+                <span>{errMsg}</span>
+              </div>
+            ))}
           </div>
         )}
 

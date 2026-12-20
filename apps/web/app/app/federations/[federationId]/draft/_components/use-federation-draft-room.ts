@@ -2,72 +2,77 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
-import { useActiveFederation } from "../../../../../../components/active-federation-provider";
-import type { PositionCategory } from "../../../../../../types/players";
 import {
-  loadStoredOnboardingPatch,
-  resolveFederationScenarioClient,
-} from "../../../_shared/federation-invites-store";
-import type { UserFederationRole } from "../../../_shared/user-memberships";
-import { notifyUserMembershipsChanged } from "../../../_shared/user-memberships-store";
-import {
-  resolveDraftPositionCategory,
-  type DraftMode,
-  type DraftPlayer,
-} from "../../../new/draft/_components/draft-types";
-import { ALL_OPT_PLAYERS } from "../../../new/setup/_components/player-selection-table/player-selection-table";
-import type { FederationOnboardingScenario } from "../../onboarding/_components/onboarding-mock-data";
-import {
-  buildDraftRoomInitialState,
-  changeLobbyDraftMode,
+  DRAFT_MAX_SHORTLIST_LENGTH,
   computeClubDraftSummaries,
   computeDraftRoomKpis,
-  finalizeDraftRoom,
+  formatDraftRuleViolation,
   moveShortlistPlayer,
-  nominateAuctionPlayer,
-  pauseDraftRoom,
-  placeOpeningAuctionBid,
-  rerollBalancedDraftRoom,
+  resolveDraftPositionCategory,
   resolveDraftRoomActiveTab,
-  resolveTurnTimeout,
-  resumeDraftRoom,
-  settleOpeningAuctionLot,
-  simulateOpponentAction,
-  startDraftRoom,
-  submitDraftPick,
   toggleShortlistPlayer,
   validateDraftPick,
   validateOpeningAuctionBid,
   type ClubDraftRoomSummary,
+  type DraftMode,
   type DraftPickValidationResult,
-  type DraftRoomActor,
+  type DraftPlayer,
   type DraftRoomKpiSummary,
   type DraftRoomState,
   type DraftRoomViewTab,
   type PendingDraftRoomTabSelection,
-} from "./draft-room-engine";
+  type PositionCategory,
+} from "@repo/draft-core";
+import { useActiveFederation } from "../../../../../../components/active-federation-provider";
+import { ensureFreshAccessToken } from "../../../../../../lib/api";
 import {
-  clearPersistedDraftRoomState,
-  loadPersistedDraftRoomState,
-  loadWizardDraftConfigOverride,
-  savePersistedDraftRoomState,
-} from "./draft-room-store";
+  DRAFT_ROOM_UPDATED_EVENT,
+  changeLobbyDraftModeApi,
+  extractDraftApiError,
+  fetchDraftRoom,
+  finalizeDraftRoomApi,
+  nominateAuctionPlayerApi,
+  pauseDraftRoomApi,
+  placeAuctionBidApi,
+  rerollBalancedDraftApi,
+  resolveDraftTimeoutApi,
+  resumeDraftRoomApi,
+  settleAuctionLotApi,
+  startDraftRoomApi,
+  submitDraftPickApi,
+  updateDraftShortlistApi,
+} from "../../../../../../lib/draft.api";
+import {
+  createDraftRoomSocket,
+  type DraftRoomSocketHandle,
+  type DraftSocketConnectionStatus,
+} from "../../../../../../lib/draft-socket";
+import { useAuthStore } from "../../../../../../store/auth.store";
+import type {
+  DraftRoomApiResponse,
+  DraftVacantClubApi,
+  DraftViewerRole,
+} from "../../../../../../types/draft";
 
 export type DraftPoolSectorFilter = "ALL" | PositionCategory;
 
 export type DraftPoolSortKey = "overall_desc" | "overall_asc" | "name_asc";
 
-export type DraftConnectionState = "connected" | "syncing";
+export type DraftConnectionState = DraftSocketConnectionStatus | "syncing";
 
 export interface DraftRoomFeedback {
   id: number;
   tone: "primary" | "secondary" | "tertiary" | "quaternary";
   message: string;
+  details?: string[];
 }
 
 export interface PendingDraftAction {
   kind:
+    | "mode"
     | "start"
+    | "pause"
+    | "resume"
     | "pick"
     | "nominate"
     | "bid"
@@ -87,26 +92,36 @@ export interface EnrichedPoolPlayer {
 }
 
 export interface UseFederationDraftRoomResult {
-  isHydrated: boolean;
-  scenario: FederationOnboardingScenario | null;
+  isLoading: boolean;
+  isNotFound: boolean;
+  loadError: string | null;
+  reloadRoom: () => void;
+  reconnectSocket: () => void;
+  syncRoomNow: () => void;
   roomState: DraftRoomState | null;
+  seasonStatus: "draft" | "active" | "finished" | null;
+  vacantClubs: DraftVacantClubApi[];
+  allowVacantClubsDraft: boolean;
+  setAllowVacantClubsDraft: (allow: boolean) => void;
   activeTab: DraftRoomViewTab;
   setActiveTab: (tab: DraftRoomViewTab) => void;
-  userRole: UserFederationRole;
-  isStaffOrAdmin: boolean;
+  viewerRole: DraftViewerRole;
+  canControlRoom: boolean;
   isMemberOfFederation: boolean;
   userClubId: string | null;
+  operatingClubId: string | null;
+  isOperatingVacantClub: boolean;
+  canManageShortlist: boolean;
   userClubSummary: ClubDraftRoomSummary | null;
   clubSummaries: ClubDraftRoomSummary[];
   kpis: DraftRoomKpiSummary | null;
   isUsersTurn: boolean;
   connectionState: DraftConnectionState;
+  isSyncStale: boolean;
   serverOffsetMs: number;
   pendingAction: PendingDraftAction | null;
   feedback: DraftRoomFeedback | null;
   dismissFeedback: () => void;
-  autoAdvanceRivals: boolean;
-  setAutoAdvanceRivals: (enabled: boolean) => void;
   searchQuery: string;
   setSearchQuery: (query: string) => void;
   sectorFilter: DraftPoolSectorFilter;
@@ -121,7 +136,7 @@ export interface UseFederationDraftRoomResult {
   eligiblePoolCount: number;
   candidatePlayer: DraftPlayer | null;
   candidateValidation: DraftPickValidationResult | null;
-  candidateSubmitError: string | null;
+  candidateSubmitErrors: string[];
   openPickConfirm: (player: DraftPlayer) => void;
   closePickConfirm: () => void;
   handleChangeLobbyMode: (mode: DraftMode) => void;
@@ -130,44 +145,68 @@ export interface UseFederationDraftRoomResult {
   handleResumeDraft: () => void;
   handleConfirmPick: () => void;
   handlePlaceAuctionBid: (amount: number) => void;
-  handleSettleAuctionLot: () => void;
-  handleForceTimeoutAutoPick: () => void;
-  handleSimulateSingleRivalTurn: () => void;
+  handleSettleAuctionLot: (expectedLotId?: string) => void;
+  handleTimerExpired: () => void;
+  handleForceTimeoutAutoPick: (opts?: {
+    expectedSlotIndex?: number;
+    expectedLotId?: string;
+  }) => void;
   handleRerollBalanced: (customSeed?: string) => void;
   handleFinalizeDraft: () => void;
-  handleResetToLivePreview: () => void;
   handleToggleShortlist: (playerId: string) => void;
   handleMoveShortlist: (playerId: string, direction: "up" | "down") => void;
   validateUserBidDryRun: (amount: number) => DraftPickValidationResult | null;
 }
 
-const SERVER_CONFIRM_DELAY_MS = 280;
-const RIVAL_AUTO_TURN_DELAY_MS = 950;
+const DRAFT_FALLBACK_POLL_INTERVAL_MS = 4_000;
+const DRAFT_EVENT_SYNC_MIN_JITTER_MS = 60;
+const DRAFT_EVENT_SYNC_MAX_JITTER_MS = 180;
+const DRAFT_CLOCK_OFFSET_HYSTERESIS_MS = 250;
+const DRAFT_TIMER_EXPIRED_RETRY_DELAYS_MS = [350, 1_500, 3_500] as const;
+
+function createRandomToken(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
 
 export function useFederationDraftRoom(params: {
   federationId: string;
-  initialScenario: FederationOnboardingScenario | null;
   initialTab?: string | null;
 }): UseFederationDraftRoomResult {
-  const { federationId, initialScenario, initialTab = null } = params;
+  const { federationId, initialTab = null } = params;
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const { memberships, refreshMemberships } = useActiveFederation();
+  // Lê `isHydrated` e booleano de autenticação (nunca a string do JWT) para que
+  // a rotação silenciosa do accessToken não resete modais nem reconecte o Socket.IO.
+  const isAuthHydrated = useAuthStore((state) => state.isHydrated);
+  const hasAccessToken = useAuthStore((state) => Boolean(state.accessToken));
+  const { memberships } = useActiveFederation();
 
-  const [isHydrated, setIsHydrated] = useState(false);
-  const [scenario, setScenario] = useState<FederationOnboardingScenario | null>(
-    initialScenario,
-  );
-  const [roomState, setRoomState] = useState<DraftRoomState | null>(null);
-  const roomStateRef = useRef<DraftRoomState | null>(null);
-  const [userClubId, setUserClubId] = useState<string | null>(
-    initialScenario?.initialMemberClubId ?? null,
-  );
-  const [userRole, setUserRole] = useState<UserFederationRole>(
-    initialScenario?.initialUserRole ?? "member",
-  );
-  const liveQueryTab = isHydrated
+  const [isLoading, setIsLoading] = useState(true);
+  const [isNotFound, setIsNotFound] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [apiData, setApiData] = useState<DraftRoomApiResponse | null>(null);
+  const apiDataRef = useRef<DraftRoomApiResponse | null>(null);
+  const mountedRef = useRef(true);
+  const activeFederationIdRef = useRef(federationId);
+
+  // Estado separado da shortlist do usuário para não invalidar `roomState` / cache WeakMap do solver
+  const [shortlistOverride, setShortlistOverride] = useState<{
+    clubId: string;
+    playerIds: string[];
+  } | null>(null);
+
+  const [allowVacantClubsDraft, setAllowVacantClubsDraft] = useState(false);
+  const [socketStatus, setSocketStatus] =
+    useState<DraftSocketConnectionStatus>("connecting");
+  const [isSyncStale, setIsSyncStale] = useState(false);
+  const [serverOffsetMs, setServerOffsetMs] = useState(0);
+  const serverOffsetCalibratedRef = useRef(false);
+
+  const liveQueryTab = !isLoading
     ? searchParams.get("tab")
     : (searchParams.get("tab") ?? initialTab);
   const [pendingTab, setPendingTab] =
@@ -186,32 +225,78 @@ export function useFederationDraftRoom(params: {
   const [candidatePlayerId, setCandidatePlayerId] = useState<string | null>(
     null,
   );
-  const [candidateSubmitError, setCandidateSubmitError] = useState<
-    string | null
-  >(null);
-  const [autoAdvanceRivals, setAutoAdvanceRivals] = useState(true);
+  const [candidateSubmitErrors, setCandidateSubmitErrors] = useState<string[]>(
+    [],
+  );
   const [feedback, setFeedback] = useState<DraftRoomFeedback | null>(null);
   const feedbackSeqRef = useRef(0);
-  const confirmTimerRef = useRef<number | null>(null);
-  const rivalTimerRef = useRef<number | null>(null);
-  const initialScenarioRef = useRef<FederationOnboardingScenario | null>(
-    initialScenario,
+
+  // Controle de concorrência de ressincronização (AUC-RT-01)
+  const refreshInFlightRef = useRef(false);
+  const loadRequestSeqRef = useRef(0);
+  const pendingSilentRefreshRef = useRef(false);
+  const highestSeenSequenceRef = useRef(0);
+  const socketHandleRef = useRef<DraftRoomSocketHandle | null>(null);
+  const silentSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const timerExpiredRetryTimersRef = useRef<Array<ReturnType<typeof setTimeout>>>(
+    [],
   );
-  const lastTimeoutAttemptKeyRef = useRef<string | null>(null);
-  const serverOffsetMs = 0;
+  const lastIdempotencyIntentRef = useRef<{
+    signature: string;
+    key: string;
+  } | null>(null);
+
+  const clearScheduledSyncTimers = useCallback(() => {
+    if (silentSyncTimerRef.current !== null) {
+      clearTimeout(silentSyncTimerRef.current);
+      silentSyncTimerRef.current = null;
+    }
+    for (const timer of timerExpiredRetryTimersRef.current) {
+      clearTimeout(timer);
+    }
+    timerExpiredRetryTimersRef.current = [];
+  }, []);
 
   useEffect(() => {
-    initialScenarioRef.current = initialScenario;
-  }, [initialScenario]);
+    mountedRef.current = true;
+    activeFederationIdRef.current = federationId;
+    highestSeenSequenceRef.current = 0;
+    pendingSilentRefreshRef.current = false;
+    serverOffsetCalibratedRef.current = false;
+    return () => {
+      mountedRef.current = false;
+      clearScheduledSyncTimers();
+    };
+  }, [clearScheduledSyncTimers, federationId]);
 
-  useEffect(() => {
-    roomStateRef.current = roomState;
-  }, [roomState]);
+  // Evita re-renderizar a árvore inteira e resetar o setInterval do countdown por jitter pequeno de RTT
+  const updateServerOffset = useCallback((nextOffsetMs: number) => {
+    if (!mountedRef.current || !Number.isFinite(nextOffsetMs)) return;
+    if (!serverOffsetCalibratedRef.current) {
+      serverOffsetCalibratedRef.current = true;
+      setServerOffsetMs(nextOffsetMs);
+      return;
+    }
+    setServerOffsetMs((prev) =>
+      Math.abs(nextOffsetMs - prev) >= DRAFT_CLOCK_OFFSET_HYSTERESIS_MS
+        ? nextOffsetMs
+        : prev,
+    );
+  }, []);
 
   const pushFeedback = useCallback(
-    (tone: DraftRoomFeedback["tone"], message: string) => {
+    (
+      tone: DraftRoomFeedback["tone"],
+      message: string,
+      details?: string[],
+    ) => {
       feedbackSeqRef.current += 1;
-      setFeedback({ id: feedbackSeqRef.current, tone, message });
+      setFeedback({
+        id: feedbackSeqRef.current,
+        tone,
+        message,
+        ...(details && details.length > 0 ? { details } : {}),
+      });
     },
     [],
   );
@@ -220,92 +305,352 @@ export function useFederationDraftRoom(params: {
     setFeedback(null);
   }, []);
 
-  useEffect(() => {
-    return () => {
-      if (confirmTimerRef.current !== null) {
-        window.clearTimeout(confirmTimerRef.current);
+  const applyServerSnapshot = useCallback(
+    (next: DraftRoomApiResponse, opts?: { forceReplace?: boolean }) => {
+      if (
+        !mountedRef.current ||
+        activeFederationIdRef.current !== federationId
+      ) {
+        return;
       }
-      if (rivalTimerRef.current !== null) {
-        window.clearTimeout(rivalTimerRef.current);
-      }
-    };
-  }, []);
 
-  // Hidratação multi-tenant segura do cenário + estado persistido da Sala de Draft
-  // Depende apenas de `federationId` para não re-hidratar quando `?tab=` muda e o
-  // Server Component entrega uma nova referência de `initialScenario`.
+      const prev = apiDataRef.current;
+      // Regra: AUC-RT-01 — nunca regredir estado visual por GET silencioso fora de ordem
+      if (
+        !opts?.forceReplace &&
+        prev &&
+        prev.sessionId !== null &&
+        next.sessionId === prev.sessionId &&
+        next.roomState.sequence < prev.roomState.sequence
+      ) {
+        return;
+      }
+
+      const prevStatus = prev?.roomState.status;
+      const prevSequence = prev?.roomState.sequence ?? 0;
+      apiDataRef.current = next;
+      highestSeenSequenceRef.current = Math.max(
+        highestSeenSequenceRef.current,
+        next.roomState.sequence,
+      );
+      if (next.roomState.sequence > prevSequence) {
+        for (const timer of timerExpiredRetryTimersRef.current) {
+          clearTimeout(timer);
+        }
+        timerExpiredRetryTimersRef.current = [];
+      }
+      setApiData(next);
+      setShortlistOverride(null);
+      setIsNotFound(false);
+      setLoadError(null);
+      setIsSyncStale(false);
+      updateServerOffset(next.serverNowMs - Date.now());
+      if (next.allowVacantClubs) {
+        setAllowVacantClubsDraft(true);
+      }
+      if (
+        prevStatus &&
+        prevStatus !== "completed" &&
+        next.roomState.status === "completed"
+      ) {
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(new CustomEvent(DRAFT_ROOM_UPDATED_EVENT));
+        }
+        router.refresh();
+      }
+    },
+    [federationId, router, updateServerOffset],
+  );
+
+  const loadRoomFromApi = useCallback(
+    async (opts?: { silent?: boolean; forceReplace?: boolean }) => {
+      if (!isAuthHydrated) {
+        return;
+      }
+      if (!hasAccessToken) {
+        apiDataRef.current = null;
+        setApiData(null);
+        setIsNotFound(false);
+        setLoadError(
+          "Sua sessão expirou. Faça login novamente para participar da Sala de Draft.",
+        );
+        setIsLoading(false);
+        return;
+      }
+
+      if (opts?.silent && refreshInFlightRef.current) {
+        // Não descarta evento em tempo real que chegou durante GET em voo — enfileira resync!
+        pendingSilentRefreshRef.current = true;
+        return;
+      }
+
+      const requestSeq = ++loadRequestSeqRef.current;
+      let wasNotFound = false;
+      refreshInFlightRef.current = true;
+      if (!opts?.silent) {
+        setIsLoading(true);
+        setLoadError(null);
+        setIsNotFound(false);
+      }
+
+      try {
+        const res = await fetchDraftRoom({ federationId });
+        if (requestSeq !== loadRequestSeqRef.current) return;
+        applyServerSnapshot(res, { forceReplace: opts?.forceReplace });
+      } catch (error) {
+        if (
+          !mountedRef.current ||
+          activeFederationIdRef.current !== federationId ||
+          requestSeq !== loadRequestSeqRef.current
+        ) {
+          return;
+        }
+        const extracted = extractDraftApiError(error);
+        if (extracted.status === 404) {
+          wasNotFound = true;
+          pendingSilentRefreshRef.current = false;
+          setIsNotFound(true);
+          setApiData(null);
+          apiDataRef.current = null;
+          setIsSyncStale(false);
+        } else if (!opts?.silent) {
+          setLoadError(extracted.message);
+        } else {
+          setIsSyncStale(true);
+        }
+      } finally {
+        if (requestSeq === loadRequestSeqRef.current) {
+          refreshInFlightRef.current = false;
+          if (mountedRef.current && !opts?.silent) {
+            setIsLoading(false);
+          }
+          if (
+            mountedRef.current &&
+            !wasNotFound &&
+            pendingSilentRefreshRef.current
+          ) {
+            const currentSeq = apiDataRef.current?.roomState.sequence ?? 0;
+            pendingSilentRefreshRef.current = false;
+            if (highestSeenSequenceRef.current > currentSeq || opts?.silent) {
+              void loadRoomFromApi({ silent: true });
+            }
+          }
+        }
+      }
+    },
+    [applyServerSnapshot, federationId, hasAccessToken, isAuthHydrated],
+  );
+
+  // Carregamento inicial / troca de federação / transição de sessão autenticada
   useEffect(() => {
-    if (confirmTimerRef.current !== null) {
-      window.clearTimeout(confirmTimerRef.current);
-      confirmTimerRef.current = null;
-    }
-    if (rivalTimerRef.current !== null) {
-      window.clearTimeout(rivalTimerRef.current);
-      rivalTimerRef.current = null;
-    }
-    pendingActionRef.current = null;
-    lastTimeoutAttemptKeyRef.current = null;
-    setPendingAction(null);
+    if (!isAuthHydrated) return;
     setCandidatePlayerId(null);
-    setCandidateSubmitError(null);
+    setCandidateSubmitErrors([]);
     setFeedback(null);
+    setPendingAction(null);
+    pendingActionRef.current = null;
+    void loadRoomFromApi({ forceReplace: true });
+  }, [federationId, hasAccessToken, isAuthHydrated, loadRoomFromApi]);
 
-    const matchingInitial =
-      initialScenarioRef.current?.federationId === federationId
-        ? initialScenarioRef.current
-        : null;
-    const { scenario: resolved } = resolveFederationScenarioClient(
+  const scheduleSilentSync = useCallback(
+    (jitterMs = 0) => {
+      if (!mountedRef.current) return;
+      if (jitterMs <= 0) {
+        if (silentSyncTimerRef.current !== null) {
+          clearTimeout(silentSyncTimerRef.current);
+          silentSyncTimerRef.current = null;
+        }
+        void loadRoomFromApi({ silent: true });
+        return;
+      }
+
+      if (silentSyncTimerRef.current !== null) {
+        // Já existe ressincronização coalescida agendada
+        return;
+      }
+
+      silentSyncTimerRef.current = setTimeout(() => {
+        silentSyncTimerRef.current = null;
+        if (mountedRef.current) {
+          void loadRoomFromApi({ silent: true });
+        }
+      }, jitterMs);
+    },
+    [loadRoomFromApi],
+  );
+
+  const isDraftCompleted = apiData?.roomState.status === "completed";
+
+  // Assinatura Socket.IO em tempo real com JWT single-flight, catch-up por sequence e reconexão (AUC-RT-01)
+  useEffect(() => {
+    if (!isAuthHydrated) {
+      return;
+    }
+    if (!hasAccessToken || isNotFound || isDraftCompleted) {
+      socketHandleRef.current = null;
+      setSocketStatus("disconnected");
+      return;
+    }
+
+    const handle = createDraftRoomSocket({
       federationId,
-      matchingInitial,
-    );
-    setScenario(resolved);
+      getAccessToken: () => useAuthStore.getState().accessToken,
+      ensureAccessToken: ensureFreshAccessToken,
+      handlers: {
+        onStatusChange: (status) => {
+          if (mountedRef.current) {
+            setSocketStatus(status);
+          }
+        },
+        onClockOffset: (offset) => {
+          updateServerOffset(offset);
+        },
+        onConnected: (event) => {
+          const prev = apiDataRef.current;
+          if (typeof event.currentSequence === "number") {
+            highestSeenSequenceRef.current = Math.max(
+              highestSeenSequenceRef.current,
+              event.currentSequence,
+            );
+          }
+          const needsSnapshotRefresh =
+            !prev ||
+            (event.sessionId !== undefined &&
+              event.sessionId !== prev.sessionId) ||
+            typeof event.currentSequence !== "number" ||
+            event.currentSequence > prev.roomState.sequence;
 
-    if (!resolved) {
-      roomStateRef.current = null;
-      setRoomState(null);
-      setIsHydrated(true);
-      return;
-    }
-
-    const patch = loadStoredOnboardingPatch(federationId);
-    const effectiveClubId = patch
-      ? patch.currentMemberClubId
-      : resolved.initialMemberClubId;
-    const effectiveRole: UserFederationRole =
-      patch?.grantedStaffRole ?? resolved.initialUserRole ?? "member";
-
-    setUserClubId(effectiveClubId);
-    setUserRole(effectiveRole);
-
-    const persisted = loadPersistedDraftRoomState(federationId);
-    if (persisted) {
-      const syncedClubs = persisted.clubs.map((club) => ({
-        ...club,
-        isUserClub: effectiveClubId !== null && club.id === effectiveClubId,
-      }));
-      const syncedState: DraftRoomState = {
-        ...persisted,
-        clubs: syncedClubs,
-      };
-      roomStateRef.current = syncedState;
-      setRoomState(syncedState);
-      setIsHydrated(true);
-      return;
-    }
-
-    const wizardOverride = loadWizardDraftConfigOverride(federationId);
-    const initial = buildDraftRoomInitialState({
-      scenario: resolved,
-      pool: ALL_OPT_PLAYERS,
-      userClubId: effectiveClubId,
-      nowMs: Date.now() + serverOffsetMs,
-      draftConfigOverride: wizardOverride ?? undefined,
+          if (needsSnapshotRefresh) {
+            scheduleSilentSync(0);
+          } else {
+            setIsSyncStale(false);
+          }
+        },
+        onStateChanged: (event) => {
+          const currentSeq = apiDataRef.current?.roomState.sequence ?? 0;
+          if (event.sequence > highestSeenSequenceRef.current) {
+            highestSeenSequenceRef.current = event.sequence;
+          }
+          if (event.sequence > currentSeq) {
+            // Pequeno jitter/coalescing para evitar thundering herd em salas cheias
+            const jitterMs =
+              DRAFT_EVENT_SYNC_MIN_JITTER_MS +
+              Math.floor(
+                Math.random() *
+                  (DRAFT_EVENT_SYNC_MAX_JITTER_MS -
+                    DRAFT_EVENT_SYNC_MIN_JITTER_MS),
+              );
+            scheduleSilentSync(jitterMs);
+          }
+        },
+        onNetworkRecovered: () => {
+          scheduleSilentSync(0);
+        },
+        // Fluxo unificado de retorno à aba: usa apenas `draft:sync` (sem duplicar com `draft:ping`)
+        onVisibilityRecovered: (isSocketConnected) => {
+          const prev = apiDataRef.current;
+          const currentSeq = prev?.roomState.sequence ?? 0;
+          if (isSocketConnected && socketHandleRef.current) {
+            void socketHandleRef.current
+              .syncEvents(currentSeq)
+              .then((syncRes) => {
+                if (!mountedRef.current) return;
+                if (!syncRes) {
+                  scheduleSilentSync(0);
+                  return;
+                }
+                const latest = apiDataRef.current;
+                const hasGap =
+                  !latest ||
+                  (syncRes.sessionId !== undefined &&
+                    syncRes.sessionId !== latest.sessionId) ||
+                  (typeof syncRes.currentSequence === "number" &&
+                    syncRes.currentSequence > latest.roomState.sequence);
+                if (hasGap) {
+                  scheduleSilentSync(0);
+                } else {
+                  setIsSyncStale(false);
+                }
+              });
+          } else {
+            scheduleSilentSync(0);
+          }
+        },
+        onFatalError: (code) => {
+          if (code === "FEDERATION_NOT_FOUND" || code === "SEASON_NOT_FOUND") {
+            scheduleSilentSync(0);
+          }
+        },
+      },
     });
+    socketHandleRef.current = handle;
 
-    roomStateRef.current = initial;
-    setRoomState(initial);
-    setIsHydrated(true);
-  }, [federationId]);
+    return () => {
+      socketHandleRef.current = null;
+      handle.disconnect();
+    };
+  }, [
+    federationId,
+    hasAccessToken,
+    isAuthHydrated,
+    isDraftCompleted,
+    isNotFound,
+    scheduleSilentSync,
+    updateServerOffset,
+  ]);
+
+  // Redundância (fallback polling HTTP) sempre que o canal WebSocket estiver degradado/reconectando
+  useEffect(() => {
+    if (
+      !isAuthHydrated ||
+      !hasAccessToken ||
+      isNotFound ||
+      isDraftCompleted ||
+      socketStatus === "connected" ||
+      socketStatus === "offline"
+    ) {
+      return;
+    }
+
+    const pollInterval = window.setInterval(() => {
+      if (
+        !mountedRef.current ||
+        (typeof document !== "undefined" &&
+          document.visibilityState === "hidden") ||
+        (typeof navigator !== "undefined" && !navigator.onLine)
+      ) {
+        return;
+      }
+      void loadRoomFromApi({ silent: true });
+    }, DRAFT_FALLBACK_POLL_INTERVAL_MS);
+
+    return () => {
+      window.clearInterval(pollInterval);
+    };
+  }, [
+    hasAccessToken,
+    isAuthHydrated,
+    isDraftCompleted,
+    isNotFound,
+    loadRoomFromApi,
+    socketStatus,
+  ]);
+
+  const reconnectSocket = useCallback(() => {
+    socketHandleRef.current?.reconnect();
+    scheduleSilentSync(0);
+  }, [scheduleSilentSync]);
+
+  const syncRoomNow = useCallback(() => {
+    scheduleSilentSync(0);
+  }, [scheduleSilentSync]);
+
+  const roomState = apiData?.roomState ?? null;
+  const viewerRole: DraftViewerRole = apiData?.viewer.role ?? "member";
+  const canControlRoom = apiData?.viewer.canControlRoom ?? false;
+  const userClubId = apiData?.viewer.clubId ?? null;
+  const vacantClubs = apiData?.vacantClubs ?? [];
+  const seasonStatus = apiData?.seasonStatus ?? null;
 
   const activeTab = useMemo(
     () =>
@@ -314,8 +659,15 @@ export function useFederationDraftRoom(params: {
         liveQueryTab,
         pendingTab,
         roomStatus: roomState?.status ?? null,
+        hasSchedule: (roomState?.schedule.length ?? 0) > 0,
       }),
-    [federationId, liveQueryTab, pendingTab, roomState?.status],
+    [
+      federationId,
+      liveQueryTab,
+      pendingTab,
+      roomState?.schedule.length,
+      roomState?.status,
+    ],
   );
 
   useEffect(() => {
@@ -360,20 +712,10 @@ export function useFederationDraftRoom(params: {
     ],
   );
 
-  const isStaffOrAdmin =
-    userRole === "owner" || userRole === "admin" || userRole === "commissioner";
-
   const isMemberOfFederation = useMemo(
     () => memberships.some((item) => item.federationId === federationId),
     [memberships, federationId],
   );
-
-  const actor = useMemo<DraftRoomActor>(() => {
-    return {
-      name: scenario?.currentUser.name ?? "Você (Técnico)",
-      role: userRole,
-    };
-  }, [scenario?.currentUser.name, userRole]);
 
   const clubSummaries = useMemo(
     () => (roomState ? computeClubDraftSummaries(roomState) : []),
@@ -385,16 +727,49 @@ export function useFederationDraftRoom(params: {
     [roomState, clubSummaries],
   );
 
+  // Regra: FED-MEM-08 / DRF-AUT-01 — se o turno ativo pertence a um clube vago,
+  // a sala foi aberta com `allowVacantClubs = true` e o usuário é owner/admin,
+  // ele pode operar diretamente a escolha/nomeação daquele clube.
+  const activeSlot = roomState
+    ? (roomState.schedule[roomState.currentSlotIndex] ?? null)
+    : null;
+  const activeClub =
+    roomState && activeSlot
+      ? (roomState.clubs.find((c) => c.id === activeSlot.clubId) ?? null)
+      : null;
+
+  const isOperatingVacantClub = Boolean(
+    canControlRoom &&
+      apiData?.allowVacantClubs &&
+      roomState?.status === "live" &&
+      activeSlot?.status === "active" &&
+      activeClub &&
+      activeClub.managerId === null &&
+      !(
+        roomState.config.draftMode === "opening_auction" &&
+        roomState.activeAuction !== null
+      ),
+  );
+
+  const operatingClubId = isOperatingVacantClub
+    ? (activeClub?.id ?? userClubId)
+    : userClubId;
+
+  const canManageShortlist = Boolean(userClubId) && !isOperatingVacantClub;
+
   const userClubSummary = useMemo(
     () =>
-      userClubId
-        ? (clubSummaries.find((item) => item.club.id === userClubId) ?? null)
+      operatingClubId
+        ? (clubSummaries.find((item) => item.club.id === operatingClubId) ??
+          null)
         : null,
-    [clubSummaries, userClubId],
+    [clubSummaries, operatingClubId],
   );
 
   const isUsersTurn = useMemo(() => {
-    if (!roomState || roomState.status !== "live" || !userClubId) return false;
+    if (!roomState || roomState.status !== "live" || !operatingClubId) {
+      return false;
+    }
     if (roomState.config.draftMode === "balanced_auto") return false;
     if (
       roomState.config.draftMode === "opening_auction" &&
@@ -402,182 +777,82 @@ export function useFederationDraftRoom(params: {
     ) {
       return false;
     }
-    const activeSlot = roomState.schedule[roomState.currentSlotIndex];
     return Boolean(
       activeSlot &&
         activeSlot.status === "active" &&
-        activeSlot.clubId === userClubId,
+        activeSlot.clubId === operatingClubId,
     );
-  }, [roomState, userClubId]);
+  }, [activeSlot, operatingClubId, roomState]);
 
-  // Commit puro fora de updaters do React: persiste e notifica outros providers
-  const commitState = useCallback(
-    (nextState: DraftRoomState, prevStatus?: DraftRoomState["status"]) => {
-      roomStateRef.current = nextState;
-      setRoomState(nextState);
-      savePersistedDraftRoomState(nextState);
-      if (prevStatus !== "completed" && nextState.status === "completed") {
-        notifyUserMembershipsChanged();
-        refreshMemberships();
+  const getOrCreateIntentKey = useCallback(
+    (prefix: string, signature: string): string => {
+      if (lastIdempotencyIntentRef.current?.signature === signature) {
+        return lastIdempotencyIntentRef.current.key;
       }
+      const key = `${prefix}:${createRandomToken()}`;
+      lastIdempotencyIntentRef.current = { signature, key };
+      return key;
     },
-    [refreshMemberships],
+    [],
   );
 
   /**
-   * Padrão sem UI otimista e livre de side effects dentro de updater funcional:
-   * exibe estado pendente, executa sobre `roomStateRef.current` ao confirmar e
-   * então chama `commitState` e `pushFeedback` fora do updater.
+   * Executor sem UI otimista (frontend.md): exibe estado pendente até o servidor confirmar.
+   * Exibe TODAS as violações retornadas pelo servidor (`DRF-VAL-01`).
    */
-  const runConfirmedServerAction = useCallback(
-    (
+  const runServerMutation = useCallback(
+    async (
       action: PendingDraftAction,
-      executor: (
-        current: DraftRoomState,
-        nowMs: number,
-      ) => {
-        ok: boolean;
-        state: DraftRoomState;
-        message: string;
-      },
-      onSettled?: (ok: boolean, message: string) => void,
+      requestFn: () => Promise<DraftRoomApiResponse>,
+      successMessage: (res: DraftRoomApiResponse) => string,
+      onSettled?: (ok: boolean, errorMessages?: string[]) => void,
     ) => {
-      if (
-        pendingActionRef.current !== null ||
-        confirmTimerRef.current !== null ||
-        !roomStateRef.current
-      ) {
+      if (!hasAccessToken || pendingActionRef.current !== null) {
         return;
       }
       pendingActionRef.current = action;
       setPendingAction(action);
 
-      confirmTimerRef.current = window.setTimeout(() => {
-        confirmTimerRef.current = null;
-        const latest = roomStateRef.current;
-        if (!latest) {
-          pendingActionRef.current = null;
-          setPendingAction(null);
-          return;
+      try {
+        const res = await requestFn();
+        lastIdempotencyIntentRef.current = null;
+        applyServerSnapshot(res);
+        pushFeedback(
+          res.roomState.status === "completed" ? "primary" : "secondary",
+          successMessage(res),
+        );
+        onSettled?.(true);
+      } catch (error) {
+        const extracted = extractDraftApiError(error);
+        const violationDetails = extracted.violations.map(
+          (v) => formatDraftRuleViolation(v).detail,
+        );
+        const primaryMessage = violationDetails[0] ?? extracted.message;
+        const extraDetails =
+          violationDetails.length > 1 ? violationDetails.slice(1) : undefined;
+        pushFeedback("tertiary", primaryMessage, extraDetails);
+        onSettled?.(
+          false,
+          violationDetails.length > 0 ? violationDetails : [extracted.message],
+        );
+        if (extracted.status === 409) {
+          lastIdempotencyIntentRef.current = null;
+          void loadRoomFromApi({ silent: true });
         }
-
-        const result = executor(latest, Date.now() + serverOffsetMs);
+      } finally {
         pendingActionRef.current = null;
-        setPendingAction(null);
-
-        if (result.ok) {
-          commitState(result.state, latest.status);
-          pushFeedback(
-            result.state.status === "completed" ? "primary" : "secondary",
-            result.message,
-          );
-          onSettled?.(true, result.message);
-        } else {
-          pushFeedback("tertiary", result.message);
-          onSettled?.(false, result.message);
+        if (mountedRef.current) {
+          setPendingAction(null);
         }
-      }, SERVER_CONFIRM_DELAY_MS);
+      }
     },
-    [commitState, pushFeedback],
+    [applyServerSnapshot, hasAccessToken, loadRoomFromApi, pushFeedback],
   );
-
-  // Reavalia expiração caso o relógio tenha zerado enquanto uma ação estava pendente
-  useEffect(() => {
-    if (pendingAction !== null || !roomState || roomState.status !== "live") {
-      return;
-    }
-    if (roomState.config.draftMode === "balanced_auto") return;
-
-    const activeDeadline =
-      roomState.config.draftMode === "opening_auction" &&
-      roomState.activeAuction
-        ? roomState.activeAuction.endsAtMs
-        : roomState.turnEndsAtMs;
-
-    if (
-      activeDeadline !== null &&
-      Date.now() + serverOffsetMs >= activeDeadline
-    ) {
-      const attemptKey = `${roomState.version}:${activeDeadline}`;
-      if (lastTimeoutAttemptKeyRef.current === attemptKey) {
-        return;
-      }
-      lastTimeoutAttemptKeyRef.current = attemptKey;
-
-      runConfirmedServerAction(
-        {
-          kind: "timeout",
-          label: "Processando encerramento oficial do relógio...",
-        },
-        (latest, nowMs) =>
-          resolveTurnTimeout(
-            latest,
-            { name: "Relógio Oficial", role: "system" },
-            nowMs,
-          ),
-      );
-    }
-  }, [pendingAction, roomState, runConfirmedServerAction]);
-
-  // Avanço automático suave dos turnos de clubes rivais (sem side effects em updater)
-  useEffect(() => {
-    if (rivalTimerRef.current !== null) {
-      window.clearTimeout(rivalTimerRef.current);
-      rivalTimerRef.current = null;
-    }
-
-    if (
-      !autoAdvanceRivals ||
-      !roomState ||
-      roomState.status !== "live" ||
-      pendingAction !== null ||
-      roomState.config.draftMode === "balanced_auto"
-    ) {
-      return;
-    }
-
-    if (
-      roomState.config.draftMode === "opening_auction" &&
-      roomState.activeAuction !== null
-    ) {
-      return;
-    }
-
-    const activeSlot = roomState.schedule[roomState.currentSlotIndex];
-    if (!activeSlot || activeSlot.status !== "active") return;
-
-    const activeClub = roomState.clubs.find((c) => c.id === activeSlot.clubId);
-    if (!activeClub || activeClub.isUserClub) return;
-
-    rivalTimerRef.current = window.setTimeout(() => {
-      rivalTimerRef.current = null;
-      const latest = roomStateRef.current;
-      if (!latest || latest.status !== "live") return;
-
-      const result = simulateOpponentAction(
-        latest,
-        Date.now() + serverOffsetMs,
-      );
-      if (!result.ok) return;
-
-      commitState(result.state, latest.status);
-      if (result.state.status === "completed") {
-        pushFeedback("primary", result.message);
-      }
-    }, RIVAL_AUTO_TURN_DELAY_MS);
-
-    return () => {
-      if (rivalTimerRef.current !== null) {
-        window.clearTimeout(rivalTimerRef.current);
-        rivalTimerRef.current = null;
-      }
-    };
-  }, [autoAdvanceRivals, commitState, pendingAction, pushFeedback, roomState]);
 
   const poolSnapshotNowMs = roomState?.turnStartedAtMs ?? 0;
   const shouldEvaluatePoolDryRun =
     activeTab === "live" &&
-    Boolean(userClubId) &&
+    Boolean(operatingClubId) &&
     roomState !== null &&
     roomState.status !== "completed" &&
     !(
@@ -585,8 +860,6 @@ export function useFederationDraftRoom(params: {
       roomState.status === "live"
     );
 
-  // Desacopla validação O(N) da pool do estado da shortlist para não revalidar ao favoritar
-  // e pula pré-validação fora da aba Mesa ao Vivo, em balanced_auto ao vivo ou pós-draft.
   const baseAvailablePool = useMemo<
     Array<{
       player: DraftPlayer;
@@ -608,9 +881,9 @@ export function useFederationDraftRoom(params: {
       if (!category) continue;
 
       const dryRun =
-        shouldEvaluatePoolDryRun && userClubId
+        shouldEvaluatePoolDryRun && operatingClubId
           ? validateDraftPick(roomState, {
-              clubId: userClubId,
+              clubId: operatingClubId,
               playerId: player.id,
               nowMs: poolSnapshotNowMs,
               ignoreTurnCheck: true,
@@ -621,38 +894,29 @@ export function useFederationDraftRoom(params: {
       list.push({ player, category, dryRun });
     }
     return list;
-    // Depende apenas dos campos estruturais de regras (exclui shortlistsByClubId)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     activeTab,
-    shouldEvaluatePoolDryRun,
-    roomState?.picks,
-    roomState?.pool,
-    roomState?.schedule,
-    roomState?.currentSlotIndex,
-    roomState?.clubs,
-    roomState?.config,
-    roomState?.activeAuction,
-    roomState?.status,
-    userClubId,
+    operatingClubId,
     poolSnapshotNowMs,
+    roomState,
+    shouldEvaluatePoolDryRun,
   ]);
 
-  const userShortlistIds = useMemo(
-    () =>
-      userClubId && roomState
-        ? (roomState.shortlistsByClubId[userClubId] ?? [])
-        : [],
-    [roomState, userClubId],
-  );
+  const userShortlistIds = useMemo(() => {
+    if (!userClubId) return [];
+    if (shortlistOverride && shortlistOverride.clubId === userClubId) {
+      return shortlistOverride.playerIds;
+    }
+    return roomState ? (roomState.shortlistsByClubId[userClubId] ?? []) : [];
+  }, [roomState, shortlistOverride, userClubId]);
 
   const availablePoolEnriched = useMemo<EnrichedPoolPlayer[]>(() => {
     const shortlistSet = new Set(userShortlistIds);
     return baseAvailablePool.map((item) => ({
       ...item,
-      isShortlisted: shortlistSet.has(item.player.id),
+      isShortlisted: canManageShortlist && shortlistSet.has(item.player.id),
     }));
-  }, [baseAvailablePool, userShortlistIds]);
+  }, [baseAvailablePool, canManageShortlist, userShortlistIds]);
 
   const sectorAvailableCounts = useMemo<
     Record<DraftPoolSectorFilter, number>
@@ -671,7 +935,7 @@ export function useFederationDraftRoom(params: {
   }, [availablePoolEnriched]);
 
   const eligiblePoolCount = useMemo(() => {
-    if (!userClubId || roomState?.status === "completed") return 0;
+    if (!operatingClubId || roomState?.status === "completed") return 0;
     let count = 0;
     for (const entry of availablePoolEnriched) {
       if (!entry.dryRun || entry.dryRun.valid) {
@@ -679,7 +943,7 @@ export function useFederationDraftRoom(params: {
       }
     }
     return count;
-  }, [availablePoolEnriched, roomState?.status, userClubId]);
+  }, [availablePoolEnriched, operatingClubId, roomState?.status]);
 
   const filteredPool = useMemo(() => {
     const normalizedQuery = searchQuery.trim().toLowerCase();
@@ -717,6 +981,7 @@ export function useFederationDraftRoom(params: {
   }, [availablePoolEnriched, onlyEligible, searchQuery, sectorFilter, sortKey]);
 
   const shortlistPlayers = useMemo<EnrichedPoolPlayer[]>(() => {
+    if (!canManageShortlist) return [];
     const map = new Map(
       availablePoolEnriched.map((entry) => [entry.player.id, entry]),
     );
@@ -726,7 +991,7 @@ export function useFederationDraftRoom(params: {
       if (found) items.push(found);
     }
     return items;
-  }, [availablePoolEnriched, userShortlistIds]);
+  }, [availablePoolEnriched, canManageShortlist, userShortlistIds]);
 
   const candidatePlayer = useMemo(
     () =>
@@ -737,257 +1002,360 @@ export function useFederationDraftRoom(params: {
   );
 
   const candidateValidation = useMemo(() => {
-    if (!roomState || !candidatePlayer || !userClubId) return null;
+    if (!roomState || !candidatePlayer || !operatingClubId) return null;
     return validateDraftPick(roomState, {
-      clubId: userClubId,
+      clubId: operatingClubId,
       playerId: candidatePlayer.id,
-      nowMs: poolSnapshotNowMs,
+      nowMs: Date.now() + serverOffsetMs,
     });
-  }, [candidatePlayer, poolSnapshotNowMs, roomState, userClubId]);
+  }, [candidatePlayer, operatingClubId, roomState, serverOffsetMs]);
 
   const openPickConfirm = useCallback((player: DraftPlayer) => {
-    setCandidateSubmitError(null);
+    setCandidateSubmitErrors([]);
     setCandidatePlayerId(player.id);
   }, []);
 
   const closePickConfirm = useCallback(() => {
-    setCandidateSubmitError(null);
+    setCandidateSubmitErrors([]);
     setCandidatePlayerId(null);
   }, []);
 
   const handleChangeLobbyMode = useCallback(
     (mode: DraftMode) => {
-      const current = roomStateRef.current;
-      if (!current || !isStaffOrAdmin) return;
-      const res = changeLobbyDraftMode(
-        current,
-        mode,
-        actor,
-        Date.now() + serverOffsetMs,
+      if (!canControlRoom) return;
+      void runServerMutation(
+        { kind: "mode", label: "Atualizando formato da Sala de Draft..." },
+        () =>
+          changeLobbyDraftModeApi({
+            federationId,
+            payload: { mode },
+          }),
+        () => "Formato do Lobby atualizado no servidor.",
       );
-      if (res.ok) {
-        commitState(res.state, current.status);
-        pushFeedback("secondary", res.message);
-      } else {
-        pushFeedback("tertiary", res.message);
-      }
     },
-    [actor, commitState, isStaffOrAdmin, pushFeedback],
+    [canControlRoom, federationId, runServerMutation],
   );
 
   const handleStartDraft = useCallback(() => {
-    if (!isStaffOrAdmin) return;
-    runConfirmedServerAction(
+    if (!canControlRoom) return;
+    void runServerMutation(
       { kind: "start", label: "Abrindo Sala de Draft e travando snapshot..." },
-      (latest, nowMs) => startDraftRoom(latest, actor, nowMs),
+      () =>
+        startDraftRoomApi({
+          federationId,
+          payload: { allowVacantClubs: allowVacantClubsDraft },
+        }),
+      () => "Sala de Draft aberta! Snapshot travado e relógio oficial ativo.",
     );
-  }, [actor, isStaffOrAdmin, runConfirmedServerAction]);
+  }, [allowVacantClubsDraft, canControlRoom, federationId, runServerMutation]);
 
   const handlePauseDraft = useCallback(() => {
-    const current = roomStateRef.current;
-    if (!current || !isStaffOrAdmin) return;
-    const res = pauseDraftRoom(current, actor, Date.now() + serverOffsetMs);
-    if (res.ok) {
-      commitState(res.state, current.status);
-      pushFeedback("quaternary", res.message);
-    }
-  }, [actor, commitState, isStaffOrAdmin, pushFeedback]);
+    if (!canControlRoom) return;
+    void runServerMutation(
+      { kind: "pause", label: "Pausando relógio oficial..." },
+      () => pauseDraftRoomApi({ federationId }),
+      () => "Relógio oficial do draft pausado.",
+    );
+  }, [canControlRoom, federationId, runServerMutation]);
 
   const handleResumeDraft = useCallback(() => {
-    const current = roomStateRef.current;
-    if (!current || !isStaffOrAdmin) return;
-    const res = resumeDraftRoom(current, actor, Date.now() + serverOffsetMs);
-    if (res.ok) {
-      commitState(res.state, current.status);
-      pushFeedback("primary", res.message);
-    }
-  }, [actor, commitState, isStaffOrAdmin, pushFeedback]);
+    if (!canControlRoom) return;
+    void runServerMutation(
+      { kind: "resume", label: "Retomando relógio oficial..." },
+      () => resumeDraftRoomApi({ federationId }),
+      () => "Relógio oficial retomado.",
+    );
+  }, [canControlRoom, federationId, runServerMutation]);
 
   const handleConfirmPick = useCallback(() => {
-    const current = roomStateRef.current;
-    if (!current || !candidatePlayer || !userClubId) return;
-    setCandidateSubmitError(null);
-    const isAuction = current.config.draftMode === "opening_auction";
-    runConfirmedServerAction(
+    const latest = apiDataRef.current?.roomState;
+    if (!latest || !candidatePlayer || !operatingClubId) return;
+
+    const isAuctionMode = latest.config.draftMode === "opening_auction";
+    const idempotencyKey = getOrCreateIntentKey(
+      isAuctionMode ? "draft-nom" : "draft-pick",
+      `${latest.config.draftMode}:${latest.currentSlotIndex}:${operatingClubId}:${candidatePlayer.id}`,
+    );
+
+    void runServerMutation(
       {
-        kind: isAuction ? "nominate" : "pick",
+        kind: isAuctionMode ? "nominate" : "pick",
         playerId: candidatePlayer.id,
-        label: isAuction
-          ? `Confirmando nomeação de ${candidatePlayer.name} no servidor...`
-          : `Validando e registrando ${candidatePlayer.name} no servidor...`,
+        label: isAuctionMode
+          ? `Nomeando ${candidatePlayer.name} para o Leilão de Abertura...`
+          : `Confirmando escolha de ${candidatePlayer.name} no servidor...`,
       },
-      (latest, nowMs) =>
-        isAuction
-          ? nominateAuctionPlayer(latest, {
-              clubId: userClubId,
-              playerId: candidatePlayer.id,
-              actor,
-              nowMs,
+      () =>
+        isAuctionMode
+          ? nominateAuctionPlayerApi({
+              federationId,
+              payload: {
+                playerId: candidatePlayer.id,
+                clubId: operatingClubId,
+                idempotencyKey,
+              },
             })
-          : submitDraftPick(latest, {
-              clubId: userClubId,
-              playerId: candidatePlayer.id,
-              actor,
-              source: "manual_pick",
-              nowMs,
+          : submitDraftPickApi({
+              federationId,
+              payload: {
+                playerId: candidatePlayer.id,
+                clubId: operatingClubId,
+                idempotencyKey,
+              },
             }),
-      (ok, message) => {
+      (res) =>
+        res.roomState.status === "completed"
+          ? "Draft encerrado! Elencos, prancheta PES 6 e temporada liberados."
+          : isAuctionMode
+            ? `${candidatePlayer.name} nomeado para o Leilão de Abertura!`
+            : `Escolha confirmada: ${candidatePlayer.name}.`,
+      (ok, errMessages) => {
         if (ok) {
-          setCandidateSubmitError(null);
           setCandidatePlayerId(null);
-        } else {
-          setCandidateSubmitError(message);
+          setCandidateSubmitErrors([]);
+        } else if (errMessages && errMessages.length > 0) {
+          setCandidateSubmitErrors(errMessages);
         }
       },
     );
-  }, [actor, candidatePlayer, runConfirmedServerAction, userClubId]);
+  }, [
+    candidatePlayer,
+    federationId,
+    getOrCreateIntentKey,
+    operatingClubId,
+    runServerMutation,
+  ]);
 
   const handlePlaceAuctionBid = useCallback(
     (amount: number) => {
-      if (!userClubId) return;
-      runConfirmedServerAction(
+      const lotId = apiDataRef.current?.roomState.activeAuction?.id ?? "";
+      if (!userClubId || !lotId) return;
+      const idempotencyKey = getOrCreateIntentKey(
+        "draft-bid",
+        `${lotId}:${userClubId}:${amount}`,
+      );
+      void runServerMutation(
         {
           kind: "bid",
-          label: "Validando lance oficial no servidor...",
+          label: "Validando lance e reservando escrow no servidor...",
         },
-        (latest, nowMs) =>
-          placeOpeningAuctionBid(latest, {
-            clubId: userClubId,
-            amount,
-            actor,
-            nowMs,
+        () =>
+          placeAuctionBidApi({
+            federationId,
+            payload: {
+              amount,
+              clubId: userClubId,
+              idempotencyKey,
+            },
           }),
+        () => "Lance confirmado no servidor com escrow atualizado!",
       );
     },
-    [actor, runConfirmedServerAction, userClubId],
+    [federationId, getOrCreateIntentKey, runServerMutation, userClubId],
   );
 
-  const handleSettleAuctionLot = useCallback(() => {
-    runConfirmedServerAction(
-      { kind: "settle", label: "Liquidando lote e debitando caixa..." },
-      (latest, nowMs) => settleOpeningAuctionLot(latest, actor, nowMs),
-    );
-  }, [actor, runConfirmedServerAction]);
+  const handleSettleAuctionLot = useCallback(
+    (explicitExpectedLotId?: string) => {
+      if (!canControlRoom) return;
+      const expectedLotId =
+        explicitExpectedLotId ?? apiDataRef.current?.roomState.activeAuction?.id;
+      void runServerMutation(
+        { kind: "settle", label: "Liquidando lote de leilão no servidor..." },
+        () => settleAuctionLotApi({ federationId, expectedLotId }),
+        (res) =>
+          res.roomState.status === "completed"
+            ? "Último lote liquidado! Draft concluído e temporada liberada."
+            : "Lote liquidado! Jogador transferido e caixa debitado atomicamente.",
+      );
+    },
+    [canControlRoom, federationId, runServerMutation],
+  );
 
-  const handleForceTimeoutAutoPick = useCallback(() => {
-    runConfirmedServerAction(
-      { kind: "timeout", label: "Aplicando política oficial de timeout..." },
-      (latest, nowMs) =>
-        resolveTurnTimeout(
-          latest,
-          isStaffOrAdmin ? actor : { name: "Relógio Oficial", role: "system" },
-          nowMs,
-        ),
+  /**
+   * Regra: AUC-AUT-01 / DRF-TMO-01 — quando o relógio visual zera no navegador (para QUALQUER papel,
+   * inclusive owner/admin), o cliente NUNCA dispara mutação destrutiva automaticamente; apenas
+   * agenda ressincronizações curtas enquanto o worker BullMQ processa e commita o timeout no servidor.
+   */
+  const handleTimerExpired = useCallback(() => {
+    const baselineSequence = apiDataRef.current?.roomState.sequence ?? 0;
+    for (const timer of timerExpiredRetryTimersRef.current) {
+      clearTimeout(timer);
+    }
+    timerExpiredRetryTimersRef.current = DRAFT_TIMER_EXPIRED_RETRY_DELAYS_MS.map(
+      (delayMs) =>
+        setTimeout(() => {
+          if (!mountedRef.current) return;
+          const latest = apiDataRef.current?.roomState;
+          if (
+            !latest ||
+            latest.status !== "live" ||
+            latest.sequence > baselineSequence
+          ) {
+            return;
+          }
+          void loadRoomFromApi({ silent: true });
+        }, delayMs),
     );
-  }, [actor, isStaffOrAdmin, runConfirmedServerAction]);
+  }, [loadRoomFromApi]);
 
-  const handleSimulateSingleRivalTurn = useCallback(() => {
-    const current = roomStateRef.current;
-    if (!current || current.status !== "live" || pendingAction !== null) {
-      return;
-    }
-    const res = simulateOpponentAction(current, Date.now() + serverOffsetMs);
-    if (res.ok) {
-      commitState(res.state, current.status);
-      pushFeedback("secondary", res.message);
-    } else {
-      pushFeedback("tertiary", res.message);
-    }
-  }, [commitState, pendingAction, pushFeedback]);
+  /**
+   * Ação administrativa explícita (acionada somente após confirmação manual do organizador).
+   * Recebe `expectedSlotIndex`/`expectedLotId` capturados ao abrir o diálogo (evita TOCTOU).
+   */
+  const handleForceTimeoutAutoPick = useCallback(
+    (opts?: { expectedSlotIndex?: number; expectedLotId?: string }) => {
+      if (!canControlRoom) return;
+      const latest = apiDataRef.current?.roomState;
+      const expectedLotId =
+        opts?.expectedLotId ??
+        (opts?.expectedSlotIndex === undefined
+          ? latest?.activeAuction?.id
+          : undefined);
+      const expectedSlotIndex =
+        opts?.expectedSlotIndex ??
+        (latest && !expectedLotId ? latest.currentSlotIndex : undefined);
+
+      void runServerMutation(
+        {
+          kind: "timeout",
+          label: "Executando auto-pick / liquidação de timeout...",
+        },
+        () =>
+          resolveDraftTimeoutApi({
+            federationId,
+            forceAutoPick: true,
+            expectedSlotIndex,
+            expectedLotId,
+          }),
+        () => "Timeout processado oficialmente pelo servidor.",
+      );
+    },
+    [canControlRoom, federationId, runServerMutation],
+  );
 
   const handleRerollBalanced = useCallback(
     (customSeed?: string) => {
-      if (!isStaffOrAdmin) return;
-      runConfirmedServerAction(
-        { kind: "reroll", label: "Executando novo sorteio por seed..." },
-        (latest, nowMs) =>
-          rerollBalancedDraftRoom(latest, actor, nowMs, customSeed),
+      if (!canControlRoom) return;
+      void runServerMutation(
+        {
+          kind: "reroll",
+          label: "Gerando novo sorteio balanceado determinístico...",
+        },
+        () =>
+          rerollBalancedDraftApi({
+            federationId,
+            customSeed,
+          }),
+        (res) => `Novo sorteio gerado com seed ${res.roomState.config.seed}.`,
       );
     },
-    [actor, isStaffOrAdmin, runConfirmedServerAction],
+    [canControlRoom, federationId, runServerMutation],
   );
 
   const handleFinalizeDraft = useCallback(() => {
-    if (!isStaffOrAdmin) return;
-    runConfirmedServerAction(
+    if (!canControlRoom) return;
+    void runServerMutation(
       {
         kind: "finalize",
-        label: "Travando elencos oficiais e liberando a temporada...",
+        label: "Gravando elencos, táticas PES 6 e liberando temporada...",
       },
-      (latest, nowMs) => finalizeDraftRoom(latest, actor, nowMs),
+      () => finalizeDraftRoomApi({ federationId }),
+      () =>
+        "Draft oficialmente concluído! Elencos, prancheta tática e temporada liberados.",
     );
-  }, [actor, isStaffOrAdmin, runConfirmedServerAction]);
+  }, [canControlRoom, federationId, runServerMutation]);
 
-  const handleResetToLivePreview = useCallback(() => {
-    if (!scenario || !isStaffOrAdmin) return;
-    if (confirmTimerRef.current !== null) {
-      window.clearTimeout(confirmTimerRef.current);
-      confirmTimerRef.current = null;
-    }
-    if (rivalTimerRef.current !== null) {
-      window.clearTimeout(rivalTimerRef.current);
-      rivalTimerRef.current = null;
-    }
-    pendingActionRef.current = null;
-    lastTimeoutAttemptKeyRef.current = null;
-    setPendingAction(null);
-    setCandidatePlayerId(null);
-    setCandidateSubmitError(null);
-
-    clearPersistedDraftRoomState(federationId);
-    const fresh = buildDraftRoomInitialState({
-      scenario,
-      pool: ALL_OPT_PLAYERS,
-      userClubId,
-      nowMs: Date.now() + serverOffsetMs,
-      draftConfigOverride: { draftMode: "snake" },
-      forceLiveLobby: true,
-    });
-    roomStateRef.current = fresh;
-    savePersistedDraftRoomState(fresh);
-    setRoomState(fresh);
-    setActiveTab("live");
-    notifyUserMembershipsChanged();
-    refreshMemberships();
-    pushFeedback(
-      "secondary",
-      "Nova Sala de Draft aberta em modo Lobby para simulação de pré-temporada.",
-    );
-  }, [
-    federationId,
-    isStaffOrAdmin,
-    pushFeedback,
-    refreshMemberships,
-    scenario,
-    setActiveTab,
-    userClubId,
-  ]);
+  const persistShortlist = useCallback(
+    async (nextIds: string[]) => {
+      if (!hasAccessToken || !userClubId || !canManageShortlist) return;
+      try {
+        const res = await updateDraftShortlistApi({
+          federationId,
+          clubId: userClubId,
+          playerIds: nextIds,
+        });
+        if (!mountedRef.current) return;
+        // Atualiza estado separado sem clonar `roomState`, preservando cache WeakMap do solver
+        setShortlistOverride({
+          clubId: res.clubId,
+          playerIds: res.playerIds,
+        });
+      } catch (error) {
+        const extracted = extractDraftApiError(error);
+        pushFeedback("tertiary", extracted.message);
+      }
+    },
+    [canManageShortlist, federationId, hasAccessToken, pushFeedback, userClubId],
+  );
 
   const handleToggleShortlist = useCallback(
     (playerId: string) => {
-      const current = roomStateRef.current;
-      if (!current || !userClubId) return;
-      const next = toggleShortlistPlayer(current, userClubId, playerId);
-      commitState(next, current.status);
+      if (!roomState || !userClubId || !canManageShortlist) return;
+      const isAlreadyListed = userShortlistIds.includes(playerId);
+      if (
+        !isAlreadyListed &&
+        userShortlistIds.length >= DRAFT_MAX_SHORTLIST_LENGTH
+      ) {
+        pushFeedback(
+          "quaternary",
+          `A Fila de Prioridades suporta no máximo ${DRAFT_MAX_SHORTLIST_LENGTH} atletas. Remova um atleta antes de adicionar outro.`,
+        );
+        return;
+      }
+      const stateWithShortlist: DraftRoomState = {
+        ...roomState,
+        shortlistsByClubId: {
+          ...roomState.shortlistsByClubId,
+          [userClubId]: userShortlistIds,
+        },
+      };
+      const next = toggleShortlistPlayer(
+        stateWithShortlist,
+        userClubId,
+        playerId,
+      );
+      const nextIds = next.shortlistsByClubId[userClubId] ?? [];
+      void persistShortlist(nextIds);
     },
-    [commitState, userClubId],
+    [
+      canManageShortlist,
+      persistShortlist,
+      pushFeedback,
+      roomState,
+      userClubId,
+      userShortlistIds,
+    ],
   );
 
   const handleMoveShortlist = useCallback(
     (playerId: string, direction: "up" | "down") => {
-      const current = roomStateRef.current;
-      if (!current || !userClubId) return;
+      if (!roomState || !userClubId || !canManageShortlist) return;
+      const stateWithShortlist: DraftRoomState = {
+        ...roomState,
+        shortlistsByClubId: {
+          ...roomState.shortlistsByClubId,
+          [userClubId]: userShortlistIds,
+        },
+      };
       const next = moveShortlistPlayer(
-        current,
+        stateWithShortlist,
         userClubId,
         playerId,
         direction,
       );
-      commitState(next, current.status);
+      const nextIds = next.shortlistsByClubId[userClubId] ?? [];
+      void persistShortlist(nextIds);
     },
-    [commitState, userClubId],
+    [
+      canManageShortlist,
+      persistShortlist,
+      roomState,
+      userClubId,
+      userShortlistIds,
+    ],
   );
 
+  // Leitura pura do estado `roomState` (sem acessar `ref.current` durante render no React 19)
   const validateUserBidDryRun = useCallback(
     (amount: number): DraftPickValidationResult | null => {
       if (!roomState || !userClubId) return null;
@@ -997,30 +1365,47 @@ export function useFederationDraftRoom(params: {
         nowMs: Date.now() + serverOffsetMs,
       });
     },
-    [roomState, userClubId],
+    [roomState, serverOffsetMs, userClubId],
   );
 
+  const connectionState: DraftConnectionState =
+    pendingAction !== null ? "syncing" : socketStatus;
+
+  const reloadRoom = useCallback(() => {
+    void loadRoomFromApi({ forceReplace: true });
+  }, [loadRoomFromApi]);
+
   return {
-    isHydrated,
-    scenario,
+    isLoading,
+    isNotFound,
+    loadError,
+    reloadRoom,
+    reconnectSocket,
+    syncRoomNow,
     roomState,
+    seasonStatus,
+    vacantClubs,
+    allowVacantClubsDraft,
+    setAllowVacantClubsDraft,
     activeTab,
     setActiveTab,
-    userRole,
-    isStaffOrAdmin,
+    viewerRole,
+    canControlRoom,
     isMemberOfFederation,
     userClubId,
+    operatingClubId,
+    isOperatingVacantClub,
+    canManageShortlist,
     userClubSummary,
     clubSummaries,
     kpis,
     isUsersTurn,
-    connectionState: pendingAction ? "syncing" : "connected",
+    connectionState,
+    isSyncStale,
     serverOffsetMs,
     pendingAction,
     feedback,
     dismissFeedback,
-    autoAdvanceRivals,
-    setAutoAdvanceRivals,
     searchQuery,
     setSearchQuery,
     sectorFilter,
@@ -1035,7 +1420,7 @@ export function useFederationDraftRoom(params: {
     eligiblePoolCount,
     candidatePlayer,
     candidateValidation,
-    candidateSubmitError,
+    candidateSubmitErrors,
     openPickConfirm,
     closePickConfirm,
     handleChangeLobbyMode,
@@ -1045,11 +1430,10 @@ export function useFederationDraftRoom(params: {
     handleConfirmPick,
     handlePlaceAuctionBid,
     handleSettleAuctionLot,
+    handleTimerExpired,
     handleForceTimeoutAutoPick,
-    handleSimulateSingleRivalTurn,
     handleRerollBalanced,
     handleFinalizeDraft,
-    handleResetToLivePreview,
     handleToggleShortlist,
     handleMoveShortlist,
     validateUserBidDryRun,

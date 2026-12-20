@@ -8,8 +8,10 @@ describe('PrismaOutboxEventRepository', () => {
   const createMock = jest.fn();
   const findManyMock = jest.fn();
   const updateMock = jest.fn();
+  const queryRawMock = jest.fn();
 
   const prismaService = {
+    $queryRaw: queryRawMock,
     outboxEvent: {
       create: createMock,
       findMany: findManyMock,
@@ -121,5 +123,43 @@ describe('PrismaOutboxEventRepository', () => {
         lastError: null,
       },
     });
+  });
+
+  it('reivindica eventos PENDING com FOR UPDATE SKIP LOCKED filtrando por eventTypes quando informado', async () => {
+    const now = new Date('2026-12-06T22:50:00.000Z');
+    queryRawMock.mockResolvedValueOnce([{ id: 'outbox-9' }]);
+    findManyMock.mockResolvedValueOnce([
+      {
+        id: 'outbox-9',
+        federationId: 'fed-1',
+        aggregateType: 'DraftSession',
+        aggregateId: 'sess-1',
+        eventType: 'DraftRoomUpdated',
+        payload: { sequence: 2 },
+        correlationId: null,
+        status: OutboxEventStatus.PENDING,
+        attempts: 0,
+        availableAt: createdAt,
+        processedAt: null,
+        lastError: null,
+        createdAt,
+      },
+    ]);
+
+    const claimed = await repository.claimPendingForRelay({
+      now,
+      limit: 10,
+      eventTypes: ['DraftRoomUpdated'],
+    });
+
+    expect(queryRawMock).toHaveBeenCalledTimes(1);
+    expect(claimed).toHaveLength(1);
+    expect(claimed[0].id).toBe('outbox-9');
+
+    // Lista vazia de IDs travados -> não chama findMany
+    queryRawMock.mockResolvedValueOnce([]);
+    const empty = await repository.claimPendingForRelay({ now, limit: 10 });
+    expect(empty).toEqual([]);
+    expect(findManyMock).toHaveBeenCalledTimes(1);
   });
 });

@@ -1,10 +1,9 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
   CheckCircle2,
-  FastForward,
   Gavel,
   Hammer,
   ShieldAlert,
@@ -34,32 +33,38 @@ const integerNumberFormat = new Intl.NumberFormat("pt-BR", {
 interface DraftLiveAuctionStageProps {
   roomState: DraftRoomState;
   userClubSummary: ClubDraftRoomSummary | null;
-  isStaffOrAdmin: boolean;
+  canControlRoom: boolean;
   serverOffsetMs: number;
   pendingAction: PendingDraftAction | null;
   validateUserBidDryRun: (amount: number) => DraftPickValidationResult | null;
   onPlaceBid: (amount: number) => void;
   onSettleLot: () => void;
-  onSimulateRivalBid: () => void;
 }
 
 export function DraftLiveAuctionStage({
   roomState,
   userClubSummary,
-  isStaffOrAdmin,
+  canControlRoom,
   serverOffsetMs,
   pendingAction,
   validateUserBidDryRun,
   onPlaceBid,
   onSettleLot,
-  onSimulateRivalBid,
 }: DraftLiveAuctionStageProps) {
   const lot = roomState.activeAuction;
   const minNextBid = lot ? lot.currentBid + lot.minIncrement : 0;
   const [bidAmount, setBidAmount] = useState<number>(minNextBid);
+  const lastLotIdRef = useRef<string | null>(lot?.id ?? null);
 
   useEffect(() => {
-    setBidAmount(minNextBid);
+    const nextLotId = lot?.id ?? null;
+    if (nextLotId !== lastLotIdRef.current) {
+      lastLotIdRef.current = nextLotId;
+      setBidAmount(minNextBid);
+      return;
+    }
+    // Preserva valor maior digitado pelo técnico, ajustando apenas se ficou abaixo do mínimo
+    setBidAmount((prev) => (prev < minNextBid ? minNextBid : prev));
   }, [minNextBid, lot?.id]);
 
   if (!lot) return null;
@@ -199,7 +204,20 @@ export function DraftLiveAuctionStage({
 
           {/* Controles de Lance do Usuário (valor estritamente inteiro com moeda dinâmica) */}
           {userClubSummary && !isPaused && (
-            <div className="space-y-3 rounded-xl border border-border/75 bg-background/65 p-4">
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                if (
+                  isBusy ||
+                  isUserLeading ||
+                  (dryRun !== null && !dryRun.valid)
+                ) {
+                  return;
+                }
+                onPlaceBid(bidAmount);
+              }}
+              className="space-y-3 rounded-xl border border-border/75 bg-background/65 p-4"
+            >
               <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <label
@@ -236,13 +254,12 @@ export function DraftLiveAuctionStage({
                 </div>
 
                 <Button
-                  type="button"
+                  type="submit"
                   disabled={
                     isBusy ||
                     isUserLeading ||
                     (dryRun !== null && !dryRun.valid)
                   }
-                  onClick={() => onPlaceBid(bidAmount)}
                   className="h-10 cursor-pointer gap-2 bg-primary px-5 font-heading text-xs font-black uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
                 >
                   <Gavel className="size-4" aria-hidden="true" />
@@ -291,11 +308,11 @@ export function DraftLiveAuctionStage({
                   role="alert"
                   className="space-y-1.5 rounded-lg border border-tertiary/45 bg-tertiary/10 p-3"
                 >
-                  {dryRun.errors.map((violation) => {
+                  {dryRun.errors.map((violation, idx) => {
                     const msg = formatDraftRuleViolation(violation);
                     return (
                       <li
-                        key={violation.code}
+                        key={`${violation.code}-${violation.path ?? idx}`}
                         className="flex items-start gap-2 text-[11px] text-tertiary"
                       >
                         <AlertCircle
@@ -313,24 +330,12 @@ export function DraftLiveAuctionStage({
                   })}
                 </ul>
               )}
-            </div>
+            </form>
           )}
 
-          {/* Controles de Mesa (Simular Rival + Bater Martelo) */}
-          <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              disabled={isBusy || isPaused}
-              onClick={onSimulateRivalBid}
-              className="h-8 cursor-pointer gap-1.5 border-secondary/45 bg-secondary/10 px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-secondary hover:bg-secondary/20 hover:text-secondary"
-            >
-              <FastForward className="size-3.5" aria-hidden="true" />
-              <span>Simular Reação dos Rivais</span>
-            </Button>
-
-            {(isStaffOrAdmin || isUserLeading) && (
+          {/* Controle administrativo para bater o martelo */}
+          {canControlRoom && (
+            <div className="flex flex-wrap items-center gap-2">
               <Button
                 type="button"
                 variant="outline"
@@ -346,8 +351,8 @@ export function DraftLiveAuctionStage({
                     : "Encerrar & Bater Martelo"}
                 </span>
               </Button>
-            )}
-          </div>
+            </div>
+          )}
         </div>
 
         {/* Direita: Histórico de Lances do Lote */}

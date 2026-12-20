@@ -13,6 +13,7 @@ describe('LocalOptionFileBinaryStorage', () => {
     tempDir = await mkdtemp(join(tmpdir(), 'legacy-opt-test-'));
     const envConfig = {
       getOptStorageDir: jest.fn().mockReturnValue(tempDir),
+      getRedisUrl: jest.fn().mockReturnValue(null),
     } as unknown as EnvConfig;
     storage = new LocalOptionFileBinaryStorage(envConfig);
   });

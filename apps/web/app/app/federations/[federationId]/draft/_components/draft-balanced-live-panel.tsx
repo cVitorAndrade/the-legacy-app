@@ -18,15 +18,16 @@ import {
   getRatingTextColor,
 } from "../../../../../../lib/utils";
 import {
+  MAX_DRAFT_SEED_LENGTH,
   formatOvrAverage,
   formatOvrSpread,
-} from "../../../new/draft/_components/draft-types";
-import type { DraftRoomState } from "./draft-room-engine";
+  type DraftRoomState,
+} from "@repo/draft-core";
 import type { PendingDraftAction } from "./use-federation-draft-room";
 
 interface DraftBalancedLivePanelProps {
   roomState: DraftRoomState;
-  isStaffOrAdmin: boolean;
+  canControlRoom: boolean;
   pendingAction: PendingDraftAction | null;
   onReroll: (customSeed?: string) => void;
   onFinalize: () => void;
@@ -34,7 +35,7 @@ interface DraftBalancedLivePanelProps {
 
 export function DraftBalancedLivePanel({
   roomState,
-  isStaffOrAdmin,
+  canControlRoom,
   pendingAction,
   onReroll,
   onFinalize,
@@ -44,7 +45,21 @@ export function DraftBalancedLivePanel({
   const isBusy = pendingAction !== null;
 
   if (!simulation) {
-    return null;
+    return (
+      <section className="rounded-2xl border border-border/80 bg-bento-card p-6 text-center">
+        <Dices
+          className="mx-auto mb-2.5 size-8 text-primary/70"
+          aria-hidden="true"
+        />
+        <h2 className="font-heading text-base font-black uppercase tracking-wider text-foreground">
+          Prévia do Sorteio Balanceado Indisponível
+        </h2>
+        <p className="mt-1 font-sans text-xs text-muted-foreground">
+          Aguarde o servidor gerar o sorteio determinístico ou recarregue a Sala
+          de Draft.
+        </p>
+      </section>
+    );
   }
 
   const remainingRerolls = Math.max(
@@ -52,7 +67,7 @@ export function DraftBalancedLivePanel({
     roomState.config.maxPostDeployRerolls - roomState.rerollsUsed,
   );
   const canReroll =
-    isStaffOrAdmin &&
+    canControlRoom &&
     roomState.config.allowPostDeployReroll &&
     remainingRerolls > 0 &&
     !isBusy;
@@ -94,34 +109,41 @@ export function DraftBalancedLivePanel({
             </p>
           </div>
 
-          {isStaffOrAdmin && (
+          {canControlRoom && (
             <div className="flex flex-wrap items-center gap-2">
-              <Input
-                value={customSeedInput}
-                onChange={(e) => setCustomSeedInput(e.target.value)}
-                placeholder="Seed opcional..."
-                aria-label="Seed personalizada para re-sorteio"
-                disabled={!canReroll}
-                className="h-9 w-40 border-border/80 bg-background/80 font-mono text-xs"
-              />
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={!canReroll}
-                onClick={() => {
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!canReroll) return;
                   onReroll(customSeedInput.trim() || undefined);
                   setCustomSeedInput("");
                 }}
-                className="h-9 cursor-pointer gap-1.5 border-secondary/50 bg-secondary/10 px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-secondary hover:bg-secondary/20 hover:text-secondary"
+                className="flex flex-wrap items-center gap-2"
               >
-                <RefreshCw className="size-3.5" aria-hidden="true" />
-                <span>
-                  {pendingAction?.kind === "reroll"
-                    ? "Sorteando..."
-                    : `Re-sortear (${remainingRerolls})`}
-                </span>
-              </Button>
+                <Input
+                  value={customSeedInput}
+                  onChange={(e) => setCustomSeedInput(e.target.value)}
+                  maxLength={MAX_DRAFT_SEED_LENGTH}
+                  placeholder="Seed opcional..."
+                  aria-label="Seed personalizada para re-sorteio"
+                  disabled={!canReroll}
+                  className="h-9 w-40 border-border/80 bg-background/80 font-mono text-xs"
+                />
+                <Button
+                  type="submit"
+                  variant="outline"
+                  size="sm"
+                  disabled={!canReroll}
+                  className="h-9 cursor-pointer gap-1.5 border-secondary/50 bg-secondary/10 px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-secondary hover:bg-secondary/20 hover:text-secondary"
+                >
+                  <RefreshCw className="size-3.5" aria-hidden="true" />
+                  <span>
+                    {pendingAction?.kind === "reroll"
+                      ? "Sorteando..."
+                      : `Re-sortear (${remainingRerolls})`}
+                  </span>
+                </Button>
+              </form>
 
               <Button
                 type="button"

@@ -19,15 +19,13 @@ import {
   DRAFT_MODE_LABELS,
   DRAFT_SURPLUS_LABELS,
   DRAFT_TIMEOUT_LABELS,
-  formatOvrAverage,
-  formatOvrSpread,
-} from "../../../new/draft/_components/draft-types";
-import {
   POSITION_CATEGORY_ORDER,
   formatDraftCurrency,
+  formatOvrAverage,
+  formatOvrSpread,
   type ClubDraftRoomSummary,
   type DraftRoomState,
-} from "./draft-room-engine";
+} from "@repo/draft-core";
 
 interface DraftRostersViewProps {
   roomState: DraftRoomState;
@@ -74,7 +72,8 @@ export function DraftRostersView({
                   )}
                 </div>
                 <p className="truncate font-sans text-[11px] text-muted-foreground">
-                  {club.managerName ?? "Técnico"} • Ordem #{club.orderIndex + 1}
+                  {club.managerName ?? "Sem técnico (vago)"} • Ordem #
+                  {club.orderIndex + 1}
                 </p>
               </div>
 
@@ -309,38 +308,45 @@ export function DraftAuditView({ roomState }: DraftAuditViewProps) {
         </div>
 
         <ScrollArea className="w-full [&>[data-radix-scroll-area-viewport]]:max-h-[480px] [&>[data-radix-scroll-area-viewport]>div]:block!">
-          <ol
-            aria-label="Eventos registrados na trilha de auditoria do draft"
-            className="divide-y divide-border/55 py-2 pl-5 pr-6"
-          >
-            {roomState.auditLog.map((entry) => (
-              <li key={entry.id} className="py-3 text-xs">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <span className="rounded bg-background/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-primary tabular-nums">
-                      #{entry.sequence}
-                    </span>
-                    <span className="font-heading text-[11px] font-bold uppercase tracking-wider text-foreground">
-                      {entry.actorName}
-                    </span>
-                    <span className="inline-flex items-center gap-1 rounded border border-border/70 bg-background/60 px-1.5 py-0.5 font-mono text-[9px] text-muted-foreground">
-                      <ShieldCheck className="size-2.5" aria-hidden="true" />
-                      <span>v{entry.configVersion}</span>
+          {roomState.auditLog.length === 0 ? (
+            <p className="px-5 py-8 text-center font-sans text-xs text-muted-foreground">
+              Nenhum evento registrado ainda na trilha de auditoria desta Sala
+              de Draft.
+            </p>
+          ) : (
+            <ol
+              aria-label="Eventos registrados na trilha de auditoria do draft"
+              className="divide-y divide-border/55 py-2 pl-5 pr-6"
+            >
+              {roomState.auditLog.map((entry) => (
+                <li key={entry.id} className="py-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <span className="rounded bg-background/80 px-1.5 py-0.5 font-mono text-[10px] font-bold text-primary tabular-nums">
+                        #{entry.sequence}
+                      </span>
+                      <span className="font-heading text-[11px] font-bold uppercase tracking-wider text-foreground">
+                        {entry.actorName}
+                      </span>
+                      <span className="inline-flex items-center gap-1 rounded border border-border/70 bg-background/60 px-1.5 py-0.5 font-mono text-[9px] text-muted-foreground">
+                        <ShieldCheck className="size-2.5" aria-hidden="true" />
+                        <span>v{entry.configVersion}</span>
+                      </span>
+                    </div>
+
+                    <span className="inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground tabular-nums">
+                      <Clock className="size-3" aria-hidden="true" />
+                      <span>{formatAuditTime(entry.timestampMs)}</span>
                     </span>
                   </div>
 
-                  <span className="inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground tabular-nums">
-                    <Clock className="size-3" aria-hidden="true" />
-                    <span>{formatAuditTime(entry.timestampMs)}</span>
-                  </span>
-                </div>
-
-                <p className="mt-1.5 font-sans text-xs leading-relaxed text-muted-foreground">
-                  {entry.summary}
-                </p>
-              </li>
-            ))}
-          </ol>
+                  <p className="mt-1.5 font-sans text-xs leading-relaxed text-muted-foreground">
+                    {entry.summary}
+                  </p>
+                </li>
+              ))}
+            </ol>
+          )}
         </ScrollArea>
       </section>
     </div>

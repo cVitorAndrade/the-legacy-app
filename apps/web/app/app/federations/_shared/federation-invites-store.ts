@@ -8,10 +8,6 @@ import {
   type FederationOnboardingScenario,
 } from "../[federationId]/onboarding/_components/onboarding-mock-data";
 import {
-  loadCompletedDraftSummary,
-  type CompletedDraftSummarySnapshot,
-} from "../[federationId]/draft/_components/draft-room-store";
-import {
   CLUB_ONBOARDING_STORAGE_PREFIX,
   DEFAULT_CLUB_DRAW_SEED,
   type ClubBindingAuditEntry,
@@ -388,49 +384,6 @@ export function loadDeployedWizardScenario(): {
   }
 }
 
-export function applyCompletedDraftToClubs(
-  clubs: readonly OnboardingClub[],
-  completed: CompletedDraftSummarySnapshot | null,
-): OnboardingClub[] {
-  if (!completed) return [...clubs];
-
-  const patchByClubId = new Map(
-    completed.clubs.map((entry) => [entry.clubId, entry]),
-  );
-
-  return clubs.map((club) => {
-    const patch = patchByClubId.get(club.id);
-    if (!patch) return club;
-    return {
-      ...club,
-      averageOvr: patch.averageOvr,
-      squadCount: patch.squadCount,
-      budget: patch.remainingBudget,
-      highlightPlayers:
-        patch.highlightPlayers.length > 0
-          ? patch.highlightPlayers
-          : club.highlightPlayers,
-    };
-  });
-}
-
-export function applyCompletedDraftToScenario(
-  scenario: FederationOnboardingScenario,
-  completedOverride?: CompletedDraftSummarySnapshot | null,
-): FederationOnboardingScenario {
-  const completed =
-    completedOverride !== undefined
-      ? completedOverride
-      : loadCompletedDraftSummary(scenario.federationId);
-  if (!completed) return scenario;
-
-  return {
-    ...scenario,
-    isLiveDraftPending: false,
-    clubs: applyCompletedDraftToClubs(scenario.clubs, completed),
-  };
-}
-
 export function resolveFederationScenarioClient(
   federationId: string,
   initialScenario: FederationOnboardingScenario | null,
@@ -446,7 +399,7 @@ export function resolveFederationScenarioClient(
 
   if (initialScenario) {
     return {
-      scenario: applyCompletedDraftToScenario(initialScenario),
+      scenario: initialScenario,
       primaryInviteCodeOverride: deployedInviteCodeOverride,
     };
   }
@@ -454,14 +407,14 @@ export function resolveFederationScenarioClient(
   const catalogScenario = getCatalogOnboardingScenarioById(federationId);
   if (catalogScenario) {
     return {
-      scenario: applyCompletedDraftToScenario(catalogScenario),
+      scenario: catalogScenario,
       primaryInviteCodeOverride: deployedInviteCodeOverride,
     };
   }
 
   if (deployed && deployed.federationId === federationId) {
     return {
-      scenario: applyCompletedDraftToScenario(deployed.scenario),
+      scenario: deployed.scenario,
       primaryInviteCodeOverride: deployed.inviteCode,
     };
   }
@@ -582,9 +535,7 @@ export function resolveInviteByCodeClient(
   // 2. Procura na federação provisionada localmente pelo Passo 06 do Wizard
   const deployed = loadDeployedWizardScenario();
   if (deployed) {
-    const resolvedDeployedScenario = applyCompletedDraftToScenario(
-      deployed.scenario,
-    );
+    const resolvedDeployedScenario = deployed.scenario;
     const payload =
       loadPersistedFederationInvites(deployed.federationId) ??
       buildSeededInvitesForScenario(
@@ -606,9 +557,8 @@ export function resolveInviteByCodeClient(
 
   // 3. Procura nas federações do catálogo padrão
   for (const federationId of KNOWN_CATALOG_FEDERATION_IDS) {
-    const rawScenario = getCatalogOnboardingScenarioById(federationId);
-    if (!rawScenario) continue;
-    const scenario = applyCompletedDraftToScenario(rawScenario);
+    const scenario = getCatalogOnboardingScenarioById(federationId);
+    if (!scenario) continue;
     const payload =
       loadPersistedFederationInvites(federationId) ??
       buildSeededInvitesForScenario(scenario);
@@ -669,10 +619,9 @@ export function loadLiveClubsForFederation(
   fallbackClubs: readonly OnboardingClub[],
 ): OnboardingClub[] {
   const stored = loadStoredOnboardingPatch(federationId);
-  const completedDraft = loadCompletedDraftSummary(federationId);
-  const baseClubs =
-    stored && stored.clubs.length > 0 ? stored.clubs : fallbackClubs;
-  return applyCompletedDraftToClubs(baseClubs, completedDraft);
+  return stored && stored.clubs.length > 0
+    ? [...stored.clubs]
+    : [...fallbackClubs];
 }
 
 export function applyInviteRedemptionToOnboardingStorage(params: {

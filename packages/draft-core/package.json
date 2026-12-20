@@ -1,0 +1,28 @@
+{
+  "name": "@repo/draft-core",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Motor puro compartilhado de regras e viabilidade do Draft (PES 6 / The Legacy)",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "tsc -p tsconfig.build.json",
+    "check-types": "tsc --noEmit",
+    "lint": "tsc --noEmit",
+    "test": "tsc -p tsconfig.build.json && tsc -p tsconfig.test.json && node --test .test-dist/draft-core.spec.js && rm -rf .test-dist"
+  },
+  "devDependencies": {
+    "@repo/typescript-config": "workspace:*",
+    "@types/node": "^24.0.0",
+    "typescript": "5.9.2"
+  }
+}

@@ -38,6 +38,7 @@ import {
 import type { PositionCategory } from "../../../../../../types/players";
 import { SectionCard } from "../../_shared/section-card";
 import {
+  DRAFT_ENGINE_VERSION,
   MAX_DRAFT_SEED_LENGTH,
   formatOvrAverage,
   formatOvrSpread,
@@ -783,9 +784,9 @@ export function DraftSimulatorSection({
             Auditoria &amp; Reprodutibilidade:
           </strong>{" "}
           a simulação usa PRNG determinístico vinculado à seed exibida (motor v
-          {simulation?.engineVersion ?? "1.0.0"}). Ao publicar a federação no
-          Passo 06, o servidor revalida o snapshot imutável das regras e confirma
-          os elencos de forma autoritativa.
+          {simulation?.engineVersion ?? DRAFT_ENGINE_VERSION}). Ao publicar a
+          federação no Passo 06, o servidor revalida o snapshot imutável das
+          regras e confirma os elencos de forma autoritativa.
         </p>
       </div>
     </SectionCard>

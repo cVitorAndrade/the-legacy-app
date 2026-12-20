@@ -10,6 +10,7 @@ export const envSchema = z.object({
   REFRESH_TOKEN_EXPIRES_IN_MS: z.coerce.number(),
   WEB_URL: z.string(),
   OPT_STORAGE_DIR: z.string().default('./uploads/opt'),
+  REDIS_URL: z.string().trim().default(''),
 });
 
 export type EnvVariables = z.infer<typeof envSchema>;

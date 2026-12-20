@@ -35,6 +35,10 @@ model User {
   reviewedChangeRequests    ClubChangeRequest[]          @relation("ChangeRequestReviewer")
   executedClubDrawSessions  ClubDrawSession[]            @relation("ClubDrawExecutor")
   authoredLedgerEntries     FinancialLedgerEntry[]       @relation("LedgerEntryActor")
+  authoredDraftPicks        DraftPick[]                  @relation("DraftPickActor")
+  authoredDraftBids         DraftAuctionBid[]            @relation("DraftBidActor")
+  updatedDraftShortlists    DraftShortlist[]             @relation("DraftShortlistUpdater")
+  authoredDraftRoomEvents   DraftRoomEvent[]             @relation("DraftRoomEventActor")
 
   @@map("users")
 }
@@ -200,6 +204,12 @@ model Federation {
   clubFinancialAccounts     ClubFinancialAccount[]
   financialLedgerEntries    FinancialLedgerEntry[]
   financeIdempotencyRecords FinanceIdempotencyRecord[]
+  draftSessions             DraftSession[]
+  draftPicks                DraftPick[]
+  draftAuctionLots          DraftAuctionLot[]
+  draftAuctionBids          DraftAuctionBid[]
+  draftShortlists           DraftShortlist[]
+  draftRoomEvents           DraftRoomEvent[]
 
   @@index([ownerId])
   @@index([optSnapshotId])
@@ -453,6 +463,8 @@ model Season {
   clubChangeRequests     ClubChangeRequest[]
   clubDrawSessions       ClubDrawSession[]
   financialLedgerEntries FinancialLedgerEntry[]
+  draftSessions          DraftSession[]
+  draftPicks             DraftPick[]
 
   @@unique([federationId, number])
   @@index([federationId, status])
@@ -599,6 +611,11 @@ model Club {
   targetClubChangeRequests  ClubChangeRequest[]     @relation("ChangeRequestTargetClub")
   financialAccount          ClubFinancialAccount?
   financialLedgerEntries    FinancialLedgerEntry[]
+  draftPicks                DraftPick[]
+  nominatedDraftLots        DraftAuctionLot[]       @relation("DraftLotNominator")
+  leadingDraftLots          DraftAuctionLot[]       @relation("DraftLotLeader")
+  draftAuctionBids          DraftAuctionBid[]
+  draftShortlists           DraftShortlist[]
 
   @@unique([federationId, optClubIndex])
   @@index([federationId])
@@ -656,8 +673,10 @@ model Player {
   createdAt          DateTime @db.Timestamptz(3)
   updatedAt          DateTime @updatedAt @db.Timestamptz(3)
 
-  federation  Federation   @relation(fields: [federationId], references: [id], onDelete: Cascade)
-  clubPlayers ClubPlayer[]
+  federation       Federation        @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  clubPlayers      ClubPlayer[]
+  draftPicks       DraftPick[]
+  draftAuctionLots DraftAuctionLot[]
 
   @@unique([federationId, optPlayerId])
   @@index([federationId, registeredPosition])
@@ -796,4 +815,185 @@ model FinanceIdempotencyRecord {
 
   @@index([federationId, createdAt])
   @@map("finance_idempotency_records")
+}
+
+model DraftSession {
+  id                  String    @id
+  federationId        String
+  seasonId            String
+  kind                String    @default("initial")
+  mode                String
+  status              String
+  allowVacantClubs    Boolean   @default(false)
+  configVersion       Int       @default(1)
+  configSnapshotJson  Json
+  snapshotFingerprint String
+  clubOrderJson       Json
+  scheduleJson        Json
+  currentSlotIndex    Int       @default(0)
+  turnStartedAt       DateTime? @db.Timestamptz(3)
+  turnEndsAt          DateTime? @db.Timestamptz(3)
+  pausedRemainingMs   Int?
+  rerollCount         Int       @default(0)
+  balancedPreviewJson Json?
+  sequence            Int       @default(0)
+  version             Int       @default(1)
+  startedAt           DateTime? @db.Timestamptz(3)
+  completedAt         DateTime? @db.Timestamptz(3)
+  createdAt           DateTime  @db.Timestamptz(3)
+  updatedAt           DateTime  @updatedAt @db.Timestamptz(3)
+
+  federation  Federation        @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season      Season            @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  picks       DraftPick[]
+  auctionLots DraftAuctionLot[]
+  auctionBids DraftAuctionBid[]
+  shortlists  DraftShortlist[]
+  events      DraftRoomEvent[]
+
+  @@unique([seasonId, kind])
+  @@index([federationId, seasonId])
+  @@index([federationId, status])
+  @@map("draft_sessions")
+}
+
+model DraftPick {
+  id                    String   @id
+  federationId          String
+  sessionId             String
+  seasonId              String
+  slotIndex             Int?
+  overallPickNumber     Int
+  roundNumber           Int
+  clubId                String
+  playerId              String?
+  origin                String
+  winningBid            BigInt?
+  ruleVersion           Int
+  validationSummaryJson Json     @default("{}")
+  idempotencyKey        String   @unique
+  actorUserId           String?
+  actorName             String
+  createdAt             DateTime @db.Timestamptz(3)
+
+  federation Federation   @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  session    DraftSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  season     Season       @relation(fields: [seasonId], references: [id], onDelete: Cascade)
+  club       Club         @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  player     Player?      @relation(fields: [playerId], references: [id], onDelete: Restrict)
+  actorUser  User?        @relation("DraftPickActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([federationId, sessionId, overallPickNumber])
+  @@index([sessionId, clubId])
+  @@index([seasonId, clubId])
+  @@index([playerId])
+  @@index([actorUserId])
+  @@map("draft_picks")
+}
+
+model DraftAuctionLot {
+  id                String    @id
+  federationId      String
+  sessionId         String
+  slotIndex         Int
+  overallPickNumber Int
+  roundNumber       Int
+  nominatedByClubId String
+  playerId          String
+  status            String
+  openingBid        BigInt
+  currentBid        BigInt
+  minIncrement      BigInt
+  leaderClubId      String
+  endsAt            DateTime  @db.Timestamptz(3)
+  antiSnipingCount  Int       @default(0)
+  version           Int       @default(1)
+  settledAt         DateTime? @db.Timestamptz(3)
+  createdAt         DateTime  @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @db.Timestamptz(3)
+
+  federation      Federation        @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  session         DraftSession      @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  nominatedByClub Club              @relation("DraftLotNominator", fields: [nominatedByClubId], references: [id], onDelete: Cascade)
+  leaderClub      Club              @relation("DraftLotLeader", fields: [leaderClubId], references: [id], onDelete: Cascade)
+  player          Player            @relation(fields: [playerId], references: [id], onDelete: Restrict)
+  bids            DraftAuctionBid[]
+
+  @@index([federationId, sessionId, status])
+  @@index([sessionId, slotIndex])
+  @@index([playerId])
+  @@index([nominatedByClubId])
+  @@index([leaderClubId])
+  @@map("draft_auction_lots")
+}
+
+model DraftAuctionBid {
+  id                  String   @id
+  federationId        String
+  sessionId           String
+  lotId               String
+  clubId              String
+  actorUserId         String?
+  bidderName          String
+  amount              BigInt
+  isInitialNomination Boolean  @default(false)
+  idempotencyKey      String   @unique
+  createdAt           DateTime @db.Timestamptz(3)
+
+  federation Federation      @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  session    DraftSession    @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  lot        DraftAuctionLot @relation(fields: [lotId], references: [id], onDelete: Cascade)
+  club       Club            @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  actorUser  User?           @relation("DraftBidActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@index([federationId, lotId, createdAt])
+  @@index([sessionId, clubId])
+  @@index([actorUserId])
+  @@map("draft_auction_bids")
+}
+
+model DraftShortlist {
+  id              String   @id
+  federationId    String
+  sessionId       String
+  clubId          String
+  playerIdsJson   Json     @default("[]")
+  updatedByUserId String?
+  updatedAt       DateTime @updatedAt @db.Timestamptz(3)
+
+  federation Federation   @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  session    DraftSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  club       Club         @relation(fields: [clubId], references: [id], onDelete: Cascade)
+  updatedBy  User?        @relation("DraftShortlistUpdater", fields: [updatedByUserId], references: [id], onDelete: SetNull)
+
+  @@unique([sessionId, clubId])
+  @@index([federationId, sessionId])
+  @@index([clubId])
+  @@index([updatedByUserId])
+  @@map("draft_shortlists")
+}
+
+model DraftRoomEvent {
+  id                String   @id
+  federationId      String
+  sessionId         String
+  sequence          Int
+  action            String
+  actorUserId       String?
+  actorName         String
+  actorRole         String
+  summary           String
+  configVersion     Int
+  ruleWarningsCount Int      @default(0)
+  payloadJson       Json     @default("{}")
+  createdAt         DateTime @db.Timestamptz(3)
+
+  federation Federation   @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  session    DraftSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  actorUser  User?        @relation("DraftRoomEventActor", fields: [actorUserId], references: [id], onDelete: Restrict)
+
+  @@unique([sessionId, sequence])
+  @@index([federationId, sessionId, sequence])
+  @@index([actorUserId])
+  @@map("draft_room_events")
 }

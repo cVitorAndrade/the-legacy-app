@@ -18,19 +18,21 @@ import {
   getPlayerPositionStyle,
   getRatingTextColor,
 } from "../../../../../../lib/utils";
-import { formatOvrAverage } from "../../../new/draft/_components/draft-types";
 import {
   POSITION_CATEGORY_ORDER,
   formatDraftCurrency,
+  formatOvrAverage,
   type ClubDraftRoomSummary,
   type DraftRoomState,
-} from "./draft-room-engine";
+} from "@repo/draft-core";
 import type { EnrichedPoolPlayer } from "./use-federation-draft-room";
 
 interface DraftMyClubSidebarProps {
   federationId: string;
   roomState: DraftRoomState;
   userClubSummary: ClubDraftRoomSummary | null;
+  isOperatingVacantClub?: boolean;
+  canManageShortlist?: boolean;
   shortlistPlayers: readonly EnrichedPoolPlayer[];
   onToggleShortlist: (playerId: string) => void;
   onMoveShortlist: (playerId: string, direction: "up" | "down") => void;
@@ -40,6 +42,8 @@ export function DraftMyClubSidebar({
   federationId,
   roomState,
   userClubSummary,
+  isOperatingVacantClub = false,
+  canManageShortlist = true,
   shortlistPlayers,
   onToggleShortlist,
   onMoveShortlist,
@@ -94,7 +98,8 @@ export function DraftMyClubSidebar({
         <div className="flex items-center justify-between gap-2 border-b border-border/70 bg-card/55 px-4 py-3.5">
           <div className="min-w-0">
             <span className="font-heading text-[10px] font-bold uppercase tracking-widest text-primary">
-              Seu Clube • Ordem #{club.orderIndex + 1}
+              {isOperatingVacantClub ? "Clube Vago em Operação" : "Seu Clube"} •
+              Ordem #{club.orderIndex + 1}
             </span>
             <h2 className="truncate font-heading text-sm font-black uppercase tracking-wider text-foreground">
               {club.name}
@@ -216,8 +221,8 @@ export function DraftMyClubSidebar({
         </div>
       </section>
 
-      {/* Card 2: Fila de Prioridades (Auto-pick) */}
-      {roomState.status !== "completed" && (
+      {/* Card 2: Fila de Prioridades (Auto-pick — exibida apenas para o clube próprio do técnico) */}
+      {roomState.status !== "completed" && canManageShortlist && (
         <section className="overflow-hidden rounded-2xl border border-border/80 bg-bento-card">
           <div className="flex items-center justify-between gap-2 border-b border-border/70 bg-card/55 px-4 py-3">
             <div className="flex items-center gap-1.5">
@@ -284,7 +289,7 @@ export function DraftMyClubSidebar({
                             onClick={() =>
                               onMoveShortlist(entry.player.id, "up")
                             }
-                            className="flex size-7 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30"
+                            className="flex size-8 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30"
                           >
                             <ArrowUp className="size-3.5" aria-hidden="true" />
                           </button>
@@ -295,7 +300,7 @@ export function DraftMyClubSidebar({
                             onClick={() =>
                               onMoveShortlist(entry.player.id, "down")
                             }
-                            className="flex size-7 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30"
+                            className="flex size-8 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-30"
                           >
                             <ArrowDown
                               className="size-3.5"
@@ -306,7 +311,7 @@ export function DraftMyClubSidebar({
                             type="button"
                             aria-label={`Remover ${entry.player.name} da fila`}
                             onClick={() => onToggleShortlist(entry.player.id)}
-                            className="flex size-7 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                            className="flex size-8 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-tertiary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                           >
                             <Trash2 className="size-3.5" aria-hidden="true" />
                           </button>
@@ -321,11 +326,13 @@ export function DraftMyClubSidebar({
         </section>
       )}
 
-      {/* Card 3: Atletas já Draftados pelo seu Clube */}
+      {/* Card 3: Atletas já Draftados */}
       <section className="overflow-hidden rounded-2xl border border-border/80 bg-bento-card">
         <div className="flex items-center justify-between gap-2 border-b border-border/70 bg-card/55 px-4 py-3">
           <h3 className="font-heading text-xs font-black uppercase tracking-widest text-foreground">
-            Seu Elenco Draftado
+            {isOperatingVacantClub
+              ? "Elenco do Clube Vago"
+              : "Seu Elenco Draftado"}
           </h3>
           <span className="font-mono text-[10px] font-bold text-primary tabular-nums">
             {userClubSummary.picks.length}

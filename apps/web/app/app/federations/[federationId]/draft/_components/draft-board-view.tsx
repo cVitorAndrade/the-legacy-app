@@ -1,7 +1,14 @@
 "use client";
 
 import { useMemo } from "react";
-import { ArrowLeftRight, CheckCircle2, Clock, SkipForward } from "lucide-react";
+import {
+  ArrowLeftRight,
+  CheckCircle2,
+  Clock,
+  SkipForward,
+  Users,
+} from "lucide-react";
+import { Button } from "@repo/ui/components/ui/button";
 import { ScrollArea, ScrollBar } from "@repo/ui/components/ui/scroll-area";
 import { cn } from "@repo/ui/lib/utils";
 import {
@@ -18,9 +25,13 @@ import {
 
 interface DraftBoardViewProps {
   roomState: DraftRoomState;
+  onGoToRosters?: () => void;
 }
 
-export function DraftBoardView({ roomState }: DraftBoardViewProps) {
+export function DraftBoardView({
+  roomState,
+  onGoToRosters,
+}: DraftBoardViewProps) {
   const { rounds, pickById } = useMemo(() => {
     const pMap = new Map<string, DraftPickRecord>(
       roomState.picks.map((pick) => [pick.id, pick]),
@@ -86,12 +97,40 @@ export function DraftBoardView({ roomState }: DraftBoardViewProps) {
         </div>
       </div>
 
-      <ScrollArea className="w-full">
-        <div
-          role="region"
-          aria-label="Tabela rolável de picks por rodada e clube"
-          className="pb-3"
-        >
+      {rounds.length === 0 ? (
+        <div className="flex flex-col items-center justify-center px-6 py-12 text-center">
+          <Users
+            className="mb-3 size-9 text-primary/70"
+            aria-hidden="true"
+          />
+          <h3 className="font-heading text-base font-black uppercase tracking-wider text-foreground">
+            Sem Grade de Turnos por Rodada
+          </h3>
+          <p className="mt-1.5 max-w-md font-sans text-xs leading-relaxed text-muted-foreground">
+            Os elencos desta temporada foram distribuídos via Sorteio Balanceado
+            determinístico ({roomState.picks.length} atletas alocados), sem
+            fila de rodadas turno a turno.
+          </p>
+          {onGoToRosters && (
+            <Button
+              type="button"
+              size="sm"
+              onClick={onGoToRosters}
+              className="mt-4 h-9 cursor-pointer gap-1.5 bg-primary px-4 font-heading text-[11px] font-black uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+            >
+              <Users className="size-3.5" aria-hidden="true" />
+              <span>Ver Elencos &amp; Regras</span>
+            </Button>
+          )}
+        </div>
+      ) : (
+        <ScrollArea className="w-full">
+          <div
+            role="region"
+            tabIndex={0}
+            aria-label="Tabela rolável de picks por rodada e clube"
+            className="pb-3 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          >
           <table className="w-full min-w-[760px] border-collapse text-left">
           <thead>
             <tr className="border-b border-border/70 bg-background/75">
@@ -314,9 +353,10 @@ export function DraftBoardView({ roomState }: DraftBoardViewProps) {
             ))}
           </tbody>
           </table>
-        </div>
-        <ScrollBar orientation="horizontal" />
-      </ScrollArea>
+          </div>
+          <ScrollBar orientation="horizontal" />
+        </ScrollArea>
+      )}
     </section>
   );
 }
