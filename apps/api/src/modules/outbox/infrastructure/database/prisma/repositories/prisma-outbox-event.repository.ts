@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@repo/database';
 import { OutboxEvent } from 'src/modules/outbox/domain/entities/outbox-event.entity';
 import { OutboxEventStatus } from 'src/modules/outbox/domain/enums/outbox-event-status.enum';
 import {
@@ -27,6 +28,9 @@ export class PrismaOutboxEventRepository implements OutboxEventRepository {
         availableAt: {
           lte: params.now,
         },
+        ...(params.eventTypes && params.eventTypes.length > 0
+          ? { eventType: { in: [...params.eventTypes] } }
+          : {}),
       },
       orderBy: {
         createdAt: 'asc',
@@ -34,6 +38,51 @@ export class PrismaOutboxEventRepository implements OutboxEventRepository {
       take: params.limit,
     });
 
+    return rows.map((row) => PrismaOutboxEventMapper.toDomain(row));
+  }
+
+  /**
+   * Regra: consistencia-e-concorrencia — reivindica eventos pendentes dentro de transação
+   * usando `FOR UPDATE SKIP LOCKED` para relay concorrente seguro entre múltiplas réplicas.
+   */
+  async claimPendingForRelay(
+    params: FindPendingOutboxEventsParams,
+  ): Promise<OutboxEvent[]> {
+    const eventTypes =
+      params.eventTypes && params.eventTypes.length > 0
+        ? [...params.eventTypes]
+        : null;
+
+    const lockedIds = eventTypes
+      ? await this.prismaService.$queryRaw<Array<{ id: string }>>`
+          SELECT id
+          FROM outbox_events
+          WHERE status = ${OutboxEventStatus.PENDING}
+            AND "availableAt" <= ${params.now}
+            AND "eventType" IN (${Prisma.join(eventTypes)})
+          ORDER BY "createdAt" ASC
+          LIMIT ${params.limit}
+          FOR UPDATE SKIP LOCKED
+        `
+      : await this.prismaService.$queryRaw<Array<{ id: string }>>`
+          SELECT id
+          FROM outbox_events
+          WHERE status = ${OutboxEventStatus.PENDING}
+            AND "availableAt" <= ${params.now}
+          ORDER BY "createdAt" ASC
+          LIMIT ${params.limit}
+          FOR UPDATE SKIP LOCKED
+        `;
+
+    if (lockedIds.length === 0) {
+      return [];
+    }
+
+    const ids = lockedIds.map((row) => row.id);
+    const rows = await this.prismaService.outboxEvent.findMany({
+      where: { id: { in: ids } },
+      orderBy: { createdAt: 'asc' },
+    });
     return rows.map((row) => PrismaOutboxEventMapper.toDomain(row));
   }
 

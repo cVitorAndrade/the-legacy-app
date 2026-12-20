@@ -24,6 +24,7 @@ describe('EnqueueOutboxEventUseCase', () => {
   const repository: OutboxEventRepository = {
     enqueue: enqueueMock,
     findPending: jest.fn(),
+    claimPendingForRelay: jest.fn(),
     save: jest.fn(),
   };
 
