@@ -13,6 +13,7 @@ describe('NestEnvConfigAdapter', () => {
     REFRESH_TOKEN_EXPIRES_IN_MS: 604_800_000,
     WEB_URL: 'https://thelegacy.gg',
     OPT_STORAGE_DIR: '/data/opt',
+    REDIS_URL: 'redis://redis:6379',
   };
 
   const getMock = jest.fn((key: keyof EnvVariables) => values[key]);
@@ -36,6 +37,7 @@ describe('NestEnvConfigAdapter', () => {
     expect(adapter.getRefreshTokenExpiresInMs()).toBe(604_800_000);
     expect(adapter.getWebUrl()).toBe('https://thelegacy.gg');
     expect(adapter.getOptStorageDir()).toBe('/data/opt');
+    expect(adapter.getRedisUrl()).toBe('redis://redis:6379');
 
     expect(getMock).toHaveBeenCalledWith('API_PORT', { infer: true });
     expect(getMock).toHaveBeenCalledWith('NODE_ENV', { infer: true });
@@ -54,5 +56,14 @@ describe('NestEnvConfigAdapter', () => {
     });
     expect(getMock).toHaveBeenCalledWith('WEB_URL');
     expect(getMock).toHaveBeenCalledWith('OPT_STORAGE_DIR', { infer: true });
+    expect(getMock).toHaveBeenCalledWith('REDIS_URL', { infer: true });
+  });
+
+  it('retorna null em getRedisUrl quando REDIS_URL está vazio ou só espaços', () => {
+    const emptyConfig = {
+      get: jest.fn(() => '   '),
+    } as unknown as ConfigService<EnvVariables, true>;
+    const emptyAdapter = new NestEnvConfigAdapter(emptyConfig);
+    expect(emptyAdapter.getRedisUrl()).toBeNull();
   });
 });
