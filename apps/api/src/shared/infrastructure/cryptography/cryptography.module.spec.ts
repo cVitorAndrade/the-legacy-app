@@ -1,6 +1,6 @@
 import { Global, Module } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
-import { HasheProvider } from 'src/shared/application/cryptography/protocols/hasher.protocol';
+import { HasherProvider } from 'src/shared/application/cryptography/protocols/hasher.protocol';
 import { TokenProvider } from 'src/shared/application/cryptography/protocols/token.protocol';
 import { AuthTokenProvider } from 'src/shared/application/cryptography/protocols/auth-token.protocol';
 import { RandomStringGeneratorProvider } from 'src/shared/application/cryptography/protocols/random-string-generator.protocol';
@@ -18,12 +18,15 @@ const envConfigStub: EnvConfig = {
   getNodeEnv: jest.fn().mockReturnValue('test'),
   getDatabaseUrl: jest.fn(),
   getAccessTokenSecret: jest.fn().mockReturnValue('access-secret'),
-  getRefreshTokenSecret: jest.fn().mockReturnValue('refresh-secret'),
   getAccessTokenExpiresInMs: jest.fn().mockReturnValue(900_000),
   getRefreshTokenExpiresInMs: jest.fn().mockReturnValue(604_800_000),
   getWebUrl: jest.fn(),
   getOptStorageDir: jest.fn().mockReturnValue('./uploads/opt'),
   getRedisUrl: jest.fn().mockReturnValue(null),
+  getCookieSameSite: jest.fn().mockReturnValue('lax'),
+  getCookieDomain: jest.fn().mockReturnValue(undefined),
+  getCorsOrigins: jest.fn().mockReturnValue(['http://localhost:3000']),
+  getTrustProxy: jest.fn().mockReturnValue(0),
 };
 
 @Global()
@@ -39,7 +42,7 @@ describe('CryptographyModule', () => {
       imports: [TestEnvModule, CryptographyModule],
     }).compile();
 
-    expect(moduleRef.get(HasheProvider)).toBeInstanceOf(Argon2Adapter);
+    expect(moduleRef.get(HasherProvider)).toBeInstanceOf(Argon2Adapter);
     expect(moduleRef.get(TokenProvider)).toBeInstanceOf(JwtAdapter);
     expect(moduleRef.get(RandomStringGeneratorProvider)).toBeInstanceOf(
       CryptoAdapter,

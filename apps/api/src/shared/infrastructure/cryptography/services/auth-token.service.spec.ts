@@ -12,18 +12,20 @@ describe('AuthTokenService', () => {
   };
 
   const getAccessTokenExpiresInMsMock = jest.fn().mockReturnValue(900_000);
-  const getRefreshTokenExpiresInMsMock = jest.fn().mockReturnValue(604_800_000);
   const envConfig: EnvConfig = {
     getAppPort: jest.fn(),
-    getNodeEnv: jest.fn(),
+    getNodeEnv: jest.fn().mockReturnValue('test'),
     getDatabaseUrl: jest.fn(),
     getAccessTokenSecret: jest.fn().mockReturnValue('access-secret'),
-    getRefreshTokenSecret: jest.fn().mockReturnValue('refresh-secret'),
     getAccessTokenExpiresInMs: getAccessTokenExpiresInMsMock,
-    getRefreshTokenExpiresInMs: getRefreshTokenExpiresInMsMock,
+    getRefreshTokenExpiresInMs: jest.fn().mockReturnValue(604_800_000),
     getWebUrl: jest.fn(),
     getOptStorageDir: jest.fn().mockReturnValue('./uploads/opt'),
     getRedisUrl: jest.fn().mockReturnValue(null),
+    getCookieSameSite: jest.fn().mockReturnValue('lax'),
+    getCookieDomain: jest.fn().mockReturnValue(undefined),
+    getCorsOrigins: jest.fn().mockReturnValue(['http://localhost:3000']),
+    getTrustProxy: jest.fn().mockReturnValue(0),
   };
 
   const randomStrings: RandomStringGeneratorProvider = {
@@ -63,34 +65,10 @@ describe('AuthTokenService', () => {
     );
   });
 
-  it('assina refresh token convertendo expiresInMs para segundos e respeitando mínimo de 1 segundo', () => {
-    signMock.mockReturnValue('signed-refresh-jwt');
-
-    const token = service.createRefreshToken({ sub: 'user-1' });
-
-    expect(token).toBe('signed-refresh-jwt');
-    expect(signMock).toHaveBeenCalledWith(
-      { sub: 'user-1' },
-      'refresh-secret',
-      604_800,
-    );
-
-    getRefreshTokenExpiresInMsMock.mockReturnValueOnce(200);
-    service.createRefreshToken({ sub: 'user-1' });
-    expect(signMock).toHaveBeenLastCalledWith(
-      { sub: 'user-1' },
-      'refresh-secret',
-      1,
-    );
-  });
-
-  it('verifica access token e refresh token com os respectivos segredos', () => {
+  it('verifica access token com o segredo configurado', () => {
     verifyMock.mockReturnValue({ sub: 'user-1' });
 
     expect(service.verifyAccessToken('token-a')).toEqual({ sub: 'user-1' });
     expect(verifyMock).toHaveBeenCalledWith('token-a', 'access-secret');
-
-    expect(service.verifyRefreshToken('token-r')).toEqual({ sub: 'user-1' });
-    expect(verifyMock).toHaveBeenCalledWith('token-r', 'refresh-secret');
   });
 });

@@ -6,12 +6,16 @@ import { PrismaTransactionManagerService } from './prisma/prisma-transaction-man
 import { DatabaseModule } from './database.module';
 
 describe('DatabaseModule', () => {
-  it('resolve TransactionManagerService e direciona o Proxy do PrismaService para txHost.tx quando em transação ou para o cliente real fora dela', async () => {
+  it('resolve TransactionManagerService, direciona o Proxy do PrismaService para txHost.tx em transação e não duplica hooks de lifecycle', async () => {
     const realFindUnique = jest.fn().mockResolvedValue({ source: 'real' });
     const txFindUnique = jest.fn().mockResolvedValue({ source: 'tx' });
+    const onModuleInitMock = jest.fn();
+    const onModuleDestroyMock = jest.fn();
 
     const prismaRealStub = {
       $connect: jest.fn(),
+      onModuleInit: onModuleInitMock,
+      onModuleDestroy: onModuleDestroyMock,
       user: { findUnique: realFindUnique },
     };
 
@@ -32,10 +36,19 @@ describe('DatabaseModule', () => {
       .useValue(txHostStub)
       .compile();
 
+    await moduleRef.init();
+
     const txManager = moduleRef.get(TransactionManagerService);
     const prismaProxy = moduleRef.get(PrismaService);
+    const proxyRecord = prismaProxy as unknown as Record<string, unknown>;
 
     expect(txManager).toBeInstanceOf(PrismaTransactionManagerService);
+    // O proxy não repassa nenhum hook de lifecycle NestJS (evita invocação extra além do client real)
+    expect(proxyRecord.onModuleInit).toBeUndefined();
+    expect(proxyRecord.onModuleDestroy).toBeUndefined();
+    expect(proxyRecord.onApplicationBootstrap).toBeUndefined();
+    expect(proxyRecord.beforeApplicationShutdown).toBeUndefined();
+    expect(proxyRecord.onApplicationShutdown).toBeUndefined();
 
     await prismaProxy.user.findUnique({ where: { id: 'u1' } });
     expect(realFindUnique).toHaveBeenCalledTimes(1);
@@ -47,5 +60,7 @@ describe('DatabaseModule', () => {
     expect(realFindUnique).toHaveBeenCalledTimes(1);
 
     await moduleRef.close();
+    expect(onModuleInitMock).toHaveBeenCalled();
+    expect(onModuleDestroyMock).toHaveBeenCalled();
   });
 });

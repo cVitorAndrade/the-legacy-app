@@ -87,7 +87,7 @@ describe('PrismaOutboxEventRepository', () => {
         status: OutboxEventStatus.PENDING,
         availableAt: { lte: now },
       },
-      orderBy: { createdAt: 'asc' },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       take: 50,
     });
     expect(pending).toHaveLength(1);

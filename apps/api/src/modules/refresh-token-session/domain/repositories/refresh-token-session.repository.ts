@@ -10,6 +10,7 @@ export abstract class RefreshTokenSessionRepository {
   abstract revokeIfActive(id: string, revokedAt: Date): Promise<boolean>;
   abstract revokeAllByFamilyId(
     familyId: string,
-    data: Partial<RefreshTokenSession>,
+    revokedAt: Date,
   ): Promise<void>;
+  abstract revokeAllByUserId(userId: string, revokedAt: Date): Promise<void>;
 }

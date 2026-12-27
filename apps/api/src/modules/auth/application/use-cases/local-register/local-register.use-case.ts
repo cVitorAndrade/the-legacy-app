@@ -3,6 +3,7 @@ import { CreateIdentityUseCase } from 'src/modules/identity/application/use-case
 import { CreateRefreshTokenSessionUseCase } from 'src/modules/refresh-token-session/application/use-cases/create-refresh-token-session/create-refresh-token-session.use-case';
 import { CreateUserUseCase } from 'src/modules/user/application/use-cases/create-user/create-user.use-case';
 import { AuthTokenProvider } from 'src/shared/application/cryptography/protocols/auth-token.protocol';
+import { HasherProvider } from 'src/shared/application/cryptography/protocols/hasher.protocol';
 import { TransactionManagerService } from 'src/shared/application/database/protocols/transaction-manager.protocol';
 import { AuthProvider } from 'src/shared/domain/enums/auth-provider.enum';
 
@@ -23,17 +24,28 @@ export class LocalRegisterUseCase {
     private readonly authTokenProvider: AuthTokenProvider,
     private readonly createRefreshTokenSessionUseCase: CreateRefreshTokenSessionUseCase,
     private readonly transactionManagerService: TransactionManagerService,
+    private readonly hashProvider: HasherProvider,
   ) {}
 
   async execute(localRegisterRequest: LocalRegisterRequest) {
+    // Executa KDF Argon2 fora da transação SQL para evitar segurar conexões do pool durante CPU-bound hashing.
+    const passwordHash = await this.hashProvider.hash(
+      localRegisterRequest.password,
+    );
+
     const { user, rawRefreshToken, sessionId } =
       await this.transactionManagerService.execute(async () => {
-        const createdUser =
-          await this.createUserUseCase.execute(localRegisterRequest);
+        const createdUser = await this.createUserUseCase.execute({
+          email: localRegisterRequest.email,
+          name: localRegisterRequest.name,
+          username: localRegisterRequest.username,
+        });
 
+        // Regra: IDN-AUT-02 — credencial local centralizada em identities.passwordHash com providerId = email normalizado
         await this.createIdentityUseCase.execute({
           provider: AuthProvider.LOCAL,
-          providerId: createdUser.password,
+          providerId: createdUser.email,
+          passwordHash,
           userId: createdUser.id,
         });
 

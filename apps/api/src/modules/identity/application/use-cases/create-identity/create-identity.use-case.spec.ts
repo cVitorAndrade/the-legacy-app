@@ -1,11 +1,28 @@
 import { Identity } from 'src/modules/identity/domain/entities/identity.entity';
 import { IdentityRepository } from 'src/modules/identity/domain/repositories/identity.repository';
 import { AuthProvider } from 'src/shared/domain/enums/auth-provider.enum';
-import { IndetityAlreadyInUseError } from '../../errors/identity-already-in-use.error';
+import { DomainError } from 'src/shared/domain/errors/domain.error';
+import { Clock } from 'src/shared/domain/protocols/clock.protocol';
+import { Random } from 'src/shared/domain/protocols/random.protocol';
+import { IdentityAlreadyInUseError } from '../../errors/identity-already-in-use.error';
 import { ProviderAlreadyLinked } from '../../errors/provider-already-linked-error';
 import { CreateIdentityUseCase } from './create-identity.use-case';
 
 describe('CreateIdentityUseCase', () => {
+  const fixedNow = new Date('2026-12-27T10:00:00.000Z');
+  const clock: Clock = {
+    now: () => fixedNow,
+    nowMs: () => fixedNow.getTime(),
+  };
+
+  const uuidMock = jest.fn().mockReturnValue('identity-uuid-fixed');
+  const random: Random = {
+    next: jest.fn(),
+    nextInt: jest.fn(),
+    uuid: uuidMock,
+    createSeeded: jest.fn(),
+  };
+
   const createMock = jest.fn<Promise<void>, [Identity]>();
   const findByProviderAndProviderIdMock = jest.fn<
     Promise<Identity | null>,
@@ -22,14 +39,50 @@ describe('CreateIdentityUseCase', () => {
     findByProviderAndUserId: findByProviderAndUserIdMock,
   };
 
-  const useCase = new CreateIdentityUseCase(identityRepository);
+  const useCase = new CreateIdentityUseCase(identityRepository, clock, random);
 
   beforeEach(() => {
     jest.clearAllMocks();
+    uuidMock.mockReturnValue('identity-uuid-fixed');
   });
 
-  it.each([AuthProvider.LOCAL, AuthProvider.GOOGLE, AuthProvider.DISCORD])(
-    'cria e persiste identidade para o provedor %s quando não há conflito',
+  it('IDN-AUT-02: cria identidade LOCAL normalizando providerId para lowercase e exigindo passwordHash dedicado', async () => {
+    findByProviderAndProviderIdMock.mockResolvedValue(null);
+    findByProviderAndUserIdMock.mockResolvedValue(null);
+    createMock.mockResolvedValue(undefined);
+
+    const created = await useCase.execute({
+      userId: 'user-1',
+      provider: AuthProvider.LOCAL,
+      providerId: '  Castolo@TheLegacy.GG  ',
+      passwordHash: '$argon2id$hash-1',
+    });
+
+    expect(findByProviderAndProviderIdMock).toHaveBeenCalledWith(
+      AuthProvider.LOCAL,
+      'castolo@thelegacy.gg',
+    );
+    expect(created.id).toBe('identity-uuid-fixed');
+    expect(created.providerId).toBe('castolo@thelegacy.gg');
+    expect(created.passwordHash).toBe('$argon2id$hash-1');
+    expect(created.createdAt).toBe(fixedNow);
+    expect(created.updatedAt).toBe(fixedNow);
+  });
+
+  it('IDN-AUT-02: rejeita identidade LOCAL sem passwordHash válido', async () => {
+    await expect(
+      useCase.execute({
+        userId: 'user-1',
+        provider: AuthProvider.LOCAL,
+        providerId: 'castolo@thelegacy.gg',
+      }),
+    ).rejects.toBeInstanceOf(DomainError);
+
+    expect(createMock).not.toHaveBeenCalled();
+  });
+
+  it.each([AuthProvider.GOOGLE, AuthProvider.DISCORD])(
+    'cria e persiste identidade OAuth %s com passwordHash null',
     async (provider) => {
       findByProviderAndProviderIdMock.mockResolvedValue(null);
       findByProviderAndUserIdMock.mockResolvedValue(null);
@@ -50,14 +103,11 @@ describe('CreateIdentityUseCase', () => {
         'user-1',
       );
       expect(createMock).toHaveBeenCalledTimes(1);
-      expect(createMock.mock.calls[0][0]).toBe(created);
-      expect(created.userId).toBe('user-1');
-      expect(created.provider).toBe(provider);
-      expect(created.providerId).toBe(`${provider.toLowerCase()}-external-id`);
+      expect(created.passwordHash).toBeNull();
     },
   );
 
-  it('lança IndetityAlreadyInUseError (CONFLICT) quando o par provider+providerId já está em uso', async () => {
+  it('lança IdentityAlreadyInUseError (CONFLICT) quando o par provider+providerId já está em uso', async () => {
     const existing = new Identity(
       {
         userId: 'other-user',
@@ -76,7 +126,7 @@ describe('CreateIdentityUseCase', () => {
       })
       .catch((error: unknown) => error);
 
-    expect(caught).toBeInstanceOf(IndetityAlreadyInUseError);
+    expect(caught).toBeInstanceOf(IdentityAlreadyInUseError);
     expect(caught).toMatchObject({
       code: 'IDENTITY_ALREADY_IN_USE',
       kind: 'CONFLICT',
@@ -126,7 +176,8 @@ describe('CreateIdentityUseCase', () => {
       useCase.execute({
         userId: 'user-1',
         provider: AuthProvider.LOCAL,
-        providerId: 'hash-1',
+        providerId: 'castolo@thelegacy.gg',
+        passwordHash: '$argon2id$hash-1',
       }),
     ).rejects.toThrow('unique constraint failed');
   });

@@ -10,6 +10,7 @@ import { FindRefreshTokenSessionByTokenHashUseCase } from './application/use-cas
 import { RevokeRefreshTokenSessionUseCase } from './application/use-cases/revoke-refresh-token-session/revoke-refresh-token-session.use-case';
 import { RevokeRefreshTokenSessionIfActiveUseCase } from './application/use-cases/revoke-refresh-token-session-if-active/revoke-refresh-token-session-if-active.use-case';
 import { RevokeAllRefreshTokenSessionsByFamilyIdUseCase } from './application/use-cases/revoke-all-refresh-token-sessions-by-family-id/revoke-all-refresh-token-sessions-by-family-id.use-case';
+import { RevokeAllRefreshTokenSessionsByUserIdUseCase } from './application/use-cases/revoke-all-refresh-token-sessions-by-user-id/revoke-all-refresh-token-sessions-by-user-id.use-case';
 import { UpdateRefreshTokenSessionUseCase } from './application/use-cases/update-refresh-token-session/update-refresh-token-session.use-case';
 import { RefreshTokenSessionModule } from './refresh-token-session.module';
 
@@ -18,12 +19,15 @@ const envConfigStub: EnvConfig = {
   getNodeEnv: jest.fn().mockReturnValue('test'),
   getDatabaseUrl: jest.fn().mockReturnValue('postgresql://test'),
   getAccessTokenSecret: jest.fn().mockReturnValue('access-secret'),
-  getRefreshTokenSecret: jest.fn().mockReturnValue('refresh-secret'),
   getAccessTokenExpiresInMs: jest.fn().mockReturnValue(900_000),
   getRefreshTokenExpiresInMs: jest.fn().mockReturnValue(604_800_000),
   getWebUrl: jest.fn().mockReturnValue('http://localhost:3000'),
   getOptStorageDir: jest.fn().mockReturnValue('./uploads/opt'),
   getRedisUrl: jest.fn().mockReturnValue(null),
+  getCookieSameSite: jest.fn().mockReturnValue('lax'),
+  getCookieDomain: jest.fn().mockReturnValue(undefined),
+  getCorsOrigins: jest.fn().mockReturnValue(['http://localhost:3000']),
+  getTrustProxy: jest.fn().mockReturnValue(0),
 };
 
 @Global()
@@ -67,6 +71,9 @@ describe('RefreshTokenSessionModule', () => {
     expect(
       moduleRef.get(RevokeAllRefreshTokenSessionsByFamilyIdUseCase),
     ).toBeInstanceOf(RevokeAllRefreshTokenSessionsByFamilyIdUseCase);
+    expect(
+      moduleRef.get(RevokeAllRefreshTokenSessionsByUserIdUseCase),
+    ).toBeInstanceOf(RevokeAllRefreshTokenSessionsByUserIdUseCase);
     expect(moduleRef.get(UpdateRefreshTokenSessionUseCase)).toBeInstanceOf(
       UpdateRefreshTokenSessionUseCase,
     );

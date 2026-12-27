@@ -8,6 +8,7 @@ import { RefreshTokenSessionModule } from '../refresh-token-session/refresh-toke
 import { LocalLoginUseCase } from './application/use-cases/local-login/local-login.use-case';
 import { RefreshTokenUseCase } from './application/use-cases/refresh-token/refresh-token.use-case';
 import { LogoutUseCase } from './application/use-cases/logout/logout.use-case';
+import { GetCurrentUserUseCase } from './application/use-cases/get-current-user/get-current-user.use-case';
 
 @Module({
   providers: [
@@ -15,6 +16,7 @@ import { LogoutUseCase } from './application/use-cases/logout/logout.use-case';
     LocalLoginUseCase,
     RefreshTokenUseCase,
     LogoutUseCase,
+    GetCurrentUserUseCase,
   ],
   controllers: [AuthController],
   imports: [

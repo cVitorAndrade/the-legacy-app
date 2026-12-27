@@ -5,6 +5,7 @@ import { EmailAlreadyInUseError } from 'src/modules/user/application/errors/emai
 import { User } from 'src/modules/user/domain/entities/user.entity';
 import { UserRole } from 'src/modules/user/domain/enums/user-role.enum';
 import { AuthTokenProvider } from 'src/shared/application/cryptography/protocols/auth-token.protocol';
+import { HasherProvider } from 'src/shared/application/cryptography/protocols/hasher.protocol';
 import { TransactionManagerService } from 'src/shared/application/database/protocols/transaction-manager.protocol';
 import { AuthProvider } from 'src/shared/domain/enums/auth-provider.enum';
 import { LocalRegisterUseCase } from './local-register.use-case';
@@ -24,8 +25,6 @@ describe('LocalRegisterUseCase', () => {
   const authTokenProvider: AuthTokenProvider = {
     createAccessToken: createAccessTokenMock,
     verifyAccessToken: jest.fn(),
-    createRefreshToken: jest.fn(),
-    verifyRefreshToken: jest.fn(),
   };
 
   const createSessionExecuteMock = jest.fn();
@@ -39,34 +38,45 @@ describe('LocalRegisterUseCase', () => {
       transactionExecuteMock(cb) as Promise<T>,
   };
 
+  const hashMock = jest.fn<Promise<string>, [string]>();
+  const hashProvider: HasherProvider = {
+    hash: hashMock,
+    compare: jest.fn(),
+  };
+
   const useCase = new LocalRegisterUseCase(
     createIdentity,
     createUser,
     authTokenProvider,
     createSession,
     transactionManager,
+    hashProvider,
   );
 
   beforeEach(() => {
     jest.clearAllMocks();
+    hashMock.mockResolvedValue('$argon2id$password-hash');
     transactionExecuteMock.mockImplementation((cb: () => Promise<unknown>) =>
       cb(),
     );
   });
 
-  it('cria usuário, identidade LOCAL e sessão inicial atomicamente, emitindo JWT após commit e projeção segura', async () => {
+  it('IDN-AUT-02: gera hash Argon2 fora da tx, cria usuário + identidade LOCAL (providerId=email, passwordHash) + sessão atomicamente e emite JWT após commit', async () => {
     const callOrder: string[] = [];
     const user = new User(
       {
         name: 'Minanda',
         email: 'minanda@thelegacy.gg',
         username: 'minanda',
-        password: 'argon2-password-hash',
         role: UserRole.USER,
       },
       'user-99',
     );
 
+    hashMock.mockImplementation(() => {
+      callOrder.push('hashPassword');
+      return Promise.resolve('$argon2id$password-hash');
+    });
     transactionExecuteMock.mockImplementation(
       async (cb: () => Promise<unknown>) => {
         callOrder.push('tx:start');
@@ -107,6 +117,7 @@ describe('LocalRegisterUseCase', () => {
 
     expect(transactionExecuteMock).toHaveBeenCalledTimes(1);
     expect(callOrder).toEqual([
+      'hashPassword',
       'tx:start',
       'createUser',
       'createIdentity',
@@ -114,9 +125,15 @@ describe('LocalRegisterUseCase', () => {
       'tx:commit',
       'createAccessToken',
     ]);
+    expect(createUserExecuteMock).toHaveBeenCalledWith({
+      name: 'Minanda',
+      email: 'minanda@thelegacy.gg',
+      username: 'minanda',
+    });
     expect(createIdentityExecuteMock).toHaveBeenCalledWith({
       provider: AuthProvider.LOCAL,
-      providerId: 'argon2-password-hash',
+      providerId: 'minanda@thelegacy.gg',
+      passwordHash: '$argon2id$password-hash',
       userId: 'user-99',
     });
     expect(createSessionExecuteMock).toHaveBeenCalledWith({
@@ -144,6 +161,7 @@ describe('LocalRegisterUseCase', () => {
       },
     });
     expect('password' in result.user).toBe(false);
+    expect('passwordHash' in result.user).toBe(false);
   });
 
   it('aborta transação e propaga EmailAlreadyInUseError sem criar identidade, sessão ou JWT', async () => {
@@ -173,7 +191,6 @@ describe('LocalRegisterUseCase', () => {
         name: 'Minanda',
         email: 'minanda@thelegacy.gg',
         username: 'minanda',
-        password: 'argon2-password-hash',
       },
       'user-99',
     );
@@ -201,7 +218,6 @@ describe('LocalRegisterUseCase', () => {
         name: 'Minanda',
         email: 'minanda@thelegacy.gg',
         username: 'minanda',
-        password: 'argon2-password-hash',
       },
       'user-99',
     );

@@ -28,7 +28,6 @@ describe('AppModule', () => {
       NODE_ENV: 'test',
       DATABASE_URL: 'postgresql://test:test@localhost:5432/thelegacy_test',
       ACCESS_TOKEN_SECRET: 'unit-access-secret',
-      REFRESH_TOKEN_SECRET: 'unit-refresh-secret',
       ACCESS_TOKEN_EXPIRES_IN_MS: '900000',
       REFRESH_TOKEN_EXPIRES_IN_MS: '604800000',
       WEB_URL: 'http://localhost:3000',

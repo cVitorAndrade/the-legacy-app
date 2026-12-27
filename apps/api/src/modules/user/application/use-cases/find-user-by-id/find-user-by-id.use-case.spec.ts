@@ -23,7 +23,6 @@ describe('FindUserByIdUseCase', () => {
         name: 'Minanda',
         email: 'minanda@thelegacy.gg',
         username: 'minanda',
-        password: 'hashed-password',
       },
       'user-42',
     );

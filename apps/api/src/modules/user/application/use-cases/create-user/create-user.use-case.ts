@@ -1,14 +1,14 @@
 import { Injectable } from '@nestjs/common';
 import { User } from 'src/modules/user/domain/entities/user.entity';
 import { UserRepository } from 'src/modules/user/domain/repositories/user.repository';
-import { HasheProvider } from 'src/shared/application/cryptography/protocols/hasher.protocol';
+import { Clock } from 'src/shared/domain/protocols/clock.protocol';
+import { Random } from 'src/shared/domain/protocols/random.protocol';
 import { EmailAlreadyInUseError } from '../../errors/email-already-in-use.error';
 import { UsernameAlreadyInUse } from '../../errors/username-already-in-use.error';
 
 interface CreateUserRequest {
   name: string;
   email: string;
-  password: string;
   username: string;
 }
 
@@ -16,31 +16,35 @@ interface CreateUserRequest {
 export class CreateUserUseCase {
   constructor(
     private readonly userRepository: UserRepository,
-    private readonly hashProvider: HasheProvider,
+    private readonly clock: Clock,
+    private readonly random: Random,
   ) {}
 
   async execute(createUserRequest: CreateUserRequest) {
-    const hasUserWithEmail = await this.userRepository.findByEmail(
-      createUserRequest.email,
+    const normalizedEmail = createUserRequest.email.trim().toLowerCase();
+    const normalizedUsername = createUserRequest.username.trim();
+    const normalizedName = createUserRequest.name.trim();
+
+    const hasUserWithEmail =
+      await this.userRepository.findByEmail(normalizedEmail);
+
+    if (hasUserWithEmail) throw new EmailAlreadyInUseError(normalizedEmail);
+
+    const hasUserWithUsername =
+      await this.userRepository.findByUsername(normalizedUsername);
+    if (hasUserWithUsername) throw new UsernameAlreadyInUse(normalizedUsername);
+
+    const now = this.clock.now();
+    const user = new User(
+      {
+        name: normalizedName,
+        email: normalizedEmail,
+        username: normalizedUsername,
+        createdAt: now,
+        updatedAt: now,
+      },
+      this.random.uuid(),
     );
-
-    if (hasUserWithEmail)
-      throw new EmailAlreadyInUseError(createUserRequest.email);
-
-    const hasUserWithUsername = await this.userRepository.findByUsername(
-      createUserRequest.username,
-    );
-    if (hasUserWithUsername)
-      throw new UsernameAlreadyInUse(createUserRequest.username);
-
-    const hashedPassword = await this.hashProvider.hash(
-      createUserRequest.password,
-    );
-
-    const user = new User({
-      ...createUserRequest,
-      password: hashedPassword,
-    });
 
     await this.userRepository.create(user);
 

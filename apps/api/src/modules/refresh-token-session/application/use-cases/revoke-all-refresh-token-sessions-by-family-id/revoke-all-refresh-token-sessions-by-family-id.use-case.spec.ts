@@ -1,4 +1,3 @@
-import { RefreshTokenSession } from 'src/modules/refresh-token-session/domain/entities/refresh-token-session.entity';
 import { RefreshTokenSessionRepository } from 'src/modules/refresh-token-session/domain/repositories/refresh-token-session.repository';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
 import { RevokeAllRefreshTokenSessionsByFamilyIdUseCase } from './revoke-all-refresh-token-sessions-by-family-id.use-case';
@@ -10,10 +9,7 @@ describe('RevokeAllRefreshTokenSessionsByFamilyIdUseCase', () => {
     nowMs: () => fixedNow.getTime(),
   };
 
-  const revokeAllByFamilyIdMock = jest.fn<
-    Promise<void>,
-    [string, Partial<RefreshTokenSession>]
-  >();
+  const revokeAllByFamilyIdMock = jest.fn<Promise<void>, [string, Date]>();
   const repository: RefreshTokenSessionRepository = {
     create: jest.fn(),
     findByTokenHash: jest.fn(),
@@ -21,6 +17,7 @@ describe('RevokeAllRefreshTokenSessionsByFamilyIdUseCase', () => {
     save: jest.fn(),
     revokeIfActive: jest.fn(),
     revokeAllByFamilyId: revokeAllByFamilyIdMock,
+    revokeAllByUserId: jest.fn(),
   };
 
   const useCase = new RevokeAllRefreshTokenSessionsByFamilyIdUseCase(
@@ -32,14 +29,15 @@ describe('RevokeAllRefreshTokenSessionsByFamilyIdUseCase', () => {
     jest.clearAllMocks();
   });
 
-  it('revoga todas as sessões da família usando a política de revogação com timestamp do Clock', async () => {
+  it('IDN-SES-01: revoga todas as sessões ativas da família passando revokedAt do Clock', async () => {
     revokeAllByFamilyIdMock.mockResolvedValue(undefined);
 
     await useCase.execute({ familyId: 'family-compromised' });
 
     expect(revokeAllByFamilyIdMock).toHaveBeenCalledTimes(1);
-    expect(revokeAllByFamilyIdMock).toHaveBeenCalledWith('family-compromised', {
-      revokedAt: fixedNow,
-    });
+    expect(revokeAllByFamilyIdMock).toHaveBeenCalledWith(
+      'family-compromised',
+      fixedNow,
+    );
   });
 });

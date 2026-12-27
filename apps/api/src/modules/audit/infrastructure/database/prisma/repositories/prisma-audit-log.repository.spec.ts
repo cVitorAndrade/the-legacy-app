@@ -55,7 +55,7 @@ describe('PrismaAuditLogRepository', () => {
     });
   });
 
-  it('consulta logs escopados por federationId (isolamento multi-tenant), ordenados por createdAt desc e limitados por take', async () => {
+  it('consulta logs escopados por federationId com desempate determinístico (createdAt DESC, id DESC), cursor e filtros SQL (actions, entityType)', async () => {
     const rawRow: PrismaAuditLog = {
       id: 'audit-1',
       federationId: 'fed-tenant-a',
@@ -73,14 +73,26 @@ describe('PrismaAuditLogRepository', () => {
     };
     findManyMock.mockResolvedValue([rawRow]);
 
+    const cursorDate = new Date('2026-12-06T23:00:00.000Z');
     const result = await repository.findManyByFederation({
       federationId: 'fed-tenant-a',
       limit: 25,
+      actions: ['club.assigned', 'club.unassigned'],
+      entityType: 'club',
+      cursor: { createdAt: cursorDate, id: 'audit-99' },
     });
 
     expect(findManyMock).toHaveBeenCalledWith({
-      where: { federationId: 'fed-tenant-a' },
-      orderBy: { createdAt: 'desc' },
+      where: {
+        federationId: 'fed-tenant-a',
+        action: { in: ['club.assigned', 'club.unassigned'] },
+        entityType: 'club',
+        OR: [
+          { createdAt: { lt: cursorDate } },
+          { createdAt: cursorDate, id: { lt: 'audit-99' } },
+        ],
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: 25,
     });
     expect(result).toHaveLength(1);

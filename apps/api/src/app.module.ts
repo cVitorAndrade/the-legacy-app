@@ -2,7 +2,9 @@ import { Module } from '@nestjs/common';
 import { EnvModule } from './shared/infrastructure/env/env.module';
 import { SharedKernelModule } from './shared/infrastructure/shared-kernel.module';
 import { DatabaseModule } from './shared/infrastructure/database/database.module';
+import { ObservabilityModule } from './shared/infrastructure/observability/observability.module';
 import { SecurityModule } from './shared/infrastructure/http/security.module';
+import { ThrottlingModule } from './shared/infrastructure/http/throttling/throttling.module';
 import { RealtimeModule } from './shared/infrastructure/realtime/realtime.module';
 import { AuditModule } from './modules/audit/audit.module';
 import { OutboxModule } from './modules/outbox/outbox.module';
@@ -25,6 +27,8 @@ import { PrismaFederationAccessChecker } from './modules/federation/infrastructu
     EnvModule.forRoot(),
     SharedKernelModule,
     DatabaseModule,
+    ObservabilityModule,
+    ThrottlingModule,
     SecurityModule.forRoot({
       imports: [FederationAccessModule],
       federationAccessChecker: PrismaFederationAccessChecker,

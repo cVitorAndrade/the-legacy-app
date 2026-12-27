@@ -136,14 +136,26 @@ describe('PrismaRefreshTokenSessionRepository', () => {
     expect(alreadyRevoked).toBe(false);
   });
 
-  it('revoga todas as sessões de uma família via updateMany filtrando por familyId', async () => {
+  it('IDN-SES-01: revoga todas as sessões ativas de uma família filtrando revokedAt: null para preservar trilha forense', async () => {
     const revokedAt = new Date('2026-12-02T12:00:00.000Z');
     updateManyMock.mockResolvedValue({ count: 3 });
 
-    await repository.revokeAllByFamilyId('fam-1', { revokedAt });
+    await repository.revokeAllByFamilyId('fam-1', revokedAt);
 
     expect(updateManyMock).toHaveBeenCalledWith({
-      where: { familyId: 'fam-1' },
+      where: { familyId: 'fam-1', revokedAt: null },
+      data: { revokedAt },
+    });
+  });
+
+  it('IDN-DEL-01: revoga todas as sessões ativas de um usuário filtrando revokedAt: null', async () => {
+    const revokedAt = new Date('2026-12-02T12:00:00.000Z');
+    updateManyMock.mockResolvedValue({ count: 2 });
+
+    await repository.revokeAllByUserId('user-1', revokedAt);
+
+    expect(updateManyMock).toHaveBeenCalledWith({
+      where: { userId: 'user-1', revokedAt: null },
       data: { revokedAt },
     });
   });

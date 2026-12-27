@@ -57,4 +57,25 @@ describe('ListFederationAuditLogsUseCase', () => {
       limit: 1,
     });
   });
+
+  it('repassa filtros SQL (actions, entityType normalizado) e cursor de paginação ao repositório', async () => {
+    findManyByFederation.mockResolvedValue([]);
+    const cursorDate = new Date('2026-12-27T10:00:00.000Z');
+
+    await useCase.execute({
+      federationId: 'fed-1',
+      limit: 20,
+      actions: ['INVITE_CREATED', 'INVITE_REVOKED'],
+      entityType: '  FederationInvite  ',
+      cursor: { createdAt: cursorDate, id: 'audit-55' },
+    });
+
+    expect(findManyByFederation).toHaveBeenCalledWith({
+      federationId: 'fed-1',
+      limit: 20,
+      actions: ['INVITE_CREATED', 'INVITE_REVOKED'],
+      entityType: 'FederationInvite',
+      cursor: { createdAt: cursorDate, id: 'audit-55' },
+    });
+  });
 });

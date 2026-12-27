@@ -1,11 +1,12 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Optional } from '@nestjs/common';
 import {
   AuditJsonPayload,
   AuditLog,
 } from 'src/modules/audit/domain/entities/audit-log.entity';
 import { AuditLogRepository } from 'src/modules/audit/domain/repositories/audit-log.repository';
-import { Random } from 'src/shared/domain/protocols/random.protocol';
+import { CorrelationIdProvider } from 'src/shared/application/observability/protocols/correlation-id-provider.protocol';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
+import { Random } from 'src/shared/domain/protocols/random.protocol';
 
 export interface RecordAuditLogRequest {
   federationId?: string | null;
@@ -32,11 +33,18 @@ export class RecordAuditLogUseCase {
     private readonly auditLogRepository: AuditLogRepository,
     private readonly clock: Clock,
     private readonly random: Random,
+    @Optional()
+    private readonly correlationIdProvider?: CorrelationIdProvider,
   ) {}
 
   async execute(
     request: RecordAuditLogRequest,
   ): Promise<RecordAuditLogResponse> {
+    const resolvedCorrelationId =
+      request.correlationId?.trim() ||
+      this.correlationIdProvider?.getCorrelationId() ||
+      null;
+
     const auditLog = new AuditLog(
       {
         federationId: request.federationId ?? null,
@@ -49,7 +57,7 @@ export class RecordAuditLogUseCase {
         after: request.after ?? null,
         metadata: request.metadata ?? null,
         ipAddress: request.ipAddress ?? null,
-        correlationId: request.correlationId ?? null,
+        correlationId: resolvedCorrelationId,
         createdAt: this.clock.now(),
       },
       this.random.uuid(),

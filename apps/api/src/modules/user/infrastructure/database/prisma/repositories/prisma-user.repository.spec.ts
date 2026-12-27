@@ -1,4 +1,6 @@
 import { User as PrismaUser } from '@repo/database';
+import { EmailAlreadyInUseError } from 'src/modules/user/application/errors/email-already-in-use.error';
+import { UsernameAlreadyInUse } from 'src/modules/user/application/errors/username-already-in-use.error';
 import { User } from 'src/modules/user/domain/entities/user.entity';
 import { UserRole } from 'src/modules/user/domain/enums/user-role.enum';
 import { UserStatus } from 'src/modules/user/domain/enums/user-status.enum';
@@ -7,11 +9,13 @@ import { PrismaUserRepository } from './prisma-user.repository';
 
 describe('PrismaUserRepository', () => {
   const createMock = jest.fn();
+  const findFirstMock = jest.fn();
   const findUniqueMock = jest.fn();
 
   const prismaService = {
     user: {
       create: createMock,
+      findFirst: findFirstMock,
       findUnique: findUniqueMock,
     },
   } as unknown as PrismaService;
@@ -26,7 +30,6 @@ describe('PrismaUserRepository', () => {
     name: 'Castolo',
     email: 'castolo@thelegacy.gg',
     username: 'castolo',
-    password: 'hashed-password',
     avatarUrl: null,
     role: 'USER',
     status: 'ACTIVE',
@@ -45,7 +48,6 @@ describe('PrismaUserRepository', () => {
         name: 'Castolo',
         email: 'castolo@thelegacy.gg',
         username: 'castolo',
-        password: 'hashed-password',
         role: UserRole.USER,
         status: UserStatus.ACTIVE,
         createdAt,
@@ -62,32 +64,85 @@ describe('PrismaUserRepository', () => {
     });
   });
 
-  it('retorna entidade User em findByEmail quando encontrado e null quando ausente', async () => {
-    findUniqueMock.mockResolvedValueOnce(rawUser);
-    const found = await repository.findByEmail('castolo@thelegacy.gg');
+  it('traduz conflito P2002 de email ou username (meta.target e driverAdapterError) para 409 tipado', async () => {
+    const user = new User(
+      {
+        name: 'Castolo',
+        email: 'castolo@thelegacy.gg',
+        username: 'castolo',
+        createdAt,
+        updatedAt,
+      },
+      'user-1',
+    );
 
-    expect(findUniqueMock).toHaveBeenCalledWith({
-      where: { email: 'castolo@thelegacy.gg' },
+    createMock.mockRejectedValueOnce({
+      code: 'P2002',
+      meta: {
+        driverAdapterError: {
+          cause: {
+            constraint: { index: 'users_email_lower_key' },
+          },
+        },
+      },
+    });
+    await expect(repository.create(user)).rejects.toBeInstanceOf(
+      EmailAlreadyInUseError,
+    );
+
+    createMock.mockRejectedValueOnce({
+      code: 'P2002',
+      meta: { target: ['username'] },
+    });
+    await expect(repository.create(user)).rejects.toBeInstanceOf(
+      UsernameAlreadyInUse,
+    );
+
+    createMock.mockRejectedValueOnce({
+      code: 'P2002',
+      meta: { target: ['other_col'] },
+    });
+    await expect(repository.create(user)).rejects.toMatchObject({
+      code: 'P2002',
+    });
+  });
+
+  it('consulta findByEmail de forma case-insensitive e retorna entidade User ou null', async () => {
+    findFirstMock.mockResolvedValueOnce(rawUser);
+    const found = await repository.findByEmail('  Castolo@TheLegacy.GG ');
+
+    expect(findFirstMock).toHaveBeenCalledWith({
+      where: {
+        email: {
+          equals: 'Castolo@TheLegacy.GG',
+          mode: 'insensitive',
+        },
+      },
     });
     expect(found).toBeInstanceOf(User);
     expect(found?.id).toBe('user-1');
 
-    findUniqueMock.mockResolvedValueOnce(null);
+    findFirstMock.mockResolvedValueOnce(null);
     const notFound = await repository.findByEmail('none@thelegacy.gg');
     expect(notFound).toBeNull();
   });
 
-  it('retorna entidade User em findByUsername quando encontrado e null quando ausente', async () => {
-    findUniqueMock.mockResolvedValueOnce(rawUser);
-    const found = await repository.findByUsername('castolo');
+  it('consulta findByUsername de forma case-insensitive e retorna entidade User ou null', async () => {
+    findFirstMock.mockResolvedValueOnce(rawUser);
+    const found = await repository.findByUsername('  Castolo ');
 
-    expect(findUniqueMock).toHaveBeenCalledWith({
-      where: { username: 'castolo' },
+    expect(findFirstMock).toHaveBeenCalledWith({
+      where: {
+        username: {
+          equals: 'Castolo',
+          mode: 'insensitive',
+        },
+      },
     });
     expect(found).toBeInstanceOf(User);
     expect(found?.username).toBe('castolo');
 
-    findUniqueMock.mockResolvedValueOnce(null);
+    findFirstMock.mockResolvedValueOnce(null);
     const notFound = await repository.findByUsername('unknown');
     expect(notFound).toBeNull();
   });

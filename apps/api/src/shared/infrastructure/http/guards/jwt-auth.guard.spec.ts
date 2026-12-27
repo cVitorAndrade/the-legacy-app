@@ -6,12 +6,16 @@ import { InvalidAccessTokenError } from 'src/shared/application/authorization/er
 import { AuthenticatedRequest } from '../types/authenticated-request.type';
 import { JwtAuthGuard } from './jwt-auth.guard';
 
-function createContext(authorization?: string) {
+function createContext(
+  authorization?: string,
+  contextType: 'http' | 'ws' | 'rpc' = 'http',
+) {
   const request = {
     headers: authorization ? { authorization } : {},
   } as AuthenticatedRequest;
 
   const context = {
+    getType: () => contextType,
     getHandler: () => ({}),
     getClass: () => ({}),
     switchToHttp: () => ({
@@ -32,8 +36,6 @@ describe('JwtAuthGuard', () => {
   const authTokenProvider: AuthTokenProvider = {
     createAccessToken: jest.fn(),
     verifyAccessToken: verifyAccessTokenMock,
-    createRefreshToken: jest.fn(),
-    verifyRefreshToken: jest.fn(),
   };
 
   const guard = new JwtAuthGuard(reflector, authTokenProvider);
@@ -41,6 +43,15 @@ describe('JwtAuthGuard', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     getAllAndOverrideMock.mockReturnValue(false);
+  });
+
+  it('ignora contextos não-HTTP (ws/rpc) sem chamar switchToHttp', () => {
+    const { context: wsContext } = createContext(undefined, 'ws');
+    const { context: rpcContext } = createContext(undefined, 'rpc');
+
+    expect(guard.canActivate(wsContext)).toBe(true);
+    expect(guard.canActivate(rpcContext)).toBe(true);
+    expect(verifyAccessTokenMock).not.toHaveBeenCalled();
   });
 
   it('permite rotas marcadas com @Public()', () => {

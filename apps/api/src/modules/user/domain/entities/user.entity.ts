@@ -6,7 +6,6 @@ import { UserStatus } from '../enums/user-status.enum';
 interface UserProps {
   name: string;
   email: string;
-  password: string;
   username: string;
   role: UserRole;
   status: UserStatus;
@@ -55,10 +54,6 @@ export class User {
     return this.props.name;
   }
 
-  get password(): string {
-    return this.props.password;
-  }
-
   get role(): UserRole {
     return this.props.role;
   }
@@ -101,10 +96,6 @@ export class User {
 
   set email(email: string) {
     this.props.email = email;
-  }
-
-  set password(password: string) {
-    this.props.password = password;
   }
 
   set role(role: UserRole) {
