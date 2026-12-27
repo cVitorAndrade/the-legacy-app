@@ -169,7 +169,10 @@ const persistedStep5Schema = z.object({
       divisionPriority: z.enum(["lower_first", "top_first"]).optional(),
       manualClubOrder: z.array(z.string()).optional(),
       surplusPolicy: z
-        .enum(["auction_pool", "free_agents", "excluded"])
+        .enum(["free_agents", "admin_pool", "auction_pool", "excluded"])
+        .transform((value): "free_agents" | "admin_pool" =>
+          value === "free_agents" ? "free_agents" : "admin_pool",
+        )
         .optional(),
       seed: z.string().max(MAX_DRAFT_SEED_LENGTH).optional(),
       pickTimerSeconds: z
@@ -180,9 +183,12 @@ const persistedStep5Schema = z.object({
         .optional(),
       timeoutPolicy: z
         .enum(["auto_pick_best_fit", "auto_pick_random_fit", "skip_turn"])
+        .transform((value): "auto_pick_best_fit" | "auto_pick_random_fit" =>
+          value === "auto_pick_random_fit"
+            ? "auto_pick_random_fit"
+            : "auto_pick_best_fit",
+        )
         .optional(),
-      pauseTimerOutsideHours: z.boolean().optional(),
-      allowPickTrading: z.boolean().optional(),
       openingBidByOvrReference: z.boolean().optional(),
     })
     .optional(),

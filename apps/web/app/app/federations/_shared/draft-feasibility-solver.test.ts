@@ -126,7 +126,7 @@ describe("draft-feasibility-solver — viabilidade conjunta Posição × Faixa d
     assert.equal(keepsRoomFeasible.roomFeasible, true);
   });
 
-  it("suporta faixas de Overall sobrepostas (um atleta satisfazendo duas regras ao mesmo tempo)", () => {
+  it("DRF-OVR-01 (A04-07): rejeita estritamente faixas de Overall sobrepostas como inviáveis", () => {
     const rules: FeasibilityOverallRule[] = [
       { id: "elite", range: { min: 90, max: 99 }, quantity: 1 },
       { id: "star", range: { min: 85, max: 99 }, quantity: 2 },
@@ -151,16 +151,12 @@ describe("draft-feasibility-solver — viabilidade conjunta Posição × Faixa d
       overallRules: rules,
     });
     assert.equal(evaluator.isDisjointRules, false);
-    assert.equal(evaluator.isCurrentStateFeasible(), true);
+    assert.equal(evaluator.hasValidRulesStructure, false);
+    assert.equal(evaluator.isCurrentStateFeasible(), false);
 
-    // Escolher DEF(78) impede cumprir star(2) pois só sobra 1 vaga de GK
-    const bad = evaluator.checkHypotheticalPick("club-1", pool[2]!);
-    assert.equal(bad.clubFeasible, false);
-
-    // Escolher DEF(86) deixa 1 GK(92) que cumpre simultaneamente elite(1) e star(2)
-    const good = evaluator.checkHypotheticalPick("club-1", pool[1]!);
-    assert.equal(good.clubFeasible, true);
-    assert.equal(good.roomFeasible, true);
+    const check = evaluator.checkHypotheticalPick("club-1", pool[1]!);
+    assert.equal(check.clubFeasible, false);
+    assert.equal(check.roomFeasible, false);
   });
 
   it("detecta setup inicial marginalmente suficiente mas conjuntamente impossível", () => {

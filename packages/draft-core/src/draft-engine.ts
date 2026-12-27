@@ -1,3 +1,10 @@
+import {
+  FEASIBILITY_POSITION_ORDER,
+  createDraftFeasibilityEvaluator,
+  validateOverallRulesStructure,
+  type FeasibilityClubDemand,
+  type FeasibilityPlayerInput,
+} from "./draft-feasibility-solver";
 import type { PositionCategory } from "./draft-types";
 import {
   DEFAULT_DRAFT_SEED,
@@ -129,7 +136,9 @@ export function computeDraftSnapshotFingerprint(
   >,
 ): string {
   const clubIds = deduplicateById(setup.selectedClubs)
-    .map((club) => club.id)
+    .map((club) =>
+      club.divisionId ? `${club.id}@${club.divisionId}` : club.id,
+    )
     .sort(compareCodepoint);
   const playerIds = deduplicateById(setup.selectedPlayers)
     .map((player) => `${player.id}:${player.position}:${player.overall}`)
@@ -141,7 +150,12 @@ export function computeDraftSnapshotFingerprint(
     .map((alloc) => `${alloc.playerId}->${alloc.allocatedClubId}:${alloc.overall}`)
     .sort(compareCodepoint);
   const divisions = [...setup.divisions]
-    .map((div) => `${div.id}:${div.divisionLevel}:${div.clubsCount}`)
+    .map((div) => {
+      const explicitIds = div.clubIds
+        ? [...div.clubIds].sort(compareCodepoint).join(",")
+        : "";
+      return `${div.id}:${div.divisionLevel}:${div.clubsCount}:${explicitIds}`;
+    })
     .sort(compareCodepoint);
 
   const canonical = JSON.stringify({
@@ -168,8 +182,13 @@ export function computeDraftSnapshotFingerprint(
   return `${h1}${h2}`;
 }
 
+/**
+ * Regra: CMP-DIV-01, DRF-CFG-01 (T01-04, T01-05) — associa cada clube à sua divisão
+ * priorizando vínculo explícito (`division.clubIds` e `club.divisionId`) e usando ordem
+ * canônica (`canonicalClubs` ordenados por `id`) apenas como fallback legado determinístico.
+ */
 function getDivisionAssignments(
-  clubs: readonly DraftClub[],
+  canonicalClubs: readonly DraftClub[],
   divisions: readonly DraftDivisionContext[],
 ): Map<string, DraftDivisionContext> {
   const map = new Map<string, DraftDivisionContext>();
@@ -181,18 +200,52 @@ function getDivisionAssignments(
     }
     return compareCodepoint(a.id, b.id);
   });
-  let cursor = 0;
 
+  const divisionById = new Map(sortedDivisions.map((d) => [d.id, d]));
+  const clubIdSet = new Set(canonicalClubs.map((c) => c.id));
+
+  // 1. Vínculo explícito via `division.clubIds` (CMP-DIV-01)
   for (const division of sortedDivisions) {
-    const limit = Math.max(1, division.clubsCount);
-    for (let i = 0; i < limit && cursor < clubs.length; i++, cursor++) {
-      map.set(clubs[cursor]!.id, division);
+    if (!division.clubIds || division.clubIds.length === 0) continue;
+    for (const clubId of division.clubIds) {
+      if (clubIdSet.has(clubId) && !map.has(clubId)) {
+        map.set(clubId, division);
+      }
+    }
+  }
+
+  // 2. Vínculo explícito via `club.divisionId`
+  for (const club of canonicalClubs) {
+    if (map.has(club.id) || !club.divisionId) continue;
+    const division = divisionById.get(club.divisionId);
+    if (division) {
+      map.set(club.id, division);
+    }
+  }
+
+  // 3. Fallback determinístico apenas para clubes sem vínculo explícito, respeitando vagas livres
+  const remainingClubs = canonicalClubs.filter((club) => !map.has(club.id));
+  if (remainingClubs.length === 0) {
+    return map;
+  }
+
+  const assignedCountByDivId = new Map<string, number>();
+  for (const div of map.values()) {
+    assignedCountByDivId.set(div.id, (assignedCountByDivId.get(div.id) ?? 0) + 1);
+  }
+
+  let cursor = 0;
+  for (const division of sortedDivisions) {
+    const already = assignedCountByDivId.get(division.id) ?? 0;
+    const remainingCap = Math.max(0, Math.max(1, division.clubsCount) - already);
+    for (let i = 0; i < remainingCap && cursor < remainingClubs.length; i++, cursor++) {
+      map.set(remainingClubs[cursor]!.id, division);
     }
   }
 
   const lastDivision = sortedDivisions[sortedDivisions.length - 1];
-  while (cursor < clubs.length && lastDivision) {
-    map.set(clubs[cursor]!.id, lastDivision);
+  while (cursor < remainingClubs.length && lastDivision) {
+    map.set(remainingClubs[cursor]!.id, lastDivision);
     cursor++;
   }
 
@@ -213,8 +266,8 @@ export function resolveClubOrder(
   );
   const clubById = new Map(canonicalClubs.map((club) => [club.id, club]));
 
-  // Preserva associação determinística por ordem canônica quando não há vínculo explícito
-  const divisionMap = getDivisionAssignments(uniqueClubs, divisions);
+  // Regra: T01-04 — sempre passar `canonicalClubs` (nunca `uniqueClubs` dependente de ordem de entrada)
+  const divisionMap = getDivisionAssignments(canonicalClubs, divisions);
   const divisionByClubId = new Map<string, string>();
   for (const [clubId, division] of divisionMap.entries()) {
     divisionByClubId.set(
@@ -478,6 +531,7 @@ export function simulateBalancedDraft(
     if (b.range.max !== a.range.max) return b.range.max - a.range.max;
     return compareCodepoint(a.id, b.id);
   });
+  const rulesStructure = validateOverallRulesStructure(canonicalRules);
 
   const clubEntries = new Map<string, DraftedPlayerEntry[]>();
   const remPosByClub = new Map<string, Record<PositionCategory, number>>();
@@ -568,8 +622,168 @@ export function simulateBalancedDraft(
     uniquePlayers.map((player) => player.overall),
   );
 
+  // Fase 2: Solver 2D exato (Posição × Faixas de OVR — T01-01, DRF-VIA-02)
+  // Sempre que o setup for factível (e overallRules forem válidas/disjuntas), utiliza
+  // o witness do solver 2D para garantir matematicamente alocação 100% válida para qualquer seed.
+  let solvedByWitness2D = false;
+  if (rulesStructure.valid && orderedClubs.length > 0) {
+    const feasibilityPool: FeasibilityPlayerInput[] = [];
+    for (const player of availablePool) {
+      const cat = resolveDraftPositionCategory(player.position);
+      if (!cat) continue;
+      feasibilityPool.push({
+        id: player.id,
+        category: cat,
+        overall: player.overall,
+      });
+    }
+
+    const clubDemands: FeasibilityClubDemand[] = orderedClubs.map((club) => {
+      const remPos = remPosByClub.get(club.id)!;
+      const remRules = remRuleByClub.get(club.id)!;
+      const remRuleRecord: Record<string, number> = {};
+      for (const rule of canonicalRules) {
+        remRuleRecord[rule.id] = remRules.get(rule.id) ?? 0;
+      }
+      return {
+        clubId: club.id,
+        remainingPositions: { ...remPos },
+        remainingOverallRules: remRuleRecord,
+        remainingSlots: remPos.GK + remPos.DEF + remPos.MID + remPos.FWD,
+      };
+    });
+
+    const evaluator = createDraftFeasibilityEvaluator({
+      availablePool: feasibilityPool,
+      clubs: clubDemands,
+      overallRules: canonicalRules,
+    });
+    const witness = evaluator.getInitialWitness();
+
+    if (witness) {
+      solvedByWitness2D = true;
+      const bucketCount = canonicalRules.length + 1;
+      // Agrupa jogadores disponíveis por (catIdx, bucketIdx) preservando a ordem embaralhada pela seed
+      const cellPools: DraftPlayer[][][] = Array.from({ length: 4 }, () =>
+        Array.from({ length: bucketCount }, () => []),
+      );
+      for (const player of availablePool) {
+        const cat = resolveDraftPositionCategory(player.position);
+        if (!cat) continue;
+        const ci = FEASIBILITY_POSITION_ORDER.indexOf(cat);
+        const bi = evaluator.resolveBucketIndex(player.overall);
+        if (ci >= 0 && bi >= 0 && bi < bucketCount) {
+          cellPools[ci]![bi]!.push(player);
+        }
+      }
+
+      const remWitness = witness.allocationsByClubIndex.map((mat) =>
+        mat.map((row) => [...row]),
+      );
+
+      let snakeDir = 1;
+      // Processa primeiro os buckets das faixas de OVR (0..R-1) e por fim o bucket livre (R)
+      for (let bi = 0; bi < bucketCount; bi += 1) {
+        const matchedRule = bi < canonicalRules.length ? canonicalRules[bi]! : null;
+        for (let ci = 0; ci < 4; ci += 1) {
+          const category = FEASIBILITY_POSITION_ORDER[ci]!;
+          const maxRoundsInCell = Math.max(
+            0,
+            ...orderedClubs.map((_, idx) => remWitness[idx]![ci]![bi]!),
+          );
+
+          for (let round = 0; round < maxRoundsInCell; round += 1) {
+            const clubsNeedingCell = orderedClubs
+              .map((club, idx) => ({ club, idx }))
+              .filter(({ idx }) => remWitness[idx]![ci]![bi]! > 0);
+            if (clubsNeedingCell.length === 0) break;
+
+            const turnOrder = config.balanceOvrEnabled
+              ? [...clubsNeedingCell].sort((a, b) => {
+                  const avgDiff =
+                    getClubRunningAverage(clubEntries.get(a.club.id) ?? []) -
+                    getClubRunningAverage(clubEntries.get(b.club.id) ?? []);
+                  if (Math.abs(avgDiff) > 0.05) return avgDiff;
+                  return snakeDir > 0 ? a.idx - b.idx : b.idx - a.idx;
+                })
+              : snakeDir > 0
+                ? clubsNeedingCell
+                : [...clubsNeedingCell].reverse();
+
+            snakeDir *= -1;
+
+            for (const { club, idx } of turnOrder) {
+              const cellList = cellPools[ci]![bi]!;
+              if (cellList.length === 0 || remWitness[idx]![ci]![bi]! <= 0) {
+                continue;
+              }
+
+              let chosenCellIdx = 0;
+              if (config.balanceOvrEnabled && cellList.length > 1) {
+                const entries = clubEntries.get(club.id) ?? [];
+                const clubAvg = getClubRunningAverage(entries);
+                const allClubAvgs = orderedClubs
+                  .map((c) => getClubRunningAverage(clubEntries.get(c.id) ?? []))
+                  .filter((avg) => avg > 0);
+                const targetAvg =
+                  allClubAvgs.length > 0
+                    ? computeAverage(allClubAvgs)
+                    : poolAverageOvr;
+                const desiredOvr =
+                  clubAvg > 0
+                    ? targetAvg + (targetAvg - clubAvg) * 1.5
+                    : targetAvg;
+
+                let bestScore = Number.POSITIVE_INFINITY;
+                for (let k = 0; k < cellList.length; k += 1) {
+                  const cand = cellList[k]!;
+                  const score =
+                    Math.abs(cand.overall - desiredOvr) + rng() * 1.5;
+                  if (score < bestScore) {
+                    bestScore = score;
+                    chosenCellIdx = k;
+                  }
+                }
+              }
+
+              const chosenPlayer = cellList.splice(chosenCellIdx, 1)[0]!;
+              usedPlayerIds.add(chosenPlayer.id);
+              remWitness[idx]![ci]![bi]! -= 1;
+
+              clubEntries.get(club.id)!.push({
+                player: chosenPlayer,
+                category,
+                source: "drawn",
+                matchedRuleId: matchedRule?.id ?? null,
+              });
+
+              const remPos = remPosByClub.get(club.id)!;
+              remPos[category] = Math.max(0, remPos[category] - 1);
+
+              const remRules = remRuleByClub.get(club.id)!;
+              if (matchedRule) {
+                const left = remRules.get(matchedRule.id) ?? 0;
+                if (left > 0) {
+                  remRules.set(matchedRule.id, left - 1);
+                }
+              }
+            }
+          }
+        }
+      }
+
+      // Remove da availablePool os jogadores alocados pelo witness 2D
+      const remainingAfterWitness = availablePool.filter(
+        (player) => !usedPlayerIds.has(player.id),
+      );
+      availablePool.length = 0;
+      availablePool.push(...remainingAfterWitness);
+    }
+  }
+
+  // Fallback guloso apenas quando o setup é genuinamente inviável ou tem overallRules inválidas
   // Fase 2A: Preencher todas as faixas de Overall (selecionando dinamicamente a regra mais restrita)
-  const pendingRules = [...canonicalRules];
+  const pendingRules = solvedByWitness2D ? [] : [...canonicalRules];
   let snakeDirection = 1;
 
   while (pendingRules.length > 0) {
@@ -727,10 +941,14 @@ export function simulateBalancedDraft(
   // Fase 2B: Preencher vagas posicionais restantes (da categoria mais escassa para a mais abundante)
   const initialDemand = countRemainingPosDemand(remPosByClub);
   const initialAvail = countAvailableByCategory(availablePool);
-  const categoriesByScarcity = [...POSITION_CATEGORIES].sort(
-    (a, b) =>
-      initialAvail[a] - initialDemand[a] - (initialAvail[b] - initialDemand[b]),
-  );
+  const categoriesByScarcity = solvedByWitness2D
+    ? []
+    : [...POSITION_CATEGORIES].sort(
+        (a, b) =>
+          initialAvail[a] -
+          initialDemand[a] -
+          (initialAvail[b] - initialDemand[b]),
+      );
 
   for (const category of categoriesByScarcity) {
     const maxSlotsLeft = Math.max(
@@ -866,9 +1084,31 @@ export function simulateBalancedDraft(
           const idealDelta = (pairSpread * strongList.length) / 2;
           let bestSwap: { i: number; j: number; score: number } | null = null;
 
+          // Pré-computa contagem atual de cada faixa por clube (regras disjuntas) para permitir
+          // trocas entre faixas distintas sempre que ambos os clubes mantiverem >= cota mínima.
+          const highRuleCounts = new Map<string, number>();
+          const lowRuleCounts = new Map<string, number>();
+          for (const rule of canonicalRules) {
+            highRuleCounts.set(
+              rule.id,
+              strongList.filter((e) => doesPlayerMatchRule(e.player.overall, rule))
+                .length,
+            );
+            lowRuleCounts.set(
+              rule.id,
+              weakList.filter((e) => doesPlayerMatchRule(e.player.overall, rule))
+                .length,
+            );
+          }
+
           for (let i = 0; i < strongList.length; i++) {
             const entryA = strongList[i]!;
             if (entryA.source === "pre_allocated") continue;
+            const ruleA = rulesStructure.valid
+              ? (canonicalRules.find((r) =>
+                  doesPlayerMatchRule(entryA.player.overall, r),
+                ) ?? null)
+              : null;
             const sigA = getMatchingRuleIdsSignature(
               entryA.player.overall,
               canonicalRules,
@@ -886,7 +1126,26 @@ export function simulateBalancedDraft(
                 entryB.player.overall,
                 canonicalRules,
               );
-              if (sigA !== sigB) continue;
+
+              if (sigA !== sigB) {
+                if (!rulesStructure.valid) continue;
+                const ruleB =
+                  canonicalRules.find((r) =>
+                    doesPlayerMatchRule(entryB.player.overall, r),
+                  ) ?? null;
+                if (
+                  ruleA &&
+                  (highRuleCounts.get(ruleA.id) ?? 0) - 1 < ruleA.quantity
+                ) {
+                  continue;
+                }
+                if (
+                  ruleB &&
+                  (lowRuleCounts.get(ruleB.id) ?? 0) - 1 < ruleB.quantity
+                ) {
+                  continue;
+                }
+              }
 
               const nextHighAvg =
                 (high.avg * strongList.length - diff) / strongList.length;
@@ -1053,6 +1312,7 @@ export function simulateBalancedDraft(
     {
       code: "OVERALL_RULES",
       status:
+        rulesStructure.valid &&
         clubResults.length > 0 &&
         (canonicalRules.length === 0 ||
           clubsWithAllOvrRules === clubResults.length)
@@ -1065,8 +1325,13 @@ export function simulateBalancedDraft(
         rulesCount: canonicalRules.length,
       },
       label: "Faixas de Overall",
-      detail:
-        canonicalRules.length === 0
+      detail: !rulesStructure.valid
+        ? rulesStructure.hasDuplicateIds
+          ? "IDs duplicados detectados nas faixas de Overall"
+          : !rulesStructure.isDisjoint
+            ? "Faixas de Overall sobrepostas (devem ser disjuntas)"
+            : "Faixas de Overall fora dos limites válidos (1–99)"
+        : canonicalRules.length === 0
           ? clubResults.length > 0
             ? "Sem restrições de faixa"
             : "Nenhum clube selecionado"

@@ -45,7 +45,7 @@ describe('Federation, FederationMember & FederationInvite Entities', () => {
     });
     expect(priv.isPublic).toBe(false);
     expect(priv.status).toBe('closed');
-    expect(deriveFederationStatus('public', 'draft_only')).toBe('open');
+    expect(deriveFederationStatus('public', 'open_registrations')).toBe('open');
     expect(deriveFederationStatus('request', 'active_season')).toBe('request');
 
     expect(
@@ -75,7 +75,7 @@ describe('Federation, FederationMember & FederationInvite Entities', () => {
     ).toThrow(DomainError);
   });
 
-  it('FED-OPT-01 & FIN-MOE-01: persiste metadados imutáveis do .opt base e moeda na Federation com defaults válidos', () => {
+  it('FED-OPT-01, FIN-MOE-01 & PLT-TIM-01: persiste metadados imutáveis do .opt base, moeda e timezone IANA na Federation com defaults e validação estrita', () => {
     const fed = new Federation(
       {
         ownerId: 'user-1',
@@ -103,6 +103,75 @@ describe('Federation, FederationMember & FederationInvite Entities', () => {
     expect(fed.baseOptSha256).toBe('a'.repeat(64));
     expect(fed.currencySymbol).toBe('R$');
     expect(fed.currencyPreset).toBe('BRL');
+    expect(fed.timezone).toBe('America/Sao_Paulo');
+
+    const customTzFed = new Federation({
+      ownerId: 'user-1',
+      name: 'Liga Portugal',
+      slug: 'liga-portugal',
+      visibility: 'public',
+      status: 'open',
+      timezone: 'Europe/Lisbon',
+      clubAssignmentMode: 'self_pick',
+      clubAssignmentPolicy: DEFAULT_POLICY,
+    });
+    expect(customTzFed.timezone).toBe('Europe/Lisbon');
+
+    expect(
+      () =>
+        new Federation({
+          ownerId: 'user-1',
+          name: 'Liga Timezone Inválido',
+          slug: 'liga-tz-invalido',
+          visibility: 'public',
+          status: 'open',
+          timezone: 'America/Sao Paulo!',
+          clubAssignmentMode: 'self_pick',
+          clubAssignmentPolicy: DEFAULT_POLICY,
+        }),
+    ).toThrow(DomainError);
+
+    expect(
+      () =>
+        new Federation({
+          ownerId: 'user-1',
+          name: 'Liga Timezone Inexistente',
+          slug: 'liga-tz-inexistente',
+          visibility: 'public',
+          status: 'open',
+          timezone: 'Foo/Bar',
+          clubAssignmentMode: 'self_pick',
+          clubAssignmentPolicy: DEFAULT_POLICY,
+        }),
+    ).toThrow(DomainError);
+
+    expect(
+      () =>
+        new Federation({
+          ownerId: 'user-1',
+          name: 'Liga Moeda Preset Inválido',
+          slug: 'liga-preset-invalido',
+          visibility: 'public',
+          status: 'open',
+          currencyPreset: 'BTC',
+          clubAssignmentMode: 'self_pick',
+          clubAssignmentPolicy: DEFAULT_POLICY,
+        }),
+    ).toThrow(DomainError);
+
+    expect(
+      () =>
+        new Federation({
+          ownerId: 'user-1',
+          name: 'Liga Símbolo Longo',
+          slug: 'liga-simbolo-longo',
+          visibility: 'public',
+          status: 'open',
+          currencySymbol: '12345678901',
+          clubAssignmentMode: 'self_pick',
+          clubAssignmentPolicy: DEFAULT_POLICY,
+        }),
+    ).toThrow(DomainError);
 
     expect(
       () =>

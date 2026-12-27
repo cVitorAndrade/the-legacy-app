@@ -13,7 +13,7 @@ describe('Season Entity', () => {
     draftConfig: {},
   };
 
-  it('deriva status draft para open_registrations/draft_only e active para active_season', () => {
+  it('FED-CAD-01: deriva status draft para open_registrations, active para active_season e rejeita launchMode inválido (ex.: draft_only)', () => {
     const s1 = new Season(baseProps, 'season-1');
     expect(s1.id).toBe('season-1');
     expect(s1.status).toBe('draft');
@@ -21,6 +21,14 @@ describe('Season Entity', () => {
 
     const s2 = new Season({ ...baseProps, launchMode: 'active_season' });
     expect(s2.status).toBe('active');
+
+    expect(
+      () =>
+        new Season({
+          ...baseProps,
+          launchMode: 'draft_only' as unknown as 'open_registrations',
+        }),
+    ).toThrow(DomainError);
   });
 
   it('rejeita federationId vazio, nome curto/longo, number <= 0 ou rulesVersion <= 0', () => {

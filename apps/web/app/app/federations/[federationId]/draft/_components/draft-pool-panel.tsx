@@ -12,9 +12,10 @@ import {
 } from "lucide-react";
 import {
   DRAFT_SURPLUS_LABELS,
-  computeOpeningBidByOvr,
+  computeOpeningAuctionBid,
   formatDraftCurrency,
   formatDraftRuleViolation,
+  resolveRoomOpeningBidPolicy,
   type DraftPlayer,
   type DraftRoomState,
 } from "@repo/draft-core";
@@ -252,10 +253,9 @@ export function DraftPoolPanel({
                 : null;
               const openingBid =
                 isAuctionMode && !isCompleted
-                  ? computeOpeningBidByOvr(
+                  ? computeOpeningAuctionBid(
                       player.overall,
-                      roomState.config.openingBidByOvrReference,
-                      roomState.config.minReservePerRemainingSlot,
+                      resolveRoomOpeningBidPolicy(roomState.config).policy,
                     )
                   : null;
               const isPendingThisPlayer = pendingAction?.playerId === player.id;

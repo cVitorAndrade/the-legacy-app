@@ -1,9 +1,14 @@
 import {
+  MAX_OVR,
   MAX_SQUAD_SIZE,
   MIN_CLUBS,
+  MIN_OVR,
   MIN_SQUAD_SIZE,
+  formatOverallDecimal,
   resolvePes6PositionCategory,
+  type OvrReferenceValueTier,
   type Pes6PositionCategory,
+  type SurplusPolicy,
 } from "@repo/contracts";
 
 export type PositionCategory = Pes6PositionCategory;
@@ -14,6 +19,8 @@ export const DRAFT_CONFIG_VERSION = 1;
 export const MIN_DRAFT_CLUBS = MIN_CLUBS;
 export const MIN_SQUAD_PLAYERS = MIN_SQUAD_SIZE;
 export const MAX_SQUAD_PLAYERS = MAX_SQUAD_SIZE;
+export const MIN_DRAFT_OVR = MIN_OVR;
+export const MAX_DRAFT_OVR = MAX_OVR;
 export const RECOMMENDED_DRAFT_SURPLUS = 20;
 export const DEFAULT_DRAFT_SEED = "LEGACY-2026-01";
 export const MAX_DRAFT_SEED_LENGTH = 40;
@@ -25,6 +32,28 @@ export const MAX_OVR_SPREAD_TENTHS = 50; // 5.0 OVR
 export const MIN_POST_DEPLOY_REROLLS = 0;
 export const MAX_POST_DEPLOY_REROLLS = 10;
 export const DRAFT_MAX_SHORTLIST_LENGTH = 60;
+
+// Regra: DRF-CFG-01, FIN-VAL-01, DRF-FIN-01 (A14-01)
+export type OpeningBidMode = "fixed" | "ovr_reference_pct";
+export const DEFAULT_OPENING_BID_MODE: OpeningBidMode = "fixed";
+export const DEFAULT_FIXED_OPENING_BID = 1_000_000;
+export const DEFAULT_OPENING_BID_OVR_PERCENT = 50;
+export const MIN_OPENING_BID_OVR_PERCENT = 10;
+export const MAX_OPENING_BID_OVR_PERCENT = 100;
+export const DEFAULT_MIN_BID_INCREMENT = 500_000;
+export const DEFAULT_AUCTION_LOT_TIMER_SECONDS = 45;
+export const DEFAULT_AUCTION_ANTI_SNIPING_WINDOW_SEC = 10;
+export const DEFAULT_AUCTION_ANTI_SNIPING_EXTENSION_SEC = 15;
+
+export interface OpeningAuctionPricingPolicy {
+  openingBidMode: OpeningBidMode;
+  /** Piso fixo de lance inicial (estritamente inteiro >= 1 no Leilão de Abertura — FIN-LED-03). */
+  fixedOpeningBid: number;
+  /** Fator percentual inteiro (10..100, default 50) aplicado sobre ovrReferenceValueTiers. */
+  openingBidOvrPercent?: number;
+  ovrReferenceValueEnabled: boolean;
+  ovrReferenceValueTiers?: readonly OvrReferenceValueTier[];
+}
 
 /**
  * Resolve a categoria tática de uma posição do PES 6 de forma pura (sem fallback silencioso).
@@ -67,6 +96,8 @@ export interface DraftClub {
   name: string;
   abbreviation: string;
   logoUrl: string;
+  /** Vínculo explícito à divisão (CMP-DIV-01, T01-04, T01-05). */
+  divisionId?: string;
 }
 
 export interface DraftPlayer {
@@ -90,12 +121,13 @@ export type DraftClubOrderMode = "random_seed" | "manual" | "by_division";
 
 export type DraftDivisionPriority = "lower_first" | "top_first";
 
-export type DraftSurplusPolicy = "auction_pool" | "free_agents" | "excluded";
+// Regra: DRF-CFG-01, MKT-TRF-02 (A11-03, A14-18)
+export type DraftSurplusPolicy = SurplusPolicy;
 
+// Regra: DRF-TMO-01 (A11-03, A14-16 — removido skip_turn)
 export type DraftTimeoutPolicy =
   | "auto_pick_best_fit"
-  | "auto_pick_random_fit"
-  | "skip_turn";
+  | "auto_pick_random_fit";
 
 export type DraftSectionId =
   | "step5-mode-execution"
@@ -119,6 +151,8 @@ export interface DraftDivisionContext {
   divisionLevel: number;
   clubsCount: number;
   color: string;
+  /** Lista explícita e ordenada de clubes pertencentes a esta divisão (CMP-DIV-01, T01-04/05). */
+  clubIds?: readonly string[];
 }
 
 export interface DraftSetupContext {
@@ -150,9 +184,15 @@ export interface DraftConfig {
   /** Regras de turno (modos interativos) */
   pickTimerSeconds: number;
   timeoutPolicy: DraftTimeoutPolicy;
-  pauseTimerOutsideHours: boolean;
-  allowPickTrading: boolean;
   openingBidByOvrReference: boolean;
+  /** Parâmetros do Leilão de Abertura (DRF-CFG-01, FIN-VAL-01, A14-01) */
+  openingBidMode?: OpeningBidMode;
+  fixedOpeningBid?: number;
+  openingBidOvrPercent?: number;
+  minBidIncrement?: number;
+  auctionLotTimerSeconds?: number;
+  auctionAntiSnipingWindowSec?: number;
+  auctionAntiSnipingExtensionSec?: number;
 }
 
 export type DraftedPlayerSource = "pre_allocated" | "drawn";
@@ -274,23 +314,22 @@ export const DRAFT_DIVISION_PRIORITY_LABELS: Record<
 };
 
 export const DRAFT_SURPLUS_LABELS: Record<DraftSurplusPolicy, string> = {
-  auction_pool: "Pool de Leilão",
   free_agents: "Agentes Livres",
-  excluded: "Fora da Temporada",
+  admin_pool: "Pool do Admin",
 };
 
 export const DRAFT_TIMEOUT_LABELS: Record<DraftTimeoutPolicy, string> = {
   auto_pick_best_fit: "Auto-pick (Melhor OVR)",
   auto_pick_random_fit: "Auto-pick Aleatório",
-  skip_turn: "Pular Turno",
 };
 
 export function formatOvrSpread(tenths: number): string {
   return (tenths / 10).toFixed(1).replace(".", ",");
 }
 
+// Regra: SQD-OVR-01, T01-07 — médias de OVR padronizadas em 1 casa decimal
 export function formatOvrAverage(value: number): string {
-  return value.toFixed(2).replace(".", ",");
+  return formatOverallDecimal(value);
 }
 
 export function createInitialDraftConfig(
@@ -307,12 +346,17 @@ export function createInitialDraftConfig(
     clubOrderMode: "random_seed",
     divisionPriority: "lower_first",
     manualClubOrder: [...selectedClubIds],
-    surplusPolicy: "auction_pool",
+    surplusPolicy: "free_agents",
     seed: DEFAULT_DRAFT_SEED,
     pickTimerSeconds: 120,
     timeoutPolicy: "auto_pick_best_fit",
-    pauseTimerOutsideHours: true,
-    allowPickTrading: false,
-    openingBidByOvrReference: true,
+    openingBidByOvrReference: false,
+    openingBidMode: DEFAULT_OPENING_BID_MODE,
+    fixedOpeningBid: DEFAULT_FIXED_OPENING_BID,
+    openingBidOvrPercent: DEFAULT_OPENING_BID_OVR_PERCENT,
+    minBidIncrement: DEFAULT_MIN_BID_INCREMENT,
+    auctionLotTimerSeconds: DEFAULT_AUCTION_LOT_TIMER_SECONDS,
+    auctionAntiSnipingWindowSec: DEFAULT_AUCTION_ANTI_SNIPING_WINDOW_SEC,
+    auctionAntiSnipingExtensionSec: DEFAULT_AUCTION_ANTI_SNIPING_EXTENSION_SEC,
   };
 }

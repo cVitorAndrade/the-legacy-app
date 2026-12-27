@@ -1,6 +1,12 @@
-import { formatCompactCurrency } from "@repo/contracts";
+import {
+  MAX_OVR,
+  MIN_OVR,
+  formatCompactCurrency,
+  type OvrReferenceValueTier,
+} from "@repo/contracts";
 import {
   checkInitialDraftSetupFeasibility,
+  computeOpeningAuctionBid,
   createDraftFeasibilityEvaluator,
   type DraftFeasibilityEvaluator,
   type DraftFeasibilityWitness,
@@ -15,7 +21,13 @@ import {
   simulateBalancedDraft,
 } from "./draft-engine";
 import {
+  DEFAULT_AUCTION_ANTI_SNIPING_EXTENSION_SEC,
+  DEFAULT_AUCTION_ANTI_SNIPING_WINDOW_SEC,
+  DEFAULT_AUCTION_LOT_TIMER_SECONDS,
   DEFAULT_DRAFT_SEED,
+  DEFAULT_FIXED_OPENING_BID,
+  DEFAULT_MIN_BID_INCREMENT,
+  DEFAULT_OPENING_BID_OVR_PERCENT,
   DRAFT_CONFIG_VERSION,
   DRAFT_ENGINE_VERSION,
   formatOvrAverage,
@@ -36,6 +48,8 @@ import {
   type DraftSimulationResult,
   type DraftSurplusPolicy,
   type DraftTimeoutPolicy,
+  type OpeningAuctionPricingPolicy,
+  type OpeningBidMode,
 } from "./draft-types";
 
 export type DraftRoomViewTab = "live" | "board" | "rosters" | "audit";
@@ -103,6 +117,12 @@ export interface DraftRoomConfigSnapshot {
   maxPostDeployRerolls: number;
   currencySymbol: string;
   openingBidByOvrReference: boolean;
+  /** Contrato canônico FIN-VAL-01 / DRF-FIN-01 (A14-01) */
+  openingBidMode?: OpeningBidMode;
+  fixedOpeningBid?: number;
+  openingBidOvrPercent?: number;
+  ovrReferenceValueEnabled?: boolean;
+  ovrReferenceValueTiers?: OvrReferenceValueTier[];
   minBidIncrement: number;
   minReservePerRemainingSlot: number;
   auctionLotTimerSeconds: number;
@@ -381,11 +401,62 @@ const CATEGORY_TO_COUNT_FIELD: Record<
   FWD: "forwards",
 };
 
-const DEFAULT_AUCTION_LOT_TIMER_SECONDS = 45;
-const DEFAULT_AUCTION_ANTI_SNIPING_WINDOW_SEC = 10;
-const DEFAULT_AUCTION_ANTI_SNIPING_EXTENSION_SEC = 15;
-const DEFAULT_MIN_BID_INCREMENT = 500_000;
-const DEFAULT_MIN_RESERVE_PER_SLOT = 1_000_000;
+const DEFAULT_MIN_RESERVE_PER_SLOT = DEFAULT_FIXED_OPENING_BID;
+
+/**
+ * Resolve a política canônica de precificação do Leilão de Abertura a partir do snapshot da sala.
+ * Regra: FIN-VAL-01, DRF-FIN-01 (A14-01) — sem qualquer tabela hardcoded oculta.
+ */
+export function resolveRoomOpeningBidPolicy(
+  config: Pick<
+    DraftRoomConfigSnapshot,
+    | "openingBidMode"
+    | "fixedOpeningBid"
+    | "openingBidOvrPercent"
+    | "ovrReferenceValueEnabled"
+    | "ovrReferenceValueTiers"
+    | "openingBidByOvrReference"
+    | "minReservePerRemainingSlot"
+  >,
+): {
+  policy: OpeningAuctionPricingPolicy;
+  useOvrReferencePricing: boolean;
+  effectiveFloorPerSlot: number;
+} {
+  const fixedFloor = Math.max(
+    1,
+    Math.trunc(
+      config.fixedOpeningBid ??
+        config.minReservePerRemainingSlot ??
+        DEFAULT_MIN_RESERVE_PER_SLOT,
+    ),
+  );
+  const tiers = config.ovrReferenceValueTiers ?? [];
+  const hasActiveTable =
+    config.ovrReferenceValueEnabled === true && tiers.length > 0;
+
+  const requestedMode: OpeningBidMode =
+    config.openingBidMode ??
+    (config.openingBidByOvrReference && hasActiveTable
+      ? "ovr_reference_pct"
+      : "fixed");
+
+  const useOvrReferencePricing =
+    requestedMode === "ovr_reference_pct" && hasActiveTable;
+
+  return {
+    policy: {
+      openingBidMode: useOvrReferencePricing ? "ovr_reference_pct" : "fixed",
+      fixedOpeningBid: fixedFloor,
+      openingBidOvrPercent:
+        config.openingBidOvrPercent ?? DEFAULT_OPENING_BID_OVR_PERCENT,
+      ovrReferenceValueEnabled: hasActiveTable,
+      ovrReferenceValueTiers: tiers,
+    },
+    useOvrReferencePricing,
+    effectiveFloorPerSlot: useOvrReferencePricing ? 1 : fixedFloor,
+  };
+}
 
 export function isDraftRoomViewTab(
   value: string | null | undefined,
@@ -450,21 +521,34 @@ export function getTotalTargetPlayers(counts: DraftPositionCounts): number {
   );
 }
 
+/**
+ * Regra: FIN-VAL-01, DRF-FIN-01, FIN-LED-03 (A08-03, A14-01) — calcula o lance inicial
+ * sem qualquer tabela hardcoded (`1M..14M` removida).
+ * Quando `useOvrReference === true` e `ovrReferenceOptions` traz a tabela ativa da temporada,
+ * aplica `openingBidOvrPercent` (`10..100`, default `50`) em BigInt (`half_up`) com mínimo `>= 1`.
+ * Caso contrário, retorna estritamente o piso fixo `>= 1`.
+ */
 export function computeOpeningBidByOvr(
   overall: number,
   useOvrReference: boolean,
   minReservePerSlot: number = DEFAULT_MIN_RESERVE_PER_SLOT,
+  ovrReferenceOptions?: {
+    ovrReferenceValueEnabled?: boolean;
+    ovrReferenceValueTiers?: readonly OvrReferenceValueTier[];
+    openingBidOvrPercent?: number;
+  },
 ): number {
   const safeFloor = Math.max(1, Math.trunc(minReservePerSlot));
-  if (!useOvrReference) {
-    return safeFloor;
-  }
-  if (overall >= 95) return 14_000_000;
-  if (overall >= 90) return 10_000_000;
-  if (overall >= 85) return 6_500_000;
-  if (overall >= 80) return 3_500_000;
-  if (overall >= 75) return 2_000_000;
-  return 1_000_000;
+  return computeOpeningAuctionBid(overall, {
+    openingBidMode: useOvrReference ? "ovr_reference_pct" : "fixed",
+    fixedOpeningBid: safeFloor,
+    openingBidOvrPercent:
+      ovrReferenceOptions?.openingBidOvrPercent ??
+      DEFAULT_OPENING_BID_OVR_PERCENT,
+    ovrReferenceValueEnabled:
+      ovrReferenceOptions?.ovrReferenceValueEnabled ?? false,
+    ovrReferenceValueTiers: ovrReferenceOptions?.ovrReferenceValueTiers,
+  });
 }
 
 export function formatDraftCountdown(remainingMs: number): string {
@@ -933,17 +1017,53 @@ export function deriveFeasibleCatalogDraftRules(
   };
 
   const totalTarget = getTotalTargetPlayers(positionCounts);
-  const bandTemplates: ReadonlyArray<{
+
+  // Regra: SQD-OVR-01, Premissa #10 (T01-09) — sem piso fixo 70; adapta faixas sobre 1..99 reais da pool
+  const validOveralls = pool
+    .filter((player) => resolveDraftPositionCategory(player.position) !== null)
+    .map((player) => Math.min(MAX_OVR, Math.max(MIN_OVR, Math.trunc(player.overall))))
+    .sort((a, b) => a - b);
+
+  const minPoolOvr = validOveralls[0] ?? MIN_OVR;
+  const maxPoolOvr = validOveralls[validOveralls.length - 1] ?? MAX_OVR;
+
+  let bandTemplates: Array<{
     id: string;
     min: number;
     max: number;
     desired: number;
-  }> = [
-    { id: "ovr-elite", min: 90, max: 99, desired: safeClubs <= 8 ? 2 : 1 },
-    { id: "ovr-great", min: 85, max: 89, desired: safeClubs <= 8 ? 3 : 2 },
-    { id: "ovr-good", min: 80, max: 84, desired: safeClubs <= 8 ? 3 : 2 },
-    { id: "ovr-common", min: 70, max: 79, desired: safeClubs <= 8 ? 4 : 3 },
-  ];
+  }>;
+
+  if (maxPoolOvr >= 75) {
+    const lowFloor = minPoolOvr < 70 ? minPoolOvr : 70;
+    bandTemplates = [
+      { id: "ovr-elite", min: 90, max: MAX_OVR, desired: safeClubs <= 8 ? 2 : 1 },
+      { id: "ovr-great", min: 85, max: 89, desired: safeClubs <= 8 ? 3 : 2 },
+      { id: "ovr-good", min: 80, max: 84, desired: safeClubs <= 8 ? 3 : 2 },
+      { id: "ovr-common", min: lowFloor, max: 79, desired: safeClubs <= 8 ? 4 : 3 },
+    ];
+  } else if (validOveralls.length > 0 && maxPoolOvr > minPoolOvr) {
+    // Pool customizada abaixo de 75 OVR (ex.: liga amadora 40..68): gera faixas disjuntas por quantis reais
+    const q75 = validOveralls[Math.floor(validOveralls.length * 0.75)]!;
+    const q40 = validOveralls[Math.floor(validOveralls.length * 0.4)]!;
+    const rawBands: Array<{ id: string; min: number; max: number; desired: number }> = [];
+    if (q75 > q40 && q40 > minPoolOvr) {
+      rawBands.push(
+        { id: "ovr-tier-high", min: q75, max: maxPoolOvr, desired: safeClubs <= 8 ? 2 : 1 },
+        { id: "ovr-tier-mid", min: q40, max: q75 - 1, desired: safeClubs <= 8 ? 3 : 2 },
+        { id: "ovr-tier-base", min: minPoolOvr, max: q40 - 1, desired: safeClubs <= 8 ? 3 : 2 },
+      );
+    } else {
+      const split = Math.max(minPoolOvr + 1, Math.ceil((minPoolOvr + maxPoolOvr) / 2));
+      rawBands.push(
+        { id: "ovr-tier-high", min: split, max: maxPoolOvr, desired: safeClubs <= 8 ? 2 : 1 },
+        { id: "ovr-tier-base", min: minPoolOvr, max: split - 1, desired: safeClubs <= 8 ? 3 : 2 },
+      );
+    }
+    bandTemplates = rawBands.filter((b) => b.min <= b.max);
+  } else {
+    bandTemplates = [];
+  }
 
   const overallRules: DraftOverallRule[] = [];
   let assignedBandSlots = 0;
@@ -1060,6 +1180,7 @@ export function getDraftRoomFeasibilityEvaluator(
   if (cached) return cached;
 
   const draftedIds = new Set(state.picks.map((pick) => pick.playerId));
+  const { policy: pricingPolicy } = resolveRoomOpeningBidPolicy(state.config);
   const availablePool: FeasibilityPlayerInput[] = [];
   for (const player of state.pool) {
     if (draftedIds.has(player.id)) continue;
@@ -1069,11 +1190,7 @@ export function getDraftRoomFeasibilityEvaluator(
       id: player.id,
       category,
       overall: player.overall,
-      openingBid: computeOpeningBidByOvr(
-        player.overall,
-        state.config.openingBidByOvrReference,
-        state.config.minReservePerRemainingSlot,
-      ),
+      openingBid: computeOpeningAuctionBid(player.overall, pricingPolicy),
     });
   }
 
@@ -1139,21 +1256,13 @@ export function computeClubMaxAllowedBid(
     0,
     totalTarget - (clubPicksCount + 1),
   );
-  const floorPerSlot = state.config.openingBidByOvrReference
-    ? state.config.minReservePerRemainingSlot
-    : Math.max(
-        state.config.minReservePerRemainingSlot,
-        computeOpeningBidByOvr(
-          70,
-          false,
-          state.config.minReservePerRemainingSlot,
-        ),
-      );
-  const flatReserve = remainingAfterThisPick * floorPerSlot;
+  const { useOvrReferencePricing, effectiveFloorPerSlot } =
+    resolveRoomOpeningBidPolicy(state.config);
+  const flatReserve = remainingAfterThisPick * effectiveFloorPerSlot;
 
   if (
     state.config.draftMode !== "opening_auction" ||
-    !state.config.openingBidByOvrReference ||
+    !useOvrReferencePricing ||
     remainingAfterThisPick === 0
   ) {
     return Math.max(0, club.remainingBudget - flatReserve);
@@ -1164,11 +1273,11 @@ export function computeClubMaxAllowedBid(
     ? evaluator.computeClubMinReserveAfterPick(
         club.id,
         candidatePlayer,
-        state.config.minReservePerRemainingSlot,
+        effectiveFloorPerSlot,
       )
     : evaluator.computeClubMinReserveAfterOneBestSlot(
         club.id,
-        state.config.minReservePerRemainingSlot,
+        effectiveFloorPerSlot,
       );
 
   const effectiveReserve = Math.max(flatReserve, dynamicReserve ?? flatReserve);
@@ -1420,16 +1529,21 @@ export function validateDraftPick(
         }
       }
 
-      // Regra: DRF-OVR-01, DRF-VIA-01
+      // Regra: DRF-OVR-01, DRF-VIA-01, FIN-VAL-01
+      const {
+        policy: pricingPolicy,
+        useOvrReferencePricing,
+        effectiveFloorPerSlot,
+      } = resolveRoomOpeningBidPolicy(state.config);
+      const openingBid = computeOpeningAuctionBid(
+        player.overall,
+        pricingPolicy,
+      );
       const feasibilityPlayer: FeasibilityPlayerInput = {
         id: player.id,
         category,
         overall: player.overall,
-        openingBid: computeOpeningBidByOvr(
-          player.overall,
-          state.config.openingBidByOvrReference,
-          state.config.minReservePerRemainingSlot,
-        ),
+        openingBid,
       };
 
       if (
@@ -1495,19 +1609,14 @@ export function validateDraftPick(
         clubPicks.length < totalTarget &&
         posCounts[category] < posLimit
       ) {
-        const openingBid = computeOpeningBidByOvr(
-          player.overall,
-          state.config.openingBidByOvrReference,
-          state.config.minReservePerRemainingSlot,
-        );
         const evaluator = getDraftRoomFeasibilityEvaluator(state);
         const budgetCheck = evaluator.checkAuctionBudgetAfterWin({
           clubId: club.id,
           player: feasibilityPlayer,
           bidAmount: openingBid,
           budgetsByClubId: buildBudgetsMap(state),
-          minReservePerSlot: state.config.minReservePerRemainingSlot,
-          useOvrReferenceOpeningBid: state.config.openingBidByOvrReference,
+          minReservePerSlot: effectiveFloorPerSlot,
+          useOvrReferenceOpeningBid: useOvrReferencePricing,
         });
         if (!budgetCheck.clubAffordable) {
           violations.push({
@@ -1759,15 +1868,16 @@ export function validateOpeningAuctionBid(
         }
       }
 
+      const {
+        policy: pricingPolicy,
+        useOvrReferencePricing,
+        effectiveFloorPerSlot,
+      } = resolveRoomOpeningBidPolicy(state.config);
       const lotFeasibilityPlayer: FeasibilityPlayerInput = {
         id: lot.playerId,
         category: lot.category,
         overall: lot.overall,
-        openingBid: computeOpeningBidByOvr(
-          lot.overall,
-          state.config.openingBidByOvrReference,
-          state.config.minReservePerRemainingSlot,
-        ),
+        openingBid: computeOpeningAuctionBid(lot.overall, pricingPolicy),
       };
 
       const evaluator = getDraftRoomFeasibilityEvaluator(state);
@@ -1831,8 +1941,8 @@ export function validateOpeningAuctionBid(
           player: lotFeasibilityPlayer,
           bidAmount: amount,
           budgetsByClubId: buildBudgetsMap(state),
-          minReservePerSlot: state.config.minReservePerRemainingSlot,
-          useOvrReferenceOpeningBid: state.config.openingBidByOvrReference,
+          minReservePerSlot: effectiveFloorPerSlot,
+          useOvrReferenceOpeningBid: useOvrReferencePricing,
         });
         if (!budgetCheck.clubAffordable) {
           violations.push({
@@ -1878,18 +1988,23 @@ export function validateOpeningAuctionBid(
 function buildDraftSetupContextFromState(
   state: Pick<DraftRoomState, "clubs" | "pool" | "preAllocations" | "config">,
 ): DraftSetupContext {
-  const divisionsMap = new Map<string, DraftDivisionContext>();
+  // Regra: CMP-DIV-01, T01-05 — preserva divisionId e clubIds explícitos (sem fatiamento posicional)
+  const divisionsMap = new Map<string, DraftDivisionContext & { clubIds: string[] }>();
   for (const club of state.clubs) {
-    if (!divisionsMap.has(club.divisionId)) {
+    const existing = divisionsMap.get(club.divisionId);
+    if (!existing) {
       divisionsMap.set(club.divisionId, {
         id: club.divisionId,
         name: club.divisionName,
         acronym: `D${club.divisionLevel}`,
         divisionLevel: club.divisionLevel,
-        clubsCount: state.clubs.filter((c) => c.divisionId === club.divisionId)
-          .length,
+        clubsCount: 1,
         color: "",
+        clubIds: [club.id],
       });
+    } else {
+      existing.clubsCount += 1;
+      existing.clubIds.push(club.id);
     }
   }
 
@@ -1901,6 +2016,7 @@ function buildDraftSetupContextFromState(
       name: club.name,
       abbreviation: club.abbreviation,
       logoUrl: club.logoUrl,
+      divisionId: club.divisionId,
     })),
     selectedPlayers: state.pool,
     overallRules: state.config.overallRules,
@@ -1930,9 +2046,14 @@ function buildDraftConfigForSimulator(
     seed: config.seed,
     pickTimerSeconds: config.pickTimerSeconds,
     timeoutPolicy: config.timeoutPolicy,
-    pauseTimerOutsideHours: false,
-    allowPickTrading: false,
     openingBidByOvrReference: config.openingBidByOvrReference,
+    openingBidMode: config.openingBidMode,
+    fixedOpeningBid: config.fixedOpeningBid,
+    openingBidOvrPercent: config.openingBidOvrPercent,
+    minBidIncrement: config.minBidIncrement,
+    auctionLotTimerSeconds: config.auctionLotTimerSeconds,
+    auctionAntiSnipingWindowSec: config.auctionAntiSnipingWindowSec,
+    auctionAntiSnipingExtensionSec: config.auctionAntiSnipingExtensionSec,
   };
 }
 
@@ -2413,17 +2534,14 @@ export function submitDraftPick(
 
   // Propaga a testemunha já comprovada para o próximo estado (garantia indutiva O(1))
   if (!advanced.isCompleted) {
+    const { policy: pricingPolicy } = resolveRoomOpeningBidPolicy(state.config);
     const nextWitness = getDraftRoomFeasibilityEvaluator(
       state,
     ).checkHypotheticalPick(clubId, {
       id: player.id,
       category,
       overall: player.overall,
-      openingBid: computeOpeningBidByOvr(
-        player.overall,
-        state.config.openingBidByOvrReference,
-        state.config.minReservePerRemainingSlot,
-      ),
+      openingBid: computeOpeningAuctionBid(player.overall, pricingPolicy),
     }).witness;
     if (nextWitness) {
       seededWitnessCache.set(nextState, nextWitness);
@@ -2440,43 +2558,78 @@ export function submitDraftPick(
   };
 }
 
+export interface AuctionNominationValidationResult {
+  valid: boolean;
+  openingBid: number;
+  validation: DraftPickValidationResult;
+  code?: string;
+  messageKey?: string;
+  message: string;
+}
+
 /**
- * Nomeia um atleta no turno atual do modo Leilão de Abertura, registrando o lance inicial
- * com validação estrita de valor inteiro.
+ * Regra: DRF-FIN-01, DRF-VAL-01, FIN-VAL-01 (A14-16) — função pura única de validação
+ * de nomeação no Leilão de Abertura (incluindo `openingBidOverride`), consumida pelo
+ * backend (`DraftRoomOrchestratorService`) e por `nominateAuctionPlayer` preservando
+ * o cache `WeakMap` do avaliador 2D.
  */
-export function nominateAuctionPlayer(
+export function validateAuctionNomination(
   state: DraftRoomState,
   input: {
     clubId: string;
     playerId: string;
-    actor: DraftRoomActor;
     openingBidOverride?: number;
     nowMs: number;
+    ignoreTurnCheck?: boolean;
   },
-): DraftActionResult {
-  const { clubId, playerId, actor, openingBidOverride, nowMs } = input;
+): AuctionNominationValidationResult {
+  const { clubId, playerId, openingBidOverride, nowMs, ignoreTurnCheck } =
+    input;
   if (state.config.draftMode !== "opening_auction") {
-    return {
-      ok: false,
+    const violation: DraftRuleViolation = {
       code: "DRAFT_AUCTION_UNSUPPORTED_MODE",
+      severity: "error",
       messageKey: "draft.room.auction_unsupported_mode",
-      state,
+      params: {},
+      path: "draftMode",
+    };
+    return {
+      valid: false,
+      openingBid: 0,
+      code: violation.code,
+      messageKey: violation.messageKey,
+      validation: {
+        valid: false,
+        errors: [violation],
+        warnings: [],
+        violations: [violation],
+        configVersion: state.config.configVersion,
+        evaluatedAtMs: nowMs,
+      },
       message:
         "Nomeações de leilão só são permitidas quando a sala está no modo Leilão de Abertura.",
     };
   }
-  const validation = validateDraftPick(state, { clubId, playerId, nowMs });
+
+  const validation = validateDraftPick(state, {
+    clubId,
+    playerId,
+    nowMs,
+    ignoreTurnCheck,
+  });
 
   const extraErrors: DraftRuleViolation[] = [];
   const club = state.clubs.find((c) => c.id === clubId) ?? null;
   const player = state.pool.find((p) => p.id === playerId) ?? null;
 
+  const {
+    policy: pricingPolicy,
+    useOvrReferencePricing,
+    effectiveFloorPerSlot,
+  } = resolveRoomOpeningBidPolicy(state.config);
+
   let openingBid = player
-    ? computeOpeningBidByOvr(
-        player.overall,
-        state.config.openingBidByOvrReference,
-        state.config.minReservePerRemainingSlot,
-      )
+    ? computeOpeningAuctionBid(player.overall, pricingPolicy)
     : 0;
 
   if (openingBidOverride !== undefined) {
@@ -2516,8 +2669,8 @@ export function nominateAuctionPlayer(
             },
             bidAmount: openingBidOverride,
             budgetsByClubId: buildBudgetsMap(state),
-            minReservePerSlot: state.config.minReservePerRemainingSlot,
-            useOvrReferenceOpeningBid: state.config.openingBidByOvrReference,
+            minReservePerSlot: effectiveFloorPerSlot,
+            useOvrReferenceOpeningBid: useOvrReferencePricing,
           })
         : null;
       const maxAllowed =
@@ -2580,15 +2733,62 @@ export function nominateAuctionPlayer(
     const first = combinedErrors[0];
     const formatted = first ? formatDraftRuleViolation(first) : null;
     return {
-      ok: false,
+      valid: false,
+      openingBid,
       code: first?.code,
       messageKey: first?.messageKey,
-      state,
       validation: combinedValidation,
       message:
         formatted?.detail ?? "Não foi possível nomear este atleta para leilão.",
     };
   }
+
+  return {
+    valid: true,
+    openingBid,
+    validation: combinedValidation,
+    message: "Nomeação válida.",
+  };
+}
+
+/**
+ * Nomeia um atleta no turno atual do modo Leilão de Abertura, registrando o lance inicial
+ * com validação estrita de valor inteiro via `validateAuctionNomination`.
+ */
+export function nominateAuctionPlayer(
+  state: DraftRoomState,
+  input: {
+    clubId: string;
+    playerId: string;
+    actor: DraftRoomActor;
+    openingBidOverride?: number;
+    nowMs: number;
+  },
+): DraftActionResult {
+  const { clubId, playerId, actor, openingBidOverride, nowMs } = input;
+  const check = validateAuctionNomination(state, {
+    clubId,
+    playerId,
+    openingBidOverride,
+    nowMs,
+  });
+
+  const club = state.clubs.find((c) => c.id === clubId) ?? null;
+  const player = state.pool.find((p) => p.id === playerId) ?? null;
+
+  if (!check.valid || !club || !player) {
+    return {
+      ok: false,
+      code: check.code,
+      messageKey: check.messageKey,
+      state,
+      validation: check.validation,
+      message: check.message,
+    };
+  }
+
+  const openingBid = check.openingBid;
+  const combinedValidation = check.validation;
 
   const activeSlot = state.schedule[state.currentSlotIndex]!;
   const category = resolveDraftPositionCategory(player.position)!;
@@ -2751,6 +2951,114 @@ export function placeOpeningAuctionBid(
  * exige sala ao vivo, entrega o jogador ao vencedor, debita saldo inteiro e garante
  * geração de turno substituto caso clubes com vagas ainda restem após pulos de clubes cheios.
  */
+/**
+ * Regra: DRF-QUO-01, DRF-VIA-01, AUC-LIQ-02 (A14-16) — função pura única de avanço
+ * do cronograma de nomeações no modo `opening_auction`.
+ * - Pula slots futuros de clubes que já completaram o elenco;
+ * - Quando os slots pendentes acabam mas há clubes incompletos e pool disponível,
+ *   gera uma nova rodada inteira (`lastRound + 1`) com 1 slot por clube incompleto,
+ *   evitando duplicação do mesmo clube na mesma `roundNumber` no Quadro de Picks.
+ */
+export function advanceOpeningAuctionSchedule(params: {
+  schedule: readonly DraftTurnSlot[];
+  completedSlotIndex: number;
+  pickId: string;
+  clubOrder: readonly string[];
+  targetSquadSize: number;
+  picksCountByClub: ReadonlyMap<string, number>;
+  remainingPoolCount: number;
+}): {
+  nextSchedule: DraftTurnSlot[];
+  nextSlotIndex: number;
+  isCompleted: boolean;
+} {
+  const nextSchedule: DraftTurnSlot[] = params.schedule.map((slot, index) =>
+    index === params.completedSlotIndex
+      ? { ...slot, status: "picked" as const, pickId: params.pickId }
+      : { ...slot },
+  );
+
+  const incompleteClubs = params.clubOrder.filter(
+    (clubId) =>
+      (params.picksCountByClub.get(clubId) ?? 0) < params.targetSquadSize,
+  );
+  if (incompleteClubs.length === 0) {
+    for (let i = params.completedSlotIndex + 1; i < nextSchedule.length; i += 1) {
+      const slot = nextSchedule[i]!;
+      if (slot.status === "pending") {
+        nextSchedule[i] = { ...slot, status: "skipped", pickId: null };
+      }
+    }
+    return {
+      nextSchedule,
+      nextSlotIndex: nextSchedule.length,
+      isCompleted: true,
+    };
+  }
+
+  // Pula automaticamente todos os slots futuros de clubes que já completaram a cota total
+  for (let i = params.completedSlotIndex + 1; i < nextSchedule.length; i += 1) {
+    const candidateSlot = nextSchedule[i]!;
+    if (candidateSlot.status !== "pending") continue;
+    const clubCount = params.picksCountByClub.get(candidateSlot.clubId) ?? 0;
+    if (clubCount >= params.targetSquadSize) {
+      nextSchedule[i] = { ...candidateSlot, status: "skipped", pickId: null };
+    }
+  }
+
+  let nextSlotIndex = -1;
+  for (let i = params.completedSlotIndex + 1; i < nextSchedule.length; i += 1) {
+    if (nextSchedule[i]!.status === "pending") {
+      nextSlotIndex = i;
+      break;
+    }
+  }
+
+  if (nextSlotIndex === -1 && params.remainingPoolCount > 0) {
+    const lastSlot = nextSchedule[nextSchedule.length - 1];
+    const nextRound = (lastSlot?.roundNumber ?? 0) + 1;
+    let nextPickNumber = (lastSlot?.overallPickNumber ?? 0) + 1;
+    nextSlotIndex = nextSchedule.length;
+    let pickInRound = 1;
+
+    for (const clubId of incompleteClubs) {
+      nextSchedule.push({
+        slotIndex: nextSchedule.length,
+        overallPickNumber: nextPickNumber++,
+        roundNumber: nextRound,
+        pickInRound: pickInRound++,
+        clubId,
+        requiredCategory: null,
+        status: "pending",
+        pickId: null,
+      });
+    }
+  }
+
+  if (nextSlotIndex === -1) {
+    return {
+      nextSchedule,
+      nextSlotIndex: nextSchedule.length,
+      isCompleted: true,
+    };
+  }
+
+  nextSchedule[nextSlotIndex] = {
+    ...nextSchedule[nextSlotIndex]!,
+    status: "active",
+  };
+
+  return {
+    nextSchedule,
+    nextSlotIndex,
+    isCompleted: false,
+  };
+}
+
+/**
+ * Liquida o lote ativo do Leilão de Abertura, transferindo o atleta ao maior lance
+ * e avançando o cronograma de nomeações via `advanceOpeningAuctionSchedule`.
+ */
 export function settleOpeningAuctionLot(
   state: DraftRoomState,
   actor: DraftRoomActor,
@@ -2853,67 +3161,32 @@ export function settleOpeningAuctionLot(
 
   const nextPicks = [...state.picks, settledPick];
   const totalTarget = getTotalTargetPlayers(state.config.positionCounts);
-  const incompleteClubs = nextClubs.filter(
-    (club) => getClubPicks(nextPicks, club.id).length < totalTarget,
-  );
-  const allClubsFull = incompleteClubs.length === 0;
-
-  const nextSchedule: DraftTurnSlot[] = state.schedule.map((slot, index) =>
-    index === state.currentSlotIndex
-      ? { ...slot, status: "picked" as const, pickId }
-      : slot,
-  );
-
-  let nextSlotIndex = nextSchedule.length;
-  if (!allClubsFull) {
-    for (let i = state.currentSlotIndex + 1; i < nextSchedule.length; i += 1) {
-      const candidateSlot = nextSchedule[i]!;
-      if (candidateSlot.status !== "pending") continue;
-      const clubCount = getClubPicks(nextPicks, candidateSlot.clubId).length;
-      if (clubCount < totalTarget) {
-        nextSchedule[i] = { ...candidateSlot, status: "active" };
-        nextSlotIndex = i;
-        break;
-      }
-      nextSchedule[i] = { ...candidateSlot, status: "skipped" };
-    }
-
-    // Se todos os slots originais de clubes já cheios foram pulados, mas ainda existem
-    // clubes com vagas abertas e atletas na pool, gera o próximo turno de nomeação
-    // determinístico para completar todos os elencos.
-    const draftedIdsAfter = new Set(nextPicks.map((p) => p.playerId));
-    const hasRemainingPool = state.pool.some((p) => !draftedIdsAfter.has(p.id));
-
-    if (nextSlotIndex >= nextSchedule.length && hasRemainingPool) {
-      const lastSlot = nextSchedule[nextSchedule.length - 1];
-      const lastOrderIdx =
-        nextClubs.find((c) => c.id === lastSlot?.clubId)?.orderIndex ?? -1;
-      const nextClub =
-        incompleteClubs.find((c) => c.orderIndex > lastOrderIdx) ??
-        incompleteClubs[0]!;
-
-      const nextPickNumber = (lastSlot?.overallPickNumber ?? 0) + 1;
-      const nextRound = Math.max(
-        lastSlot?.roundNumber ?? 1,
-        Math.ceil(nextPickNumber / Math.max(1, nextClubs.length)),
-      );
-
-      const extraSlot: DraftTurnSlot = {
-        slotIndex: nextSchedule.length,
-        overallPickNumber: nextPickNumber,
-        roundNumber: nextRound,
-        pickInRound: ((nextPickNumber - 1) % Math.max(1, nextClubs.length)) + 1,
-        clubId: nextClub.id,
-        requiredCategory: null,
-        status: "active",
-        pickId: null,
-      };
-      nextSchedule.push(extraSlot);
-      nextSlotIndex = extraSlot.slotIndex;
-    }
+  const picksCountByClub = new Map<string, number>();
+  for (const club of nextClubs) {
+    picksCountByClub.set(club.id, getClubPicks(nextPicks, club.id).length);
   }
+  const draftedIdsAfter = new Set(nextPicks.map((p) => p.playerId));
+  const remainingPoolCount = state.pool.filter(
+    (p) => !draftedIdsAfter.has(p.id),
+  ).length;
 
-  const isCompleted = allClubsFull || nextSlotIndex >= nextSchedule.length;
+  const clubOrder = [...nextClubs]
+    .sort((a, b) => a.orderIndex - b.orderIndex)
+    .map((club) => club.id);
+
+  const advancedSchedule = advanceOpeningAuctionSchedule({
+    schedule: state.schedule,
+    completedSlotIndex: state.currentSlotIndex,
+    pickId,
+    clubOrder,
+    targetSquadSize: totalTarget,
+    picksCountByClub,
+    remainingPoolCount,
+  });
+
+  const nextSchedule = advancedSchedule.nextSchedule;
+  const nextSlotIndex = advancedSchedule.nextSlotIndex;
+  const isCompleted = advancedSchedule.isCompleted;
 
   const nextShortlists: Record<string, string[]> = {};
   for (const [cid, list] of Object.entries(state.shortlistsByClubId)) {
@@ -2968,17 +3241,14 @@ export function settleOpeningAuctionLot(
   };
 
   if (!isCompleted) {
+    const { policy: pricingPolicy } = resolveRoomOpeningBidPolicy(state.config);
     const nextWitness = getDraftRoomFeasibilityEvaluator(
       state,
     ).checkHypotheticalPick(winnerClub.id, {
       id: lot.playerId,
       category: lot.category,
       overall: lot.overall,
-      openingBid: computeOpeningBidByOvr(
-        lot.overall,
-        state.config.openingBidByOvrReference,
-        state.config.minReservePerRemainingSlot,
-      ),
+      openingBid: computeOpeningAuctionBid(lot.overall, pricingPolicy),
     }).witness;
     if (nextWitness) {
       seededWitnessCache.set(nextState, nextWitness);
@@ -3149,8 +3419,7 @@ export function resolveTurnTimeout(
 
   const activeClub = state.clubs.find((c) => c.id === activeSlot.clubId);
 
-  // Mantém auto-pick garantido ao esgotar o relógio (inclusive quando a política
-  // configurada é `skip_turn`), evitando elencos incompletos ou cotas abertas ao final.
+  // Regra: DRF-TMO-01 — auto-pick garantido ao esgotar o relógio (auto_pick_best_fit | auto_pick_random_fit)
   const candidate = selectAutoPickCandidate(
     state,
     activeSlot.clubId,
@@ -3556,16 +3825,16 @@ export function computeClubDraftSummaries(
     );
     const rulesDone = overallRuleCompliance.every((rule) => rule.satisfied);
 
+    const { policy: pricingPolicy } = resolveRoomOpeningBidPolicy(state.config);
     const activeLotPlayer: FeasibilityPlayerInput | undefined =
       state.config.draftMode === "opening_auction" && state.activeAuction
         ? {
             id: state.activeAuction.playerId,
             category: state.activeAuction.category,
             overall: state.activeAuction.overall,
-            openingBid: computeOpeningBidByOvr(
+            openingBid: computeOpeningAuctionBid(
               state.activeAuction.overall,
-              state.config.openingBidByOvrReference,
-              state.config.minReservePerRemainingSlot,
+              pricingPolicy,
             ),
           }
         : undefined;

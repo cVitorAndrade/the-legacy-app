@@ -62,7 +62,7 @@ describe('CreateSeasonUseCase', () => {
         federationId: 'fed-1',
         number: 0,
         name: 'Temporada 00',
-        launchMode: 'draft_only',
+        launchMode: 'open_registrations',
         rulesVersion: 1,
         setupConfig: {},
         financesConfig: {},

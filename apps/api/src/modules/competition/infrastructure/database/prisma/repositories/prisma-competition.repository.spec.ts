@@ -116,11 +116,26 @@ describe('PrismaCompetitionRepository', () => {
 
     findManyComp.mockResolvedValueOnce([]);
     await repository.findManyBySeason('fed-1', 'season-1');
-    expect(findManyComp).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: { federationId: 'fed-1', seasonId: 'season-1' },
-      }),
-    );
+    const findManySeasonArgs = (
+      findManyComp.mock.calls[0] as [
+        {
+          where: { federationId: string; seasonId: string };
+          include: {
+            targetQualifications: {
+              orderBy: Array<Record<string, 'asc' | 'desc'>>;
+            };
+          };
+        },
+      ]
+    )[0];
+    expect(findManySeasonArgs.where).toEqual({
+      federationId: 'fed-1',
+      seasonId: 'season-1',
+    });
+    expect(findManySeasonArgs.include.targetQualifications.orderBy).toEqual([
+      { priority: 'asc' },
+      { positionFrom: 'asc' },
+    ]);
 
     expect((await repository.findManyBySeasonIds([], [])).size).toBe(0);
 

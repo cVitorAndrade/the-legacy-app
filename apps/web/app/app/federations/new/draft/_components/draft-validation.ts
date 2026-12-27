@@ -1,6 +1,7 @@
 import type { PositionCategory } from "../../../../../../types/players";
 import {
   checkInitialDraftSetupFeasibility,
+  validateOverallRulesStructure,
   type FeasibilityClubDemand,
   type FeasibilityPlayerInput,
 } from "../../../_shared/draft-feasibility-solver";
@@ -346,29 +347,38 @@ export function validateDraftConfig({
     });
   }
 
-  // Detecção de sobreposição entre faixas de Overall
-  for (let i = 0; i < setup.overallRules.length; i++) {
-    const a = setup.overallRules[i]!;
-    for (let j = i + 1; j < setup.overallRules.length; j++) {
-      const b = setup.overallRules[j]!;
-      if (a.range.min <= b.range.max && b.range.min <= a.range.max) {
-        items.push({
-          id: `draft-ovr-overlap-${a.id}-${b.id}`,
-          code: "DRAFT_OVERALL_OVERLAP",
-          severity: "warning",
-          messageKey: "draft.validation.overall_overlap",
-          params: {
-            minA: a.range.min,
-            maxA: a.range.max,
-            minB: b.range.min,
-            maxB: b.range.max,
-          },
-          path: "setup.overallRules",
-          title: `Faixas sobrepostas (${a.range.min}–${a.range.max} e ${b.range.min}–${b.range.max})`,
-          description:
-            "As duas faixas compartilham atletas. O motor prioriza a faixa mais restrita, mas recomenda-se intervalos disjuntos no Passo 01.",
-        });
-      }
+  // Regra: DRF-OVR-01, T01-08 (A04-07) — faixas sobrepostas e IDs duplicados são erros bloqueantes
+  const rulesStructure = validateOverallRulesStructure(setup.overallRules);
+  for (const err of rulesStructure.errors) {
+    if (err.code === "DUPLICATE_OVERALL_RULE_ID") {
+      items.push({
+        id: `draft-ovr-dup-id-${err.ruleId}`,
+        code: "DRAFT_OVERALL_RULE_INVALID",
+        severity: "error",
+        messageKey: "draft.validation.overall_rule_duplicate_id",
+        params: { ruleId: err.ruleId },
+        path: `setup.overallRules.${err.ruleId}`,
+        title: `ID duplicado nas faixas de Overall (${err.ruleId})`,
+        description:
+          "Cada faixa de Overall precisa ter um identificador único para avaliação determinística do draft.",
+      });
+    } else if (err.code === "OVERLAPPING_OVERALL_RULES") {
+      items.push({
+        id: `draft-ovr-overlap-${err.ruleId}-${err.conflictingRuleId ?? ""}`,
+        code: "DRAFT_OVERALL_OVERLAP",
+        severity: "error",
+        messageKey: "draft.validation.overall_overlap",
+        params: {
+          minA: err.min ?? 0,
+          maxA: err.max ?? 0,
+          ruleId: err.ruleId,
+          conflictingRuleId: err.conflictingRuleId ?? "",
+        },
+        path: "setup.overallRules",
+        title: `Sobreposição bloqueante nas faixas de Overall (${err.min ?? "?"}–${err.max ?? "?"})`,
+        description:
+          "As faixas de Overall devem ser estritamente disjuntas entre si para preservar a contagem da pool e a validação financeira do Leilão de Abertura.",
+      });
     }
   }
 
@@ -467,6 +477,7 @@ export function validateDraftConfig({
     "DRAFT_POOL_SHORTAGE",
     "DRAFT_POSITION_SHORTAGE",
     "DRAFT_OVERALL_RULE_INVALID",
+    "DRAFT_OVERALL_OVERLAP",
     "DRAFT_OVERALL_SHORTAGE",
     "DRAFT_OVERALL_SLOTS_OVERFLOW",
     "DRAFT_PREALLOC_QUOTA_EXCEEDED",
@@ -694,27 +705,6 @@ export function validateDraftConfig({
       });
     }
 
-    if (config.timeoutPolicy === "skip_turn") {
-      items.push({
-        id: "draft-timeout-skip-warn",
-        code: "DRAFT_TIMEOUT_SKIP_RISK",
-        severity: "warning",
-        messageKey: "draft.validation.timeout_skip_risk",
-        params: {},
-        path: "config.timeoutPolicy",
-        title: "Pular turno usa auto-pick de segurança na sala",
-        description:
-          "Para garantir que nenhum clube termine o draft com posições vazias ou regras descumpridas, o motor aplicará auto-pick válido automaticamente se o relógio zerar. Recomendamos configurar Auto-pick Inteligente diretamente.",
-        actions: [
-          {
-            key: "fix-timeout",
-            label: "Usar Auto-pick",
-            quickFix: "switch_timeout_to_auto_best",
-          },
-        ],
-      });
-    }
-
     if (config.executionTiming === "pre_deploy") {
       items.push({
         id: "draft-interactive-post-deploy",
@@ -739,7 +729,7 @@ export function validateDraftConfig({
 
   // 7. Destino de excedentes × Mercado (ambas avaliadas independentemente, sem else-if que esconda aviso)
   if (
-    config.surplusPolicy === "auction_pool" &&
+    config.surplusPolicy === "admin_pool" &&
     setup.marketWindowRegime === "closed"
   ) {
     items.push({
@@ -751,7 +741,7 @@ export function validateDraftConfig({
       path: "config.surplusPolicy",
       title: "Excedentes enviados para um mercado fechado",
       description:
-        "No Passo 04 o regime de janelas está configurado como Fechado. Os jogadores sobressalentes ficarão parados na pool de leilão até uma janela emergencial abrir.",
+        "No Passo 04 o regime de janelas está configurado como Fechado. Os jogadores sobressalentes ficarão retidos na pool administrativa até uma janela emergencial abrir.",
       actions: [
         {
           key: "fix-surplus-free",
@@ -768,7 +758,7 @@ export function validateDraftConfig({
   }
 
   if (
-    config.surplusPolicy === "auction_pool" &&
+    config.surplusPolicy === "admin_pool" &&
     surplusPlayersCount < RECOMMENDED_DRAFT_SURPLUS &&
     clubsCount >= MIN_DRAFT_CLUBS &&
     uniquePlayers.length >= requiredPlayersTotal
@@ -783,7 +773,7 @@ export function validateDraftConfig({
         recommended: RECOMMENDED_DRAFT_SURPLUS,
       },
       path: "config.surplusPolicy",
-      title: `Apenas ${surplusPlayersCount} atletas sobram para leilão`,
+      title: `Apenas ${surplusPlayersCount} atletas sobram para a Pool do Admin`,
       description: `O recomendado para movimentar a primeira janela é deixar pelo menos ${RECOMMENDED_DRAFT_SURPLUS} jogadores excedentes na pool.`,
     });
   }

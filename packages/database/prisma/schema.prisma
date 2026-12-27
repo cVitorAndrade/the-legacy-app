@@ -39,6 +39,7 @@ model User {
   authoredDraftBids         DraftAuctionBid[]            @relation("DraftBidActor")
   updatedDraftShortlists    DraftShortlist[]             @relation("DraftShortlistUpdater")
   authoredDraftRoomEvents   DraftRoomEvent[]             @relation("DraftRoomEventActor")
+  deployIdempotencyRecords  DeployIdempotencyRecord[]    @relation("DeployIdempotencyOwner")
 
   @@map("users")
 }
@@ -192,6 +193,7 @@ model Federation {
   baseOptContainerMeta Json?
   currencySymbol       String   @default("€")
   currencyPreset       String   @default("EUR")
+  timezone             String   @default("America/Sao_Paulo")
   manifestFingerprint  String?
   createdAt            DateTime @db.Timestamptz(3)
   updatedAt            DateTime @updatedAt @db.Timestamptz(3)
@@ -226,6 +228,7 @@ model Federation {
   draftAuctionBids          DraftAuctionBid[]
   draftShortlists           DraftShortlist[]
   draftRoomEvents           DraftRoomEvent[]
+  deployIdempotencyRecords  DeployIdempotencyRecord[]
 
   @@index([ownerId])
   @@index([optSnapshotId])
@@ -527,8 +530,6 @@ model Competition {
   scheduleConfig          Json
   promotionSlots          Int      @default(0)
   relegationSlots         Int      @default(0)
-  promotionPlayoffSlots   Int      @default(0)
-  relegationPlayoffSlots  Int      @default(0)
   promotionDestinationId  String?
   relegationDestinationId String?
   status                  String   @default("pending")
@@ -585,11 +586,12 @@ model CompetitionQualificationRule {
   slotsCount          Int
   entryStage          String
   targetStageOrder    Int      @default(1)
+  priority            Int      @default(0)
   createdAt           DateTime @db.Timestamptz(3)
 
   federation        Federation         @relation(fields: [federationId], references: [id], onDelete: Cascade)
   targetCompetition Competition        @relation("TargetCompetition", fields: [targetCompetitionId], references: [id], onDelete: Cascade)
-  sourceCompetition Competition?       @relation("SourceCompetition", fields: [sourceCompetitionId], references: [id], onDelete: SetNull)
+  sourceCompetition Competition?       @relation("SourceCompetition", fields: [sourceCompetitionId], references: [id], onDelete: Restrict)
   sourceSeries      CompetitionSeries? @relation("SourceSeries", fields: [sourceSeriesId], references: [id], onDelete: SetNull)
 
   @@index([federationId, targetCompetitionId])
@@ -831,6 +833,23 @@ model FinanceIdempotencyRecord {
 
   @@index([federationId, createdAt])
   @@map("finance_idempotency_records")
+}
+
+model DeployIdempotencyRecord {
+  idempotencyKey     String
+  ownerUserId        String
+  federationId       String
+  requestPayloadHash String
+  responseJson       Json
+  createdAt          DateTime @db.Timestamptz(3)
+
+  owner      User       @relation("DeployIdempotencyOwner", fields: [ownerUserId], references: [id], onDelete: Restrict)
+  federation Federation @relation(fields: [federationId], references: [id], onDelete: Cascade)
+
+  @@id([ownerUserId, idempotencyKey])
+  @@index([federationId])
+  @@index([ownerUserId, createdAt])
+  @@map("deploy_idempotency_records")
 }
 
 model DraftSession {

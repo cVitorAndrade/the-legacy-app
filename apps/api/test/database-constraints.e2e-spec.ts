@@ -108,7 +108,7 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
           number: 2,
           name: 'Temporada 02',
           status: 'draft',
-          launchMode: 'draft_only',
+          launchMode: 'open_registrations',
           rulesVersion: 1,
           setupConfig: {},
           financesConfig: {},
@@ -3896,6 +3896,656 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
         where: {
           id: { in: [optBadVerId, optDef1Id, optDef2Id, optDefNextId] },
         },
+      });
+    }
+  });
+
+  it('M5 (PLT-TIM-01, FED-CAD-01, CMP-DIV-01, CMP-FMT-01, CMP-ZON-01, CMP-QLF-01..03, FIN-MOE-01, FIN-ROL-01): reforça CHECKs de federations, seasons, competitions, stages, qualification_rules, balance_cap_adjustment e deploy_idempotency_records', async () => {
+    const cupSeriesId = `m5-series-cup-${suffix}`;
+    const league2SeriesId = `m5-series-l2-${suffix}`;
+    const cupCompId = `m5-comp-cup-${suffix}`;
+    const league2CompId = `m5-comp-l2-${suffix}`;
+    const stageId = `m5-stage-${suffix}`;
+    const ruleId = `m5-rule-${suffix}`;
+    const idempKey = `m5-deploy-key-${suffix}`;
+    const hash64 = 'a'.repeat(64);
+    const ledgerCapClubId = `m5-club-cap-${suffix}`;
+    const ledgerCapEntryId = `m5-ldg-cap-${suffix}`;
+
+    try {
+      // 1. federations CHECKs (status sem 'pending', currencyPreset, currencySymbol, timezone)
+      await expect(
+        prisma.federation.create({
+          data: {
+            id: `m5-fed-bad-status-${suffix}`,
+            ownerId,
+            name: 'Fed Status Inválido',
+            slug: `m5-fed-bad-status-${suffix}`,
+            visibility: 'public',
+            isPublic: true,
+            status: 'pending',
+            clubAssignmentMode: 'self_pick',
+            clubAssignmentPolicy: {},
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federations_status_check/);
+
+      await expect(
+        prisma.federation.create({
+          data: {
+            id: `m5-fed-bad-currency-${suffix}`,
+            ownerId,
+            name: 'Fed Moeda Inválida',
+            slug: `m5-fed-bad-currency-${suffix}`,
+            visibility: 'public',
+            isPublic: true,
+            status: 'open',
+            clubAssignmentMode: 'self_pick',
+            clubAssignmentPolicy: {},
+            currencyPreset: 'BTC',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federations_currency_preset_check/);
+
+      await expect(
+        prisma.federation.create({
+          data: {
+            id: `m5-fed-bad-symbol-${suffix}`,
+            ownerId,
+            name: 'Fed Símbolo Vazio',
+            slug: `m5-fed-bad-symbol-${suffix}`,
+            visibility: 'public',
+            isPublic: true,
+            status: 'open',
+            clubAssignmentMode: 'self_pick',
+            clubAssignmentPolicy: {},
+            currencySymbol: '   ',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federations_currency_symbol_length_check/);
+
+      await expect(
+        prisma.federation.create({
+          data: {
+            id: `m5-fed-bad-tz-${suffix}`,
+            ownerId,
+            name: 'Fed Timezone Inválido',
+            slug: `m5-fed-bad-tz-${suffix}`,
+            visibility: 'public',
+            isPublic: true,
+            status: 'open',
+            clubAssignmentMode: 'self_pick',
+            clubAssignmentPolicy: {},
+            timezone: 'Invalid Timezone!',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federations_timezone_format_check/);
+
+      // 2. seasons CHECKs (launchMode sem 'draft_only', number >= 1, configs = object)
+      await expect(
+        prisma.season.create({
+          data: {
+            id: `m5-season-bad-launch-${suffix}`,
+            federationId,
+            number: 90,
+            name: 'Temporada Draft Only',
+            status: 'draft',
+            launchMode: 'draft_only',
+            rulesVersion: 1,
+            setupConfig: {},
+            financesConfig: {},
+            operationsConfig: {},
+            draftConfig: {},
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/seasons_launch_mode_check/);
+
+      await expect(
+        prisma.season.create({
+          data: {
+            id: `m5-season-bad-json-${suffix}`,
+            federationId,
+            number: 91,
+            name: 'Temporada JSON Array',
+            status: 'draft',
+            launchMode: 'open_registrations',
+            rulesVersion: 1,
+            setupConfig: [],
+            financesConfig: {},
+            operationsConfig: {},
+            draftConfig: {},
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/seasons_configs_object_check/);
+
+      // 3. competition_series & competitions CHECKs + índice único parcial (seasonId, divisionLevel)
+      await expect(
+        prisma.competitionSeries.create({
+          data: {
+            id: `m5-series-bad-color-${suffix}`,
+            federationId,
+            kind: 'league',
+            name: 'Série Cor Inválida',
+            acronym: 'SCI',
+            color: '#fff',
+            divisionLevel: 2,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/competition_series_color_hex_check/);
+
+      await prisma.competitionSeries.createMany({
+        data: [
+          {
+            id: league2SeriesId,
+            federationId,
+            kind: 'league',
+            name: 'Série B',
+            acronym: 'SRB',
+            color: '#00e3fd',
+            divisionLevel: 2,
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: cupSeriesId,
+            federationId,
+            kind: 'cup',
+            category: 'main',
+            name: 'Copa Nacional',
+            acronym: 'CPN',
+            color: '#f59e0b',
+            divisionLevel: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      });
+
+      // Liga com divisionLevel duplicado (1) na mesma temporada falha no índice único parcial
+      await expect(
+        prisma.competition.create({
+          data: {
+            id: `m5-comp-dup-div-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            seriesId: league2SeriesId,
+            kind: 'league',
+            name: 'Série A Duplicada',
+            acronym: 'SAD',
+            color: '#00e3fd',
+            divisionLevel: 1,
+            clubsCount: 16,
+            format: 'points',
+            scheduleConfig: {},
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      // Liga com clubsCount > 32 falha (A05-13)
+      await expect(
+        prisma.competition.create({
+          data: {
+            id: `m5-comp-over-32-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            seriesId: league2SeriesId,
+            kind: 'league',
+            name: 'Liga Gigante',
+            acronym: 'LGG',
+            color: '#00e3fd',
+            divisionLevel: 2,
+            clubsCount: 33,
+            format: 'points',
+            scheduleConfig: {},
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/competitions_clubs_count_check/);
+
+      // Liga com promotionSlots + relegationSlots >= clubsCount falha (CMP-ZON-01)
+      await expect(
+        prisma.competition.create({
+          data: {
+            id: `m5-comp-bad-zones-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            seriesId: league2SeriesId,
+            kind: 'league',
+            name: 'Liga Zonas Sobrepostas',
+            acronym: 'LZS',
+            color: '#00e3fd',
+            divisionLevel: 2,
+            clubsCount: 4,
+            format: 'points',
+            promotionSlots: 2,
+            relegationSlots: 2,
+            scheduleConfig: {},
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/competitions_zones_check/);
+
+      // 1ª divisão não pode ter promotionSlots > 0 (CMP-ZON-01)
+      await expect(
+        prisma.competition.update({
+          where: { id: comp1Id },
+          data: { promotionSlots: 1 },
+        }),
+      ).rejects.toThrow(/competitions_zones_check/);
+
+      // Cor não-hex em competitions falha (CMP-DIV-01)
+      await expect(
+        prisma.competition.create({
+          data: {
+            id: `m5-comp-bad-color-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            seriesId: league2SeriesId,
+            kind: 'league',
+            name: 'Liga Cor Inválida',
+            acronym: 'LCI',
+            color: '#fff',
+            divisionLevel: 2,
+            clubsCount: 8,
+            format: 'points',
+            scheduleConfig: {},
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/competitions_color_hex_check/);
+
+      // divisionLevel = 6 em liga falha (CMP-DIV-01)
+      await expect(
+        prisma.competition.create({
+          data: {
+            id: `m5-comp-bad-div-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            seriesId: league2SeriesId,
+            kind: 'league',
+            name: 'Liga Divisão 6',
+            acronym: 'LD6',
+            color: '#00e3fd',
+            divisionLevel: 6,
+            clubsCount: 8,
+            format: 'points',
+            scheduleConfig: {},
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/competitions_kind_format_category_level_check/);
+
+      // Copa com promotionSlots > 0 falha (CMP-ZON-01)
+      await expect(
+        prisma.competition.create({
+          data: {
+            id: `m5-cup-bad-zones-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            seriesId: cupSeriesId,
+            kind: 'cup',
+            category: 'main',
+            name: 'Copa Com Acesso',
+            acronym: 'CCA',
+            color: '#f59e0b',
+            divisionLevel: null,
+            clubsCount: 8,
+            format: 'knockout',
+            promotionSlots: 1,
+            scheduleConfig: {},
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/competitions_zones_check/);
+
+      // Cria Liga 2 válida e Copa válida com status 'skipped' e 140 clubes
+      await prisma.competition.create({
+        data: {
+          id: league2CompId,
+          federationId,
+          seasonId: season1Id,
+          seriesId: league2SeriesId,
+          kind: 'league',
+          name: 'Série B',
+          acronym: 'SRB',
+          color: '#00e3fd',
+          divisionLevel: 2,
+          clubsCount: 16,
+          format: 'points',
+          promotionSlots: 2,
+          relegationSlots: 0,
+          scheduleConfig: {},
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      await prisma.competition.create({
+        data: {
+          id: cupCompId,
+          federationId,
+          seasonId: season1Id,
+          seriesId: cupSeriesId,
+          kind: 'cup',
+          category: 'main',
+          name: 'Copa Nacional',
+          acronym: 'CPN',
+          color: '#f59e0b',
+          divisionLevel: null,
+          clubsCount: 140,
+          format: 'knockout',
+          status: 'skipped',
+          scheduleConfig: {},
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      // 4. competition_stages CHECKs
+      await expect(
+        prisma.competitionStage.create({
+          data: {
+            id: `m5-stage-bad-type-${suffix}`,
+            federationId,
+            competitionId: cupCompId,
+            order: 1,
+            name: 'Fase Inválida',
+            type: 'PLAYOFF',
+            config: {},
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/competition_stages_type_check/);
+
+      await prisma.competitionStage.create({
+        data: {
+          id: stageId,
+          federationId,
+          competitionId: cupCompId,
+          order: 1,
+          name: 'Mata-Mata',
+          type: 'KNOCKOUT',
+          status: 'skipped',
+          config: {},
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      // 5. competition_qualification_rules CHECKs + ON DELETE RESTRICT (A06-02, A06-06, A06-11)
+      await expect(
+        prisma.competitionQualificationRule.create({
+          data: {
+            id: `m5-rule-self-${suffix}`,
+            federationId,
+            targetCompetitionId: cupCompId,
+            sourceCompetitionId: cupCompId,
+            sourceType: 'cup_champion',
+            positionFrom: 1,
+            slotsCount: 1,
+            entryStage: 'initial',
+            targetStageOrder: 1,
+            priority: 0,
+            createdAt: now,
+          },
+        }),
+      ).rejects.toThrow(/competition_qualification_rules_no_self_source_check/);
+
+      await expect(
+        prisma.competitionQualificationRule.create({
+          data: {
+            id: `m5-rule-null-src-${suffix}`,
+            federationId,
+            targetCompetitionId: cupCompId,
+            sourceCompetitionId: null,
+            sourceType: 'league_positions',
+            positionFrom: 1,
+            slotsCount: 4,
+            entryStage: 'initial',
+            targetStageOrder: 1,
+            priority: 0,
+            createdAt: now,
+          },
+        }),
+      ).rejects.toThrow(
+        /competition_qualification_rules_source_consistency_check/,
+      );
+
+      await expect(
+        prisma.competitionQualificationRule.create({
+          data: {
+            id: `m5-rule-cup-3-${suffix}`,
+            federationId,
+            targetCompetitionId: cupCompId,
+            sourceCompetitionId: league2CompId,
+            sourceType: 'cup_champion',
+            positionFrom: 1,
+            slotsCount: 3,
+            entryStage: 'initial',
+            targetStageOrder: 1,
+            priority: 0,
+            createdAt: now,
+          },
+        }),
+      ).rejects.toThrow(
+        /competition_qualification_rules_position_and_slots_check/,
+      );
+
+      await prisma.competitionQualificationRule.create({
+        data: {
+          id: ruleId,
+          federationId,
+          targetCompetitionId: cupCompId,
+          sourceCompetitionId: league2CompId,
+          sourceSeriesId: league2SeriesId,
+          sourceType: 'league_positions',
+          positionFrom: 1,
+          slotsCount: 4,
+          entryStage: 'initial',
+          targetStageOrder: 1,
+          priority: 1,
+          createdAt: now,
+        },
+      });
+
+      // ON DELETE RESTRICT: não pode deletar league2CompId enquanto existir regra apontando para ela
+      await expect(
+        prisma.competition.delete({ where: { id: league2CompId } }),
+      ).rejects.toThrow();
+
+      // 6. deploy_idempotency_records PK composta (ownerUserId, idempotencyKey) + CHECKs (A11-06)
+      await expect(
+        prisma.deployIdempotencyRecord.create({
+          data: {
+            idempotencyKey: 'abc',
+            ownerUserId: ownerId,
+            federationId,
+            requestPayloadHash: hash64,
+            responseJson: {},
+            createdAt: now,
+          },
+        }),
+      ).rejects.toThrow(/deploy_idempotency_records_key_length_check/);
+
+      await expect(
+        prisma.deployIdempotencyRecord.create({
+          data: {
+            idempotencyKey: `bad-hash-${suffix}`,
+            ownerUserId: ownerId,
+            federationId,
+            requestPayloadHash: 'Z'.repeat(64),
+            responseJson: {},
+            createdAt: now,
+          },
+        }),
+      ).rejects.toThrow(/deploy_idempotency_records_hash_length_check/);
+
+      await expect(
+        prisma.deployIdempotencyRecord.create({
+          data: {
+            idempotencyKey: `bad-resp-${suffix}`,
+            ownerUserId: ownerId,
+            federationId,
+            requestPayloadHash: hash64,
+            responseJson: [],
+            createdAt: now,
+          },
+        }),
+      ).rejects.toThrow(/deploy_idempotency_records_response_object_check/);
+
+      await prisma.deployIdempotencyRecord.create({
+        data: {
+          idempotencyKey: idempKey,
+          ownerUserId: ownerId,
+          federationId,
+          requestPayloadHash: hash64,
+          responseJson: { federationId },
+          createdAt: now,
+        },
+      });
+
+      // Outro usuário pode reutilizar a mesma idempotencyKey sem colisão cross-user
+      await prisma.deployIdempotencyRecord.create({
+        data: {
+          idempotencyKey: idempKey,
+          ownerUserId: memberUserId,
+          federationId,
+          requestPayloadHash: hash64,
+          responseJson: { federationId },
+          createdAt: now,
+        },
+      });
+
+      // Mesmo usuário repetindo a mesma chave falha por PK composta
+      await expect(
+        prisma.deployIdempotencyRecord.create({
+          data: {
+            idempotencyKey: idempKey,
+            ownerUserId: ownerId,
+            federationId,
+            requestPayloadHash: hash64,
+            responseJson: { federationId },
+            createdAt: now,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      // 7. financial_ledger_entries aceita categoria 'balance_cap_adjustment' (FIN-ROL-01, A08-10)
+      // Executado dentro de transação com rollback intencional para respeitar triggers append-only (FIN-LED-01)
+      class ExpectedRollbackError extends Error {
+        constructor() {
+          super('EXPECTED_ROLLBACK');
+        }
+      }
+
+      let acceptedCategory: string | null = null;
+      await expect(
+        prisma.$transaction(async (tx) => {
+          await tx.club.create({
+            data: {
+              id: ledgerCapClubId,
+              federationId,
+              optClubIndex: 138,
+              name: 'Club Balance Cap',
+              abbreviation: 'CBC',
+              createdAt: now,
+              updatedAt: now,
+            },
+          });
+
+          const capEntry = await tx.financialLedgerEntry.create({
+            data: {
+              id: ledgerCapEntryId,
+              federationId,
+              clubId: ledgerCapClubId,
+              seasonId: season1Id,
+              sequence: 1,
+              direction: 'debit',
+              amount: 5_000_000n,
+              signedAmount: -5_000_000n,
+              escrowDelta: 0n,
+              category: 'balance_cap_adjustment',
+              description: 'Corte de teto de saldo na virada de temporada',
+              causeRef: `season-rollover:${season1Id}`,
+              counterpartyLabel: 'Teto de Caixa da Federação',
+              actorUserId: ownerId,
+              actorRole: 'system',
+              idempotencyKey: `m5-cap-idemp-${suffix}`,
+              requestPayloadHash: hash64,
+              metadata: {},
+              createdAt: now,
+            },
+          });
+          acceptedCategory = capEntry.category;
+
+          await tx.$executeRawUnsafe('SAVEPOINT sp_bad_cat');
+          await expect(
+            tx.financialLedgerEntry.create({
+              data: {
+                id: `${ledgerCapEntryId}-bad`,
+                federationId,
+                clubId: ledgerCapClubId,
+                seasonId: season1Id,
+                sequence: 2,
+                direction: 'debit',
+                amount: 1_000n,
+                signedAmount: -1_000n,
+                escrowDelta: 0n,
+                category: 'unknown_category',
+                description: 'Categoria inválida',
+                causeRef: 'invalid',
+                counterpartyLabel: 'Invalid',
+                actorUserId: ownerId,
+                actorRole: 'system',
+                idempotencyKey: `m5-cap-bad-${suffix}`,
+                requestPayloadHash: hash64,
+                metadata: {},
+                createdAt: now,
+              },
+            }),
+          ).rejects.toThrow(/financial_ledger_entries_category_check/);
+          await tx.$executeRawUnsafe('ROLLBACK TO SAVEPOINT sp_bad_cat');
+
+          throw new ExpectedRollbackError();
+        }),
+      ).rejects.toThrow('EXPECTED_ROLLBACK');
+
+      expect(acceptedCategory).toBe('balance_cap_adjustment');
+    } finally {
+      await prisma.deployIdempotencyRecord.deleteMany({
+        where: { idempotencyKey: idempKey },
+      });
+      await prisma.competitionQualificationRule.deleteMany({
+        where: { id: ruleId },
+      });
+      await prisma.competitionStage.deleteMany({ where: { id: stageId } });
+      await prisma.competition.deleteMany({
+        where: { id: { in: [cupCompId, league2CompId] } },
+      });
+      await prisma.competitionSeries.deleteMany({
+        where: { id: { in: [cupSeriesId, league2SeriesId] } },
       });
     }
   });

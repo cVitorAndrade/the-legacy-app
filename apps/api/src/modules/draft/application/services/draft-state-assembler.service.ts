@@ -1,12 +1,17 @@
 import { Injectable } from '@nestjs/common';
+import { MAX_OVR, MIN_OVR, type OvrReferenceValueTier } from '@repo/contracts';
 import {
   DEFAULT_DRAFT_SEED,
+  DEFAULT_FIXED_OPENING_BID,
+  DEFAULT_OPENING_BID_OVR_PERCENT,
   DRAFT_CONFIG_VERSION,
   DRAFT_ENGINE_VERSION,
+  MAX_OPENING_BID_OVR_PERCENT,
   MAX_OVR_SPREAD_TENTHS,
   MAX_PICK_TIMER_SECONDS,
   MAX_POST_DEPLOY_REROLLS,
   MAX_SQUAD_PLAYERS,
+  MIN_OPENING_BID_OVR_PERCENT,
   MIN_OVR_SPREAD_TENTHS,
   MIN_PICK_TIMER_SECONDS,
   MIN_POST_DEPLOY_REROLLS,
@@ -36,6 +41,7 @@ import {
   type DraftSetupContext,
   type DraftSurplusPolicy,
   type DraftTimeoutPolicy,
+  type OpeningBidMode,
 } from '@repo/draft-core';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
 import { deriveIsLiveDraftPending } from 'src/shared/domain/federation/federation-visibility.policy';
@@ -71,13 +77,8 @@ const VALID_DIV_PRIORITIES = new Set<string>(['lower_first', 'top_first']);
 const VALID_TIMEOUT_POLICIES = new Set<string>([
   'auto_pick_best_fit',
   'auto_pick_random_fit',
-  'skip_turn',
 ]);
-const VALID_SURPLUS_POLICIES = new Set<string>([
-  'auction_pool',
-  'free_agents',
-  'excluded',
-]);
+const VALID_SURPLUS_POLICIES = new Set<string>(['free_agents', 'admin_pool']);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -137,11 +138,45 @@ export interface ParsedSeasonDraftSetup {
   allowPostDeployReroll: boolean;
   maxPostDeployRerolls: number;
   openingBidByOvrReference: boolean;
+  openingBidMode: OpeningBidMode;
+  fixedOpeningBid: number;
+  openingBidOvrPercent: number;
+  ovrReferenceValueEnabled: boolean;
+  ovrReferenceValueTiers: OvrReferenceValueTier[];
   minBidIncrement: number;
   minReservePerRemainingSlot: number;
   auctionLotTimerSeconds: number;
   auctionAntiSnipingWindowSec: number;
   auctionAntiSnipingExtensionSec: number;
+}
+
+function parseOvrReferenceValueTiers(raw: unknown): OvrReferenceValueTier[] {
+  if (!Array.isArray(raw)) return [];
+  const tiers: OvrReferenceValueTier[] = [];
+  for (let i = 0; i < raw.length; i += 1) {
+    const item: unknown = raw[i];
+    if (!isRecord(item)) continue;
+    const minOverall = item['minOverall'];
+    const maxOverall = item['maxOverall'];
+    const referenceValue = item['referenceValue'];
+    if (
+      typeof minOverall !== 'number' ||
+      typeof maxOverall !== 'number' ||
+      typeof referenceValue !== 'number' ||
+      !Number.isInteger(minOverall) ||
+      !Number.isInteger(maxOverall) ||
+      !Number.isSafeInteger(referenceValue) ||
+      minOverall < MIN_OVR ||
+      maxOverall > MAX_OVR ||
+      minOverall > maxOverall ||
+      referenceValue <= 0
+    ) {
+      continue;
+    }
+    const id = readString(item, 'id', `ovr-ref-tier-${i + 1}`);
+    tiers.push({ id, minOverall, maxOverall, referenceValue });
+  }
+  return tiers;
 }
 
 @Injectable()
@@ -187,8 +222,9 @@ export class DraftStateAssemblerService {
     for (let i = 0; i < rawOverallRules.length; i += 1) {
       const item = rawOverallRules[i];
       if (!isRecord(item) || !isRecord(item['range'])) continue;
-      const min = readInt(item['range'], 'min', 70, 40, 99);
-      const max = readInt(item['range'], 'max', 99, min, 99);
+      // Regra: SQD-OVR-01, Premissa #10 — faixa completa 1..99 (sem piso fixo 40/70)
+      const min = readInt(item['range'], 'min', MIN_OVR, MIN_OVR, MAX_OVR);
+      const max = readInt(item['range'], 'max', MAX_OVR, min, MAX_OVR);
       const quantity = readInt(item, 'quantity', 1, 1, 32);
       const id = readString(item, 'id', `ovr-rule-${i + 1}`);
       overallRules.push({ id, range: { min, max }, quantity });
@@ -225,7 +261,9 @@ export class DraftStateAssemblerService {
       typeof rawSurplusPolicy === 'string' &&
       VALID_SURPLUS_POLICIES.has(rawSurplusPolicy)
         ? (rawSurplusPolicy as DraftSurplusPolicy)
-        : 'auction_pool';
+        : rawSurplusPolicy === 'auction_pool' || rawSurplusPolicy === 'excluded'
+          ? 'admin_pool'
+          : 'free_agents';
 
     // Mapeia manualClubOrder do Wizard (que pode conter optClubIndex em string ou UUID real) -> clubId real
     const clubIdByOptIndex = new Map<string, string>();
@@ -252,6 +290,49 @@ export class DraftStateAssemblerService {
         manualClubOrder.push(mapped);
       }
     }
+
+    // Regra: FIN-VAL-01, DRF-FIN-01 (A14-01) — lê política real da tabela OVR sem fallback hardcoded
+    const financesCfg: JsonObject = context.season.financesConfig;
+    const ovrReferenceValueTiers = parseOvrReferenceValueTiers(
+      financesCfg['ovrReferenceValueTiers'],
+    );
+    const ovrReferenceValueEnabled =
+      readBool(financesCfg, 'ovrReferenceValueEnabled', false) &&
+      ovrReferenceValueTiers.length > 0;
+    const rawOpeningBidMode = draftCfg['openingBidMode'];
+    const legacyOpeningBidFlag = readBool(
+      draftCfg,
+      'openingBidByOvrReference',
+      false,
+    );
+    const openingBidMode: OpeningBidMode =
+      ovrReferenceValueEnabled &&
+      (rawOpeningBidMode === 'ovr_reference_pct' ||
+        (rawOpeningBidMode === undefined && legacyOpeningBidFlag))
+        ? 'ovr_reference_pct'
+        : 'fixed';
+    const openingBidByOvrReference = openingBidMode === 'ovr_reference_pct';
+    const minReservePerRemainingSlot = readInt(
+      draftCfg,
+      'minReservePerRemainingSlot',
+      DEFAULT_FIXED_OPENING_BID,
+      1,
+      100_000_000,
+    );
+    const fixedOpeningBid = readInt(
+      draftCfg,
+      'fixedOpeningBid',
+      minReservePerRemainingSlot,
+      1,
+      100_000_000,
+    );
+    const openingBidOvrPercent = readInt(
+      draftCfg,
+      'openingBidOvrPercent',
+      DEFAULT_OPENING_BID_OVR_PERCENT,
+      MIN_OPENING_BID_OVR_PERCENT,
+      MAX_OPENING_BID_OVR_PERCENT,
+    );
 
     return {
       mode,
@@ -286,11 +367,12 @@ export class DraftStateAssemblerService {
         MIN_POST_DEPLOY_REROLLS,
         MAX_POST_DEPLOY_REROLLS,
       ),
-      openingBidByOvrReference: readBool(
-        draftCfg,
-        'openingBidByOvrReference',
-        true,
-      ),
+      openingBidByOvrReference,
+      openingBidMode,
+      fixedOpeningBid,
+      openingBidOvrPercent,
+      ovrReferenceValueEnabled,
+      ovrReferenceValueTiers,
       minBidIncrement: readInt(
         draftCfg,
         'minBidIncrement',
@@ -298,13 +380,7 @@ export class DraftStateAssemblerService {
         1,
         100_000_000,
       ),
-      minReservePerRemainingSlot: readInt(
-        draftCfg,
-        'minReservePerRemainingSlot',
-        1_000_000,
-        1,
-        100_000_000,
-      ),
+      minReservePerRemainingSlot,
       auctionLotTimerSeconds: readInt(
         draftCfg,
         'auctionLotTimerSeconds',
@@ -371,23 +447,24 @@ export class DraftStateAssemblerService {
       name: club.name,
       abbreviation: club.abbreviation,
       logoUrl: club.logoUrl ?? '',
+      divisionId: club.divisionId ?? `div-${club.divisionLevel}`,
     }));
 
     const divCounts = new Map<
       string,
-      { id: string; name: string; level: number; count: number }
+      { id: string; name: string; level: number; clubIds: string[] }
     >();
     for (const club of clubsOrderedSource) {
       const divId = club.divisionId ?? `div-${club.divisionLevel}`;
       const existing = divCounts.get(divId);
       if (existing) {
-        existing.count += 1;
+        existing.clubIds.push(club.clubId);
       } else {
         divCounts.set(divId, {
           id: divId,
           name: club.divisionName,
           level: club.divisionLevel,
-          count: 1,
+          clubIds: [club.clubId],
         });
       }
     }
@@ -399,8 +476,9 @@ export class DraftStateAssemblerService {
         name: div.name,
         acronym: div.name.slice(0, 3).toUpperCase(),
         divisionLevel: div.level,
-        clubsCount: div.count,
+        clubsCount: div.clubIds.length,
         color: '#9cff93',
+        clubIds: div.clubIds,
       }));
 
     const preAllocations: DraftPreAllocation[] = context.existingClubPlayers
@@ -445,8 +523,6 @@ export class DraftStateAssemblerService {
       seed: parsed.seed,
       pickTimerSeconds: parsed.pickTimerSeconds,
       timeoutPolicy: parsed.timeoutPolicy,
-      pauseTimerOutsideHours: false,
-      allowPickTrading: false,
       openingBidByOvrReference: parsed.openingBidByOvrReference,
     };
 
@@ -532,6 +608,11 @@ export class DraftStateAssemblerService {
       maxPostDeployRerolls: effectiveParsed.maxPostDeployRerolls,
       currencySymbol: params.context.federation.currencySymbol,
       openingBidByOvrReference: effectiveParsed.openingBidByOvrReference,
+      openingBidMode: effectiveParsed.openingBidMode,
+      fixedOpeningBid: effectiveParsed.fixedOpeningBid,
+      openingBidOvrPercent: effectiveParsed.openingBidOvrPercent,
+      ovrReferenceValueEnabled: effectiveParsed.ovrReferenceValueEnabled,
+      ovrReferenceValueTiers: effectiveParsed.ovrReferenceValueTiers,
       minBidIncrement: effectiveParsed.minBidIncrement,
       minReservePerRemainingSlot: effectiveParsed.minReservePerRemainingSlot,
       auctionLotTimerSeconds: effectiveParsed.auctionLotTimerSeconds,

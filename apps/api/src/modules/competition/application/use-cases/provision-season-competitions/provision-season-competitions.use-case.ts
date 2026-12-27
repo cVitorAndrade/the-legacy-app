@@ -38,8 +38,6 @@ export interface ProvisionLeagueInput {
   promotionDestinationId?: string;
   relegationSlots?: number;
   relegationDestinationId?: string;
-  promotionPlayoffSlots?: number;
-  relegationPlayoffSlots?: number;
   scheduleConfig?: JsonObject;
 }
 
@@ -194,8 +192,6 @@ export class ProvisionSeasonCompetitionsUseCase {
           scheduleConfig: league.scheduleConfig ?? {},
           promotionSlots: league.promotionSlots ?? 0,
           relegationSlots: league.relegationSlots ?? 0,
-          promotionPlayoffSlots: league.promotionPlayoffSlots ?? 0,
-          relegationPlayoffSlots: league.relegationPlayoffSlots ?? 0,
           promotionDestinationId,
           relegationDestinationId,
           createdAt: params.createdAt,
@@ -296,13 +292,21 @@ export class ProvisionSeasonCompetitionsUseCase {
       });
       stages.push(...cupStages);
 
-      for (const rule of cup.qualificationRules ?? []) {
+      for (const [ruleIndex, rule] of (
+        cup.qualificationRules ?? []
+      ).entries()) {
         let sourceCompetitionId: string | null = null;
         let sourceSeriesId: string | null = null;
         const requiresCompetitionRef =
           rule.sourceType !== 'all_federation' &&
           rule.sourceType !== 'manual_invite';
-        if (requiresCompetitionRef && !isEmptyRef(rule.sourceCompetitionId)) {
+        if (requiresCompetitionRef) {
+          if (isEmptyRef(rule.sourceCompetitionId)) {
+            throw new DomainError(
+              `Competição de origem obrigatória para "${rule.sourceType}" na copa "${cup.name}".`,
+              { code: 'INVALID_COMPETITION_REFERENCE' },
+            );
+          }
           const resolved = competitionIdByTempId.get(rule.sourceCompetitionId!);
           if (!resolved) {
             throw new DomainError(
@@ -332,6 +336,7 @@ export class ProvisionSeasonCompetitionsUseCase {
               slotsCount: rule.slotsCount,
               entryStage: rule.entryStage,
               targetStageOrder,
+              priority: ruleIndex,
               createdAt: params.createdAt,
             },
             this.random.uuid(),

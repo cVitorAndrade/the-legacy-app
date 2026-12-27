@@ -39,6 +39,7 @@ describe('PrismaFederationMapper', () => {
         baseOptContainerMeta: null,
         currencySymbol: 'R$',
         currencyPreset: 'BRL',
+        timezone: 'America/Manaus',
         createdAt: now,
         updatedAt: now,
       },
@@ -53,6 +54,7 @@ describe('PrismaFederationMapper', () => {
     expect(fedDomain.clubAssignmentPolicy).toEqual(policy);
     expect(fedDomain.patchUsed).toBe('PES 6 Vanilla');
     expect(fedDomain.currencySymbol).toBe('R$');
+    expect(fedDomain.timezone).toBe('America/Manaus');
     expect(fedDomain.baseOptPlatform).toBe('pc_raw');
 
     const member = new FederationMember(
@@ -127,6 +129,7 @@ describe('PrismaFederationMapper', () => {
         baseOptContainerMeta: null,
         currencySymbol: '€',
         currencyPreset: 'EUR',
+        timezone: 'America/Sao_Paulo',
         manifestFingerprint: null,
         createdAt: now,
         updatedAt: now,

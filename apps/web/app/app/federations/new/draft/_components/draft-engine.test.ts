@@ -309,22 +309,18 @@ describe("simulateBalancedDraft", () => {
     );
   });
 
-  it("solves overlapping overall rules cleanly without starving narrower bands", () => {
+  it("DRF-OVR-01 (A04-07): rejects overlapping overall rules explicitly with hard audit failure", () => {
     const fourClubs = SAMPLE_CLUBS.slice(0, 4);
     const players: DraftPlayer[] = [
-      // 4 atletas no overlap exatamente em OVR 90
       { id: "ov-1", name: "Overlap 1", position: "CB", overall: 90, nationality: "BR", originalClub: "X" },
       { id: "ov-2", name: "Overlap 2", position: "CB", overall: 90, nationality: "BR", originalClub: "X" },
       { id: "ov-3", name: "Overlap 3", position: "CMF", overall: 90, nationality: "BR", originalClub: "X" },
       { id: "ov-4", name: "Overlap 4", position: "CF", overall: 90, nationality: "BR", originalClub: "X" },
-      // 1 atleta 95 exclusivo da regra B [90..99]
       { id: "el-1", name: "Elite 95", position: "CF", overall: 95, nationality: "BR", originalClub: "X" },
-      // 4 atletas 85 exclusivos da regra A [80..90]
       { id: "gr-1", name: "Great 1", position: "GK", overall: 85, nationality: "BR", originalClub: "X" },
       { id: "gr-2", name: "Great 2", position: "GK", overall: 85, nationality: "BR", originalClub: "X" },
       { id: "gr-3", name: "Great 3", position: "GK", overall: 85, nationality: "BR", originalClub: "X" },
       { id: "gr-4", name: "Great 4", position: "GK", overall: 85, nationality: "BR", originalClub: "X" },
-      // Atletas comuns para completar elencos de 4 atletas (1 GK, 1 DEF, 1 MID, 1 FWD)
       { id: "cm-1", name: "Common DEF 1", position: "CB", overall: 75, nationality: "BR", originalClub: "X" },
       { id: "cm-2", name: "Common DEF 2", position: "CB", overall: 75, nationality: "BR", originalClub: "X" },
       { id: "cm-3", name: "Common MID 1", position: "CMF", overall: 75, nationality: "BR", originalClub: "X" },
@@ -353,10 +349,10 @@ describe("simulateBalancedDraft", () => {
       setup,
       createInitialDraftConfig(fourClubs.map((c) => c.id)),
     );
-    assert.equal(result.hasHardRuleFailures, false);
+    assert.equal(result.hasHardRuleFailures, true);
     assert.equal(
       result.ruleAudits.find((a) => a.code === "OVERALL_RULES")?.status,
-      "pass",
+      "fail",
     );
   });
 
@@ -474,8 +470,8 @@ describe("validateDraftConfig", () => {
       seed: "A".repeat(MAX_DRAFT_SEED_LENGTH + 1),
       pickTimerSeconds: 29,
       maxOvrSpreadTenths: 4,
-      timeoutPolicy: "skip_turn" as const,
-      surplusPolicy: "auction_pool" as const,
+      timeoutPolicy: "auto_pick_best_fit" as const,
+      surplusPolicy: "admin_pool" as const,
     };
 
     const summary = validateDraftConfig({
@@ -497,7 +493,6 @@ describe("validateDraftConfig", () => {
     assert.ok(codes.has("DRAFT_PICK_TIMER_RANGE"));
     assert.ok(codes.has("DRAFT_OVR_SPREAD_OUT_OF_RANGE"));
     assert.ok(codes.has("DRAFT_INTERACTIVE_REQUIRES_POST_DEPLOY"));
-    assert.ok(codes.has("DRAFT_TIMEOUT_SKIP_RISK"));
     assert.ok(codes.has("DRAFT_SURPLUS_MARKET_CLOSED"));
 
     // Cada violação possui messageKey e params estruturados
@@ -558,7 +553,7 @@ describe("validateDraftConfig", () => {
     });
     const config = {
       ...createInitialDraftConfig(SAMPLE_CLUB_IDS),
-      surplusPolicy: "auction_pool" as const,
+      surplusPolicy: "admin_pool" as const,
     };
     const summary = validateDraftConfig({
       config,

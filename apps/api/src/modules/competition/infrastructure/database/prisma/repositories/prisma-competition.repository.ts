@@ -101,7 +101,7 @@ export class PrismaCompetitionRepository implements CompetitionRepository {
           orderBy: { order: 'asc' },
         },
         targetQualifications: {
-          orderBy: { positionFrom: 'asc' },
+          orderBy: [{ priority: 'asc' }, { positionFrom: 'asc' }],
         },
       },
       orderBy: [{ kind: 'desc' }, { divisionLevel: 'asc' }, { name: 'asc' }],

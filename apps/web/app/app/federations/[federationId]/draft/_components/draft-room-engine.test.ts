@@ -108,7 +108,7 @@ function makeRoom(
       maxOvrSpreadTenths: 15,
       pickTimerSeconds: 60,
       timeoutPolicy: "auto_pick_best_fit",
-      surplusPolicy: "auction_pool",
+      surplusPolicy: "free_agents",
       allowPostDeployReroll: true,
       maxPostDeployRerolls: 2,
       currencySymbol: "€",

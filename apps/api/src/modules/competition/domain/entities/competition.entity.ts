@@ -1,3 +1,9 @@
+import {
+  MAX_CLUBS,
+  MAX_CLUBS_PER_LEAGUE,
+  MAX_DIVISIONS,
+  MIN_CLUBS_PER_LEAGUE,
+} from '@repo/contracts';
 import { randomUUID } from 'crypto';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
 import { JsonObject } from 'src/shared/domain/types/json.type';
@@ -17,6 +23,7 @@ const VALID_KINDS = new Set<string>(COMPETITION_KINDS);
 const VALID_CATEGORIES = new Set<string>(CUP_CATEGORIES);
 const VALID_FORMATS = new Set<string>(COMPETITION_FORMATS);
 const VALID_STATUSES = new Set<string>(COMPETITION_STATUSES);
+const HEX_COLOR_PATTERN = /^#[0-9A-Fa-f]{6}$/;
 
 export interface CompetitionProps {
   federationId: string;
@@ -34,8 +41,6 @@ export interface CompetitionProps {
   scheduleConfig: JsonObject;
   promotionSlots: number;
   relegationSlots: number;
-  promotionPlayoffSlots: number;
-  relegationPlayoffSlots: number;
   promotionDestinationId: string | null;
   relegationDestinationId: string | null;
   status: CompetitionStatus;
@@ -56,8 +61,6 @@ export class Competition {
         divisionLevel?: number | null;
         promotionSlots?: number;
         relegationSlots?: number;
-        promotionPlayoffSlots?: number;
-        relegationPlayoffSlots?: number;
         promotionDestinationId?: string | null;
         relegationDestinationId?: string | null;
         status?: CompetitionStatus;
@@ -121,43 +124,21 @@ export class Competition {
       );
     }
 
-    if (!Number.isInteger(props.clubsCount) || props.clubsCount < 2) {
+    if (
+      !Number.isInteger(props.clubsCount) ||
+      props.clubsCount < MIN_CLUBS_PER_LEAGUE
+    ) {
       throw new DomainError(
         'A competição deve prever pelo menos 2 clubes participantes.',
         { code: 'INVALID_COMPETITION' },
       );
     }
 
-    const promotionSlots = props.promotionSlots ?? 0;
-    const relegationSlots = props.relegationSlots ?? 0;
-    const promotionPlayoffSlots = props.promotionPlayoffSlots ?? 0;
-    const relegationPlayoffSlots = props.relegationPlayoffSlots ?? 0;
-
-    if (
-      !Number.isInteger(promotionSlots) ||
-      promotionSlots < 0 ||
-      !Number.isInteger(relegationSlots) ||
-      relegationSlots < 0 ||
-      !Number.isInteger(promotionPlayoffSlots) ||
-      promotionPlayoffSlots < 0 ||
-      !Number.isInteger(relegationPlayoffSlots) ||
-      relegationPlayoffSlots < 0
-    ) {
+    const maxClubsAllowed =
+      props.kind === 'league' ? MAX_CLUBS_PER_LEAGUE : MAX_CLUBS;
+    if (props.clubsCount > maxClubsAllowed) {
       throw new DomainError(
-        'Vagas de acesso e rebaixamento devem ser inteiros maiores ou iguais a zero.',
-        { code: 'INVALID_COMPETITION' },
-      );
-    }
-
-    if (
-      promotionSlots +
-        relegationSlots +
-        promotionPlayoffSlots +
-        relegationPlayoffSlots >
-      props.clubsCount
-    ) {
-      throw new DomainError(
-        'A soma de vagas de acesso e rebaixamento não pode exceder o total de clubes da competição.',
+        `A competição excede o limite máximo de ${maxClubsAllowed} clubes.`,
         { code: 'INVALID_COMPETITION' },
       );
     }
@@ -167,6 +148,93 @@ export class Competition {
       throw new DomainError('Categoria de copa inválida.', {
         code: 'INVALID_COMPETITION',
       });
+    }
+
+    const divisionLevel = props.divisionLevel ?? null;
+    if (props.kind === 'league') {
+      if (category !== null) {
+        throw new DomainError('Uma liga não pode definir categoria de copa.', {
+          code: 'INVALID_COMPETITION',
+        });
+      }
+      if (
+        divisionLevel === null ||
+        !Number.isInteger(divisionLevel) ||
+        divisionLevel < 1 ||
+        divisionLevel > MAX_DIVISIONS
+      ) {
+        throw new DomainError(
+          `Uma liga exige divisionLevel inteiro entre 1 e ${MAX_DIVISIONS}.`,
+          { code: 'INVALID_COMPETITION' },
+        );
+      }
+    } else {
+      if (category === null) {
+        throw new DomainError('Uma copa exige categoria válida.', {
+          code: 'INVALID_COMPETITION',
+        });
+      }
+      if (divisionLevel !== null) {
+        throw new DomainError('Uma copa não pode definir divisionLevel.', {
+          code: 'INVALID_COMPETITION',
+        });
+      }
+    }
+
+    const color = props.color.trim() || '#9cff93';
+    if (!HEX_COLOR_PATTERN.test(color)) {
+      throw new DomainError(
+        'A cor da competição deve ser um hexadecimal válido (#RRGGBB).',
+        { code: 'INVALID_COMPETITION' },
+      );
+    }
+
+    // Regra: CMP-ZON-01 — zero playoffs de acesso/permanência (somente movimentação direta)
+    const promotionSlots = props.promotionSlots ?? 0;
+    const relegationSlots = props.relegationSlots ?? 0;
+    const promotionDestinationId = props.promotionDestinationId ?? null;
+    const relegationDestinationId = props.relegationDestinationId ?? null;
+
+    if (
+      !Number.isInteger(promotionSlots) ||
+      promotionSlots < 0 ||
+      !Number.isInteger(relegationSlots) ||
+      relegationSlots < 0
+    ) {
+      throw new DomainError(
+        'Vagas de acesso e rebaixamento devem ser inteiros maiores ou iguais a zero.',
+        { code: 'INVALID_COMPETITION' },
+      );
+    }
+
+    if (props.kind === 'cup') {
+      if (
+        promotionSlots !== 0 ||
+        relegationSlots !== 0 ||
+        promotionDestinationId !== null ||
+        relegationDestinationId !== null
+      ) {
+        throw new DomainError(
+          'Copas não podem possuir vagas ou destinos de acesso/rebaixamento.',
+          { code: 'INVALID_COMPETITION' },
+        );
+      }
+    } else {
+      if (promotionSlots + relegationSlots >= props.clubsCount) {
+        throw new DomainError(
+          'A soma de vagas de acesso e rebaixamento deve ser menor que o total de clubes da competição.',
+          { code: 'INVALID_COMPETITION' },
+        );
+      }
+      if (
+        divisionLevel === 1 &&
+        (promotionSlots > 0 || promotionDestinationId !== null)
+      ) {
+        throw new DomainError(
+          'A 1ª divisão não pode possuir vagas ou destino de acesso.',
+          { code: 'INVALID_COMPETITION' },
+        );
+      }
     }
 
     const status = props.status ?? 'pending';
@@ -187,17 +255,15 @@ export class Competition {
       category,
       name,
       acronym,
-      color: props.color.trim() || '#9cff93',
-      divisionLevel: props.divisionLevel ?? null,
+      color,
+      divisionLevel,
       clubsCount: props.clubsCount,
       format: props.format,
       scheduleConfig: props.scheduleConfig,
-      promotionSlots: props.promotionSlots ?? 0,
-      relegationSlots: props.relegationSlots ?? 0,
-      promotionPlayoffSlots: props.promotionPlayoffSlots ?? 0,
-      relegationPlayoffSlots: props.relegationPlayoffSlots ?? 0,
-      promotionDestinationId: props.promotionDestinationId ?? null,
-      relegationDestinationId: props.relegationDestinationId ?? null,
+      promotionSlots,
+      relegationSlots,
+      promotionDestinationId,
+      relegationDestinationId,
       status,
       createdAt: now,
       updatedAt: props.updatedAt ?? now,
@@ -251,12 +317,6 @@ export class Competition {
   }
   get relegationSlots(): number {
     return this.props.relegationSlots;
-  }
-  get promotionPlayoffSlots(): number {
-    return this.props.promotionPlayoffSlots;
-  }
-  get relegationPlayoffSlots(): number {
-    return this.props.relegationPlayoffSlots;
   }
   get promotionDestinationId(): string | null {
     return this.props.promotionDestinationId;

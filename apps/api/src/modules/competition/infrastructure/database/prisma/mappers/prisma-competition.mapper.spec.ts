@@ -96,6 +96,7 @@ describe('PrismaCompetitionMapper', () => {
         slotsCount: 8,
         entryStage: 'initial',
         targetStageOrder: 1,
+        priority: 2,
         createdAt: now,
       },
       'rule-1',
@@ -107,6 +108,7 @@ describe('PrismaCompetitionMapper', () => {
     );
     expect(ruleDomain.slotsCount).toBe(8);
     expect(ruleDomain.sourceSeriesId).toBe('series-1');
+    expect(ruleDomain.priority).toBe(2);
   });
 
   it('rejeita enums ou JSON corrompidos', () => {
@@ -120,15 +122,13 @@ describe('PrismaCompetitionMapper', () => {
       category: null,
       name: 'X',
       acronym: 'XX',
-      color: '#fff',
+      color: '#9cff93',
       divisionLevel: 1,
       clubsCount: 4,
       format: 'points',
       scheduleConfig: {},
       promotionSlots: 0,
       relegationSlots: 0,
-      promotionPlayoffSlots: 0,
-      relegationPlayoffSlots: 0,
       promotionDestinationId: null,
       relegationDestinationId: null,
       status: 'pending',
