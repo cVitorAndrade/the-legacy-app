@@ -546,24 +546,6 @@ export function buildOnboardingScenarioFromCatalogFederation(
     );
   }
 
-  // Se o status no catálogo é "pending", pré-registra a solicitação do usuário atual
-  if (effectiveStatus === "pending" && vacantClubs.length > 0) {
-    preferenceRequests.unshift({
-      id: "req-current-user",
-      memberId: DEFAULT_CURRENT_USER.id,
-      memberName: DEFAULT_CURRENT_USER.name,
-      memberUsername: DEFAULT_CURRENT_USER.username,
-      preferredClubIds: vacantClubs.slice(0, 2).map((c) => c.id),
-      anyAvailableClub: false,
-      note: "Solicitação enviada pelo catálogo de federações aguardando avaliação da diretoria.",
-      status: "pending",
-      assignedClubId: null,
-      submittedAtIso: "2026-11-28T14:40:00.000Z",
-      resolvedAtIso: null,
-      resolvedBy: null,
-    });
-  }
-
   const drawParticipants: ClubDrawParticipant[] = [
     {
       memberId: DEFAULT_CURRENT_USER.id,

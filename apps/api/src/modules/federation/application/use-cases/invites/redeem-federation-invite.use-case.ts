@@ -28,6 +28,7 @@ import { EnqueueOutboxEventUseCase } from 'src/modules/outbox/application/use-ca
 import { FindActiveSeasonByFederationUseCase } from 'src/modules/season/application/use-cases/find-active-season-by-federation/find-active-season-by-federation.use-case';
 import { TransactionManagerService } from 'src/shared/application/database/protocols/transaction-manager.protocol';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
+import { toSafeMonetaryNumber } from 'src/shared/domain/money/to-safe-monetary-number';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
 import { Random } from 'src/shared/domain/protocols/random.protocol';
 
@@ -60,16 +61,6 @@ export interface RedeemFederationInviteResponse {
     budget: number;
     currencySymbol: string;
   } | null;
-}
-
-function toSafeMonetaryNumber(value: bigint): number {
-  const numeric = Number(value);
-  if (!Number.isSafeInteger(numeric)) {
-    throw new RangeError(
-      `Valor monetário ${value.toString()} excede Number.MAX_SAFE_INTEGER.`,
-    );
-  }
-  return numeric;
 }
 
 // Regra: FED-INV-02, FED-INV-03, FED-INV-05, FED-INV-06, FED-MEM-07, FED-MEM-09, FED-MEM-11, PLT-AUD-01

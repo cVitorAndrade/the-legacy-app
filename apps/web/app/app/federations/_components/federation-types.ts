@@ -1,14 +1,14 @@
+import type { FederationStatus as CanonicalFederationStatus } from "@repo/contracts";
 import {
   CLUB_ASSIGNMENT_MODE_SHORT_LABELS,
   type ClubAssignmentPolicy,
 } from "../_shared/club-assignment";
 
-export type FederationStatus = "open" | "request" | "pending" | "closed";
+export type FederationStatus = CanonicalFederationStatus;
 
 export type FederationEffectiveStatus =
   | "open"
   | "request"
-  | "pending"
   | "full"
   | "closed";
 
@@ -128,10 +128,6 @@ export function getEffectiveFederationStatus(
 ): FederationEffectiveStatus {
   if (federation.status === "closed") {
     return "closed";
-  }
-
-  if (federation.status === "pending") {
-    return "pending";
   }
 
   const { isFull } = getFederationOccupancy(federation.participants);

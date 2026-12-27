@@ -20,6 +20,7 @@ import {
   Users,
   X,
 } from "lucide-react";
+import { OPT_MAX_UPLOAD_BYTES, OPT_PAYLOAD_LENGTH } from "@repo/contracts";
 import { Button } from "@repo/ui/components/ui/button";
 import { cn } from "@repo/ui/lib/utils";
 import {
@@ -28,8 +29,8 @@ import {
 } from "../../../../../../lib/option-file.api";
 import type { OptFileStatus } from "./draft-setup-types";
 
-const PES6_OPT_STANDARD_BYTES = 1_191_936;
-const MAX_OPT_FILE_BYTES = 5 * 1024 * 1024;
+const PES6_OPT_STANDARD_BYTES = OPT_PAYLOAD_LENGTH;
+const MAX_OPT_FILE_BYTES = OPT_MAX_UPLOAD_BYTES;
 const PES6_DEFAULT_SAVE_PATH =
   "Documentos\\KONAMI\\Pro Evolution Soccer 6\\save\\folder1\\KONAMI-WIN32PES6OPT";
 

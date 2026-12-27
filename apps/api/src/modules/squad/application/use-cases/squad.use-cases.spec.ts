@@ -316,12 +316,22 @@ describe('Squad Use Cases', () => {
     expect(res.summary.totalMarketValue).toBe(70_000_000); // 14 * acquiredPrice 5_000_000
     expect(res.summary.listedForSaleCount).toBe(1);
 
-    // FED-MEM-02: oculta elenco de rival quando hidePreDrawnRoster = true em self_pick
+    // FED-MEM-02: oculta elenco de clube VAGO em balanced_auto + pre_deploy quando hidePreDrawnRoster = true em self_pick
     readPort.findFederationMeta.mockResolvedValueOnce({
       ...federationMeta,
       hidePreDrawnRoster: true,
       assignmentMode: 'self_pick',
     });
+    readPort.listSeasonClubs.mockResolvedValueOnce([
+      seasonClubs[0],
+      {
+        ...seasonClubs[1],
+        managerUserId: null,
+        managerName: null,
+        managerUsername: null,
+        managerRole: null,
+      },
+    ]);
     const maskedRes = await useCase.execute({
       federationId: 'fed-1',
       viewerRole: FederationMemberRole.MEMBER,
@@ -332,6 +342,53 @@ describe('Squad Use Cases', () => {
     expect(maskedRes.roster).toEqual([]);
     expect(maskedRes.gamePlan).toBeNull();
     expect(maskedRes.viewer.canEdit).toBe(false);
+
+    // FED-MEM-02 (A12-02): clube já ocupado NÃO é mascarado em self_pick cego
+    readPort.findFederationMeta.mockResolvedValueOnce({
+      ...federationMeta,
+      hidePreDrawnRoster: true,
+      assignmentMode: 'self_pick',
+    });
+    const occupiedClubRes = await useCase.execute({
+      federationId: 'fed-1',
+      viewerRole: FederationMemberRole.MEMBER,
+      viewerClubId: 'club-1',
+      clubId: 'club-2',
+    });
+    expect(occupiedClubRes.isRosterMasked).toBe(false);
+    expect(occupiedClubRes.roster).toHaveLength(14);
+
+    // FED-MEM-02 (A12-02): após draft ao vivo concluído (status='active', draftMode='snake'), clube vago NÃO é mascarado
+    readPort.findFederationMeta.mockResolvedValueOnce({
+      ...federationMeta,
+      hidePreDrawnRoster: true,
+      assignmentMode: 'self_pick',
+    });
+    readPort.listSeasonsByFederation.mockResolvedValueOnce([
+      {
+        ...activeSeason,
+        status: 'active',
+        draftConfig: { executionTiming: 'post_deploy', draftMode: 'snake' },
+      },
+    ]);
+    readPort.listSeasonClubs.mockResolvedValueOnce([
+      seasonClubs[0],
+      {
+        ...seasonClubs[1],
+        managerUserId: null,
+        managerName: null,
+        managerUsername: null,
+        managerRole: null,
+      },
+    ]);
+    const postLiveDraftRes = await useCase.execute({
+      federationId: 'fed-1',
+      viewerRole: FederationMemberRole.MEMBER,
+      viewerClubId: 'club-1',
+      clubId: 'club-2',
+    });
+    expect(postLiveDraftRes.isRosterMasked).toBe(false);
+    expect(postLiveDraftRes.roster).toHaveLength(14);
 
     // FED-MEM-02: em admin_assign e club_draw NÃO mascara mesmo com hidePreDrawnRoster = true
     for (const mode of ['admin_assign', 'club_draw'] as const) {

@@ -12,18 +12,21 @@ import {
 } from 'src/modules/federation/domain/enums/federation.enum';
 import { FederationMemberRepository } from 'src/modules/federation/domain/repositories/federation-member.repository';
 import { FederationRepository } from 'src/modules/federation/domain/repositories/federation.repository';
-import { shouldMaskClubRoster } from 'src/modules/federation/domain/services/roster-visibility.service';
 import { ListFederationClubAccountsUseCase } from 'src/modules/finance/application/use-cases/list-federation-club-accounts/list-federation-club-accounts.use-case';
 import {
   canViewerSeeClubFinance,
   canViewerSeeFinanceAuditLog,
 } from 'src/modules/finance/domain/services/finance-policy.service';
-import { bigIntToSafeMonetaryNumber } from 'src/modules/finance/domain/value-objects/money.vo';
 import { FindActiveSeasonByFederationUseCase } from 'src/modules/season/application/use-cases/find-active-season-by-federation/find-active-season-by-federation.use-case';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
 import {
-  MarketWindowStatus,
   deriveIsLiveDraftPending,
+  deriveIsPreDrawnRoster,
+  shouldMaskClubRoster,
+} from 'src/shared/domain/federation/federation-visibility.policy';
+import { bigIntToSafeMonetaryNumber } from 'src/shared/domain/money/to-safe-monetary-number';
+import {
+  MarketWindowStatus,
   deriveMarketWindowStatus,
 } from '../list-user-federations/list-user-federations.use-case';
 
@@ -233,7 +236,7 @@ export class GetFederationDashboardUseCase {
         clubsCount: comp.clubsCount,
       }));
 
-    const isPreDrawnRoster = !deriveIsLiveDraftPending(season);
+    const isPreDrawnRoster = deriveIsPreDrawnRoster(season);
     const currencySymbol = federation.currencySymbol;
     const balanceVisibility =
       season?.financesConfig?.['balanceVisibility'] === 'club_and_admins'
@@ -266,6 +269,7 @@ export class GetFederationDashboardUseCase {
         viewerRole: currentMember.member.role,
         viewerClubId: currentMember.member.clubId,
         clubId: club.id,
+        isOccupied: manager !== null,
       });
 
       return {

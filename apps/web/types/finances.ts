@@ -1,19 +1,31 @@
-import type { PositionCategory } from "./players";
 import type {
   BalanceVisibility,
   BudgetMode,
   CupPrizeConfig,
   DivisionPositionPrizeTier,
+  LedgerCategory,
+  LedgerCategoryGroup,
+  LedgerDirection,
   LoanSalaryPayer,
   NegativeBalanceMode,
   OvrSalaryTier,
   PlayerReleaseRefundMode,
   PrizePayoutTiming,
-  SalaryBillingCycle,
   SalaryCapExceedAction,
   SeasonRolloverMode,
-  UnassignedClubBehavior,
-} from "../app/app/federations/new/finances/_components/finances-types";
+} from "@repo/contracts";
+import {
+  FINANCE_MAX_CAUSE_REF_LENGTH,
+  FINANCE_MAX_DESCRIPTION_LENGTH,
+  FINANCE_MAX_ROUND_NUMBER,
+  FINANCE_MIN_DESCRIPTION_LENGTH,
+  FINANCE_MIN_ROUND_NUMBER,
+} from "@repo/contracts";
+import type { PositionCategory } from "./players";
+
+// Transitório até remoção de `season_upfront` e `normal` nos blocos 3D-1 / 5B / 5C
+export type SalaryBillingCycle = "per_closed_round" | "season_upfront";
+export type UnassignedClubBehavior = "frozen_economy" | "normal";
 
 export type FinanceRole = "owner" | "admin" | "commissioner" | "member";
 
@@ -24,38 +36,8 @@ export type FinanceViewTab =
   | "simulator"
   | "league";
 
-export type LedgerDirection = "credit" | "debit";
-
-export type LedgerEntryCategory =
-  | "opening_balance"
-  | "auction_win"
-  | "transfer_in"
-  | "transfer_out"
-  | "salary_payroll"
-  | "match_bonus"
-  | "match_penalty"
-  | "season_prize"
-  | "cup_prize"
-  | "fixed_revenue"
-  | "market_tax"
-  | "release_refund"
-  | "escrow_hold"
-  | "escrow_release"
-  | "admin_adjustment"
-  | "fine"
-  | "reversal"
-  | "season_rollover_injection"
-  | "division_movement_adjustment";
-
-export type LedgerCategoryGroup =
-  | "opening"
-  | "transfers_auctions"
-  | "salaries"
-  | "matches"
-  | "prizes_revenue"
-  | "taxes_fines"
-  | "escrow"
-  | "adjustments_reversals";
+export type LedgerEntryCategory = LedgerCategory;
+export type { LedgerCategoryGroup, LedgerDirection };
 
 export interface FinancialLedgerEntry {
   id: string;
@@ -334,10 +316,10 @@ export interface LeagueClubFinanceRow {
   standingPosition: number | null;
 }
 
-// TODO(fonte-unica): mover para pacote compartilhado @repo/finance-contracts quando extraído.
-// Espelham exatamente apps/api/src/modules/finance/domain/enums/finance.enum.ts.
-export const FINANCE_MIN_DESCRIPTION_LENGTH = 4;
-export const FINANCE_MAX_DESCRIPTION_LENGTH = 240;
-export const FINANCE_MAX_CAUSE_REF_LENGTH = 120;
-export const FINANCE_MIN_ROUND_NUMBER = 1;
-export const FINANCE_MAX_ROUND_NUMBER = 100;
+export {
+  FINANCE_MIN_DESCRIPTION_LENGTH,
+  FINANCE_MAX_DESCRIPTION_LENGTH,
+  FINANCE_MAX_CAUSE_REF_LENGTH,
+  FINANCE_MIN_ROUND_NUMBER,
+  FINANCE_MAX_ROUND_NUMBER,
+};

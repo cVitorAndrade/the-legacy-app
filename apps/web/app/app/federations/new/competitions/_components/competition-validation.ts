@@ -1,3 +1,4 @@
+import { calculateLeagueTotalRounds } from "@repo/contracts";
 import type {
   CompetitionReference,
   CupConfig,
@@ -148,10 +149,7 @@ export function calculateTotalRounds(
   clubsCount: number,
   format: LeagueConfig["format"],
 ): number {
-  if (clubsCount < 2) return 0;
-  const effectiveTeams = clubsCount % 2 === 0 ? clubsCount : clubsCount + 1;
-  const singleTurnRounds = effectiveTeams - 1;
-  return format === "round_trip" ? singleTurnRounds * 2 : singleTurnRounds;
+  return calculateLeagueTotalRounds(clubsCount, format);
 }
 
 export function formatPositionRange(start: number, end: number): string {

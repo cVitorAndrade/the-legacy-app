@@ -7,6 +7,8 @@ import {
   computeFinanceHealthAlerts,
   computeSeasonProjection,
   exportLedgerToCsv,
+  formatFinanceCompact,
+  formatSignedFinanceCurrency,
   getLedgerCategoryMeta,
   simulateTransferImpact,
   type ClubPayrollSummary,
@@ -287,6 +289,66 @@ describe("finance-engine (analytics, projection, simulator, CSV)", () => {
     assert.equal(freeLoan.verdict, "viable");
     assert.equal(freeLoan.targetPlayerRoundSalary, 0);
     assert.equal(freeLoan.releaseRefundIncome, 7_500_000);
+  });
+
+  it("FIN-LED-03: arredonda taxa de mercado e reembolso de dispensa em BigInt half_up e protege valores não-finitos", () => {
+    const halfUpPayroll = makePayroll();
+    halfUpPayroll.players[1]!.marketValue = 105;
+    const halfUpRes = simulateTransferImpact({
+      input: {
+        purchasePrice: 110,
+        targetOverall: 80,
+        acquisitionType: "buy",
+        departingPlayerIds: ["p-2"],
+        departureActionByPlayerId: { "p-2": "release" },
+        customSalePriceByPlayerId: {},
+      },
+      balances: makeBalances(),
+      payroll: halfUpPayroll,
+      policy: makePolicy({
+        marketPurchaseTaxEnabled: true,
+        marketPurchaseTaxPct: 5,
+        playerReleaseRefundMode: "percentage",
+        playerReleaseRefundPct: 50,
+      }),
+      currentRoundNumber: 2,
+    });
+    // 5% de 110 = 5.5 -> 6 (half_up); 50% de 105 = 52.5 -> 53 (half_up)
+    assert.equal(halfUpRes.marketTaxAmount, 6);
+    assert.equal(halfUpRes.releaseRefundIncome, 53);
+
+    // Valor não-finito em fixture não lança exceção durante renderização
+    const nonFinitePayroll = makePayroll();
+    nonFinitePayroll.players[1]!.marketValue = Number.NaN;
+    const safeRes = simulateTransferImpact({
+      input: {
+        purchasePrice: 1000,
+        targetOverall: 80,
+        acquisitionType: "buy",
+        departingPlayerIds: ["p-2"],
+        departureActionByPlayerId: { "p-2": "release" },
+        customSalePriceByPlayerId: {},
+      },
+      balances: makeBalances(),
+      payroll: nonFinitePayroll,
+      policy: makePolicy({
+        playerReleaseRefundMode: "percentage",
+        playerReleaseRefundPct: 50,
+      }),
+      currentRoundNumber: 2,
+    });
+    assert.equal(safeRes.releaseRefundIncome, 0);
+  });
+
+  it("FIN-MOE-01 / FIN-ROL-01: formata moeda compacta sem 1000K/1000M e reconhece balance_cap_adjustment", () => {
+    assert.equal(formatFinanceCompact(999_500, "€"), "€ 1M");
+    assert.equal(formatFinanceCompact(999_950_000, "€"), "€ 1B");
+    assert.equal(formatSignedFinanceCurrency(1_500_000, "€"), "+€ 1.500.000");
+    assert.equal(formatSignedFinanceCurrency(-250_000, "€"), "-€ 250.000");
+    assert.equal(
+      getLedgerCategoryMeta("balance_cap_adjustment").group,
+      "adjustments_reversals",
+    );
   });
 
   it("calcula projeção de temporada, alertas de integridade e exportação CSV com neutralização de fórmulas", () => {

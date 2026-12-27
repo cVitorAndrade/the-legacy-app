@@ -21,6 +21,10 @@ import { bigIntToSafeMonetaryNumber } from 'src/modules/finance/domain/value-obj
 import { ListFederationSeasonsUseCase } from 'src/modules/season/application/use-cases/list-federation-seasons/list-federation-seasons.use-case';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
 import {
+  deriveIsLiveDraftPending,
+  selectActiveOrDraftSeason,
+} from 'src/shared/domain/federation/federation-visibility.policy';
+import {
   SerializedFederationFinancePolicyDto,
   serializeFinancePolicy,
 } from '../../dtos/finance-serialization.dto';
@@ -112,21 +116,6 @@ export interface GetFederationFinancesOverviewResponse {
   recentAuditLogs: FinanceAuditItemDto[];
 }
 
-function deriveIsSeasonLiveDraftPending(
-  status: string,
-  draftConfig: Record<string, unknown>,
-): boolean {
-  if (status === 'finished' || status === 'completed') {
-    return false;
-  }
-  const draftMode = draftConfig['draftMode'];
-  const executionTiming = draftConfig['executionTiming'];
-  return (
-    status === 'draft' &&
-    (executionTiming === 'post_deploy' || draftMode !== 'balanced_auto')
-  );
-}
-
 /**
  * Visão geral financeira da federação com mascaramento server-side por `balanceVisibility`.
  * Regras: PLT-TEN-02, FIN-AUT-01, FIN-LED-05, FIN-LED-08, FIN-MOE-01.
@@ -167,16 +156,10 @@ export class GetFederationFinancesOverviewUseCase {
       number: season.number,
       name: season.name,
       status: season.status,
-      isLiveDraftPending: deriveIsSeasonLiveDraftPending(
-        season.status,
-        season.draftConfig,
-      ),
+      isLiveDraftPending: deriveIsLiveDraftPending(season),
     }));
 
-    const activeSeasonRaw =
-      seasons.find((season) => season.status !== 'finished') ??
-      seasons[0] ??
-      null;
+    const activeSeasonRaw = selectActiveOrDraftSeason(seasons);
     const selectedSeasonRaw = request.seasonId
       ? (seasons.find((season) => season.id === request.seasonId) ??
         activeSeasonRaw)

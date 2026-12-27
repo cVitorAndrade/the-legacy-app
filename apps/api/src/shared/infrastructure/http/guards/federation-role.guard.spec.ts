@@ -103,6 +103,7 @@ describe('FederationRoleGuard', () => {
       memberId: 'mem-1',
       userId: 'user-1',
       role: FederationMemberRole.MEMBER,
+      memberStatus: 'bound',
       clubId: 'club-1',
     });
     const { context } = createContext();
@@ -119,6 +120,7 @@ describe('FederationRoleGuard', () => {
       memberId: 'mem-2',
       userId: 'user-1',
       role: FederationMemberRole.MEMBER,
+      memberStatus: 'bound' as const,
       clubId: 'club-7',
     };
     findMembershipMock.mockResolvedValue(membership);
@@ -129,6 +131,7 @@ describe('FederationRoleGuard', () => {
     await expect(guard.canActivate(context)).resolves.toBe(true);
     expect(findMembershipMock).toHaveBeenCalledWith('user-1', 'fed-1');
     expect(request.federationAccess).toEqual(membership);
+    expect(request.federationAccess?.memberStatus).toBe('bound');
   });
 
   it('autoriza e anexa request.federationAccess quando o papel é permitido', async () => {
@@ -141,6 +144,7 @@ describe('FederationRoleGuard', () => {
       memberId: 'mem-1',
       userId: 'user-1',
       role: FederationMemberRole.COMMISSIONER,
+      memberStatus: 'staff' as const,
       clubId: null,
     };
     findMembershipMock.mockResolvedValue(membership);
@@ -148,5 +152,6 @@ describe('FederationRoleGuard', () => {
 
     await expect(guard.canActivate(context)).resolves.toBe(true);
     expect(request.federationAccess).toEqual(membership);
+    expect(request.federationAccess?.memberStatus).toBe('staff');
   });
 });

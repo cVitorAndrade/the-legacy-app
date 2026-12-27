@@ -9,6 +9,7 @@ import { SquadGamePlanRepository } from 'src/modules/squad/domain/repositories/s
 import { canUserEditClubSquad } from 'src/modules/squad/domain/services/pes6-tactics.service';
 import { TransactionManagerService } from 'src/shared/application/database/protocols/transaction-manager.protocol';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
+import { selectActiveOrDraftSeason } from 'src/shared/domain/federation/federation-visibility.policy';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
 import {
   InvalidShirtNumberError,
@@ -88,8 +89,7 @@ export class UpdatePlayerShirtNumberUseCase {
     const seasons = await this.federationReadPort.listSeasonsByFederation(
       federation.id,
     );
-    const activeSeason =
-      seasons.find((s) => s.status !== 'finished') ?? seasons[0];
+    const activeSeason = selectActiveOrDraftSeason(seasons);
     if (!activeSeason) {
       throw new SquadSeasonNotFoundError();
     }

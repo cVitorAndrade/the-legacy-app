@@ -1,3 +1,4 @@
+import { formatCompactCurrency } from "@repo/contracts";
 import { getPositionCategory } from "../../../../../../lib/utils";
 import type { PositionCategory } from "../../../../../../types/players";
 import type {
@@ -2148,18 +2149,7 @@ export function formatSquadCurrency(
   amount: number,
   currencySymbol: string,
 ): string {
-  const abs = Math.abs(amount);
-  const sign = amount < 0 ? "-" : "";
-  if (abs >= 1_000_000_000) {
-    return `${sign}${currencySymbol} ${(abs / 1_000_000_000).toFixed(2).replace(".", ",")}B`;
-  }
-  if (abs >= 1_000_000) {
-    return `${sign}${currencySymbol} ${(abs / 1_000_000).toFixed(1).replace(".", ",")}M`;
-  }
-  if (abs >= 1_000) {
-    return `${sign}${currencySymbol} ${Math.round(abs / 1_000)}K`;
-  }
-  return `${sign}${currencySymbol} ${Math.round(abs)}`;
+  return formatCompactCurrency(amount, currencySymbol);
 }
 
 export function getPlayerAttr99GroupAverage(

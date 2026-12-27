@@ -37,7 +37,6 @@ const STATUS_FILTER_OPTIONS: {
   { value: "all", label: "Todos os status" },
   { value: "open", label: FEDERATION_STATUS_CONFIG.open.label },
   { value: "request", label: FEDERATION_STATUS_CONFIG.request.label },
-  { value: "pending", label: FEDERATION_STATUS_CONFIG.pending.label },
   { value: "full", label: FEDERATION_STATUS_CONFIG.full.label },
   { value: "closed", label: FEDERATION_STATUS_CONFIG.closed.label },
 ];

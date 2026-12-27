@@ -8,7 +8,7 @@ import {
   Pes6Attributes99,
   Pes6Position,
   Pes6SpecialSkill,
-} from '../constants/pes6-player.constants';
+} from '@repo/contracts';
 
 export type PositionWeightMap = Readonly<
   Partial<Record<Pes6Attribute99Key, number>>

@@ -72,6 +72,7 @@ describe('FederationController & MeFederationsController', () => {
         memberId: 'mem-1',
         userId: 'user-1',
         role: FederationMemberRole.OWNER,
+        memberStatus: 'staff',
         clubId: null,
       },
       user,

@@ -1,24 +1,37 @@
-import { DomainError } from '../errors/domain.error';
+import {
+  CLUB_PLAYER_TRANSFER_LISTINGS,
+  MAX_SQUAD_SIZE,
+  MIN_SQUAD_SIZE,
+  OPT_SLOT_MAX,
+  OPT_SLOT_MIN,
+  SHIRT_NUMBER_MAX,
+  SHIRT_NUMBER_MIN,
+  STARTERS_COUNT,
+  type ClubPlayerTransferListing,
+} from '@repo/contracts';
+import {
+  bigIntToSafeMonetaryNumber,
+  toSafeMonetaryNumber,
+} from '../money/to-safe-monetary-number';
 
-export const PES6_MAX_CLUB_SQUAD_SIZE = 32;
-export const PES6_MIN_PLAYABLE_SQUAD_SIZE = 11;
-export const PES6_STARTERS_COUNT = 11;
-export const PES6_OPT_SLOT_MIN = 0;
-export const PES6_OPT_SLOT_MAX = 31;
-export const PES6_SHIRT_NUMBER_MIN = 1;
-export const PES6_SHIRT_NUMBER_MAX = 99;
+export const PES6_MAX_CLUB_SQUAD_SIZE = MAX_SQUAD_SIZE;
+export const PES6_MIN_PLAYABLE_SQUAD_SIZE = MIN_SQUAD_SIZE;
+export const PES6_STARTERS_COUNT = STARTERS_COUNT;
+export const PES6_OPT_SLOT_MIN = OPT_SLOT_MIN;
+export const PES6_OPT_SLOT_MAX = OPT_SLOT_MAX;
+export const PES6_SHIRT_NUMBER_MIN = SHIRT_NUMBER_MIN;
+export const PES6_SHIRT_NUMBER_MAX = SHIRT_NUMBER_MAX;
 
-export const CLUB_PLAYER_TRANSFER_LISTINGS = [
-  'none',
-  'for_sale',
-  'for_loan',
-] as const;
-export type ClubPlayerTransferListing =
-  (typeof CLUB_PLAYER_TRANSFER_LISTINGS)[number];
+export {
+  CLUB_PLAYER_TRANSFER_LISTINGS,
+  bigIntToSafeMonetaryNumber,
+  toSafeMonetaryNumber,
+};
+export type { ClubPlayerTransferListing };
 
 /**
- * Regra: FIN-VAL-01 / fonte-unica-de-regras — valor de referência canônico por OVR quando
- * não há valor de aquisição registrado (`acquiredPrice = 0`).
+ * Regra: FIN-VAL-01 / fonte-unica-de-regras — valor de referência transitório por OVR
+ * (será substituído por `ovrReferenceValueTiers` / toggle `FIN-VAL-01` na Onda 5A/7A).
  */
 export function estimatePlayerReferenceValue(overall: number): bigint {
   const intOvr = Math.trunc(overall);
@@ -27,20 +40,4 @@ export function estimatePlayerReferenceValue(overall: number): bigint {
   if (intOvr >= 80) return 8_000_000n;
   if (intOvr >= 75) return 4_000_000n;
   return 1_500_000n;
-}
-
-const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
-const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
-
-/**
- * Conversão segura de `bigint` monetário para `number` JSON na borda HTTP.
- */
-export function bigIntToSafeMonetaryNumber(value: bigint): number {
-  if (value > MAX_SAFE_BIGINT || value < MIN_SAFE_BIGINT) {
-    throw new DomainError(
-      'Valor monetário excede a precisão segura de serialização numérica.',
-      { code: 'MONETARY_OVERFLOW' },
-    );
-  }
-  return Number(value);
 }

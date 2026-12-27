@@ -425,6 +425,7 @@ describe('Finance Infrastructure (Mapper, Repositories, DTOs, Controller, Module
       memberId: 'm-1',
       userId: 'u-1',
       role: FederationMemberRole.OWNER,
+      memberStatus: 'bound' as const,
       clubId: 'club-1',
     };
     const user = {

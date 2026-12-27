@@ -592,6 +592,7 @@ describe('Squad Infrastructure (Mapper, Repository, Adapter, DTOs, Controller, M
       memberId: 'mem-1',
       userId: 'user-1',
       role: FederationMemberRole.MEMBER,
+      memberStatus: 'bound' as const,
       clubId: 'club-1',
     };
     const user = {

@@ -1,11 +1,19 @@
-export type PositionCategory = "GK" | "DEF" | "MID" | "FWD";
+import {
+  MAX_SQUAD_SIZE,
+  MIN_CLUBS,
+  MIN_SQUAD_SIZE,
+  resolvePes6PositionCategory,
+  type Pes6PositionCategory,
+} from "@repo/contracts";
+
+export type PositionCategory = Pes6PositionCategory;
 
 export const DRAFT_ENGINE_VERSION = "1.0.0";
 export const DRAFT_CONFIG_VERSION = 1;
 
-export const MIN_DRAFT_CLUBS = 2;
-export const MIN_SQUAD_PLAYERS = 11;
-export const MAX_SQUAD_PLAYERS = 32;
+export const MIN_DRAFT_CLUBS = MIN_CLUBS;
+export const MIN_SQUAD_PLAYERS = MIN_SQUAD_SIZE;
+export const MAX_SQUAD_PLAYERS = MAX_SQUAD_SIZE;
 export const RECOMMENDED_DRAFT_SURPLUS = 20;
 export const DEFAULT_DRAFT_SEED = "LEGACY-2026-01";
 export const MAX_DRAFT_SEED_LENGTH = 40;
@@ -18,43 +26,14 @@ export const MIN_POST_DEPLOY_REROLLS = 0;
 export const MAX_POST_DEPLOY_REROLLS = 10;
 export const DRAFT_MAX_SHORTLIST_LENGTH = 60;
 
-const DRAFT_POSITION_CATEGORY_MAP: Record<string, PositionCategory> = {
-  GK: "GK",
-  SW: "DEF",
-  CB: "DEF",
-  SB: "DEF",
-  WB: "DEF",
-  RB: "DEF",
-  LB: "DEF",
-  RWB: "DEF",
-  LWB: "DEF",
-  SWB: "DEF",
-  DM: "MID",
-  CM: "MID",
-  SM: "MID",
-  AM: "MID",
-  DMF: "MID",
-  CMF: "MID",
-  AMF: "MID",
-  RMF: "MID",
-  LMF: "MID",
-  WF: "FWD",
-  LWF: "FWD",
-  RWF: "FWD",
-  SS: "FWD",
-  CF: "FWD",
-};
-
 /**
  * Resolve a categoria tática de uma posição do PES 6 de forma pura (sem fallback silencioso).
- * Retorna `null` quando a posição é desconhecida ou vazia.
+ * Delega à fonte única `@repo/contracts` (sem sigla inexistente `SWB`).
  */
 export function resolveDraftPositionCategory(
   position: string,
 ): PositionCategory | null {
-  const normalized = position.trim().toUpperCase();
-  if (!normalized) return null;
-  return DRAFT_POSITION_CATEGORY_MAP[normalized] ?? null;
+  return resolvePes6PositionCategory(position);
 }
 
 export interface DraftPositionCounts {

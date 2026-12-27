@@ -1,10 +1,11 @@
 import {
-  formatCompactCurrencyAmount,
-  formatCurrencyAmount,
+  applyPercentHalfUpNumber,
+  formatCompactCurrency as formatCompactCurrencyAmount,
+  formatExactCurrency as formatCurrencyAmount,
   type DivisionPositionPrizeTier,
   type OvrSalaryTier,
   type SalaryCapExceedAction,
-} from "../../../new/finances/_components/finances-types";
+} from "@repo/contracts";
 import type {
   CategoryBreakdownItem,
   ClubFinanceState,
@@ -219,6 +220,12 @@ export const LEDGER_CATEGORY_META: Record<
     shortLabel: "Divisão",
     group: "prizes_revenue",
     tone: "primary",
+  },
+  balance_cap_adjustment: {
+    label: "Corte de Teto de Saldo",
+    shortLabel: "Teto Saldo",
+    group: "adjustments_reversals",
+    tone: "quaternary",
   },
 };
 
@@ -800,6 +807,22 @@ export function computeSeasonProjection(params: {
   };
 }
 
+function safePercentHalfUp(amount: number, pct: number): number {
+  if (!Number.isFinite(amount) || !Number.isFinite(pct)) {
+    return 0;
+  }
+  const safeAmount = Math.max(0, Math.trunc(amount));
+  const safePercent = Math.min(100, Math.max(0, Math.round(pct)));
+  if (
+    safeAmount === 0 ||
+    safePercent === 0 ||
+    !Number.isSafeInteger(safeAmount)
+  ) {
+    return 0;
+  }
+  return applyPercentHalfUpNumber(safeAmount, safePercent);
+}
+
 /**
  * Simulador puro "E se?" de impacto financeiro no mercado (compra/leilão + venda/dispensa).
  */
@@ -818,12 +841,13 @@ export function simulateTransferImpact(params: {
   );
 
   const safePurchasePrice = Math.max(0, Math.trunc(input.purchasePrice));
+  // Regra: FIN-LED-03 / T03-05 — cálculo exato em BigInt half_up (espelho do Money.applyBasisPoints)
   const marketTaxAmount =
     safePurchasePrice > 0 &&
     input.acquisitionType === "buy" &&
     policy.marketPurchaseTaxEnabled &&
     policy.marketPurchaseTaxPct > 0
-      ? Math.trunc((safePurchasePrice * policy.marketPurchaseTaxPct) / 100)
+      ? safePercentHalfUp(safePurchasePrice, policy.marketPurchaseTaxPct)
       : 0;
   const purchaseTotalCost = safePurchasePrice + marketTaxAmount;
 
@@ -856,8 +880,9 @@ export function simulateTransferImpact(params: {
         Math.trunc(custom !== undefined ? custom : row.marketValue),
       );
     } else if (policy.playerReleaseRefundMode === "percentage") {
-      releaseRefundIncome += Math.trunc(
-        (row.marketValue * policy.playerReleaseRefundPct) / 100,
+      releaseRefundIncome += safePercentHalfUp(
+        row.marketValue,
+        policy.playerReleaseRefundPct,
       );
     }
   }

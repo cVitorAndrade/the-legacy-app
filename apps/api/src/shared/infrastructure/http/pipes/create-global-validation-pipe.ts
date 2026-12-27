@@ -3,12 +3,9 @@ import {
   ValidationPipe,
   type ValidationError,
 } from '@nestjs/common';
+import type { ValidationErrorDetail } from '@repo/contracts';
 
-export interface ValidationErrorDetail {
-  field: string;
-  code: string;
-  message: string;
-}
+export type { ValidationErrorDetail };
 
 function toConstraintCode(constraintKey: string): string {
   const normalized = constraintKey

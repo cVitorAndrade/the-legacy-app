@@ -13,6 +13,7 @@ import { DomainError } from 'src/shared/domain/errors/domain.error';
 import {
   SEASON_STATUSES,
   SharedSeasonStatus,
+  selectActiveOrDraftSeason,
 } from 'src/shared/domain/federation/federation-visibility.policy';
 import {
   PES6_ATTRIBUTE_99_KEYS,
@@ -110,24 +111,13 @@ export class PrismaDraftFederationContextAdapter
       return requested?.id ?? null;
     }
 
-    const activeOrDraft = await this.prismaService.season.findFirst({
-      where: {
-        federationId: params.federationId,
-        status: { not: 'finished' },
-      },
-      orderBy: { number: 'desc' },
-      select: { id: true },
-    });
-    if (activeOrDraft) {
-      return activeOrDraft.id;
-    }
-
-    const latestSeason = await this.prismaService.season.findFirst({
+    // Regra: CMP-TEM-01 / T05-07 — mesma política única usada por loadFederationDraftContext
+    const seasons = await this.prismaService.season.findMany({
       where: { federationId: params.federationId },
       orderBy: { number: 'desc' },
-      select: { id: true },
+      select: { id: true, status: true },
     });
-    return latestSeason?.id ?? null;
+    return selectActiveOrDraftSeason(seasons)?.id ?? null;
   }
 
   async loadFederationDraftContext(params: {
@@ -165,7 +155,7 @@ export class PrismaDraftFederationContextAdapter
     });
     const season = params.seasonId
       ? seasons.find((s) => s.id === params.seasonId)
-      : (seasons.find((s) => s.status !== 'finished') ?? seasons[0]);
+      : selectActiveOrDraftSeason(seasons);
     if (!season) return null;
 
     const [

@@ -15,6 +15,8 @@ import {
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
 import {
   deriveIsLiveDraftPending,
+  deriveIsPreDrawnRoster,
+  selectActiveOrDraftSeason,
   shouldMaskClubRoster,
 } from 'src/shared/domain/federation/federation-visibility.policy';
 import { bigIntToSafeMonetaryNumber } from 'src/shared/domain/pes6/pes6-squad.constants';
@@ -94,7 +96,7 @@ export class GetClubSquadUseCase {
 
     const selectedSeason = input.seasonId
       ? seasons.find((s) => s.id === input.seasonId)
-      : (seasons.find((s) => s.status !== 'finished') ?? seasons[0]);
+      : selectActiveOrDraftSeason(seasons);
 
     if (!selectedSeason) {
       throw new SquadSeasonNotFoundError(input.seasonId);
@@ -120,7 +122,7 @@ export class GetClubSquadUseCase {
 
     const isReadOnly = selectedSeason.status === 'finished';
     const isLiveDraftPending = deriveIsLiveDraftPending(selectedSeason);
-    const isPreDrawnRoster = !isLiveDraftPending;
+    const isPreDrawnRoster = deriveIsPreDrawnRoster(selectedSeason);
 
     // Regra: FED-MEM-02 — usa função pura compartilhada de visibilidade pré-sorteio
     const isRosterMasked = shouldMaskClubRoster({
@@ -130,6 +132,7 @@ export class GetClubSquadUseCase {
       viewerRole: input.viewerRole,
       viewerClubId: input.viewerClubId,
       clubId: targetClub.clubId,
+      isOccupied: targetClub.managerUserId !== null,
     });
 
     const salariesEnabled =

@@ -28,7 +28,7 @@ import {
   Pes6PreferredFoot,
   Pes6SpecialSkill,
   isValidOptPlayerId,
-} from '../constants/pes6-player.constants';
+} from '@repo/contracts';
 import { InvalidPlayerAttributeError } from '../errors/invalid-player-attribute.error';
 import { calculatePes6Overall } from '../services/pes6-overall-calculator';
 

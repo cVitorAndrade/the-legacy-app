@@ -1,4 +1,4 @@
-import { Clock, Lock, Rocket, Send, Shield, Users } from "lucide-react";
+import { Lock, Rocket, Send, Shield, Users } from "lucide-react";
 import type { ClubAssignmentPolicy } from "../_shared/club-assignment";
 import type { FederationEffectiveStatus } from "./federation-types";
 
@@ -16,7 +16,6 @@ export interface FederationStatusVisualConfig {
   ctaClass: string;
   progressBar: string;
   isUnavailable: boolean;
-  isPending: boolean;
 }
 
 export const FEDERATION_STATUS_CONFIG: Record<
@@ -40,7 +39,6 @@ export const FEDERATION_STATUS_CONFIG: Record<
       "bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_22%,transparent)]",
     progressBar: "bg-primary",
     isUnavailable: false,
-    isPending: false,
   },
   request: {
     label: "Sob Aprovação",
@@ -59,26 +57,6 @@ export const FEDERATION_STATUS_CONFIG: Record<
       "bg-secondary/15 text-secondary border border-secondary/40 hover:bg-secondary hover:text-secondary-foreground",
     progressBar: "bg-secondary",
     isUnavailable: false,
-    isPending: false,
-  },
-  pending: {
-    label: "Pedido Enviado",
-    actionLabel: "Aguardando Aprovação",
-    topAccentBar:
-      "bg-linear-to-r from-quaternary via-quaternary/70 to-transparent opacity-80 group-hover:opacity-100",
-    leftAccentBar: "bg-quaternary shadow-[0_0_12px_var(--quaternary)]",
-    cardHover:
-      "hover:border-quaternary/45 hover:shadow-[0_0_28px_color-mix(in_srgb,var(--quaternary)_12%,transparent)]",
-    glowBg: "bg-quaternary/10",
-    badgeClass: "bg-quaternary/15 text-quaternary border-quaternary/40",
-    emblemBorder: "border-quaternary/35",
-    emblemFallback: "text-quaternary bg-quaternary/10",
-    titleHover: "group-hover:text-quaternary",
-    ctaClass:
-      "bg-quaternary/15 text-quaternary border border-quaternary/35 hover:bg-quaternary/25 hover:text-quaternary disabled:opacity-100",
-    progressBar: "bg-quaternary",
-    isUnavailable: false,
-    isPending: true,
   },
   full: {
     label: "Lotada",
@@ -96,7 +74,6 @@ export const FEDERATION_STATUS_CONFIG: Record<
       "bg-muted/70 text-muted-foreground border border-border/70 hover:bg-muted/70 hover:text-muted-foreground disabled:opacity-100",
     progressBar: "bg-destructive",
     isUnavailable: true,
-    isPending: false,
   },
   closed: {
     label: "Fechada",
@@ -114,7 +91,6 @@ export const FEDERATION_STATUS_CONFIG: Record<
       "bg-muted/70 text-muted-foreground border border-border/70 hover:bg-muted/70 hover:text-muted-foreground disabled:opacity-100",
     progressBar: "bg-destructive",
     isUnavailable: true,
-    isPending: false,
   },
 };
 
@@ -158,12 +134,6 @@ export function getAdmissionGuidance(
             ? "Acesse o lobby de vínculo para indicar até 3 clubes preferidos e enviar sua solicitação à comissão organizadora."
             : "Envie sua solicitação para avaliação dos administradores da federação. O vínculo ao clube e o acesso ao painel são liberados conforme a dinâmica da liga.",
       };
-    case "pending":
-      return {
-        title: "Solicitação em análise",
-        description:
-          "Seu pedido já foi registrado junto à moderação desta federação. Você pode acompanhar o status do vínculo ou navegar em modo leitura enquanto aguarda.",
-      };
     case "full":
       return clubAssignment?.allowWaitlistWhenFull
         ? {
@@ -206,8 +176,6 @@ export function renderFederationStatusIcon(status: FederationEffectiveStatus) {
       );
     case "request":
       return <Shield className="size-3 shrink-0" aria-hidden="true" />;
-    case "pending":
-      return <Clock className="size-3 shrink-0" aria-hidden="true" />;
     case "full":
     case "closed":
       return <Lock className="size-3 shrink-0" aria-hidden="true" />;
@@ -220,8 +188,6 @@ export function renderFederationActionIcon(status: FederationEffectiveStatus) {
       return <Rocket className="size-4 shrink-0" aria-hidden="true" />;
     case "request":
       return <Send className="size-4 shrink-0" aria-hidden="true" />;
-    case "pending":
-      return <Clock className="size-4 shrink-0" aria-hidden="true" />;
     case "full":
     case "closed":
       return <Lock className="size-4 shrink-0" aria-hidden="true" />;
