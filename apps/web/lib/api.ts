@@ -2,6 +2,11 @@ import axios, { type InternalAxiosRequestConfig } from "axios";
 import { jwtDecode } from "jwt-decode";
 import { useAuthStore } from "../store/auth.store";
 
+interface AuthTrackedRequestConfig extends InternalAxiosRequestConfig {
+  _retry?: boolean;
+  _authEpoch?: number;
+}
+
 export const api = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL,
   withCredentials: true,
@@ -12,10 +17,27 @@ export type EnsureAccessTokenResult =
   | { ok: true; token: string; refreshed: boolean }
   | { ok: false; reason: "unauthenticated" | "transient_error" };
 
+export class StaleAuthRefreshError extends Error {
+  constructor() {
+    super("AUTH_EPOCH_CHANGED");
+    this.name = "StaleAuthRefreshError";
+  }
+}
+
+export function isStaleAuthRefreshError(error: unknown): boolean {
+  return error instanceof StaleAuthRefreshError;
+}
+
 let refreshPromise: Promise<string> | null = null;
+let refreshPromiseEpoch: number | null = null;
 let emitExpiredOnCurrentRefresh = false;
 
-function isTerminalAuthHttpError(error: unknown): boolean {
+function buildRefreshEndpointUrl(): string {
+  const baseUrl = (process.env.NEXT_PUBLIC_API_URL ?? "").replace(/\/+$/, "");
+  return `${baseUrl}/auth/refresh`;
+}
+
+export function isTerminalAuthHttpError(error: unknown): boolean {
   if (!axios.isAxiosError(error)) return false;
   const status = error.response?.status;
   return status === 401 || status === 403;
@@ -43,45 +65,73 @@ export function isAccessTokenExpiringSoon(
  * AuthProvider, interceptor HTTP e Socket.IO, evitando disparos simultâneos que
  * acionariam detecção de reuso de refresh token no backend.
  * Se qualquer chamador da janela exigir `emitSessionExpiredOnFailure: true`, a flag é
- * promovida para toda a janela. Só limpa a sessão local em `401`/`403` reais do servidor;
- * quedas de rede (offline/5xx) preservam a sessão para reconexão automática.
+ * promovida para toda a janela. Usa `authEpoch` para descartar respostas obsoletas
+ * caso `logout()` ou novo `setAuth()` ocorra com refresh em voo, evitando ressurreição
+ * de sessão. Só limpa a sessão local em `401`/`403` reais do servidor; quedas de rede
+ * (offline/5xx) preservam a sessão para reconexão automática.
  */
 export async function refreshAccessTokenSingleFlight(options?: {
   emitSessionExpiredOnFailure?: boolean;
 }): Promise<string> {
+  const currentEpoch = useAuthStore.getState().authEpoch;
   const shouldEmitExpired = options?.emitSessionExpiredOnFailure ?? true;
-  if (shouldEmitExpired) {
-    emitExpiredOnCurrentRefresh = true;
+
+  if (refreshPromise && refreshPromiseEpoch === currentEpoch) {
+    if (shouldEmitExpired) {
+      emitExpiredOnCurrentRefresh = true;
+    }
+    return refreshPromise;
   }
 
-  if (refreshPromise) return refreshPromise;
+  const capturedEpoch = currentEpoch;
+  const emitExpiredAtStart = shouldEmitExpired;
+  emitExpiredOnCurrentRefresh = shouldEmitExpired;
 
-  refreshPromise = axios
+  const attemptPromise = axios
     .post<{ accessToken: string }>(
-      `${process.env.NEXT_PUBLIC_API_URL}/auth/refresh`,
+      buildRefreshEndpointUrl(),
       {},
       { withCredentials: true, timeout: 10_000 },
     )
     .then((res) => {
       const { accessToken } = res.data;
-      useAuthStore.getState().setAccessToken(accessToken);
+      const applied = useAuthStore
+        .getState()
+        .setAccessToken(accessToken, capturedEpoch);
+      if (!applied) {
+        throw new StaleAuthRefreshError();
+      }
       return accessToken;
     })
     .catch((err) => {
+      const latestEpoch = useAuthStore.getState().authEpoch;
+      if (latestEpoch !== capturedEpoch) {
+        throw isStaleAuthRefreshError(err) ? err : new StaleAuthRefreshError();
+      }
+
       if (isTerminalAuthHttpError(err)) {
         useAuthStore.getState().clearAuth();
-        if (emitExpiredOnCurrentRefresh && typeof window !== "undefined") {
+        const shouldDispatch =
+          emitExpiredAtStart ||
+          (refreshPromise === attemptPromise && emitExpiredOnCurrentRefresh);
+        if (shouldDispatch && typeof window !== "undefined") {
           window.dispatchEvent(new CustomEvent("auth:session-expired"));
         }
       }
       throw err;
     })
     .finally(() => {
-      refreshPromise = null;
-      emitExpiredOnCurrentRefresh = false;
+      if (refreshPromise === attemptPromise) {
+        refreshPromise = null;
+        refreshPromiseEpoch = null;
+        emitExpiredOnCurrentRefresh = false;
+      }
     });
 
-  return refreshPromise;
+  refreshPromise = attemptPromise;
+  refreshPromiseEpoch = capturedEpoch;
+
+  return attemptPromise;
 }
 
 export async function ensureFreshAccessToken(options?: {
@@ -105,6 +155,16 @@ export async function ensureFreshAccessToken(options?: {
     });
     return { ok: true, token: refreshedToken, refreshed: true };
   } catch (error) {
+    if (isStaleAuthRefreshError(error)) {
+      const latestToken = useAuthStore.getState().accessToken;
+      if (
+        latestToken &&
+        !isAccessTokenExpiringSoon(latestToken, minValidityMs)
+      ) {
+        return { ok: true, token: latestToken, refreshed: false };
+      }
+      return { ok: false, reason: "unauthenticated" };
+    }
     if (isTerminalAuthHttpError(error)) {
       return { ok: false, reason: "unauthenticated" };
     }
@@ -112,10 +172,11 @@ export async function ensureFreshAccessToken(options?: {
   }
 }
 
-api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-  const token = useAuthStore.getState().accessToken;
-  if (token) {
-    config.headers.Authorization = `Bearer ${token}`;
+api.interceptors.request.use((config: AuthTrackedRequestConfig) => {
+  const { accessToken, authEpoch } = useAuthStore.getState();
+  config._authEpoch = authEpoch;
+  if (accessToken) {
+    config.headers.Authorization = `Bearer ${accessToken}`;
   }
   return config;
 });
@@ -123,9 +184,7 @@ api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
 api.interceptors.response.use(
   (res) => res,
   async (error) => {
-    const original = error?.config as
-      | (InternalAxiosRequestConfig & { _retry?: boolean })
-      | undefined;
+    const original = error?.config as AuthTrackedRequestConfig | undefined;
     if (!original) {
       return Promise.reject(error);
     }
@@ -134,8 +193,11 @@ api.interceptors.response.use(
     const notRetried = !original._retry;
     const notRefreshCall = !original.url?.includes("/auth/refresh");
     const notLoginCall = !original.url?.includes("/auth/login");
+    const sameAuthEpoch =
+      original._authEpoch === undefined ||
+      original._authEpoch === useAuthStore.getState().authEpoch;
 
-    if (is401 && notRetried && notRefreshCall && notLoginCall) {
+    if (is401 && notRetried && notRefreshCall && notLoginCall && sameAuthEpoch) {
       original._retry = true;
 
       try {

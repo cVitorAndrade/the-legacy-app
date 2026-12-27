@@ -1,19 +1,3 @@
-const domainColors = {
-  identity: { bg: "#EEEDFE", c: "#3C3489", dark: "#26215C", darkc: "#CECBF6" },
-  season: { bg: "#E1F5EE", c: "#085041", dark: "#04342C", darkc: "#9FE1CB" },
-  squad: { bg: "#FAEEDA", c: "#633806", dark: "#412402", darkc: "#FAC775" },
-  match: { bg: "#FAECE7", c: "#712B13", dark: "#4A1B0C", darkc: "#F5C4B3" },
-  market: { bg: "#E6F1FB", c: "#0C447C", dark: "#042C53", darkc: "#B5D4F4" },
-  finance: { bg: "#EAF3DE", c: "#27500A", dark: "#173404", darkc: "#C0DD97" },
-  draft: { bg: "#FBEAF0", c: "#72243E", dark: "#4B1528", darkc: "#F4C0D1" },
-  gamification: {
-    bg: "#F1EFE8",
-    c: "#444441",
-    dark: "#2C2C2A",
-    darkc: "#D3D1C7",
-  },
-  system: { bg: "#FCEBEB", c: "#791F1F", dark: "#501313", darkc: "#F7C1C1" },
-} as const;
 const domainLabel = {
   identity: "Identidade",
   season: "Temporada",
@@ -522,14 +506,27 @@ export default function Page() {
   );
 }
 
-function SchemaTable({ table }) {
-  const getDotClass = (k) => {
+interface SchemaTableField {
+  readonly k: string;
+  readonly n: string;
+  readonly t: string;
+}
+
+interface SchemaTableDefinition {
+  readonly name: string;
+  readonly domain: keyof typeof domainLabel;
+  readonly fields: readonly SchemaTableField[];
+  readonly enums?: readonly string[];
+}
+
+function SchemaTable({ table }: { table: SchemaTableDefinition }) {
+  const getDotClass = (k: string) => {
     if (k === "pk") return "pk-dot";
     if (k === "fk") return "fk-dot";
     return "plain-dot";
   };
 
-  const getNameClass = (k) => {
+  const getNameClass = (k: string) => {
     if (k === "pk") return "field-name field-pk";
     if (k === "fk") return "field-name field-fk";
     return "field-name";

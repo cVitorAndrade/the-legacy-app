@@ -80,7 +80,7 @@ _\* `7D` é um checkpoint puramente operacional (zero código novo — apenas pr
 | :--: | :--------- | :--: | :------------------------------------------------------------------------------------------------------ | :------: | :--------: | :---------: |
 | #01  | **`1A`**   |  O1  | Migrações M1 (`identities.passwordHash` expand) + M3 (triggers `audit_logs`, `CHECK`s, índices)         | M1 + M3  |   `NÃO`    | `concluido` |
 | #02  | **`1B`**   |  O1  | Backend Auth, Segurança HTTP, `nestjs-pino`, `ValidationPipe`, Outbox allowlist + M2 (drop `password`)  |    M2    |   `NÃO`    | `concluido` |
-| #03  | **`1C`**   |  O1  | Frontend Auth, Anti-Open Redirect, Higiene Next.js & Runner `"test"` em `apps/web`                      |    —     |   `NÃO`    | `pendente`  |
+| #03  | **`1C`**   |  O1  | Frontend Auth, Anti-Open Redirect, Higiene Next.js & Runner `"test"` em `apps/web`                      |    —     |   `NÃO`    | `concluido` |
 | #04  | **`1D`**   |  O1  | Dockerfiles ARM64, `GET /health`, Caddy, CI (`ubuntu-24.04-arm`), `.env.prod.example`, S3 & Runbook     |    —     |   `NÃO`    | `pendente`  |
 | #05  | **`2A`**   |  O2  | Criação `packages/contracts` (`@repo/contracts`, ADR 0008), `@repo/ui` monetário & políticas shared     |    —     |   `NÃO`    | `pendente`  |
 | #06  | **`2B`**   |  O2  | Migração M4 + Option File (`.opt` em `worker_threads`, IDOR, `growthType`, fidelidade) & `Player`       |    M4    | **`SIM`**  | `pendente`  |

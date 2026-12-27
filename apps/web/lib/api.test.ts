@@ -3,12 +3,22 @@ import { describe, it } from "node:test";
 import axios, { AxiosError, AxiosHeaders } from "axios";
 import { useAuthStore } from "../store/auth.store";
 import {
+  AUTH_REQUEST_TIMEOUT_MS,
+  authApi,
+  authBase,
+} from "./auth.api";
+import {
+  api,
   ensureFreshAccessToken,
   isAccessTokenExpiringSoon,
+  isStaleAuthRefreshError,
   refreshAccessTokenSingleFlight,
 } from "./api";
 
-function makeJwt(expSeconds: number): string {
+function makeJwt(
+  expSeconds: number,
+  role: "USER" | "ADMIN" = "USER",
+): string {
   const header = Buffer.from(
     JSON.stringify({ alg: "HS256", typ: "JWT" }),
   ).toString("base64url");
@@ -18,6 +28,7 @@ function makeJwt(expSeconds: number): string {
       email: "tec@test.local",
       name: "Técnico",
       username: "tec",
+      role,
       exp: expSeconds,
     }),
   ).toString("base64url");
@@ -43,7 +54,13 @@ function makeAxiosStatusError(status: number | null): AxiosError {
   );
 }
 
-describe("api auth single-flight helpers (AUC-RT-01)", () => {
+describe("api auth single-flight helpers (AUC-RT-01, A01-16)", () => {
+  it("authBase configura timeout de 10s e authApi não expõe refresh fora do single-flight", () => {
+    assert.equal(authBase.defaults.timeout, AUTH_REQUEST_TIMEOUT_MS);
+    assert.equal(authBase.defaults.timeout, 10_000);
+    assert.equal("refresh" in authApi, false);
+  });
+
   it("isAccessTokenExpiringSoon detecta expiração exata na fronteira da margem e tokens malformados", () => {
     const nowMs = 1_700_000_000_000;
     const expSec = Math.floor(nowMs / 1000);
@@ -60,9 +77,9 @@ describe("api auth single-flight helpers (AUC-RT-01)", () => {
     );
   });
 
-  it("refreshAccessTokenSingleFlight deduplica chamadas concorrentes, preserva sessão em queda offline e limpa em 401", async () => {
+  it("IDN-SES-01: refreshAccessTokenSingleFlight deduplica chamadas concorrentes, preserva sessão em queda offline e limpa em 401", async () => {
     const originalPost = axios.post;
-    const validToken = makeJwt(Math.floor(Date.now() / 1000) + 600);
+    const validToken = makeJwt(Math.floor(Date.now() / 1000) + 600, "ADMIN");
     const expiredToken = makeJwt(Math.floor(Date.now() / 1000) - 10);
 
     try {
@@ -82,6 +99,7 @@ describe("api auth single-flight helpers (AUC-RT-01)", () => {
       assert.equal(t1, validToken);
       assert.equal(t2, validToken);
       assert.equal(useAuthStore.getState().accessToken, validToken);
+      assert.equal(useAuthStore.getState().user?.role, "ADMIN");
 
       // 2. Token válido não dispara refresh quando forceRefresh = false
       const unchanged = await ensureFreshAccessToken({ forceRefresh: false });
@@ -141,6 +159,138 @@ describe("api auth single-flight helpers (AUC-RT-01)", () => {
         (globalThis as { window?: unknown }).window = originalWindow;
       }
     } finally {
+      (axios as { post: unknown }).post = originalPost;
+      useAuthStore.getState().clearAuth();
+    }
+  });
+
+  it("IDN-SES-01 [regressão A01-16]: descarta resposta tardia de refresh se clearAuth/logout ocorrer com requisição em voo", async () => {
+    const originalPost = axios.post;
+    const staleToken = makeJwt(Math.floor(Date.now() / 1000) + 600);
+
+    try {
+      let resolvePost!: (value: { data: { accessToken: string } }) => void;
+      (axios as { post: unknown }).post = () =>
+        new Promise((resolve) => {
+          resolvePost = resolve;
+        });
+
+      const inFlight = refreshAccessTokenSingleFlight({
+        emitSessionExpiredOnFailure: true,
+      });
+
+      // Usuário faz logout enquanto /auth/refresh ainda está em voo
+      useAuthStore.getState().clearAuth();
+
+      // Resposta antiga chega depois do logout
+      resolvePost({ data: { accessToken: staleToken } });
+
+      await assert.rejects(inFlight, (err: unknown) =>
+        isStaleAuthRefreshError(err),
+      );
+      assert.equal(useAuthStore.getState().accessToken, null);
+      assert.equal(useAuthStore.getState().user, null);
+    } finally {
+      (axios as { post: unknown }).post = originalPost;
+      useAuthStore.getState().clearAuth();
+    }
+  });
+
+  it("IDN-SES-01 [regressão A01-16]: 401 tardio de refresh obsoleto não limpa sessão criada por setAuth posterior nem dispara expiração", async () => {
+    const originalPost = axios.post;
+    const originalWindow = (globalThis as { window?: unknown }).window;
+    const freshLoginToken = makeJwt(Math.floor(Date.now() / 1000) + 900);
+    let expiredEventsCount = 0;
+
+    (globalThis as { window?: unknown }).window = {
+      dispatchEvent: (ev: { type?: string }) => {
+        if (ev?.type === "auth:session-expired") {
+          expiredEventsCount += 1;
+        }
+        return true;
+      },
+    };
+
+    try {
+      let rejectPost!: (err: unknown) => void;
+      (axios as { post: unknown }).post = () =>
+        new Promise((_resolve, reject) => {
+          rejectPost = reject;
+        });
+
+      const staleRefresh = refreshAccessTokenSingleFlight({
+        emitSessionExpiredOnFailure: true,
+      });
+
+      // Usuário autentica manualmente enquanto refresh antigo ainda falhará
+      useAuthStore.getState().setAuth(freshLoginToken, {
+        id: "u-fresh",
+        email: "fresh@the-legacy.gg",
+        name: "Fresh User",
+        username: "fresh_user",
+        role: "USER",
+      });
+
+      rejectPost(makeAxiosStatusError(401));
+
+      await assert.rejects(staleRefresh, (err: unknown) =>
+        isStaleAuthRefreshError(err),
+      );
+      assert.equal(useAuthStore.getState().accessToken, freshLoginToken);
+      assert.equal(useAuthStore.getState().user?.id, "u-fresh");
+      assert.equal(expiredEventsCount, 0);
+    } finally {
+      (globalThis as { window?: unknown }).window = originalWindow;
+      (axios as { post: unknown }).post = originalPost;
+      useAuthStore.getState().clearAuth();
+    }
+  });
+
+  it("IDN-SES-01 [regressão A01-16]: interceptor 401 não dispara refresh se authEpoch mudou após logout com requisição em voo", async () => {
+    const originalPost = axios.post;
+    const originalAdapter = api.defaults.adapter;
+    let refreshPostCalls = 0;
+
+    (axios as { post: unknown }).post = async () => {
+      refreshPostCalls += 1;
+      return {
+        data: { accessToken: makeJwt(Math.floor(Date.now() / 1000) + 600) },
+      };
+    };
+
+    try {
+      const initialToken = makeJwt(Math.floor(Date.now() / 1000) + 600);
+      useAuthStore.getState().setAuth(initialToken, {
+        id: "u-1",
+        email: "tec@test.local",
+        name: "Técnico",
+        username: "tec",
+        role: "USER",
+      });
+
+      api.defaults.adapter = async (config) => {
+        // Simula usuário clicando em logout enquanto a requisição HTTP ainda estava em voo
+        useAuthStore.getState().clearAuth();
+        throw new AxiosError(
+          "Unauthorized",
+          "ERR_BAD_REQUEST",
+          config,
+          undefined,
+          {
+            status: 401,
+            statusText: "Unauthorized",
+            headers: new AxiosHeaders(),
+            config,
+            data: { code: "UNAUTHENTICATED" },
+          },
+        );
+      };
+
+      await assert.rejects(api.get("/federations/mine"));
+      assert.equal(refreshPostCalls, 0);
+      assert.equal(useAuthStore.getState().accessToken, null);
+    } finally {
+      api.defaults.adapter = originalAdapter;
       (axios as { post: unknown }).post = originalPost;
       useAuthStore.getState().clearAuth();
     }

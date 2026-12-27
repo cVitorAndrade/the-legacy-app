@@ -2,20 +2,24 @@
 
 import { useRouter, useSearchParams } from "next/navigation";
 import { authApi } from "../lib/auth.api";
+import { buildAuthPageHref, sanitizeRedirectPath } from "../lib/auth-redirect";
 import { useAuthStore } from "../store/auth.store";
+
+export { buildAuthPageHref, sanitizeRedirectPath };
 
 export function useLogout() {
   const router = useRouter();
   const clearAuth = useAuthStore((s) => s.clearAuth);
 
   async function logout() {
+    // Incrementa authEpoch imediatamente para descartar qualquer refresh em voo (A01-16)
+    clearAuth();
     try {
       await authApi.logout();
     } catch {
-      // Limpa sessão local mesmo em falha de rede no logout
+      // Sessão local já foi limpa mesmo em falha de rede no logout
     }
-    clearAuth();
-    router.push("/login");
+    router.replace("/login");
     router.refresh();
   }
 
@@ -28,9 +32,11 @@ export function useAuthActions() {
   const setAuth = useAuthStore((s) => s.setAuth);
   const { logout } = useLogout();
 
+  const rawRedirect = params.get("redirect");
+
   function redirectAfterAuth() {
-    const to = params.get("redirect") ?? "/app";
-    router.push(to);
+    const destination = sanitizeRedirectPath(params.get("redirect"));
+    router.replace(destination);
     router.refresh();
   }
 
@@ -62,5 +68,5 @@ export function useAuthActions() {
     redirectAfterAuth();
   }
 
-  return { login, register, logout };
+  return { login, register, logout, rawRedirect };
 }
