@@ -3,6 +3,7 @@ import { RefreshTokenSessionRepository } from 'src/modules/refresh-token-session
 import { RandomStringGeneratorProvider } from 'src/shared/application/cryptography/protocols/random-string-generator.protocol';
 import { TokenHashProvider } from 'src/shared/application/cryptography/protocols/token-hash.protocol';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
+import { Random } from 'src/shared/domain/protocols/random.protocol';
 import { CreateRefreshTokenSessionUseCase } from './create-refresh-token-session.use-case';
 
 describe('CreateRefreshTokenSessionUseCase', () => {
@@ -13,6 +14,14 @@ describe('CreateRefreshTokenSessionUseCase', () => {
     nowMs: () => fixedNow.getTime(),
   };
 
+  const uuidMock = jest.fn<string, []>();
+  const random: Random = {
+    next: jest.fn(),
+    nextInt: jest.fn(),
+    uuid: uuidMock,
+    createSeeded: jest.fn(),
+  };
+
   const createMock = jest.fn<Promise<void>, [RefreshTokenSession]>();
   const repository: RefreshTokenSessionRepository = {
     create: createMock,
@@ -21,6 +30,7 @@ describe('CreateRefreshTokenSessionUseCase', () => {
     save: jest.fn(),
     revokeIfActive: jest.fn(),
     revokeAllByFamilyId: jest.fn(),
+    revokeAllByUserId: jest.fn(),
   };
 
   const hashMock = jest.fn<string, [string]>((raw) => `sha256:${raw}`);
@@ -40,13 +50,17 @@ describe('CreateRefreshTokenSessionUseCase', () => {
     tokenHashProvider,
     randomStringGenerator,
     clock,
+    random,
   );
 
   beforeEach(() => {
     jest.clearAllMocks();
+    uuidMock
+      .mockReturnValueOnce('family-uuid-1')
+      .mockReturnValueOnce('session-uuid-1');
   });
 
-  it('gera rawToken, persiste apenas o tokenHash com expiração determinística pelo Clock e retorna DTO seguro', async () => {
+  it('gera rawToken, injeta Clock/Random (id e familyId determinísticos) e persiste apenas tokenHash', async () => {
     generateStringMock.mockReturnValue('opaque-raw-token-abc');
     createMock.mockResolvedValue(undefined);
 
@@ -63,6 +77,8 @@ describe('CreateRefreshTokenSessionUseCase', () => {
     expect(createMock).toHaveBeenCalledTimes(1);
 
     const persisted = createMock.mock.calls[0][0];
+    expect(persisted.id).toBe('session-uuid-1');
+    expect(persisted.familyId).toBe('family-uuid-1');
     expect(persisted.userId).toBe('user-1');
     expect(persisted.device).toBe('Chrome 130');
     expect(persisted.ipAddress).toBe('10.0.0.15');
@@ -71,17 +87,18 @@ describe('CreateRefreshTokenSessionUseCase', () => {
     expect(persisted.createdAt).toBe(fixedNow);
     expect(persisted.expiresAt).toEqual(expectedExpiresAt);
     expect(persisted.revokedAt).toBeNull();
-    expect(persisted.familyId).toBeTruthy();
 
     expect(result).toEqual({
       rawToken: 'opaque-raw-token-abc',
-      sessionId: persisted.id,
+      sessionId: 'session-uuid-1',
       expiresAt: expectedExpiresAt,
     });
     expect('tokenHash' in result).toBe(false);
   });
 
   it('preserva o familyId informado ao criar sessão rotacionada na mesma família', async () => {
+    uuidMock.mockReset();
+    uuidMock.mockReturnValueOnce('session-uuid-rotated');
     generateStringMock.mockReturnValue('rotated-raw-token');
     createMock.mockResolvedValue(undefined);
 
@@ -93,6 +110,7 @@ describe('CreateRefreshTokenSessionUseCase', () => {
     });
 
     const persisted = createMock.mock.calls[0][0];
+    expect(persisted.id).toBe('session-uuid-rotated');
     expect(persisted.familyId).toBe('existing-family-id');
   });
 

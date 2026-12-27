@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { UserStatus } from 'src/modules/user/domain/enums/user-status.enum';
 import {
   FederationAccessChecker,
   FederationAccessContext,
@@ -29,10 +30,21 @@ export class PrismaFederationAccessChecker implements FederationAccessChecker {
         userId: true,
         role: true,
         clubId: true,
+        user: {
+          select: {
+            status: true,
+          },
+        },
       },
     });
 
-    if (!raw || !VALID_ROLES.has(raw.role)) {
+    // Regra: PLT-TEN-01 / IDN-DEL-01 — fail-closed se conta estiver suspensa/excluída ou papel inválido
+    const activeUserStatus: string = UserStatus.ACTIVE;
+    if (
+      !raw ||
+      raw.user.status !== activeUserStatus ||
+      !VALID_ROLES.has(raw.role)
+    ) {
       return null;
     }
 

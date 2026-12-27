@@ -37,6 +37,10 @@ export class RedisIoAdapter extends IoAdapter {
       });
       const subClient = pubClient.duplicate();
 
+      // Atribui antes do connect() para garantir desconexão no catch em caso de falha parcial/total
+      this.pubClient = pubClient;
+      this.subClient = subClient;
+
       pubClient.on('error', (err) => {
         this.adapterLogger.warn(
           `Socket.IO Redis pubClient error: ${err.message}`,
@@ -49,8 +53,6 @@ export class RedisIoAdapter extends IoAdapter {
       });
 
       await Promise.all([pubClient.connect(), subClient.connect()]);
-      this.pubClient = pubClient;
-      this.subClient = subClient;
       this.adapterConstructor = createAdapter(pubClient, subClient);
       this.adapterLogger.log('Socket.IO conectado ao Redis Adapter.');
       return true;
@@ -66,6 +68,7 @@ export class RedisIoAdapter extends IoAdapter {
   }
 
   override createIOServer(port: number, options?: ServerOptions): Server {
+    const corsOrigins = this.envConfig.getCorsOrigins();
     const server = super.createIOServer(port, {
       // Detecção rápida de quedas silenciosas de rede (10s ping + 8s timeout em vez de 45s).
       // Não habilita `connectionStateRecovery` em memória porque o catch-up durável e seguro
@@ -75,7 +78,7 @@ export class RedisIoAdapter extends IoAdapter {
       connectTimeout: 10_000,
       ...options,
       cors: {
-        origin: this.envConfig.getWebUrl(),
+        origin: corsOrigins.length === 1 ? corsOrigins[0] : corsOrigins,
         credentials: true,
       },
     }) as Server;

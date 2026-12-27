@@ -48,11 +48,11 @@ Camadas que devem aplicar a regra: **UI** (feedback), **API** (DTO/guard), **Dom
 
 | ID         | Regra                                                                                                   | Reforço esperado              | Fonte                 | Status      |
 | ---------- | ------------------------------------------------------------------------------------------------------- | ----------------------------- | --------------------- | ----------- |
-| IDN-SES-01 | Refresh token é rotativo; reuso de token revogado revoga toda a família (`familyId`).                   | Dom + BD (update condicional) | domain-pes6-legacy §1 | documentada |
-| IDN-SES-02 | `refresh_token` trafega só em cookie `httpOnly`, `sameSite: 'lax'` (configurável via `COOKIE_SAME_SITE`, default `lax` para suportar links externos `/app/federations/join/[code]`), `secure` em produção (`ADR 0007`). | API | core-invariants §4; ADR 0007; A01 | parcial (plano-conserto) |
-| IDN-AUT-01 | Falha de login não diferencia usuário inexistente, senha incorreta ou conta suspensa (anti-enumeração). | API + Dom                     | politica-de-testes §4 | documentada |
-| IDN-AUT-02 | Nenhuma resposta expõe `password`, `identities.passwordHash`, `tokenHash` ou segredos.                  | API + Dom                     | core-invariants §4; A01 | documentada |
-| IDN-DEL-01 | Exclusão de conta de usuário usa soft-delete/anonimização (`status = 'deleted'`), sem `DELETE` físico em cascata que destrua histórico de federações, partidas, auditoria ou troféus. | Dom + BD (`Restrict`) | ADR 0006 | documentada |
+| IDN-SES-01 | Refresh token é rotativo; reuso de token revogado revoga toda a família (`familyId`).                   | Dom + BD (update condicional) | domain-pes6-legacy §1 | implementada |
+| IDN-SES-02 | `refresh_token` trafega só em cookie `httpOnly`, `sameSite: 'lax'` (configurável via `COOKIE_SAME_SITE`, default `lax` para suportar links externos `/app/federations/join/[code]`), `secure` em produção (`ADR 0007`). | API | core-invariants §4; ADR 0007; A01 | implementada |
+| IDN-AUT-01 | Falha de login não diferencia usuário inexistente, senha incorreta ou conta suspensa (anti-enumeração). | API + Dom                     | politica-de-testes §4 | implementada |
+| IDN-AUT-02 | Nenhuma resposta expõe `password`, `identities.passwordHash`, `tokenHash` ou segredos.                  | API + Dom                     | core-invariants §4; A01 | implementada |
+| IDN-DEL-01 | Exclusão de conta de usuário usa soft-delete/anonimização (`status = 'deleted'`), sem `DELETE` físico em cascata que destrua histórico de federações, partidas, auditoria ou troféus. | Dom + BD (`Restrict`) | ADR 0006 | parcial (bloqueio implementado; DELETE /auth/me pós-MVP) |
 
 ## FED — Federação, membros e convites
 

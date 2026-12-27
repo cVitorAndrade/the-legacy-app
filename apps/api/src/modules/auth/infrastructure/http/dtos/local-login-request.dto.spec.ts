@@ -17,6 +17,22 @@ describe('LocalLoginRequestDto', () => {
     expect(await validate(maxValid)).toHaveLength(0);
   });
 
+  it('normaliza email com trim + lowercase e aplica teto máximo de 254 caracteres', async () => {
+    const normalized = plainToInstance(LocalLoginRequestDto, {
+      email: '  CASTOLO@TheLegacy.GG  ',
+      password: 'password123',
+    });
+    expect(normalized.email).toBe('castolo@thelegacy.gg');
+    expect(await validate(normalized)).toHaveLength(0);
+
+    const oversizedEmail = plainToInstance(LocalLoginRequestDto, {
+      email: `${'a'.repeat(245)}@legacy.gg`, // 255 chars (> 254)
+      password: 'password123',
+    });
+    const errors = await validate(oversizedEmail);
+    expect(errors.some((error) => error.property === 'email')).toBe(true);
+  });
+
   it.each([
     [
       'email inválido',

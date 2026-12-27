@@ -4,16 +4,28 @@ import {
   type ValidationError,
 } from '@nestjs/common';
 
-export interface FlattenedValidationIssue {
-  path: string;
+export interface ValidationErrorDetail {
+  field: string;
+  code: string;
   message: string;
+}
+
+function toConstraintCode(constraintKey: string): string {
+  const normalized = constraintKey
+    .trim()
+    .replace(/([a-z0-9])([A-Z])/g, '$1_$2')
+    .replace(/[^a-zA-Z0-9]+/g, '_')
+    .replace(/^_+|_+$/g, '')
+    .toUpperCase();
+
+  return normalized.length > 0 ? normalized : 'INVALID_VALUE';
 }
 
 export function flattenValidationErrors(
   errors: ValidationError[],
   parentPath = '',
-): FlattenedValidationIssue[] {
-  const issues: FlattenedValidationIssue[] = [];
+): ValidationErrorDetail[] {
+  const issues: ValidationErrorDetail[] = [];
 
   for (const error of errors) {
     const property = error.property ?? '';
@@ -27,8 +39,14 @@ export function flattenValidationErrors(
       : property;
 
     if (error.constraints) {
-      for (const message of Object.values(error.constraints)) {
-        issues.push({ path: currentPath, message });
+      for (const [constraintKey, message] of Object.entries(
+        error.constraints,
+      )) {
+        issues.push({
+          field: currentPath,
+          code: toConstraintCode(constraintKey),
+          message,
+        });
       }
     }
 
@@ -49,15 +67,15 @@ export function createGlobalValidationPipe(): ValidationPipe {
       const issues = flattenValidationErrors(errors);
       const firstIssue = issues[0];
       const formattedMessage = firstIssue
-        ? firstIssue.path
-          ? `${firstIssue.path}: ${firstIssue.message}`
+        ? firstIssue.field
+          ? `Dados inválidos em ${firstIssue.field}: ${firstIssue.message}`
           : firstIssue.message
-        : 'Erro de validação nos dados enviados';
+        : 'Erro de validação nos dados enviados.';
 
       return new BadRequestException({
         statusCode: 400,
+        error: 'Bad Request',
         code: 'VALIDATION_ERROR',
-        error: 'ValidationError',
         message: formattedMessage,
         details: issues,
       });

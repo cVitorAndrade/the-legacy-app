@@ -32,9 +32,7 @@ export class PrismaOutboxEventRepository implements OutboxEventRepository {
           ? { eventType: { in: [...params.eventTypes] } }
           : {}),
       },
-      orderBy: {
-        createdAt: 'asc',
-      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
       take: params.limit,
     });
 
@@ -60,7 +58,7 @@ export class PrismaOutboxEventRepository implements OutboxEventRepository {
           WHERE status = ${OutboxEventStatus.PENDING}
             AND "availableAt" <= ${params.now}
             AND "eventType" IN (${Prisma.join(eventTypes)})
-          ORDER BY "createdAt" ASC
+          ORDER BY "createdAt" ASC, id ASC
           LIMIT ${params.limit}
           FOR UPDATE SKIP LOCKED
         `
@@ -69,7 +67,7 @@ export class PrismaOutboxEventRepository implements OutboxEventRepository {
           FROM outbox_events
           WHERE status = ${OutboxEventStatus.PENDING}
             AND "availableAt" <= ${params.now}
-          ORDER BY "createdAt" ASC
+          ORDER BY "createdAt" ASC, id ASC
           LIMIT ${params.limit}
           FOR UPDATE SKIP LOCKED
         `;
@@ -81,7 +79,7 @@ export class PrismaOutboxEventRepository implements OutboxEventRepository {
     const ids = lockedIds.map((row) => row.id);
     const rows = await this.prismaService.outboxEvent.findMany({
       where: { id: { in: ids } },
-      orderBy: { createdAt: 'asc' },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
     });
     return rows.map((row) => PrismaOutboxEventMapper.toDomain(row));
   }

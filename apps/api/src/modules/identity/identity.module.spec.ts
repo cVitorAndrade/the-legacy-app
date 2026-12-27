@@ -1,5 +1,6 @@
 import { Test } from '@nestjs/testing';
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
+import { SharedKernelModule } from 'src/shared/infrastructure/shared-kernel.module';
 import { IdentityRepository } from './domain/repositories/identity.repository';
 import { PrismaIdentityRepository } from './infrastructure/database/prisma/repositories/prisma-identity.repository';
 import { CreateIdentityUseCase } from './application/use-cases/create-identity/create-identity.use-case';
@@ -11,7 +12,7 @@ describe('IdentityModule', () => {
     const prismaStub = { $connect: jest.fn() };
 
     const moduleRef = await Test.createTestingModule({
-      imports: [IdentityModule],
+      imports: [SharedKernelModule, IdentityModule],
     })
       .overrideProvider('PRISMA_REAL_CLIENT')
       .useValue(prismaStub)

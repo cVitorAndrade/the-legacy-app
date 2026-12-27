@@ -1,48 +1,457 @@
+import { randomUUID } from 'crypto';
+import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test, TestingModule } from '@nestjs/testing';
-import { INestApplication } from '@nestjs/common';
-import cookieParser from 'cookie-parser';
 import request from 'supertest';
-import { App } from 'supertest/types';
 import { AppModule } from './../src/app.module';
-import { ApplicationErrorFilter } from './../src/shared/infrastructure/http/filters/application-error.filter';
+import { PrismaService } from './../src/shared/infrastructure/database/prisma/prisma.service';
+import { EnvConfig } from './../src/shared/infrastructure/env/protocols/env-config.protocol';
+import { configureHttpApp } from './../src/shared/infrastructure/http/configure-http-app';
+
+function getSetCookies(headers: Record<string, unknown>): string[] {
+  const raw = headers['set-cookie'];
+  if (Array.isArray(raw)) {
+    return raw.map((item) => String(item));
+  }
+  if (typeof raw === 'string') {
+    return [raw];
+  }
+  return [];
+}
+
+function extractRefreshCookiePair(setCookies: string[]): {
+  header: string;
+  cookiePair: string;
+  value: string;
+} {
+  const header = setCookies.find((cookie) =>
+    cookie.startsWith('refresh_token='),
+  );
+  if (!header) {
+    throw new Error('Cookie refresh_token não encontrado em Set-Cookie');
+  }
+  const cookiePair = header.split(';')[0] ?? '';
+  const value = cookiePair.slice('refresh_token='.length);
+  return { header, cookiePair, value };
+}
 
 describe('Auth & Security Foundation (e2e)', () => {
-  let app: INestApplication<App>;
+  let app: NestExpressApplication;
+  let prisma: PrismaService;
+  const originalNodeEnv = process.env.NODE_ENV;
+  const createdUserIds: string[] = [];
+  const runSuffix = randomUUID().replace(/-/g, '').slice(0, 10);
 
   beforeAll(async () => {
+    process.env.NODE_ENV = 'test';
+
     const moduleFixture: TestingModule = await Test.createTestingModule({
       imports: [AppModule],
     }).compile();
 
-    app = moduleFixture.createNestApplication();
-    app.useGlobalFilters(new ApplicationErrorFilter());
-    app.use(cookieParser());
+    app = moduleFixture.createNestApplication<NestExpressApplication>({
+      bodyParser: false,
+    });
+    const envConfig = app.get(EnvConfig);
+    configureHttpApp(app, envConfig);
+
     await app.init();
+    prisma = app.get(PrismaService);
   });
 
   afterAll(async () => {
+    if (createdUserIds.length > 0) {
+      await prisma.user.deleteMany({
+        where: { id: { in: createdUserIds } },
+      });
+    }
     await app.close();
+    process.env.NODE_ENV = originalNodeEnv;
   });
 
-  it('GET /auth/me rejeita requisição sem Bearer token com 401 UNAUTHENTICATED', async () => {
+  it('GET /auth/me rejeita requisição sem Bearer token com 401 UNAUTHENTICATED, propaga x-correlation-id e headers helmet', async () => {
     const response = await request(app.getHttpServer())
       .get('/auth/me')
+      .set('x-correlation-id', `e2e-corr-${runSuffix}`)
       .expect(401);
 
+    expect(response.headers['x-correlation-id']).toBe(`e2e-corr-${runSuffix}`);
+    expect(response.headers['x-powered-by']).toBeUndefined();
+    expect(response.headers['x-content-type-options']).toBe('nosniff');
     expect(response.body).toMatchObject({
       statusCode: 401,
       code: 'UNAUTHENTICATED',
+      correlationId: `e2e-corr-${runSuffix}`,
     });
   });
 
-  it('POST /auth/refresh sem cookie retorna 401 INVALID_REFRESH_TOKEN', async () => {
+  it('POST /auth/refresh sem cookie retorna 401 INVALID_REFRESH_TOKEN e limpa cookie refresh_token', async () => {
     const response = await request(app.getHttpServer())
       .post('/auth/refresh')
       .expect(401);
 
-    expect(response.body).toMatchObject({
+    const body = response.body as {
+      statusCode: number;
+      code: string;
+      correlationId?: string;
+    };
+    expect(body).toMatchObject({
       statusCode: 401,
       code: 'INVALID_REFRESH_TOKEN',
+    });
+    expect(typeof body.correlationId).toBe('string');
+
+    const cleared = extractRefreshCookiePair(getSetCookies(response.headers));
+    expect(cleared.value).toBe('');
+    expect(cleared.header).toContain('HttpOnly');
+    expect(cleared.header).toContain('SameSite=Lax');
+  });
+
+  it('retorna 400 VALIDATION_ERROR estruturado com { field, code, message } e rejeita campos extras (forbidNonWhitelisted)', async () => {
+    const response = await request(app.getHttpServer())
+      .post('/auth/register')
+      .send({
+        email: 'nao-e-email',
+        name: '   ',
+        username: 'a!',
+        password: '123',
+        unexpectedField: 'hack',
+      })
+      .expect(400);
+
+    const body = response.body as {
+      statusCode: number;
+      error: string;
+      code: string;
+      correlationId?: string;
+      details?: Array<{
+        field: string;
+        code: string;
+        message: string;
+      }>;
+    };
+    expect(body).toMatchObject({
+      statusCode: 400,
+      error: 'Bad Request',
+      code: 'VALIDATION_ERROR',
+    });
+    expect(typeof body.correlationId).toBe('string');
+    expect(Array.isArray(body.details)).toBe(true);
+
+    const details = body.details ?? [];
+    expect(details).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ field: 'email', code: 'IS_EMAIL' }),
+        expect.objectContaining({ field: 'name' }),
+        expect.objectContaining({ field: 'username' }),
+        expect.objectContaining({ field: 'password', code: 'MIN_LENGTH' }),
+        expect.objectContaining({
+          field: 'unexpectedField',
+          code: 'WHITELIST_VALIDATION',
+        }),
+      ]),
+    );
+  });
+
+  it('normaliza 404 de rota inexistente e JSON malformado no envelope canônico com correlationId', async () => {
+    const notFound = await request(app.getHttpServer())
+      .get('/rota-que-nao-existe-e2e')
+      .expect(404);
+
+    const notFoundBody = notFound.body as {
+      statusCode: number;
+      error: string;
+      code: string;
+      correlationId?: string;
+    };
+    expect(notFoundBody).toMatchObject({
+      statusCode: 404,
+      error: 'Not Found',
+      code: 'ROUTE_NOT_FOUND',
+    });
+    expect(typeof notFoundBody.correlationId).toBe('string');
+
+    const malformed = await request(app.getHttpServer())
+      .post('/auth/login')
+      .set('Content-Type', 'application/json')
+      .send('{"email": "broken"')
+      .expect(400);
+
+    const malformedBody = malformed.body as {
+      statusCode: number;
+      error: string;
+      code: string;
+      correlationId?: string;
+    };
+    expect(malformedBody).toMatchObject({
+      statusCode: 400,
+      error: 'Bad Request',
+      code: 'INVALID_JSON_BODY',
+    });
+    expect(typeof malformedBody.correlationId).toBe('string');
+
+    // Limite global enxuto de 256kb bloqueia payloads inflados em rotas de auth (5mb reservado para /federations/deploy)
+    const oversized = await request(app.getHttpServer())
+      .post('/auth/login')
+      .send({
+        email: 'castolo@thelegacy.gg',
+        password: 'a'.repeat(300_000),
+      })
+      .expect(413);
+
+    const oversizedBody = oversized.body as {
+      statusCode: number;
+      error: string;
+      code: string;
+      correlationId?: string;
+    };
+    expect(oversizedBody).toMatchObject({
+      statusCode: 413,
+      error: 'Payload Too Large',
+      code: 'PAYLOAD_TOO_LARGE',
+    });
+    expect(typeof oversizedBody.correlationId).toBe('string');
+  });
+
+  it('IDN-SES-01 / IDN-SES-02 / IDN-AUT-01 / IDN-AUT-02: ciclo completo register -> me -> login case-insensitive -> refresh rotativo -> detecção de reuso + revogação família + logout', async () => {
+    const email = `e2e.castolo.${runSuffix}@thelegacy.gg`;
+    const username = `e2e_castolo_${runSuffix}`;
+    const password = 'LegacyPassword#2026';
+
+    // 1. Registro
+    const registerRes = await request(app.getHttpServer())
+      .post('/auth/register')
+      .send({
+        name: '  Castolo E2E  ',
+        email: `  ${email.toUpperCase()}  `,
+        username: `  ${username}  `,
+        password,
+      })
+      .expect(201);
+
+    const registeredBody = registerRes.body as {
+      accessToken: string;
+      user: {
+        id: string;
+        email: string;
+        name: string;
+        username: string;
+        role: string;
+      };
+    };
+    createdUserIds.push(registeredBody.user.id);
+
+    expect(registeredBody.user).toEqual({
+      id: expect.any(String) as unknown as string,
+      email,
+      name: 'Castolo E2E',
+      username,
+      role: 'USER',
+    });
+    expect('password' in registeredBody.user).toBe(false);
+    expect('passwordHash' in registeredBody.user).toBe(false);
+    expect('rawRefreshToken' in registerRes.body).toBe(false);
+
+    const regCookie = extractRefreshCookiePair(
+      getSetCookies(registerRes.headers),
+    );
+    expect(regCookie.value.length).toBeGreaterThan(20);
+    expect(regCookie.header).toContain('HttpOnly');
+    expect(regCookie.header).toContain('SameSite=Lax');
+    expect(regCookie.header).toContain('Path=/');
+
+    // Conflitos case-insensitive -> 409 tipado
+    const dupEmailRes = await request(app.getHttpServer())
+      .post('/auth/register')
+      .send({
+        name: 'Outro Nome',
+        email: email.toUpperCase(),
+        username: `other_${runSuffix}`,
+        password,
+      })
+      .expect(409);
+    expect(dupEmailRes.body).toMatchObject({
+      statusCode: 409,
+      code: 'EMAIL_ALREADY_IN_USE',
+    });
+
+    const dupUserRes = await request(app.getHttpServer())
+      .post('/auth/register')
+      .send({
+        name: 'Outro Nome',
+        email: `other.${runSuffix}@thelegacy.gg`,
+        username: username.toUpperCase(),
+        password,
+      })
+      .expect(409);
+    expect(dupUserRes.body).toMatchObject({
+      statusCode: 409,
+      code: 'USERNAME_ALREADY_IN_USE',
+    });
+
+    // 2. GET /auth/me lê do banco e devolve projeção segura sem sessionId
+    const meRes = await request(app.getHttpServer())
+      .get('/auth/me')
+      .set('Authorization', `Bearer ${registeredBody.accessToken}`)
+      .expect(200);
+    const meBody = meRes.body as {
+      user: Record<string, unknown>;
+    };
+    expect(meBody).toEqual({
+      user: {
+        id: registeredBody.user.id,
+        email,
+        name: 'Castolo E2E',
+        username,
+        role: 'USER',
+      },
+    });
+    expect('sessionId' in meBody.user).toBe(false);
+
+    // 3. Login com email em caixa diferente
+    const loginRes = await request(app.getHttpServer())
+      .post('/auth/login')
+      .send({
+        email: email.toUpperCase(),
+        password,
+      })
+      .expect(200);
+    const loginCookieV1 = extractRefreshCookiePair(
+      getSetCookies(loginRes.headers),
+    );
+    expect(loginCookieV1.header).toContain('HttpOnly');
+    expect(loginCookieV1.header).toContain('SameSite=Lax');
+
+    // 4. Refresh rotativo (v1 -> v2)
+    const refreshRes = await request(app.getHttpServer())
+      .post('/auth/refresh')
+      .set('Cookie', [loginCookieV1.cookiePair])
+      .expect(200);
+    const refreshBody = refreshRes.body as { accessToken?: unknown };
+    expect(typeof refreshBody.accessToken).toBe('string');
+    const loginCookieV2 = extractRefreshCookiePair(
+      getSetCookies(refreshRes.headers),
+    );
+    expect(loginCookieV2.value).not.toBe(loginCookieV1.value);
+
+    // 5. Reuso de v1 -> 401 REFRESH_TOKEN_REUSED + limpa cookie + revoga família (v2 invalidado!)
+    const reuseRes = await request(app.getHttpServer())
+      .post('/auth/refresh')
+      .set('Cookie', [loginCookieV1.cookiePair])
+      .expect(401);
+    expect(reuseRes.body).toMatchObject({
+      statusCode: 401,
+      code: 'REFRESH_TOKEN_REUSED',
+    });
+    const clearedOnReuse = extractRefreshCookiePair(
+      getSetCookies(reuseRes.headers),
+    );
+    expect(clearedOnReuse.value).toBe('');
+
+    const familyRevokedRes = await request(app.getHttpServer())
+      .post('/auth/refresh')
+      .set('Cookie', [loginCookieV2.cookiePair])
+      .expect(401);
+    expect(familyRevokedRes.body).toMatchObject({
+      statusCode: 401,
+      code: 'REFRESH_TOKEN_REUSED',
+    });
+    const clearedOnFamily = extractRefreshCookiePair(
+      getSetCookies(familyRevokedRes.headers),
+    );
+    expect(clearedOnFamily.value).toBe('');
+
+    // 6. Logout revoga sessão e limpa cookie
+    const logoutRes = await request(app.getHttpServer())
+      .post('/auth/logout')
+      .set('Cookie', [regCookie.cookiePair])
+      .expect(204);
+    const clearedOnLogout = extractRefreshCookiePair(
+      getSetCookies(logoutRes.headers),
+    );
+    expect(clearedOnLogout.value).toBe('');
+
+    await request(app.getHttpServer())
+      .post('/auth/refresh')
+      .set('Cookie', [regCookie.cookiePair])
+      .expect(401);
+  });
+
+  it('IDN-DEL-01: bloqueia GET /auth/me e revoga sessões + limpa cookie no POST /auth/refresh quando usuário é suspenso', async () => {
+    const email = `e2e.suspended.${runSuffix}@thelegacy.gg`;
+    const username = `e2e_susp_${runSuffix}`;
+    const password = 'LegacyPassword#2026';
+
+    const registerRes = await request(app.getHttpServer())
+      .post('/auth/register')
+      .send({
+        name: 'Suspended User',
+        email,
+        username,
+        password,
+      })
+      .expect(201);
+
+    const userId = (registerRes.body as { user: { id: string } }).user.id;
+    const accessToken = (registerRes.body as { accessToken: string })
+      .accessToken;
+    createdUserIds.push(userId);
+    const cookie = extractRefreshCookiePair(getSetCookies(registerRes.headers));
+
+    await prisma.user.update({
+      where: { id: userId },
+      data: { status: 'SUSPENDED' },
+    });
+
+    const meRes = await request(app.getHttpServer())
+      .get('/auth/me')
+      .set('Authorization', `Bearer ${accessToken}`)
+      .expect(401);
+    expect(meRes.body).toMatchObject({
+      statusCode: 401,
+      code: 'USER_INACTIVE',
+    });
+
+    const refreshRes = await request(app.getHttpServer())
+      .post('/auth/refresh')
+      .set('Cookie', [cookie.cookiePair])
+      .expect(401);
+    expect(refreshRes.body).toMatchObject({
+      statusCode: 401,
+      code: 'USER_INACTIVE',
+    });
+    const cleared = extractRefreshCookiePair(getSetCookies(refreshRes.headers));
+    expect(cleared.value).toBe('');
+
+    const activeSessions = await prisma.refreshTokenSession.count({
+      where: { userId, revokedAt: null },
+    });
+    expect(activeSessions).toBe(0);
+  });
+
+  it('aplica rate limit HTTP (@Throttle) em POST /auth/login retornando 429 RATE_LIMIT_EXCEEDED', async () => {
+    let throttledResponse: request.Response | null = null;
+
+    // Limite de /auth/login é 15/min; disparamos até atingir 429
+    for (let attempt = 0; attempt < 20; attempt += 1) {
+      const res = await request(app.getHttpServer())
+        .post('/auth/login')
+        .send({
+          email: `nonexistent.${runSuffix}@thelegacy.gg`,
+          password: 'WrongPassword#2026',
+        });
+
+      if (res.status === 429) {
+        throttledResponse = res;
+        break;
+      }
+      expect(res.status).toBe(401);
+    }
+
+    expect(throttledResponse).not.toBeNull();
+    expect(throttledResponse?.body).toMatchObject({
+      statusCode: 429,
+      error: 'Too Many Requests',
+      code: 'RATE_LIMIT_EXCEEDED',
     });
   });
 });

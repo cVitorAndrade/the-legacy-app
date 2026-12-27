@@ -63,13 +63,29 @@ export class PrismaRefreshTokenSessionRepository
     return result.count === 1;
   }
 
-  async revokeAllByFamilyId(
-    familyId: string,
-    data: Partial<RefreshTokenSession>,
-  ): Promise<void> {
+  async revokeAllByFamilyId(familyId: string, revokedAt: Date): Promise<void> {
+    // Regra: IDN-SES-01 — preserva revokedAt forense de sessões já rotacionadas/revogadas
     await this.prismaService.refreshTokenSession.updateMany({
-      where: { familyId },
-      data,
+      where: {
+        familyId,
+        revokedAt: null,
+      },
+      data: {
+        revokedAt,
+      },
+    });
+  }
+
+  async revokeAllByUserId(userId: string, revokedAt: Date): Promise<void> {
+    // Regra: IDN-DEL-01 — revoga todas as sessões ativas do usuário sem alterar revogações prévias
+    await this.prismaService.refreshTokenSession.updateMany({
+      where: {
+        userId,
+        revokedAt: null,
+      },
+      data: {
+        revokedAt,
+      },
     });
   }
 }

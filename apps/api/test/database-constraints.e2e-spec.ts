@@ -41,7 +41,6 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
           name: 'Constraint Test Owner',
           email: `owner-${suffix}@constraints.test`,
           username: `owner_${suffix}`,
-          password: 'hashed-password-placeholder',
           role: 'USER',
           status: 'ACTIVE',
           createdAt: now,
@@ -52,7 +51,6 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
           name: 'Constraint Test Member',
           email: `member-${suffix}@constraints.test`,
           username: `member_${suffix}`,
-          password: 'hashed-password-placeholder',
           role: 'USER',
           status: 'ACTIVE',
           createdAt: now,
@@ -899,7 +897,6 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
           name: `Racer ${idx + 1}`,
           email: `${uid}@race.test`,
           username: `racer_${idx}_${suffix}`,
-          password: 'hashed-password-placeholder',
           role: 'USER',
           status: 'ACTIVE',
           createdAt: now,
@@ -1084,7 +1081,6 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
             name: `Multi ${idx + 1}`,
             email: `${uid}@race.test`,
             username: `multi_${idx}_${suffix}`,
-            password: 'hashed-password-placeholder',
             role: 'USER',
             status: 'ACTIVE',
             createdAt: now,
@@ -2422,7 +2418,6 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
             name: 'Duplicate Email Case',
             email: `OWNER-${suffix.toUpperCase()}@CONSTRAINTS.TEST`,
             username: `unique_user_email_ci_${suffix}`,
-            password: 'hashed-password-placeholder',
             role: 'USER',
             status: 'ACTIVE',
             createdAt: now,
@@ -2439,7 +2434,6 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
             name: 'Duplicate Username Case',
             email: `unique-user-ci-${suffix}@constraints.test`,
             username: `OWNER_${suffix.toUpperCase()}`,
-            password: 'hashed-password-placeholder',
             role: 'USER',
             status: 'ACTIVE',
             createdAt: now,
@@ -2746,7 +2740,6 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
             name: '   ',
             email: `bad-name-${suffix}@constraints.test`,
             username: `bad_name_${suffix}`,
-            password: 'hash',
             role: 'USER',
             status: 'ACTIVE',
             createdAt: now,
@@ -2762,7 +2755,6 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
             name: 'Bad Email',
             email: '  ',
             username: `bad_email_${suffix}`,
-            password: 'hash',
             role: 'USER',
             status: 'ACTIVE',
             createdAt: now,
@@ -2778,7 +2770,6 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
             name: 'Bad Username',
             email: `bad-uname-${suffix}@constraints.test`,
             username: '',
-            password: 'hash',
             role: 'USER',
             status: 'ACTIVE',
             createdAt: now,
@@ -2794,7 +2785,6 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
             name: 'Bad Role',
             email: `bad-role-${suffix}@constraints.test`,
             username: `bad_role_${suffix}`,
-            password: 'hash',
             role: 'SUPERADMIN',
             status: 'ACTIVE',
             createdAt: now,
@@ -2810,7 +2800,6 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
             name: 'Bad Status',
             email: `bad-status-${suffix}@constraints.test`,
             username: `bad_status_${suffix}`,
-            password: 'hash',
             role: 'USER',
             status: 'BANNED',
             createdAt: now,
@@ -2826,7 +2815,6 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
             name: 'Deleted Without Timestamp',
             email: `del-nots-${suffix}@constraints.test`,
             username: `del_nots_${suffix}`,
-            password: 'hash',
             role: 'USER',
             status: 'DELETED',
             deletedAt: null,
@@ -2843,7 +2831,6 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
             name: 'Active With DeletedAt',
             email: `act-ts-${suffix}@constraints.test`,
             username: `act_ts_${suffix}`,
-            password: 'hash',
             role: 'USER',
             status: 'ACTIVE',
             deletedAt: now,
@@ -2860,7 +2847,6 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
             name: 'Suspended With DeletedAt',
             email: `susp-ts-${suffix}@constraints.test`,
             username: `susp_ts_${suffix}`,
-            password: 'hash',
             role: 'USER',
             status: 'SUSPENDED',
             deletedAt: now,
@@ -2878,7 +2864,6 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
             name: 'Deleted User Valid',
             email: `deleted-valid-${suffix}@constraints.test`,
             username: `deleted_valid_${suffix}`,
-            password: 'hash',
             role: 'ADMIN',
             status: 'DELETED',
             deletedAt: now,
@@ -2890,7 +2875,6 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
             name: 'Suspended User Valid',
             email: `suspended-valid-${suffix}@constraints.test`,
             username: `suspended_valid_${suffix}`,
-            password: 'hash',
             role: 'USER',
             status: 'SUSPENDED',
             deletedAt: null,
@@ -3547,5 +3531,17 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
         },
       });
     }
+  });
+
+  it('IDN-AUT-02: M2 remove coluna legada users.password após cutover para identities.passwordHash', async () => {
+    const columns = await prisma.$queryRaw<Array<{ column_name: string }>>`
+      SELECT column_name
+      FROM information_schema.columns
+      WHERE table_schema = 'public'
+        AND table_name = 'users'
+        AND column_name = 'password'
+    `;
+
+    expect(columns).toHaveLength(0);
   });
 });

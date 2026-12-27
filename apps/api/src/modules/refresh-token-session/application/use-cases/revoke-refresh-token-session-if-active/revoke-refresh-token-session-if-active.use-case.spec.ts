@@ -17,6 +17,7 @@ describe('RevokeRefreshTokenSessionIfActiveUseCase', () => {
     save: jest.fn(),
     revokeIfActive: revokeIfActiveMock,
     revokeAllByFamilyId: jest.fn(),
+    revokeAllByUserId: jest.fn(),
   };
 
   const useCase = new RevokeRefreshTokenSessionIfActiveUseCase(

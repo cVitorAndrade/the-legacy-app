@@ -1,10 +1,16 @@
 import { Injectable } from '@nestjs/common';
 import { AuditLogSummaryDto } from 'src/modules/audit/application/dtos/audit-log-summary.dto';
-import { AuditLogRepository } from 'src/modules/audit/domain/repositories/audit-log.repository';
+import {
+  AuditLogCursor,
+  AuditLogRepository,
+} from 'src/modules/audit/domain/repositories/audit-log.repository';
 
 export interface ListFederationAuditLogsRequest {
   federationId: string;
   limit?: number;
+  actions?: readonly string[];
+  entityType?: string;
+  cursor?: AuditLogCursor;
 }
 
 @Injectable()
@@ -18,6 +24,13 @@ export class ListFederationAuditLogsUseCase {
     const logs = await this.auditLogRepository.findManyByFederation({
       federationId: request.federationId,
       limit,
+      ...(request.actions && request.actions.length > 0
+        ? { actions: request.actions }
+        : {}),
+      ...(request.entityType?.trim()
+        ? { entityType: request.entityType.trim() }
+        : {}),
+      ...(request.cursor ? { cursor: request.cursor } : {}),
     });
     return logs.map((log) => ({
       id: log.id,

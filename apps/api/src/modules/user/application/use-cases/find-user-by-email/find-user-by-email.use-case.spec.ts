@@ -17,19 +17,18 @@ describe('FindUserByEmailUseCase', () => {
     jest.clearAllMocks();
   });
 
-  it('retorna o usuário correspondente quando encontrado pelo email', async () => {
+  it('normaliza email para lowercase/trim e retorna o usuário correspondente', async () => {
     const user = new User(
       {
         name: 'Castolo',
         email: 'castolo@thelegacy.gg',
         username: 'castolo',
-        password: 'hashed-password',
       },
       'user-1',
     );
     findByEmailMock.mockResolvedValue(user);
 
-    const result = await useCase.execute({ email: 'castolo@thelegacy.gg' });
+    const result = await useCase.execute({ email: '  Castolo@TheLegacy.GG  ' });
 
     expect(findByEmailMock).toHaveBeenCalledWith('castolo@thelegacy.gg');
     expect(result).toBe(user);

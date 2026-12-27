@@ -550,12 +550,15 @@ describe('Finance Infrastructure (Mapper, Repositories, DTOs, Controller, Module
       getNodeEnv: jest.fn().mockReturnValue('test'),
       getDatabaseUrl: jest.fn().mockReturnValue('postgresql://test'),
       getAccessTokenSecret: jest.fn().mockReturnValue('access-secret'),
-      getRefreshTokenSecret: jest.fn().mockReturnValue('refresh-secret'),
       getAccessTokenExpiresInMs: jest.fn().mockReturnValue(900_000),
       getRefreshTokenExpiresInMs: jest.fn().mockReturnValue(604_800_000),
       getWebUrl: jest.fn().mockReturnValue('http://localhost:3000'),
       getOptStorageDir: jest.fn().mockReturnValue('./uploads/opt'),
       getRedisUrl: jest.fn().mockReturnValue(null),
+      getCookieSameSite: jest.fn().mockReturnValue('lax'),
+      getCookieDomain: jest.fn().mockReturnValue(undefined),
+      getCorsOrigins: jest.fn().mockReturnValue(['http://localhost:3000']),
+      getTrustProxy: jest.fn().mockReturnValue(0),
     };
 
     @Global()

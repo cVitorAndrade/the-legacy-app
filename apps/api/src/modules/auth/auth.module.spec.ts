@@ -8,6 +8,7 @@ import { LocalRegisterUseCase } from './application/use-cases/local-register/loc
 import { LocalLoginUseCase } from './application/use-cases/local-login/local-login.use-case';
 import { RefreshTokenUseCase } from './application/use-cases/refresh-token/refresh-token.use-case';
 import { LogoutUseCase } from './application/use-cases/logout/logout.use-case';
+import { GetCurrentUserUseCase } from './application/use-cases/get-current-user/get-current-user.use-case';
 import { AuthModule } from './auth.module';
 
 const envConfigStub: EnvConfig = {
@@ -15,12 +16,15 @@ const envConfigStub: EnvConfig = {
   getNodeEnv: jest.fn().mockReturnValue('test'),
   getDatabaseUrl: jest.fn().mockReturnValue('postgresql://test'),
   getAccessTokenSecret: jest.fn().mockReturnValue('access-secret'),
-  getRefreshTokenSecret: jest.fn().mockReturnValue('refresh-secret'),
   getAccessTokenExpiresInMs: jest.fn().mockReturnValue(900_000),
   getRefreshTokenExpiresInMs: jest.fn().mockReturnValue(604_800_000),
   getWebUrl: jest.fn().mockReturnValue('http://localhost:3000'),
   getOptStorageDir: jest.fn().mockReturnValue('./uploads/opt'),
   getRedisUrl: jest.fn().mockReturnValue(null),
+  getCookieSameSite: jest.fn().mockReturnValue('lax'),
+  getCookieDomain: jest.fn().mockReturnValue(undefined),
+  getCorsOrigins: jest.fn().mockReturnValue(['http://localhost:3000']),
+  getTrustProxy: jest.fn().mockReturnValue(0),
 };
 
 @Global()
@@ -52,6 +56,9 @@ describe('AuthModule', () => {
       RefreshTokenUseCase,
     );
     expect(moduleRef.get(LogoutUseCase)).toBeInstanceOf(LogoutUseCase);
+    expect(moduleRef.get(GetCurrentUserUseCase)).toBeInstanceOf(
+      GetCurrentUserUseCase,
+    );
 
     await moduleRef.close();
   });

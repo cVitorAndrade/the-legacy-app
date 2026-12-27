@@ -1,7 +1,7 @@
 import { ConfigService } from '@nestjs/config';
 import { EnvConfig } from '../protocols/env-config.protocol';
 import { Injectable } from '@nestjs/common';
-import { EnvVariables } from '../schema/env.schema';
+import { CookieSameSite, EnvVariables, NodeEnv } from '../schema/env.schema';
 
 @Injectable()
 export class NestEnvConfigAdapter implements EnvConfig {
@@ -13,7 +13,7 @@ export class NestEnvConfigAdapter implements EnvConfig {
     return this.configService.get('API_PORT', { infer: true });
   }
 
-  getNodeEnv(): string {
+  getNodeEnv(): NodeEnv {
     return this.configService.get('NODE_ENV', { infer: true });
   }
 
@@ -23,10 +23,6 @@ export class NestEnvConfigAdapter implements EnvConfig {
 
   getAccessTokenSecret(): string {
     return this.configService.get('ACCESS_TOKEN_SECRET', { infer: true });
-  }
-
-  getRefreshTokenSecret(): string {
-    return this.configService.get('REFRESH_TOKEN_SECRET', { infer: true });
   }
 
   getAccessTokenExpiresInMs(): number {
@@ -42,7 +38,7 @@ export class NestEnvConfigAdapter implements EnvConfig {
   }
 
   getWebUrl(): string {
-    return this.configService.get('WEB_URL');
+    return this.configService.get('WEB_URL', { infer: true });
   }
 
   getOptStorageDir(): string {
@@ -53,5 +49,46 @@ export class NestEnvConfigAdapter implements EnvConfig {
     const raw = this.configService.get('REDIS_URL', { infer: true });
     const trimmed = typeof raw === 'string' ? raw.trim() : '';
     return trimmed.length > 0 ? trimmed : null;
+  }
+
+  getCookieSameSite(): CookieSameSite {
+    return this.configService.get('COOKIE_SAME_SITE', { infer: true });
+  }
+
+  getCookieDomain(): string | undefined {
+    const raw = this.configService.get('COOKIE_DOMAIN', { infer: true });
+    const trimmed = typeof raw === 'string' ? raw.trim() : '';
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+
+  getCorsOrigins(): string[] {
+    const normalizeOrigin = (value: string): string => {
+      try {
+        return new URL(value).origin;
+      } catch {
+        return value.replace(/\/+$/, '');
+      }
+    };
+
+    const raw = this.configService.get('CORS_ORIGINS', { infer: true });
+    const trimmed = typeof raw === 'string' ? raw.trim() : '';
+    if (trimmed.length === 0) {
+      return [normalizeOrigin(this.getWebUrl())];
+    }
+
+    return trimmed
+      .split(',')
+      .map((origin) => origin.trim())
+      .filter((origin) => origin.length > 0)
+      .map(normalizeOrigin);
+  }
+
+  getTrustProxy(): number {
+    const explicit = this.configService.get('TRUST_PROXY', { infer: true });
+    if (typeof explicit === 'number') {
+      return explicit;
+    }
+
+    return this.getNodeEnv() === 'production' ? 1 : 0;
   }
 }

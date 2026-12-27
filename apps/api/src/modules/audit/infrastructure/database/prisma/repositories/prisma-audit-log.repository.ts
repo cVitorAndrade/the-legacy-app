@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@repo/database';
 import { AuditLog } from 'src/modules/audit/domain/entities/audit-log.entity';
 import {
   AuditLogRepository,
@@ -20,13 +21,32 @@ export class PrismaAuditLogRepository implements AuditLogRepository {
   async findManyByFederation(
     params: FindAuditLogsByFederationParams,
   ): Promise<AuditLog[]> {
+    const where: Prisma.AuditLogWhereInput = {
+      federationId: params.federationId,
+    };
+
+    if (params.actions && params.actions.length > 0) {
+      where.action = { in: [...params.actions] };
+    }
+
+    const normalizedEntityType = params.entityType?.trim();
+    if (normalizedEntityType) {
+      where.entityType = normalizedEntityType;
+    }
+
+    if (params.cursor) {
+      where.OR = [
+        { createdAt: { lt: params.cursor.createdAt } },
+        {
+          createdAt: params.cursor.createdAt,
+          id: { lt: params.cursor.id },
+        },
+      ];
+    }
+
     const rows = await this.prismaService.auditLog.findMany({
-      where: {
-        federationId: params.federationId,
-      },
-      orderBy: {
-        createdAt: 'desc',
-      },
+      where,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: params.limit,
     });
 

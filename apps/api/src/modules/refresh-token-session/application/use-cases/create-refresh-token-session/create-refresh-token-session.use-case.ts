@@ -4,6 +4,7 @@ import { RefreshTokenSession } from 'src/modules/refresh-token-session/domain/en
 import { RandomStringGeneratorProvider } from 'src/shared/application/cryptography/protocols/random-string-generator.protocol';
 import { TokenHashProvider } from 'src/shared/application/cryptography/protocols/token-hash.protocol';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
+import { Random } from 'src/shared/domain/protocols/random.protocol';
 
 interface CreateRefreshTokenSessionRequest {
   userId: string;
@@ -21,6 +22,7 @@ export class CreateRefreshTokenSessionUseCase {
     private readonly tokenHashProvider: TokenHashProvider,
     private readonly randomStringGeneratorProvider: RandomStringGeneratorProvider,
     private readonly clock: Clock,
+    private readonly random: Random,
   ) {}
 
   async execute(
@@ -30,15 +32,19 @@ export class CreateRefreshTokenSessionUseCase {
     const now = this.clock.now();
     const expiresAt = new Date(now.getTime() + this.refreshTokenExpiresInMs);
 
-    const refreshTokenSession = new RefreshTokenSession({
-      device: createRefreshTokenSessionRequest.device,
-      userId: createRefreshTokenSessionRequest.userId,
-      ipAddress: createRefreshTokenSessionRequest.ipAddress,
-      tokenHash: this.tokenHashProvider.hash(rawToken),
-      familyId: createRefreshTokenSessionRequest.familyId ?? undefined,
-      createdAt: now,
-      expiresAt,
-    });
+    const refreshTokenSession = new RefreshTokenSession(
+      {
+        device: createRefreshTokenSessionRequest.device,
+        userId: createRefreshTokenSessionRequest.userId,
+        ipAddress: createRefreshTokenSessionRequest.ipAddress,
+        tokenHash: this.tokenHashProvider.hash(rawToken),
+        familyId:
+          createRefreshTokenSessionRequest.familyId ?? this.random.uuid(),
+        createdAt: now,
+        expiresAt,
+      },
+      this.random.uuid(),
+    );
 
     await this.refreshTokenSessionRepository.create(refreshTokenSession);
 

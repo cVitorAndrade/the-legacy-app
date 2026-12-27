@@ -98,7 +98,7 @@ describe('createGlobalValidationPipe', () => {
     }
   });
 
-  it('formata mensagem com caminho completo, code VALIDATION_ERROR e lista details (incluindo múltiplas constraints)', async () => {
+  it('formata envelope canônico com code VALIDATION_ERROR, error Bad Request e details estruturados { field, code, message } preservando caminhos aninhados', async () => {
     let caught: unknown;
     try {
       await pipe.transform(
@@ -118,24 +118,31 @@ describe('createGlobalValidationPipe', () => {
       code: string;
       error: string;
       message: string;
-      details: Array<{ path: string; message: string }>;
+      details: Array<{ field: string; code: string; message: string }>;
     };
     expect(response.statusCode).toBe(400);
     expect(response.code).toBe('VALIDATION_ERROR');
-    expect(response.error).toBe('ValidationError');
-    expect(response.message).toContain('items[0].label:');
+    expect(response.error).toBe('Bad Request');
+    expect(response.message).toContain('Dados inválidos');
+
     const labelIssues = response.details.filter(
-      (issue) => issue.path === 'items[0].label',
+      (issue) => issue.field === 'items[0].label',
     );
     expect(labelIssues.length).toBeGreaterThanOrEqual(2);
+    expect(labelIssues.map((i) => i.code)).toEqual(
+      expect.arrayContaining(['IS_NOT_EMPTY', 'MIN_LENGTH']),
+    );
     expect(response.details).toEqual(
       expect.arrayContaining([
-        expect.objectContaining({ path: 'items[0].count' }),
+        expect.objectContaining({
+          field: 'items[0].count',
+          code: 'MIN',
+        }),
       ]),
     );
   });
 
-  it('rejeita propriedades não declaradas (forbidNonWhitelisted) indicando o campo', async () => {
+  it('rejeita propriedades não declaradas (forbidNonWhitelisted) indicando o campo estruturado em details', async () => {
     let caught: unknown;
     try {
       await pipe.transform(
@@ -151,9 +158,16 @@ describe('createGlobalValidationPipe', () => {
 
     expect(caught).toBeInstanceOf(BadRequestException);
     const response = (caught as BadRequestException).getResponse() as {
-      message: string;
+      details: Array<{ field: string; code: string; message: string }>;
     };
-    expect(response.message).toContain('items[0].rogueField');
+    expect(response.details).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          field: 'items[0].rogueField',
+          code: 'WHITELIST_VALIDATION',
+        }),
+      ]),
+    );
   });
 
   it('trata erros vazios e erros sem property em flattenValidationErrors', () => {
@@ -162,9 +176,9 @@ describe('createGlobalValidationPipe', () => {
       flattenValidationErrors([
         {
           property: '',
-          constraints: { custom: 'Erro raiz' },
+          constraints: { customRule: 'Erro raiz' },
         },
       ]),
-    ).toEqual([{ path: '', message: 'Erro raiz' }]);
+    ).toEqual([{ field: '', code: 'CUSTOM_RULE', message: 'Erro raiz' }]);
   });
 });

@@ -1,6 +1,7 @@
 import { OutboxEvent } from 'src/modules/outbox/domain/entities/outbox-event.entity';
 import { OutboxEventRepository } from 'src/modules/outbox/domain/repositories/outbox-event.repository';
 import { OutboxEventStatus } from 'src/modules/outbox/domain/enums/outbox-event-status.enum';
+import { CorrelationIdProvider } from 'src/shared/application/observability/protocols/correlation-id-provider.protocol';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
 import { Random } from 'src/shared/domain/protocols/random.protocol';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
@@ -20,6 +21,13 @@ describe('EnqueueOutboxEventUseCase', () => {
     createSeeded: jest.fn(),
   };
 
+  const getCorrelationIdMock = jest
+    .fn<string | null, []>()
+    .mockReturnValue(null);
+  const correlationIdProvider: CorrelationIdProvider = {
+    getCorrelationId: getCorrelationIdMock,
+  };
+
   const enqueueMock = jest.fn<Promise<void>, [OutboxEvent]>();
   const repository: OutboxEventRepository = {
     enqueue: enqueueMock,
@@ -28,14 +36,45 @@ describe('EnqueueOutboxEventUseCase', () => {
     save: jest.fn(),
   };
 
-  const useCase = new EnqueueOutboxEventUseCase(repository, clock, random);
+  const useCase = new EnqueueOutboxEventUseCase(
+    repository,
+    clock,
+    random,
+    correlationIdProvider,
+  );
 
   beforeEach(() => {
     jest.clearAllMocks();
     enqueueMock.mockResolvedValue(undefined);
+    getCorrelationIdMock.mockReturnValue(null);
   });
 
-  it('enfileira evento PENDING determinístico e devolve DTO leve', async () => {
+  it('enfileira evento da allowlist (DraftRoomUpdated) com correlationId do CLS em fallback e devolve DTO leve', async () => {
+    getCorrelationIdMock.mockReturnValueOnce('corr-from-cls');
+
+    const response = await useCase.execute({
+      federationId: 'fed-1',
+      aggregateType: 'DraftSession',
+      aggregateId: 'sess-1',
+      eventType: 'DraftRoomUpdated',
+      payload: { sequence: 1 },
+    });
+
+    expect(response).toEqual({
+      id: 'outbox-uuid-1',
+      status: OutboxEventStatus.PENDING,
+      availableAt: fixedNow,
+      createdAt: fixedNow,
+      enqueued: true,
+    });
+    expect(enqueueMock).toHaveBeenCalledTimes(1);
+    const saved = enqueueMock.mock.calls[0][0];
+    expect(saved.attempts).toBe(0);
+    expect(saved.federationId).toBe('fed-1');
+    expect(saved.correlationId).toBe('corr-from-cls');
+  });
+
+  it('ignora persistência (allowlist A01-11) para eventType sem consumidor registrado sem falhar', async () => {
     const response = await useCase.execute({
       federationId: 'fed-1',
       aggregateType: 'federation',
@@ -50,21 +89,19 @@ describe('EnqueueOutboxEventUseCase', () => {
       status: OutboxEventStatus.PENDING,
       availableAt: fixedNow,
       createdAt: fixedNow,
+      enqueued: false,
     });
-    expect(enqueueMock).toHaveBeenCalledTimes(1);
-    const saved = enqueueMock.mock.calls[0][0];
-    expect(saved.attempts).toBe(0);
-    expect(saved.federationId).toBe('fed-1');
-    expect(saved.correlationId).toBe('corr-1');
+    expect(enqueueMock).not.toHaveBeenCalled();
   });
 
-  it('respeita availableAt futuro (agendamento adiado) e normaliza opcionais omitidos para null', async () => {
+  it('respeita availableAt futuro e correlationId explícito para evento permitido', async () => {
     const scheduledAt = new Date('2026-12-06T23:00:00.000Z');
     const response = await useCase.execute({
-      aggregateType: 'auction',
-      aggregateId: 'lot-9',
-      eventType: 'AuctionClosingSoon',
-      payload: { lotId: 'lot-9' },
+      aggregateType: 'DraftSession',
+      aggregateId: 'sess-9',
+      eventType: 'DraftRoomUpdated',
+      payload: { sequence: 9 },
+      correlationId: 'corr-explicit',
       availableAt: scheduledAt,
     });
 
@@ -73,11 +110,12 @@ describe('EnqueueOutboxEventUseCase', () => {
       status: OutboxEventStatus.PENDING,
       availableAt: scheduledAt,
       createdAt: fixedNow,
+      enqueued: true,
     });
 
     const saved = enqueueMock.mock.calls[0][0];
     expect(saved.federationId).toBeNull();
-    expect(saved.correlationId).toBeNull();
+    expect(saved.correlationId).toBe('corr-explicit');
     expect(saved.availableAt).toBe(scheduledAt);
   });
 
@@ -93,14 +131,14 @@ describe('EnqueueOutboxEventUseCase', () => {
     expect(enqueueMock).not.toHaveBeenCalled();
   });
 
-  it('propaga falha de persistência quando o repositório falha ao enfileirar', async () => {
+  it('propaga falha de persistência quando o repositório falha ao enfileirar evento ativo', async () => {
     enqueueMock.mockRejectedValue(new Error('outbox insert error'));
 
     await expect(
       useCase.execute({
-        aggregateType: 'federation',
-        aggregateId: 'fed-1',
-        eventType: 'FederationDeployed',
+        aggregateType: 'DraftSession',
+        aggregateId: 'sess-1',
+        eventType: 'DraftRoomUpdated',
         payload: {},
       }),
     ).rejects.toThrow('outbox insert error');

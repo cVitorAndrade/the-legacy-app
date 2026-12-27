@@ -1,5 +1,6 @@
-import { INestApplicationContext } from '@nestjs/common';
+import { INestApplicationContext, Logger } from '@nestjs/common';
 import { IoAdapter } from '@nestjs/platform-socket.io';
+import Redis from 'ioredis';
 import type { Server, ServerOptions } from 'socket.io';
 import { EnvConfig } from 'src/shared/infrastructure/env/protocols/env-config.protocol';
 import { RedisIoAdapter } from './redis-io.adapter';
@@ -10,12 +11,15 @@ function createEnvStub(overrides?: Partial<EnvConfig>): EnvConfig {
     getNodeEnv: jest.fn().mockReturnValue('test'),
     getDatabaseUrl: jest.fn().mockReturnValue('postgresql://test'),
     getAccessTokenSecret: jest.fn().mockReturnValue('access-secret'),
-    getRefreshTokenSecret: jest.fn().mockReturnValue('refresh-secret'),
     getAccessTokenExpiresInMs: jest.fn().mockReturnValue(900_000),
     getRefreshTokenExpiresInMs: jest.fn().mockReturnValue(604_800_000),
     getWebUrl: jest.fn().mockReturnValue('http://localhost:3000'),
     getOptStorageDir: jest.fn().mockReturnValue('./uploads/opt'),
     getRedisUrl: jest.fn().mockReturnValue(null),
+    getCookieSameSite: jest.fn().mockReturnValue('lax'),
+    getCookieDomain: jest.fn().mockReturnValue(undefined),
+    getCorsOrigins: jest.fn().mockReturnValue(['http://localhost:3000']),
+    getTrustProxy: jest.fn().mockReturnValue(0),
     ...overrides,
   };
 }
@@ -43,6 +47,41 @@ describe('RedisIoAdapter', () => {
 
     await expect(adapter.connectToRedisIfConfigured()).resolves.toBe(false);
     await adapter.disconnectRedis();
+  });
+
+  it('desconecta pubClient e subClient sem leak quando connect() falha no boot', async () => {
+    const warnSpy = jest
+      .spyOn(Logger.prototype, 'warn')
+      .mockImplementation(() => undefined);
+    const connectSpy = jest
+      .spyOn(Redis.prototype, 'connect')
+      .mockRejectedValue(new Error('ECONNREFUSED'));
+    const quitSpy = jest
+      .spyOn(Redis.prototype, 'quit')
+      .mockRejectedValue(new Error('not connected'));
+    const disconnectSpy = jest
+      .spyOn(Redis.prototype, 'disconnect')
+      .mockImplementation(() => undefined);
+
+    const appStub = {} as INestApplicationContext;
+    const adapter = new RedisIoAdapter(
+      appStub,
+      createEnvStub({
+        getNodeEnv: jest.fn().mockReturnValue('development'),
+        getRedisUrl: jest.fn().mockReturnValue('redis://unreachable:6379'),
+      }),
+    );
+
+    try {
+      await expect(adapter.connectToRedisIfConfigured()).resolves.toBe(false);
+      // Tanto pubClient quanto subClient foram encerrados no catch (sem leak)
+      expect(disconnectSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      warnSpy.mockRestore();
+      connectSpy.mockRestore();
+      quitSpy.mockRestore();
+      disconnectSpy.mockRestore();
+    }
   });
 
   it('AUC-RT-01 / PLT-TEN-02: configura heartbeat ágil sem connectionStateRecovery em memória e garante cleanup no close', async () => {
@@ -75,7 +114,9 @@ describe('RedisIoAdapter', () => {
       expect(passedOptions.connectionStateRecovery).toBeUndefined();
 
       await expect(
-        adapter.close(fakeServer as unknown as Parameters<IoAdapter['close']>[0]),
+        adapter.close(
+          fakeServer as unknown as Parameters<IoAdapter['close']>[0],
+        ),
       ).rejects.toThrow('close failure');
       expect(disconnectSpy).toHaveBeenCalledTimes(1);
     } finally {

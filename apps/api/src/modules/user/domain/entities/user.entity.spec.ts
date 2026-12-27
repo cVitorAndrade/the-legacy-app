@@ -6,19 +6,18 @@ const UUID_V4_REGEX =
   /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 describe('User (Domain Entity)', () => {
-  it('cria usuário com valores padrão (UUID v4, role USER, status ACTIVE, avatarUrl null e timestamps)', () => {
+  it('IDN-AUT-02: cria usuário sem campo password com valores padrão (UUID v4, role USER, status ACTIVE, avatarUrl null e timestamps)', () => {
     const user = new User({
       name: 'Castolo',
       email: 'castolo@thelegacy.gg',
       username: 'castolo',
-      password: 'argon2-hashed-password',
     });
 
     expect(user.id).toMatch(UUID_V4_REGEX);
     expect(user.name).toBe('Castolo');
     expect(user.email).toBe('castolo@thelegacy.gg');
     expect(user.username).toBe('castolo');
-    expect(user.password).toBe('argon2-hashed-password');
+    expect('password' in user).toBe(false);
     expect(user.role).toBe(UserRole.USER);
     expect(user.status).toBe(UserStatus.ACTIVE);
     expect(user.avatarUrl).toBeNull();
@@ -31,13 +30,11 @@ describe('User (Domain Entity)', () => {
       name: 'Castolo',
       email: 'castolo@thelegacy.gg',
       username: 'castolo',
-      password: 'hash-1',
     });
     const second = new User({
       name: 'Minanda',
       email: 'minanda@thelegacy.gg',
       username: 'minanda',
-      password: 'hash-2',
     });
 
     expect(first.id).not.toBe(second.id);
@@ -52,7 +49,6 @@ describe('User (Domain Entity)', () => {
         name: 'Admin Master',
         email: 'admin@thelegacy.gg',
         username: 'adminmaster',
-        password: 'argon2-admin-hash',
         role: UserRole.ADMIN,
         status: UserStatus.SUSPENDED,
         avatarUrl: 'https://cdn.thelegacy.gg/avatars/admin.png',
@@ -76,7 +72,6 @@ describe('User (Domain Entity)', () => {
         name: 'Castolo',
         email: 'castolo@thelegacy.gg',
         username: 'castolo',
-        password: 'old-hash',
       },
       'user-1',
     );
@@ -86,7 +81,6 @@ describe('User (Domain Entity)', () => {
 
     user.name = 'Castolo Lenda';
     user.email = 'lenda@thelegacy.gg';
-    user.password = 'new-hash';
     user.role = UserRole.ADMIN;
     user.status = UserStatus.DELETED;
     user.avatarUrl = 'https://cdn.thelegacy.gg/avatars/castolo.png';
@@ -97,7 +91,6 @@ describe('User (Domain Entity)', () => {
     expect(user.username).toBe('castolo');
     expect(user.name).toBe('Castolo Lenda');
     expect(user.email).toBe('lenda@thelegacy.gg');
-    expect(user.password).toBe('new-hash');
     expect(user.role).toBe(UserRole.ADMIN);
     expect(user.status).toBe(UserStatus.DELETED);
     expect(user.avatarUrl).toBe('https://cdn.thelegacy.gg/avatars/castolo.png');

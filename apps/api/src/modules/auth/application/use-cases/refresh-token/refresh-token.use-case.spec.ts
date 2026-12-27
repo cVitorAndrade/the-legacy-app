@@ -11,6 +11,7 @@ import { FindUserByIdUseCase } from 'src/modules/user/application/use-cases/find
 import { CreateRefreshTokenSessionUseCase } from 'src/modules/refresh-token-session/application/use-cases/create-refresh-token-session/create-refresh-token-session.use-case';
 import { RevokeRefreshTokenSessionIfActiveUseCase } from 'src/modules/refresh-token-session/application/use-cases/revoke-refresh-token-session-if-active/revoke-refresh-token-session-if-active.use-case';
 import { RevokeAllRefreshTokenSessionsByFamilyIdUseCase } from 'src/modules/refresh-token-session/application/use-cases/revoke-all-refresh-token-sessions-by-family-id/revoke-all-refresh-token-sessions-by-family-id.use-case';
+import { RevokeAllRefreshTokenSessionsByUserIdUseCase } from 'src/modules/refresh-token-session/application/use-cases/revoke-all-refresh-token-sessions-by-user-id/revoke-all-refresh-token-sessions-by-user-id.use-case';
 import { InvalidRefreshTokenError } from '../../errors/invalid-refresh-token.error';
 import { RefreshTokenExpiredError } from '../../errors/refresh-token-expired.error';
 import { RefreshTokenReusedError } from '../../errors/refresh-token-reused.error';
@@ -52,12 +53,15 @@ describe('RefreshTokenUseCase', () => {
     execute: revokeFamilyMock,
   } as unknown as RevokeAllRefreshTokenSessionsByFamilyIdUseCase;
 
+  const revokeAllByUserMock = jest.fn();
+  const revokeAllByUser = {
+    execute: revokeAllByUserMock,
+  } as unknown as RevokeAllRefreshTokenSessionsByUserIdUseCase;
+
   const createAccessTokenMock = jest.fn();
   const authTokenProvider: AuthTokenProvider = {
     createAccessToken: createAccessTokenMock,
     verifyAccessToken: jest.fn(),
-    createRefreshToken: jest.fn(),
-    verifyRefreshToken: jest.fn(),
   };
 
   const transactionExecuteMock = jest.fn((cb: () => Promise<unknown>) => cb());
@@ -73,6 +77,7 @@ describe('RefreshTokenUseCase', () => {
     createSession,
     revokeIfActive,
     revokeFamily,
+    revokeAllByUser,
     authTokenProvider,
     transactionManager,
     clock,
@@ -86,7 +91,7 @@ describe('RefreshTokenUseCase', () => {
     revokeIfActiveMock.mockResolvedValue(true);
   });
 
-  it('rotaciona refresh token atomicamente dentro da transação e emite novo accessToken com role', async () => {
+  it('IDN-SES-01: rotaciona refresh token atomicamente dentro da transação e emite novo accessToken com role', async () => {
     const session = new RefreshTokenSession(
       {
         userId: 'user-1',
@@ -105,7 +110,6 @@ describe('RefreshTokenUseCase', () => {
         name: 'Castolo',
         email: 'castolo@thelegacy.gg',
         username: 'castolo',
-        password: 'hashed-password',
         role: UserRole.USER,
         status: UserStatus.ACTIVE,
       },
@@ -167,7 +171,6 @@ describe('RefreshTokenUseCase', () => {
         name: 'Castolo',
         email: 'castolo@thelegacy.gg',
         username: 'castolo',
-        password: 'hashed-password',
         role: UserRole.USER,
         status: UserStatus.ACTIVE,
       },
@@ -195,7 +198,7 @@ describe('RefreshTokenUseCase', () => {
     });
   });
 
-  it('detecta race condition (TOCTOU) quando revokeIfActive retorna false, revoga família fora da tx e lança RefreshTokenReusedError', async () => {
+  it('IDN-SES-01: detecta race condition (TOCTOU) quando revokeIfActive retorna false, revoga família fora da tx e lança RefreshTokenReusedError', async () => {
     const callOrder: string[] = [];
     const session = new RefreshTokenSession(
       {
@@ -214,7 +217,6 @@ describe('RefreshTokenUseCase', () => {
         name: 'Castolo',
         email: 'castolo@thelegacy.gg',
         username: 'castolo',
-        password: 'hashed-password',
         role: UserRole.USER,
         status: UserStatus.ACTIVE,
       },
@@ -266,7 +268,7 @@ describe('RefreshTokenUseCase', () => {
     expect(createAccessTokenMock).not.toHaveBeenCalled();
   });
 
-  it('revoga toda a família e lança RefreshTokenReusedError quando token já foi revogado (mesmo se também expirado)', async () => {
+  it('IDN-SES-01: revoga toda a família e lança RefreshTokenReusedError quando token já foi revogado (mesmo se também expirado)', async () => {
     const revokedAndExpiredSession = new RefreshTokenSession(
       {
         userId: 'user-1',
@@ -339,7 +341,7 @@ describe('RefreshTokenUseCase', () => {
   });
 
   it.each([UserStatus.SUSPENDED, UserStatus.DELETED])(
-    'lança InactiveUserError sem revogar sessão quando usuário está com status %s',
+    'IDN-DEL-01: revoga todas as sessões ativas do usuário fora da transação e lança InactiveUserError quando status é %s',
     async (status) => {
       const session = new RefreshTokenSession({
         userId: 'user-1',
@@ -355,7 +357,6 @@ describe('RefreshTokenUseCase', () => {
           name: 'Castolo',
           email: 'castolo@thelegacy.gg',
           username: 'castolo',
-          password: 'hashed-password',
           status,
         },
         'user-1',
@@ -371,12 +372,13 @@ describe('RefreshTokenUseCase', () => {
         }),
       ).rejects.toThrow(InactiveUserError);
 
+      expect(revokeAllByUserMock).toHaveBeenCalledWith({ userId: 'user-1' });
       expect(revokeIfActiveMock).not.toHaveBeenCalled();
       expect(createSessionMock).not.toHaveBeenCalled();
     },
   );
 
-  it('lança InactiveUserError sem revogar sessão quando o usuário não existe mais', async () => {
+  it('IDN-DEL-01: revoga todas as sessões do userId e lança InactiveUserError quando o usuário não existe mais', async () => {
     const session = new RefreshTokenSession({
       userId: 'deleted-user-id',
       tokenHash: 'hash:orphan',
@@ -397,6 +399,9 @@ describe('RefreshTokenUseCase', () => {
       }),
     ).rejects.toThrow(InactiveUserError);
 
+    expect(revokeAllByUserMock).toHaveBeenCalledWith({
+      userId: 'deleted-user-id',
+    });
     expect(revokeIfActiveMock).not.toHaveBeenCalled();
     expect(createSessionMock).not.toHaveBeenCalled();
   });
@@ -420,7 +425,6 @@ describe('RefreshTokenUseCase', () => {
         name: 'Castolo',
         email: 'castolo@thelegacy.gg',
         username: 'castolo',
-        password: 'hashed-password',
         role: UserRole.USER,
         status: UserStatus.ACTIVE,
       },

@@ -1,24 +1,57 @@
 import {
   BeforeApplicationShutdown,
+  Inject,
   Injectable,
   Logger,
   OnModuleDestroy,
+  Optional,
 } from '@nestjs/common';
 import { OutboxEvent } from 'src/modules/outbox/domain/entities/outbox-event.entity';
 import { OutboxEventRepository } from 'src/modules/outbox/domain/repositories/outbox-event.repository';
 import { TransactionManagerService } from 'src/shared/application/database/protocols/transaction-manager.protocol';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
+import { Random } from 'src/shared/domain/protocols/random.protocol';
 
 export type OutboxEventHandler = (event: OutboxEvent) => Promise<void> | void;
 
+export const OUTBOX_HANDLER_TIMEOUT_MS = 'OUTBOX_HANDLER_TIMEOUT_MS';
+
 const MAX_RELAY_ATTEMPTS = 5;
 const RELAY_BATCH_SIZE = 50;
+const DEFAULT_HANDLER_TIMEOUT_MS = 5_000;
+const FALLBACK_ERROR_MESSAGE = 'Erro desconhecido no processamento do outbox.';
+
+async function runWithTimeout<T>(
+  work: () => Promise<T>,
+  timeoutMs: number,
+): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  try {
+    return await Promise.race([
+      work(),
+      new Promise<never>((_resolve, reject) => {
+        timer = setTimeout(() => {
+          reject(
+            new Error(
+              `Timeout ao processar evento do outbox após ${timeoutMs}ms.`,
+            ),
+          );
+        }, timeoutMs);
+        timer.unref();
+      }),
+    ]);
+  } finally {
+    if (timer !== null) {
+      clearTimeout(timer);
+    }
+  }
+}
 
 /**
  * Relay pós-commit da tabela `outbox_events` (`FOR UPDATE SKIP LOCKED`).
- * Garante que broadcasts WebSocket e integrações externas sejam disparados
- * exclusivamente após commit ACID, com drenagem encadeada contra corridas
- * concorrentes (`flushRequestedAgain`) e retry exponencial em falhas transitórias.
+ * Processa item a item em transações curtas com timeout controlado por handler,
+ * drenagem encadeada contra corridas concorrentes (`flushRequestedAgain`) e
+ * backoff exponencial com jitter determinístico via `Random`.
  * Regra: consistencia-e-concorrencia / AUC-RT-01.
  */
 @Injectable()
@@ -30,11 +63,16 @@ export class OutboxRelayService
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private isFlushing = false;
   private flushRequestedAgain = false;
+  private shuttingDown = false;
 
   constructor(
     private readonly outboxEventRepository: OutboxEventRepository,
     private readonly transactionManagerService: TransactionManagerService,
     private readonly clock: Clock,
+    private readonly random: Random,
+    @Optional()
+    @Inject(OUTBOX_HANDLER_TIMEOUT_MS)
+    private readonly handlerTimeoutMs: number = DEFAULT_HANDLER_TIMEOUT_MS,
   ) {}
 
   registerHandler(eventType: string, handler: OutboxEventHandler): void {
@@ -59,12 +97,12 @@ export class OutboxRelayService
 
   /**
    * Drena imediatamente eventos pendentes cujos `eventType` têm handlers registrados.
-   * Se novas chamadas chegarem durante um flush em andamento, agenda imediatamente
-   * outro ciclo ao concluir, impedindo que eventos recém-commitados fiquem em `PENDING`.
+   * Cada evento é reivindicado e comitado em sua própria transação curta com timeout,
+   * evitando rollback em cascata ou transações longas durante I/O externo.
    * Deve ser chamado sempre FORA / DEPOIS de `transactionManagerService.execute(...)`.
    */
   async flushRegistered(): Promise<number> {
-    if (this.handlers.size === 0) {
+    if (this.shuttingDown || this.handlers.size === 0) {
       return 0;
     }
 
@@ -80,62 +118,90 @@ export class OutboxRelayService
       do {
         this.flushRequestedAgain = false;
         const registeredTypes = Array.from(this.handlers.keys());
-        const batchProcessed = await this.transactionManagerService.execute(
-          async () => {
-            const now = this.clock.now();
-            const events =
-              await this.outboxEventRepository.claimPendingForRelay({
-                now,
-                limit: RELAY_BATCH_SIZE,
-                eventTypes: registeredTypes,
-              });
+        let attemptedInCycle = 0;
 
-            let processedCount = 0;
-            for (const event of events) {
-              const eventHandlers = this.handlers.get(event.eventType) ?? [];
-              if (eventHandlers.length === 0) continue;
+        while (attemptedInCycle < RELAY_BATCH_SIZE && !this.shuttingDown) {
+          const itemResult = await this.processNextItem(registeredTypes);
+          if (itemResult === 'EMPTY') {
+            break;
+          }
+          attemptedInCycle += 1;
+          if (itemResult === 'PROCESSED') {
+            totalProcessed += 1;
+          }
+        }
 
-              try {
-                for (const handler of eventHandlers) {
-                  await handler(event);
-                }
-                event.markProcessed(this.clock.now());
-                processedCount += 1;
-              } catch (error) {
-                const message =
-                  error instanceof Error ? error.message : String(error);
-                const nextAttempt = event.attempts + 1;
-                const retryAt =
-                  nextAttempt < MAX_RELAY_ATTEMPTS
-                    ? new Date(
-                        this.clock.nowMs() +
-                          Math.min(30_000, 1_000 * 2 ** nextAttempt),
-                      )
-                    : undefined;
-                event.markFailed(message, retryAt);
-                this.logger.warn(
-                  `OutboxRelay falha em ${event.eventType} (${event.id}), tentativa ${nextAttempt}: ${message}`,
-                );
-              }
-
-              await this.outboxEventRepository.save(event);
-            }
-
-            // Se o lote encheu, pode haver mais eventos aguardando drenagem imediata.
-            if (events.length === RELAY_BATCH_SIZE) {
-              this.flushRequestedAgain = true;
-            }
-
-            return processedCount;
-          },
-        );
-        totalProcessed += batchProcessed;
-      } while (this.flushRequestedAgain);
+        if (attemptedInCycle >= RELAY_BATCH_SIZE && !this.shuttingDown) {
+          this.flushRequestedAgain = true;
+        }
+      } while (this.flushRequestedAgain && !this.shuttingDown);
 
       return totalProcessed;
     } finally {
       this.isFlushing = false;
     }
+  }
+
+  private async processNextItem(
+    registeredTypes: string[],
+  ): Promise<'EMPTY' | 'PROCESSED' | 'FAILED'> {
+    return this.transactionManagerService.execute(async () => {
+      const now = this.clock.now();
+      const events = await this.outboxEventRepository.claimPendingForRelay({
+        now,
+        limit: 1,
+        eventTypes: registeredTypes,
+      });
+
+      const event = events[0];
+      if (!event) {
+        return 'EMPTY';
+      }
+
+      const eventHandlers = this.handlers.get(event.eventType) ?? [];
+      if (eventHandlers.length === 0) {
+        return 'EMPTY';
+      }
+
+      let outcome: 'PROCESSED' | 'FAILED' = 'PROCESSED';
+      try {
+        await runWithTimeout(async () => {
+          for (const handler of eventHandlers) {
+            await handler(event);
+          }
+        }, this.handlerTimeoutMs);
+
+        event.markProcessed(this.clock.now());
+      } catch (error) {
+        outcome = 'FAILED';
+        const rawMessage =
+          error instanceof Error ? error.message : String(error);
+        const message = rawMessage.trim() || FALLBACK_ERROR_MESSAGE;
+        const nextAttempt = event.attempts + 1;
+
+        const baseDelayMs = Math.min(30_000, 1_000 * 2 ** nextAttempt);
+        const maxJitterMs = Math.min(1_000, Math.floor(baseDelayMs * 0.25));
+        const jitterMs = Math.floor(this.random.next() * maxJitterMs);
+
+        const retryAt =
+          nextAttempt < MAX_RELAY_ATTEMPTS
+            ? new Date(this.clock.nowMs() + baseDelayMs + jitterMs)
+            : undefined;
+
+        event.markFailed(message, retryAt);
+        this.logger.warn({
+          msg: `OutboxRelay falha em ${event.eventType} (${event.id}), tentativa ${nextAttempt}: ${message}`,
+          eventId: event.id,
+          eventType: event.eventType,
+          correlationId: event.correlationId,
+          federationId: event.federationId,
+          attempt: nextAttempt,
+        });
+      }
+
+      await this.outboxEventRepository.save(event);
+      return outcome;
+    });
   }
 
   private stopSafetyPolling(): void {
@@ -150,10 +216,12 @@ export class OutboxRelayService
    * evitando reivindicar eventos enquanto broadcasters já estão sendo desregistrados.
    */
   beforeApplicationShutdown(): void {
+    this.shuttingDown = true;
     this.stopSafetyPolling();
   }
 
   onModuleDestroy(): void {
+    this.shuttingDown = true;
     this.stopSafetyPolling();
   }
 }

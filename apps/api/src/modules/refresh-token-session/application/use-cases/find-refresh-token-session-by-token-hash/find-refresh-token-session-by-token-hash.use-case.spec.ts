@@ -14,6 +14,7 @@ describe('FindRefreshTokenSessionByTokenHashUseCase', () => {
     save: jest.fn(),
     revokeIfActive: jest.fn(),
     revokeAllByFamilyId: jest.fn(),
+    revokeAllByUserId: jest.fn(),
   };
 
   const useCase = new FindRefreshTokenSessionByTokenHashUseCase(repository);

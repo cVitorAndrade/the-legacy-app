@@ -9,6 +9,7 @@ import { FindRefreshTokenSessionByTokenHashUseCase } from './application/use-cas
 import { RevokeRefreshTokenSessionUseCase } from './application/use-cases/revoke-refresh-token-session/revoke-refresh-token-session.use-case';
 import { RevokeRefreshTokenSessionIfActiveUseCase } from './application/use-cases/revoke-refresh-token-session-if-active/revoke-refresh-token-session-if-active.use-case';
 import { RevokeAllRefreshTokenSessionsByFamilyIdUseCase } from './application/use-cases/revoke-all-refresh-token-sessions-by-family-id/revoke-all-refresh-token-sessions-by-family-id.use-case';
+import { RevokeAllRefreshTokenSessionsByUserIdUseCase } from './application/use-cases/revoke-all-refresh-token-sessions-by-user-id/revoke-all-refresh-token-sessions-by-user-id.use-case';
 import { UpdateRefreshTokenSessionUseCase } from './application/use-cases/update-refresh-token-session/update-refresh-token-session.use-case';
 
 @Module({
@@ -29,6 +30,7 @@ import { UpdateRefreshTokenSessionUseCase } from './application/use-cases/update
     RevokeRefreshTokenSessionUseCase,
     RevokeRefreshTokenSessionIfActiveUseCase,
     RevokeAllRefreshTokenSessionsByFamilyIdUseCase,
+    RevokeAllRefreshTokenSessionsByUserIdUseCase,
     UpdateRefreshTokenSessionUseCase,
   ],
   imports: [DatabaseModule, CryptographyModule],
@@ -38,6 +40,7 @@ import { UpdateRefreshTokenSessionUseCase } from './application/use-cases/update
     RevokeRefreshTokenSessionUseCase,
     RevokeRefreshTokenSessionIfActiveUseCase,
     RevokeAllRefreshTokenSessionsByFamilyIdUseCase,
+    RevokeAllRefreshTokenSessionsByUserIdUseCase,
     UpdateRefreshTokenSessionUseCase,
   ],
 })

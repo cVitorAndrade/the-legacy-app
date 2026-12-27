@@ -1,5 +1,5 @@
 import { FindRefreshTokenSessionByTokenHashUseCase } from 'src/modules/refresh-token-session/application/use-cases/find-refresh-token-session-by-token-hash/find-refresh-token-session-by-token-hash.use-case';
-import { RevokeRefreshTokenSessionUseCase } from 'src/modules/refresh-token-session/application/use-cases/revoke-refresh-token-session/revoke-refresh-token-session.use-case';
+import { RevokeRefreshTokenSessionIfActiveUseCase } from 'src/modules/refresh-token-session/application/use-cases/revoke-refresh-token-session-if-active/revoke-refresh-token-session-if-active.use-case';
 import { RefreshTokenSession } from 'src/modules/refresh-token-session/domain/entities/refresh-token-session.entity';
 import { TokenHashProvider } from 'src/shared/application/cryptography/protocols/token-hash.protocol';
 import { LogoutUseCase } from './logout.use-case';
@@ -15,22 +15,22 @@ describe('LogoutUseCase', () => {
     execute: findSessionExecuteMock,
   } as unknown as FindRefreshTokenSessionByTokenHashUseCase;
 
-  const revokeSessionExecuteMock = jest.fn();
-  const revokeRefreshTokenSession = {
-    execute: revokeSessionExecuteMock,
-  } as unknown as RevokeRefreshTokenSessionUseCase;
+  const revokeIfActiveExecuteMock = jest.fn();
+  const revokeRefreshTokenSessionIfActive = {
+    execute: revokeIfActiveExecuteMock,
+  } as unknown as RevokeRefreshTokenSessionIfActiveUseCase;
 
   const useCase = new LogoutUseCase(
     tokenHashProvider,
     findSessionByTokenHash,
-    revokeRefreshTokenSession,
+    revokeRefreshTokenSessionIfActive,
   );
 
   beforeEach(() => {
     jest.clearAllMocks();
   });
 
-  it('calcula hash do rawRefreshToken, localiza sessão e revoga pelo id', async () => {
+  it('IDN-SES-01: calcula hash do rawRefreshToken, localiza sessão e revoga condicionalmente via revokeIfActive', async () => {
     const session = new RefreshTokenSession(
       {
         userId: 'user-1',
@@ -42,7 +42,7 @@ describe('LogoutUseCase', () => {
       'sess-logout-1',
     );
     findSessionExecuteMock.mockResolvedValue(session);
-    revokeSessionExecuteMock.mockResolvedValue(undefined);
+    revokeIfActiveExecuteMock.mockResolvedValue(true);
 
     await useCase.execute({ rawRefreshToken: 'raw-refresh-token' });
 
@@ -50,7 +50,7 @@ describe('LogoutUseCase', () => {
     expect(findSessionExecuteMock).toHaveBeenCalledWith({
       tokenHash: 'sha256:raw-refresh-token',
     });
-    expect(revokeSessionExecuteMock).toHaveBeenCalledWith({
+    expect(revokeIfActiveExecuteMock).toHaveBeenCalledWith({
       id: 'sess-logout-1',
     });
   });
@@ -63,7 +63,7 @@ describe('LogoutUseCase', () => {
     ).resolves.toBeUndefined();
 
     expect(hashMock).toHaveBeenCalledWith('unknown-token');
-    expect(revokeSessionExecuteMock).not.toHaveBeenCalled();
+    expect(revokeIfActiveExecuteMock).not.toHaveBeenCalled();
   });
 
   it('propaga erro quando a revogação da sessão falha inesperadamente', async () => {
@@ -78,7 +78,7 @@ describe('LogoutUseCase', () => {
       'sess-logout-2',
     );
     findSessionExecuteMock.mockResolvedValue(session);
-    revokeSessionExecuteMock.mockRejectedValue(new Error('db timeout'));
+    revokeIfActiveExecuteMock.mockRejectedValue(new Error('db timeout'));
 
     await expect(
       useCase.execute({ rawRefreshToken: 'raw-token' }),

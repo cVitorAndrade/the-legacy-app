@@ -1,6 +1,6 @@
 import { Module } from '@nestjs/common';
 import { Argon2Adapter } from './adapters/argon2.adapter';
-import { HasheProvider } from 'src/shared/application/cryptography/protocols/hasher.protocol';
+import { HasherProvider } from 'src/shared/application/cryptography/protocols/hasher.protocol';
 import { TokenProvider } from 'src/shared/application/cryptography/protocols/token.protocol';
 import { AuthTokenProvider } from 'src/shared/application/cryptography/protocols/auth-token.protocol';
 import { AuthTokenService } from './services/auth-token.service';
@@ -13,7 +13,7 @@ import { CryptoTokenHashAdapter } from './adapters/crypto-token-hash.adapter';
 @Module({
   providers: [
     {
-      provide: HasheProvider,
+      provide: HasherProvider,
       useClass: Argon2Adapter,
     },
     {
@@ -34,7 +34,7 @@ import { CryptoTokenHashAdapter } from './adapters/crypto-token-hash.adapter';
     },
   ],
   exports: [
-    HasheProvider,
+    HasherProvider,
     TokenProvider,
     AuthTokenProvider,
     RandomStringGeneratorProvider,

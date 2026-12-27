@@ -8,13 +8,12 @@ describe('PrismaUserMapper', () => {
   const createdAt = new Date('2026-03-01T10:00:00.000Z');
   const updatedAt = new Date('2026-03-02T15:30:00.000Z');
 
-  it('converte entidade User para modelo Prisma preservando todos os campos', () => {
+  it('converte entidade User para modelo Prisma preservando todos os campos sem password', () => {
     const user = new User(
       {
         name: 'Castolo',
         email: 'castolo@thelegacy.gg',
         username: 'castolo',
-        password: 'argon2-hash',
         avatarUrl: 'https://cdn.thelegacy.gg/castolo.png',
         role: UserRole.ADMIN,
         status: UserStatus.SUSPENDED,
@@ -29,7 +28,6 @@ describe('PrismaUserMapper', () => {
       email: 'castolo@thelegacy.gg',
       name: 'Castolo',
       username: 'castolo',
-      password: 'argon2-hash',
       avatarUrl: 'https://cdn.thelegacy.gg/castolo.png',
       role: UserRole.ADMIN,
       status: UserStatus.SUSPENDED,
@@ -45,7 +43,6 @@ describe('PrismaUserMapper', () => {
       email: 'minanda@thelegacy.gg',
       name: 'Minanda',
       username: 'minanda',
-      password: 'argon2-hash-2',
       avatarUrl: null,
       role: 'USER',
       status: 'ACTIVE',
@@ -61,7 +58,6 @@ describe('PrismaUserMapper', () => {
     expect(user.email).toBe('minanda@thelegacy.gg');
     expect(user.name).toBe('Minanda');
     expect(user.username).toBe('minanda');
-    expect(user.password).toBe('argon2-hash-2');
     expect(user.avatarUrl).toBeNull();
     expect(user.role).toBe(UserRole.USER);
     expect(user.status).toBe(UserStatus.ACTIVE);
@@ -76,7 +72,6 @@ describe('PrismaUserMapper', () => {
         name: 'Ximelez',
         email: 'ximelez@thelegacy.gg',
         username: 'ximelez',
-        password: 'argon2-hash-3',
         avatarUrl: 'https://cdn.thelegacy.gg/ximelez.png',
         role: UserRole.USER,
         status: UserStatus.DELETED,

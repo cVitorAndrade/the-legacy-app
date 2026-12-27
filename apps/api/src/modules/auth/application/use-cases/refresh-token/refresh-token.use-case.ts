@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { CreateRefreshTokenSessionUseCase } from 'src/modules/refresh-token-session/application/use-cases/create-refresh-token-session/create-refresh-token-session.use-case';
 import { FindRefreshTokenSessionByTokenHashUseCase } from 'src/modules/refresh-token-session/application/use-cases/find-refresh-token-session-by-token-hash/find-refresh-token-session-by-token-hash.use-case';
 import { RevokeAllRefreshTokenSessionsByFamilyIdUseCase } from 'src/modules/refresh-token-session/application/use-cases/revoke-all-refresh-token-sessions-by-family-id/revoke-all-refresh-token-sessions-by-family-id.use-case';
+import { RevokeAllRefreshTokenSessionsByUserIdUseCase } from 'src/modules/refresh-token-session/application/use-cases/revoke-all-refresh-token-sessions-by-user-id/revoke-all-refresh-token-sessions-by-user-id.use-case';
 import { RevokeRefreshTokenSessionIfActiveUseCase } from 'src/modules/refresh-token-session/application/use-cases/revoke-refresh-token-session-if-active/revoke-refresh-token-session-if-active.use-case';
 import { FindUserByIdUseCase } from 'src/modules/user/application/use-cases/find-user-by-id/find-user-by-id.use-case';
 import { UserStatus } from 'src/modules/user/domain/enums/user-status.enum';
@@ -36,6 +37,11 @@ type RotationAttemptResult =
   | {
       outcome: 'REUSED';
       familyId: string;
+    }
+  | {
+      outcome: 'INACTIVE_USER';
+      userId: string;
+      familyId: string;
     };
 
 @Injectable()
@@ -47,6 +53,7 @@ export class RefreshTokenUseCase {
     private readonly createRefreshTokenSessionUseCase: CreateRefreshTokenSessionUseCase,
     private readonly revokeRefreshTokenSessionIfActiveUseCase: RevokeRefreshTokenSessionIfActiveUseCase,
     private readonly revokeAllRefreshTokenSessionsByFamilyIdUseCase: RevokeAllRefreshTokenSessionsByFamilyIdUseCase,
+    private readonly revokeAllRefreshTokenSessionsByUserIdUseCase: RevokeAllRefreshTokenSessionsByUserIdUseCase,
     private readonly authTokenProvider: AuthTokenProvider,
     private readonly transactionManagerService: TransactionManagerService,
     private readonly clock: Clock,
@@ -69,6 +76,7 @@ export class RefreshTokenUseCase {
             throw new InvalidRefreshTokenError();
           }
 
+          // Regra: IDN-SES-01 — reuso de token revogado revoga toda a família fora da transação
           if (refreshTokenSession.revokedAt !== null) {
             return {
               outcome: 'REUSED',
@@ -84,8 +92,13 @@ export class RefreshTokenUseCase {
             id: refreshTokenSession.userId,
           });
 
+          // Regra: IDN-DEL-01 — conta inativa/suspensa/excluída revoga sessões fora da transação
           if (!user || user.status !== UserStatus.ACTIVE) {
-            throw new InactiveUserError();
+            return {
+              outcome: 'INACTIVE_USER',
+              userId: refreshTokenSession.userId,
+              familyId: refreshTokenSession.familyId,
+            };
           }
 
           const wasRevokedAtomically =
@@ -128,6 +141,13 @@ export class RefreshTokenUseCase {
         familyId: rotationAttempt.familyId,
       });
       throw new RefreshTokenReusedError();
+    }
+
+    if (rotationAttempt.outcome === 'INACTIVE_USER') {
+      await this.revokeAllRefreshTokenSessionsByUserIdUseCase.execute({
+        userId: rotationAttempt.userId,
+      });
+      throw new InactiveUserError();
     }
 
     const accessToken = this.authTokenProvider.createAccessToken({

@@ -10,18 +10,21 @@ import {
   Req,
   Res,
 } from '@nestjs/common';
-import { LocalRegisterRequestDto } from '../dtos/local-register-request.dto';
-import { LocalRegisterUseCase } from 'src/modules/auth/application/use-cases/local-register/local-register.use-case';
-import type { Response, Request } from 'express';
-import { EnvConfig } from 'src/shared/infrastructure/env/protocols/env-config.protocol';
-import { LocalLoginRequestDto } from '../dtos/local-login-request.dto';
-import { LocalLoginUseCase } from 'src/modules/auth/application/use-cases/local-login/local-login.use-case';
-import { RefreshTokenUseCase } from 'src/modules/auth/application/use-cases/refresh-token/refresh-token.use-case';
-import { LogoutUseCase } from 'src/modules/auth/application/use-cases/logout/logout.use-case';
+import { Throttle } from '@nestjs/throttler';
+import type { CookieOptions, Request, Response } from 'express';
 import { InvalidRefreshTokenError } from 'src/modules/auth/application/errors/invalid-refresh-token.error';
-import { Public } from 'src/shared/infrastructure/http/decorators/public.decorator';
-import { CurrentUser } from 'src/shared/infrastructure/http/decorators/current-user.decorator';
+import { GetCurrentUserUseCase } from 'src/modules/auth/application/use-cases/get-current-user/get-current-user.use-case';
+import { LocalLoginUseCase } from 'src/modules/auth/application/use-cases/local-login/local-login.use-case';
+import { LocalRegisterUseCase } from 'src/modules/auth/application/use-cases/local-register/local-register.use-case';
+import { LogoutUseCase } from 'src/modules/auth/application/use-cases/logout/logout.use-case';
+import { RefreshTokenUseCase } from 'src/modules/auth/application/use-cases/refresh-token/refresh-token.use-case';
 import type { AuthenticatedUser } from 'src/shared/application/authorization/types/authenticated-user.type';
+import { ApplicationError } from 'src/shared/domain/errors/application.error';
+import { EnvConfig } from 'src/shared/infrastructure/env/protocols/env-config.protocol';
+import { CurrentUser } from 'src/shared/infrastructure/http/decorators/current-user.decorator';
+import { Public } from 'src/shared/infrastructure/http/decorators/public.decorator';
+import { LocalLoginRequestDto } from '../dtos/local-login-request.dto';
+import { LocalRegisterRequestDto } from '../dtos/local-register-request.dto';
 
 function extractRefreshTokenCookie(req: Request): string | null {
   const cookies = req.cookies as Record<string, unknown> | undefined;
@@ -42,19 +45,51 @@ export class AuthController {
     private readonly localLoginUseCase: LocalLoginUseCase,
     private readonly refreshTokenUseCase: RefreshTokenUseCase,
     private readonly logoutUseCase: LogoutUseCase,
+    private readonly getCurrentUserUseCase: GetCurrentUserUseCase,
   ) {}
 
-  private setRefreshTokenCookie(response: Response, rawRefreshToken: string) {
-    response.cookie('refresh_token', rawRefreshToken, {
+  private buildRefreshTokenCookieOptions(
+    includeMaxAge: boolean,
+  ): CookieOptions {
+    const domain = this.envConfig.getCookieDomain();
+    const sameSite = this.envConfig.getCookieSameSite();
+    // Regra: IDN-SES-02 — httpOnly, secure em produção (ou quando sameSite='none') e sameSite configurável (default 'lax', ADR 0007)
+    const options: CookieOptions = {
       httpOnly: true,
-      secure: this.envConfig.getNodeEnv() === 'production',
-      sameSite: 'strict',
+      secure:
+        this.envConfig.getNodeEnv() === 'production' || sameSite === 'none',
+      sameSite,
       path: '/',
-      maxAge: this.envConfig.getRefreshTokenExpiresInMs(),
-    });
+    };
+
+    if (domain) {
+      options.domain = domain;
+    }
+
+    if (includeMaxAge) {
+      options.maxAge = this.envConfig.getRefreshTokenExpiresInMs();
+    }
+
+    return options;
+  }
+
+  private setRefreshTokenCookie(response: Response, rawRefreshToken: string) {
+    response.cookie(
+      'refresh_token',
+      rawRefreshToken,
+      this.buildRefreshTokenCookieOptions(true),
+    );
+  }
+
+  private clearRefreshTokenCookie(response: Response) {
+    response.clearCookie(
+      'refresh_token',
+      this.buildRefreshTokenCookieOptions(false),
+    );
   }
 
   @Public()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('register')
   @HttpCode(HttpStatus.CREATED)
   async register(
@@ -76,6 +111,7 @@ export class AuthController {
   }
 
   @Public()
+  @Throttle({ default: { limit: 15, ttl: 60_000 } })
   @Post('login')
   @HttpCode(HttpStatus.OK)
   async login(
@@ -97,6 +133,7 @@ export class AuthController {
   }
 
   @Public()
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Post('refresh')
   @HttpCode(HttpStatus.OK)
   async refresh(
@@ -108,19 +145,31 @@ export class AuthController {
     const rawRefreshToken = extractRefreshTokenCookie(req);
 
     if (!rawRefreshToken) {
+      this.clearRefreshTokenCookie(response);
       throw new InvalidRefreshTokenError('Refresh token ausente ou inválido.');
     }
 
-    const { accessToken, rawRefreshToken: newRawRefreshToken } =
-      await this.refreshTokenUseCase.execute({
-        device: userAgent ?? 'unknown',
-        ipAddress,
-        rawRefreshToken,
-      });
+    try {
+      const { accessToken, rawRefreshToken: newRawRefreshToken } =
+        await this.refreshTokenUseCase.execute({
+          device: userAgent ?? 'unknown',
+          ipAddress,
+          rawRefreshToken,
+        });
 
-    this.setRefreshTokenCookie(response, newRawRefreshToken);
+      this.setRefreshTokenCookie(response, newRawRefreshToken);
 
-    return { accessToken };
+      return { accessToken };
+    } catch (error) {
+      // Regra: IDN-SES-01 / IDN-SES-02 (A01-01) — limpa cookie em qualquer 401 terminal para evitar loop /app <-> /login
+      if (
+        error instanceof ApplicationError &&
+        error.kind === 'UNAUTHENTICATED'
+      ) {
+        this.clearRefreshTokenCookie(response);
+      }
+      throw error;
+    }
   }
 
   @Public()
@@ -136,25 +185,14 @@ export class AuthController {
       await this.logoutUseCase.execute({ rawRefreshToken });
     }
 
-    response.clearCookie('refresh_token', {
-      httpOnly: true,
-      secure: this.envConfig.getNodeEnv() === 'production',
-      sameSite: 'strict',
-      path: '/',
-    });
+    this.clearRefreshTokenCookie(response);
   }
 
   @Get('me')
   @HttpCode(HttpStatus.OK)
-  me(@CurrentUser() user: AuthenticatedUser) {
-    return {
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name,
-        username: user.username,
-        role: user.role,
-      },
-    };
+  async me(@CurrentUser() authenticatedUser: AuthenticatedUser) {
+    return this.getCurrentUserUseCase.execute({
+      userId: authenticatedUser.id,
+    });
   }
 }

@@ -1,6 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { FindRefreshTokenSessionByTokenHashUseCase } from 'src/modules/refresh-token-session/application/use-cases/find-refresh-token-session-by-token-hash/find-refresh-token-session-by-token-hash.use-case';
-import { RevokeRefreshTokenSessionUseCase } from 'src/modules/refresh-token-session/application/use-cases/revoke-refresh-token-session/revoke-refresh-token-session.use-case';
+import { RevokeRefreshTokenSessionIfActiveUseCase } from 'src/modules/refresh-token-session/application/use-cases/revoke-refresh-token-session-if-active/revoke-refresh-token-session-if-active.use-case';
 import { TokenHashProvider } from 'src/shared/application/cryptography/protocols/token-hash.protocol';
 
 interface LogoutRequest {
@@ -12,7 +12,7 @@ export class LogoutUseCase {
   constructor(
     private readonly tokenHashProvider: TokenHashProvider,
     private readonly findRefreshTokenSessionByTokenHash: FindRefreshTokenSessionByTokenHashUseCase,
-    private readonly revokeRefreshTokenSessionUseCase: RevokeRefreshTokenSessionUseCase,
+    private readonly revokeRefreshTokenSessionIfActiveUseCase: RevokeRefreshTokenSessionIfActiveUseCase,
   ) {}
 
   async execute(logoutRequest: LogoutRequest) {
@@ -24,7 +24,8 @@ export class LogoutUseCase {
 
     if (!refreshTokenSession) return;
 
-    await this.revokeRefreshTokenSessionUseCase.execute({
+    // Regra: IDN-SES-01 — atualização condicional atômica preserva revokedAt original se já revogada
+    await this.revokeRefreshTokenSessionIfActiveUseCase.execute({
       id: refreshTokenSession.id,
     });
   }

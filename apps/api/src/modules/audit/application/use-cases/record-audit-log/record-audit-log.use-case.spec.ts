@@ -1,5 +1,6 @@
 import { AuditLog } from 'src/modules/audit/domain/entities/audit-log.entity';
 import { AuditLogRepository } from 'src/modules/audit/domain/repositories/audit-log.repository';
+import { CorrelationIdProvider } from 'src/shared/application/observability/protocols/correlation-id-provider.protocol';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
 import { Random } from 'src/shared/domain/protocols/random.protocol';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
@@ -19,17 +20,30 @@ describe('RecordAuditLogUseCase', () => {
     createSeeded: jest.fn(),
   };
 
+  const getCorrelationIdMock = jest
+    .fn<string | null, []>()
+    .mockReturnValue(null);
+  const correlationIdProvider: CorrelationIdProvider = {
+    getCorrelationId: getCorrelationIdMock,
+  };
+
   const createMock = jest.fn<Promise<void>, [AuditLog]>();
   const repository: AuditLogRepository = {
     create: createMock,
     findManyByFederation: jest.fn(),
   };
 
-  const useCase = new RecordAuditLogUseCase(repository, clock, random);
+  const useCase = new RecordAuditLogUseCase(
+    repository,
+    clock,
+    random,
+    correlationIdProvider,
+  );
 
   beforeEach(() => {
     jest.clearAllMocks();
     createMock.mockResolvedValue(undefined);
+    getCorrelationIdMock.mockReturnValue(null);
   });
 
   it('registra AuditLog com id/timestamp determinísticos, normaliza campos vazios e devolve DTO leve', async () => {
@@ -61,6 +75,19 @@ describe('RecordAuditLogUseCase', () => {
     expect(saved.metadata).toEqual({ reason: 'Premiação extra' });
     expect(saved.ipAddress).toBe('10.0.0.1');
     expect(saved.correlationId).toBe('corr-123');
+  });
+
+  it('usa correlationId do CLS como fallback automático quando omitido na requisição', async () => {
+    getCorrelationIdMock.mockReturnValueOnce('cls-correlation-id');
+
+    await useCase.execute({
+      action: 'club.updated',
+      entityType: 'club',
+      entityId: 'club-2',
+    });
+
+    const saved = createMock.mock.calls[0][0];
+    expect(saved.correlationId).toBe('cls-correlation-id');
   });
 
   it('persiste campos opcionais como null quando apenas campos obrigatórios são informados', async () => {

@@ -37,19 +37,4 @@ export class AuthTokenService implements AuthTokenProvider {
 
     return this.tokenProvider.verify<TPayload>(token, secret);
   }
-
-  createRefreshToken<TPayload extends object>(payload: TPayload): string {
-    const secret = this.envConfig.getRefreshTokenSecret();
-    const expiresInSeconds = toJwtExpiresInSeconds(
-      this.envConfig.getRefreshTokenExpiresInMs(),
-    );
-
-    return this.tokenProvider.sign(payload, secret, expiresInSeconds);
-  }
-
-  verifyRefreshToken<TPayload extends object>(token: string): TPayload {
-    const secret = this.envConfig.getRefreshTokenSecret();
-
-    return this.tokenProvider.verify<TPayload>(token, secret);
-  }
 }

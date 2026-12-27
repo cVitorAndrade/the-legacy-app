@@ -2,12 +2,27 @@ import { User } from 'src/modules/user/domain/entities/user.entity';
 import { UserRole } from 'src/modules/user/domain/enums/user-role.enum';
 import { UserStatus } from 'src/modules/user/domain/enums/user-status.enum';
 import { UserRepository } from 'src/modules/user/domain/repositories/user.repository';
-import { HasheProvider } from 'src/shared/application/cryptography/protocols/hasher.protocol';
+import { Clock } from 'src/shared/domain/protocols/clock.protocol';
+import { Random } from 'src/shared/domain/protocols/random.protocol';
 import { EmailAlreadyInUseError } from '../../errors/email-already-in-use.error';
 import { UsernameAlreadyInUse } from '../../errors/username-already-in-use.error';
 import { CreateUserUseCase } from './create-user.use-case';
 
 describe('CreateUserUseCase', () => {
+  const fixedNow = new Date('2026-12-27T10:00:00.000Z');
+  const clock: Clock = {
+    now: () => fixedNow,
+    nowMs: () => fixedNow.getTime(),
+  };
+
+  const uuidMock = jest.fn().mockReturnValue('user-uuid-fixed');
+  const random: Random = {
+    next: jest.fn(),
+    nextInt: jest.fn(),
+    uuid: uuidMock,
+    createSeeded: jest.fn(),
+  };
+
   const createMock = jest.fn<Promise<void>, [User]>();
   const findByEmailMock = jest.fn<Promise<User | null>, [string]>();
   const findByUsernameMock = jest.fn<Promise<User | null>, [string]>();
@@ -20,45 +35,38 @@ describe('CreateUserUseCase', () => {
     findById: findByIdMock,
   };
 
-  const hashMock = jest.fn<Promise<string>, [string]>();
-  const hashProvider: HasheProvider = {
-    hash: hashMock,
-    compare: jest.fn(),
-  };
-
-  const useCase = new CreateUserUseCase(userRepository, hashProvider);
+  const useCase = new CreateUserUseCase(userRepository, clock, random);
 
   beforeEach(() => {
     jest.clearAllMocks();
+    uuidMock.mockReturnValue('user-uuid-fixed');
   });
 
-  it('cria usuário com senha hasheada (nunca em texto puro) e persiste no repositório', async () => {
+  it('normaliza email/name/username, injeta Clock/Random deterministicamente e persiste usuário sem password', async () => {
     findByEmailMock.mockResolvedValue(null);
     findByUsernameMock.mockResolvedValue(null);
-    hashMock.mockResolvedValue('argon2-hash-secreto');
     createMock.mockResolvedValue(undefined);
 
     const createdUser = await useCase.execute({
-      name: 'Castolo',
-      email: 'castolo@thelegacy.gg',
-      username: 'castolo',
-      password: 'plain-password-123',
+      name: '  Castolo Lenda  ',
+      email: '  Castolo@TheLegacy.GG  ',
+      username: '  Castolo_99  ',
     });
 
     expect(findByEmailMock).toHaveBeenCalledWith('castolo@thelegacy.gg');
-    expect(findByUsernameMock).toHaveBeenCalledWith('castolo');
-    expect(hashMock).toHaveBeenCalledWith('plain-password-123');
+    expect(findByUsernameMock).toHaveBeenCalledWith('Castolo_99');
     expect(createMock).toHaveBeenCalledTimes(1);
 
     const persistedUser = createMock.mock.calls[0][0];
     expect(persistedUser).toBe(createdUser);
-    expect(createdUser.name).toBe('Castolo');
+    expect(createdUser.id).toBe('user-uuid-fixed');
+    expect(createdUser.name).toBe('Castolo Lenda');
     expect(createdUser.email).toBe('castolo@thelegacy.gg');
-    expect(createdUser.username).toBe('castolo');
-    expect(createdUser.password).toBe('argon2-hash-secreto');
-    expect(createdUser.password).not.toBe('plain-password-123');
+    expect(createdUser.username).toBe('Castolo_99');
     expect(createdUser.role).toBe(UserRole.USER);
     expect(createdUser.status).toBe(UserStatus.ACTIVE);
+    expect(createdUser.createdAt).toBe(fixedNow);
+    expect(createdUser.updatedAt).toBe(fixedNow);
   });
 
   it('lança EmailAlreadyInUseError (CONFLICT) e interrompe fluxo quando email já existe', async () => {
@@ -67,7 +75,6 @@ describe('CreateUserUseCase', () => {
         name: 'Outro',
         email: 'castolo@thelegacy.gg',
         username: 'outro',
-        password: 'existing-hash',
       },
       'user-existing',
     );
@@ -76,9 +83,8 @@ describe('CreateUserUseCase', () => {
     const caught: unknown = await useCase
       .execute({
         name: 'Castolo',
-        email: 'castolo@thelegacy.gg',
+        email: 'CASTOLO@THELEGACY.GG',
         username: 'castolo',
-        password: 'plain-password-123',
       })
       .catch((error: unknown) => error);
 
@@ -90,17 +96,15 @@ describe('CreateUserUseCase', () => {
     });
 
     expect(findByUsernameMock).not.toHaveBeenCalled();
-    expect(hashMock).not.toHaveBeenCalled();
     expect(createMock).not.toHaveBeenCalled();
   });
 
-  it('lança UsernameAlreadyInUse (CONFLICT) sem hashear ou persistir quando username já existe', async () => {
+  it('lança UsernameAlreadyInUse (CONFLICT) quando username já existe', async () => {
     const existingUser = new User(
       {
         name: 'Outro',
         email: 'outro@thelegacy.gg',
         username: 'castolo',
-        password: 'existing-hash',
       },
       'user-existing',
     );
@@ -111,8 +115,7 @@ describe('CreateUserUseCase', () => {
       .execute({
         name: 'Castolo',
         email: 'castolo@thelegacy.gg',
-        username: 'castolo',
-        password: 'plain-password-123',
+        username: 'Castolo',
       })
       .catch((error: unknown) => error);
 
@@ -120,27 +123,25 @@ describe('CreateUserUseCase', () => {
     expect(caught).toMatchObject({
       code: 'USERNAME_ALREADY_IN_USE',
       kind: 'CONFLICT',
-      message: 'O username: castolo já está em uso.',
+      message: 'O username: Castolo já está em uso.',
     });
 
-    expect(hashMock).not.toHaveBeenCalled();
     expect(createMock).not.toHaveBeenCalled();
   });
 
-  it('propaga falha do hashProvider sem tentar persistir usuário no repositório', async () => {
+  it('propaga conflito P2002 traduzido pelo repositório em corrida paralela', async () => {
     findByEmailMock.mockResolvedValue(null);
     findByUsernameMock.mockResolvedValue(null);
-    hashMock.mockRejectedValue(new Error('argon2 failure'));
+    createMock.mockRejectedValue(
+      new EmailAlreadyInUseError('castolo@thelegacy.gg'),
+    );
 
     await expect(
       useCase.execute({
         name: 'Castolo',
         email: 'castolo@thelegacy.gg',
         username: 'castolo',
-        password: 'plain-password-123',
       }),
-    ).rejects.toThrow('argon2 failure');
-
-    expect(createMock).not.toHaveBeenCalled();
+    ).rejects.toBeInstanceOf(EmailAlreadyInUseError);
   });
 });

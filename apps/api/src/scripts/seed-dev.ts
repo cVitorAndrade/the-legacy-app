@@ -6,8 +6,11 @@ import { DeployFederationUseCase } from 'src/modules/federation/application/use-
 import { FederationSlugAlreadyExistsError } from 'src/modules/federation/application/errors/federation-slug-already-exists.error';
 import { GetDefaultOptionFileCatalogUseCase } from 'src/modules/option-file/application/use-cases/get-default-option-file-catalog/get-default-option-file-catalog.use-case';
 import { ParseAndStoreOptionFileUseCase } from 'src/modules/option-file/application/use-cases/parse-and-store-option-file/parse-and-store-option-file.use-case';
+import { CreateIdentityUseCase } from 'src/modules/identity/application/use-cases/create-identity/create-identity.use-case';
 import { CreateUserUseCase } from 'src/modules/user/application/use-cases/create-user/create-user.use-case';
 import { FindUserByEmailUseCase } from 'src/modules/user/application/use-cases/find-user-by-email/find-user-by-email.use-case';
+import { HasherProvider } from 'src/shared/application/cryptography/protocols/hasher.protocol';
+import { AuthProvider } from 'src/shared/domain/enums/auth-provider.enum';
 
 const DEMO_OWNER_EMAIL = 'comissao@thelegacy.gg';
 
@@ -34,6 +37,8 @@ async function runSeed(): Promise<void> {
   try {
     const findUserByEmail = app.get(FindUserByEmailUseCase);
     const createUser = app.get(CreateUserUseCase);
+    const createIdentity = app.get(CreateIdentityUseCase);
+    const hasherProvider = app.get(HasherProvider);
     const getDefaultCatalog = app.get(GetDefaultOptionFileCatalogUseCase);
     const parseAndStoreOpt = app.get(ParseAndStoreOptionFileUseCase);
     const deployFederation = app.get(DeployFederationUseCase);
@@ -44,7 +49,13 @@ async function runSeed(): Promise<void> {
         name: 'Comissão The Legacy',
         email: DEMO_OWNER_EMAIL,
         username: 'comissao_legacy',
-        password: 'LegacyDev#2026',
+      });
+      const passwordHash = await hasherProvider.hash('LegacyDev#2026');
+      await createIdentity.execute({
+        userId: owner.id,
+        provider: AuthProvider.LOCAL,
+        providerId: owner.email,
+        passwordHash,
       });
     }
 

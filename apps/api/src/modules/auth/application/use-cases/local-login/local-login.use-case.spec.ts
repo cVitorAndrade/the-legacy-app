@@ -1,7 +1,7 @@
 import { FindUserByEmailUseCase } from 'src/modules/user/application/use-cases/find-user-by-email/find-user-by-email.use-case';
 import { FindIdentityByProviderAndUserIdUseCase } from 'src/modules/identity/application/use-cases/find-identity-by-provider-and-user-id/find-identity-by-provider-and-user-id.use-case';
 import { CreateRefreshTokenSessionUseCase } from 'src/modules/refresh-token-session/application/use-cases/create-refresh-token-session/create-refresh-token-session.use-case';
-import { HasheProvider } from 'src/shared/application/cryptography/protocols/hasher.protocol';
+import { HasherProvider } from 'src/shared/application/cryptography/protocols/hasher.protocol';
 import { AuthTokenProvider } from 'src/shared/application/cryptography/protocols/auth-token.protocol';
 import { User } from 'src/modules/user/domain/entities/user.entity';
 import { UserRole } from 'src/modules/user/domain/enums/user-role.enum';
@@ -9,7 +9,7 @@ import { UserStatus } from 'src/modules/user/domain/enums/user-status.enum';
 import { Identity } from 'src/modules/identity/domain/entities/identity.entity';
 import { AuthProvider } from 'src/shared/domain/enums/auth-provider.enum';
 import { InvalidCredentialsError } from '../../errors/invalid-credentials.error';
-import { LocalLoginUseCase } from './local-login.use-case';
+import { DUMMY_ARGON2_HASH, LocalLoginUseCase } from './local-login.use-case';
 
 describe('LocalLoginUseCase', () => {
   const findUserByEmailExecuteMock = jest.fn();
@@ -28,7 +28,7 @@ describe('LocalLoginUseCase', () => {
   } as unknown as CreateRefreshTokenSessionUseCase;
 
   const compareMock = jest.fn();
-  const hashProvider: HasheProvider = {
+  const hashProvider: HasherProvider = {
     hash: jest.fn(),
     compare: compareMock,
   };
@@ -37,8 +37,6 @@ describe('LocalLoginUseCase', () => {
   const authTokenProvider: AuthTokenProvider = {
     createAccessToken: createAccessTokenMock,
     verifyAccessToken: jest.fn(),
-    createRefreshToken: jest.fn(),
-    verifyRefreshToken: jest.fn(),
   };
 
   const useCase = new LocalLoginUseCase(
@@ -51,37 +49,40 @@ describe('LocalLoginUseCase', () => {
 
   beforeEach(() => {
     jest.clearAllMocks();
+    compareMock.mockResolvedValue(false);
   });
 
-  it('lança InvalidCredentialsError quando usuário não existe sem consultar identidade nem comparar senha', async () => {
+  it('IDN-AUT-01: executa compare com DUMMY_ARGON2_HASH (anti-timing) e lança InvalidCredentialsError quando usuário não existe', async () => {
     findUserByEmailExecuteMock.mockResolvedValue(null);
 
     await expect(
       useCase.execute({
-        email: 'naoexiste@thelegacy.gg',
+        email: '  NaoExiste@TheLegacy.GG  ',
         password: 'any-password',
         device: 'Chrome',
         ipAddress: '127.0.0.1',
       }),
     ).rejects.toBeInstanceOf(InvalidCredentialsError);
 
+    expect(findUserByEmailExecuteMock).toHaveBeenCalledWith({
+      email: 'naoexiste@thelegacy.gg',
+    });
     expect(findIdentityExecuteMock).not.toHaveBeenCalled();
-    expect(compareMock).not.toHaveBeenCalled();
+    expect(compareMock).toHaveBeenCalledWith('any-password', DUMMY_ARGON2_HASH);
     expect(createSessionExecuteMock).not.toHaveBeenCalled();
   });
 
-  it('lança InvalidCredentialsError quando usuário existe mas não possui identidade LOCAL vinculada', async () => {
+  it('IDN-AUT-01: executa compare com DUMMY_ARGON2_HASH quando usuário existe sem identidade LOCAL ou sem passwordHash', async () => {
     const oauthUser = new User(
       {
         name: 'Castolo',
         email: 'castolo@thelegacy.gg',
         username: 'castolo',
-        password: 'unused-password',
       },
       'user-1',
     );
     findUserByEmailExecuteMock.mockResolvedValue(oauthUser);
-    findIdentityExecuteMock.mockResolvedValue(null);
+    findIdentityExecuteMock.mockResolvedValueOnce(null);
 
     await expect(
       useCase.execute({
@@ -96,23 +97,44 @@ describe('LocalLoginUseCase', () => {
       provider: AuthProvider.LOCAL,
       userId: 'user-1',
     });
-    expect(compareMock).not.toHaveBeenCalled();
+    expect(compareMock).toHaveBeenCalledWith(
+      'valid-password',
+      DUMMY_ARGON2_HASH,
+    );
+
+    findIdentityExecuteMock.mockResolvedValueOnce(
+      new Identity({
+        provider: AuthProvider.LOCAL,
+        providerId: 'castolo@thelegacy.gg',
+        passwordHash: null,
+        userId: 'user-1',
+      }),
+    );
+
+    await expect(
+      useCase.execute({
+        email: 'castolo@thelegacy.gg',
+        password: 'valid-password',
+        device: 'Chrome',
+        ipAddress: '127.0.0.1',
+      }),
+    ).rejects.toBeInstanceOf(InvalidCredentialsError);
     expect(createSessionExecuteMock).not.toHaveBeenCalled();
   });
 
-  it('lança InvalidCredentialsError (kind UNAUTHENTICATED) quando senha não confere', async () => {
+  it('IDN-AUT-01: lança InvalidCredentialsError (kind UNAUTHENTICATED) quando senha não confere', async () => {
     const user = new User(
       {
         name: 'Castolo',
         email: 'castolo@thelegacy.gg',
         username: 'castolo',
-        password: 'hash-password',
       },
       'user-1',
     );
     const identity = new Identity({
       provider: AuthProvider.LOCAL,
-      providerId: 'hash-password',
+      providerId: 'castolo@thelegacy.gg',
+      passwordHash: '$argon2id$hash-password',
       userId: 'user-1',
     });
 
@@ -132,27 +154,30 @@ describe('LocalLoginUseCase', () => {
       kind: 'UNAUTHENTICATED',
     });
 
-    expect(compareMock).toHaveBeenCalledWith('wrong-password', 'hash-password');
+    expect(compareMock).toHaveBeenCalledWith(
+      'wrong-password',
+      '$argon2id$hash-password',
+    );
     expect(createSessionExecuteMock).not.toHaveBeenCalled();
     expect(createAccessTokenMock).not.toHaveBeenCalled();
   });
 
   it.each([UserStatus.SUSPENDED, UserStatus.DELETED])(
-    'lança InvalidCredentialsError para usuário com status %s mesmo com senha válida (evita enumeração de conta)',
+    'IDN-AUT-01: lança InvalidCredentialsError para usuário com status %s mesmo com senha válida (evita enumeração de conta)',
     async (status) => {
       const inactiveUser = new User(
         {
           name: 'Castolo',
           email: 'castolo@thelegacy.gg',
           username: 'castolo',
-          password: 'hash-password',
           status,
         },
         'user-1',
       );
       const identity = new Identity({
         provider: AuthProvider.LOCAL,
-        providerId: 'hash-password',
+        providerId: 'castolo@thelegacy.gg',
+        passwordHash: '$argon2id$hash-password',
         userId: 'user-1',
       });
 
@@ -171,20 +196,19 @@ describe('LocalLoginUseCase', () => {
 
       expect(compareMock).toHaveBeenCalledWith(
         'valid-password',
-        'hash-password',
+        '$argon2id$hash-password',
       );
       expect(createSessionExecuteMock).not.toHaveBeenCalled();
       expect(createAccessTokenMock).not.toHaveBeenCalled();
     },
   );
 
-  it('retorna tokens e projeção segura do usuário (sem expor hash de senha)', async () => {
+  it('IDN-AUT-02: autentica lendo exclusivamente identity.passwordHash e retorna projeção segura sem hashes', async () => {
     const user = new User(
       {
         name: 'Castolo',
         email: 'castolo@thelegacy.gg',
         username: 'castolo',
-        password: 'secret-argon2-hash',
         role: UserRole.USER,
         status: UserStatus.ACTIVE,
       },
@@ -192,7 +216,8 @@ describe('LocalLoginUseCase', () => {
     );
     const identity = new Identity({
       provider: AuthProvider.LOCAL,
-      providerId: 'secret-argon2-hash',
+      providerId: 'castolo@thelegacy.gg',
+      passwordHash: '$argon2id$v=19$post-m2-hash',
       userId: 'user-1',
     });
 
@@ -207,7 +232,7 @@ describe('LocalLoginUseCase', () => {
     createAccessTokenMock.mockReturnValue('access-jwt');
 
     const result = await useCase.execute({
-      email: 'castolo@thelegacy.gg',
+      email: 'Castolo@TheLegacy.gg',
       password: 'valid-password',
       device: 'Chrome',
       ipAddress: '127.0.0.1',
@@ -241,51 +266,7 @@ describe('LocalLoginUseCase', () => {
     expect('passwordHash' in result.user).toBe(false);
     expect(compareMock).toHaveBeenCalledWith(
       'valid-password',
-      'secret-argon2-hash',
+      '$argon2id$v=19$post-m2-hash',
     );
-  });
-
-  it('IDN-AUT-02: prioriza identity.passwordHash pós-M1 quando providerId já contém o e-mail normalizado', async () => {
-    const user = new User(
-      {
-        name: 'Castolo',
-        email: 'castolo@thelegacy.gg',
-        username: 'castolo',
-        password: 'legacy-users-password',
-        role: UserRole.USER,
-        status: UserStatus.ACTIVE,
-      },
-      'user-1',
-    );
-    const identity = new Identity({
-      provider: AuthProvider.LOCAL,
-      providerId: 'castolo@thelegacy.gg',
-      passwordHash: '$argon2id$v=19$post-m1-hash',
-      userId: 'user-1',
-    });
-
-    findUserByEmailExecuteMock.mockResolvedValue(user);
-    findIdentityExecuteMock.mockResolvedValue(identity);
-    compareMock.mockResolvedValue(true);
-    createSessionExecuteMock.mockResolvedValue({
-      rawToken: 'refresh-raw-m1',
-      sessionId: 'sess-m1',
-      expiresAt: new Date('2026-12-20T00:00:00.000Z'),
-    });
-    createAccessTokenMock.mockReturnValue('access-jwt-m1');
-
-    const result = await useCase.execute({
-      email: 'castolo@thelegacy.gg',
-      password: 'valid-password',
-      device: 'Chrome',
-      ipAddress: '127.0.0.1',
-    });
-
-    expect(compareMock).toHaveBeenCalledWith(
-      'valid-password',
-      '$argon2id$v=19$post-m1-hash',
-    );
-    expect(result.accessToken).toBe('access-jwt-m1');
-    expect('passwordHash' in result.user).toBe(false);
   });
 });

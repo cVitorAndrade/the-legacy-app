@@ -10,6 +10,7 @@ export class FindUserByEmailUseCase {
   constructor(private readonly userRepository: UserRepository) {}
 
   async execute(findUserByEmailRequest: FindUserByEmailRequest) {
-    return this.userRepository.findByEmail(findUserByEmailRequest.email);
+    const normalizedEmail = findUserByEmailRequest.email.trim().toLowerCase();
+    return this.userRepository.findByEmail(normalizedEmail);
   }
 }
