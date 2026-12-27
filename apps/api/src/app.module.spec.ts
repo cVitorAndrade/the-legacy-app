@@ -1,5 +1,4 @@
 import { Test } from '@nestjs/testing';
-import { AppModule } from './app.module';
 import { AuthController } from './modules/auth/infrastructure/http/controllers/auth.controller';
 import { HealthController } from './modules/health/infrastructure/http/controllers/health.controller';
 import { CheckHealthUseCase } from './modules/health/application/use-cases/check-health/check-health.use-case';
@@ -33,6 +32,7 @@ describe('AppModule', () => {
       ACCESS_TOKEN_EXPIRES_IN_MS: '900000',
       REFRESH_TOKEN_EXPIRES_IN_MS: '604800000',
       WEB_URL: 'http://localhost:3000',
+      REDIS_URL: '',
     };
   });
 
@@ -41,6 +41,10 @@ describe('AppModule', () => {
   });
 
   it('compila o grafo raiz completo da aplicação com módulos da Fase 1 e PrismaFederationAccessChecker real', async () => {
+    // Carregamento sob demanda após beforeEach garantir process.env determinístico (AppModule chama EnvModule.forRoot() no load)
+    const { AppModule } = jest.requireActual<{
+      AppModule: new () => unknown;
+    }>('./app.module');
     const prismaStub = { $connect: jest.fn() };
 
     const moduleRef = await Test.createTestingModule({
@@ -79,6 +83,7 @@ describe('AppModule', () => {
     expect(moduleRef.get(Clock)).toBeDefined();
     expect(moduleRef.get(Random)).toBeDefined();
     expect(moduleRef.get(EnvConfig)).toBeDefined();
+    expect(moduleRef.get(EnvConfig).getAppPort()).toBe(3999);
     expect(moduleRef.get(TransactionManagerService)).toBeDefined();
     expect(moduleRef.get(JwtAuthGuard)).toBeInstanceOf(JwtAuthGuard);
     expect(moduleRef.get(FederationRoleGuard)).toBeInstanceOf(
