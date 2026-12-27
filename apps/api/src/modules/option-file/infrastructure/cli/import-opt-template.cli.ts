@@ -1,7 +1,7 @@
 import { readFile, stat } from 'fs/promises';
 import { basename, resolve } from 'path';
+import type { Type } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
-import { AppModule } from 'src/app.module';
 import { ParseAndStoreOptionFileUseCase } from 'src/modules/option-file/application/use-cases/parse-and-store-option-file/parse-and-store-option-file.use-case';
 import { OPT_MAX_UPLOAD_BYTES } from 'src/modules/option-file/domain/constants/opt-limits.constants';
 import { parseImportOptCliArgs } from './import-opt-template.args';
@@ -54,6 +54,10 @@ export async function runImportOptTemplateCli(
   const factory =
     deps.createUseCase ??
     (async () => {
+      // Carregamento sob demanda evita disparar EnvModule.forRoot() no import da CLI (paridade CI sem .env)
+      const { AppModule } = (await import('../../../../app.module')) as {
+        AppModule: Type<unknown>;
+      };
       const app = await NestFactory.createApplicationContext(AppModule, {
         logger: ['error', 'warn'],
       });

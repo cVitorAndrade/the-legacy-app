@@ -4,6 +4,12 @@ import { OptionFileSnapshot } from 'src/modules/option-file/domain/entities/opti
 import { runImportOptTemplateCli } from './import-opt-template.cli';
 
 describe('runImportOptTemplateCli', () => {
+  it('A03-13 [regressão CI sem .env]: carrega e executa sem depender de .env nem variáveis de ambiente quando createUseCase é injetado', () => {
+    expect(process.env.THE_LEGACY_DISABLE_ENV_FILE).toBe('1');
+    expect(process.env.DATABASE_URL).toBeUndefined();
+    expect(process.env.ACCESS_TOKEN_SECRET).toBeUndefined();
+  });
+
   it('A03-13: valida stat() antes de chamar readFile e bloqueia diretório, arquivo vazio ou > 5 MB', async () => {
     const readFileMock = jest.fn();
 

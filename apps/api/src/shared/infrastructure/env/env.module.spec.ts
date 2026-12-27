@@ -1,7 +1,8 @@
 import { Test } from '@nestjs/testing';
+import { ZodError } from 'zod';
 import { EnvConfig } from './protocols/env-config.protocol';
 import { NestEnvConfigAdapter } from './adapters/nest-env-config';
-import { EnvModule } from './env.module';
+import { DISABLE_ENV_FILE_FLAG, EnvModule } from './env.module';
 
 describe('EnvModule', () => {
   const originalEnv = process.env;
@@ -9,6 +10,7 @@ describe('EnvModule', () => {
   beforeEach(() => {
     process.env = {
       ...originalEnv,
+      [DISABLE_ENV_FILE_FLAG]: '1',
       API_PORT: '3999',
       NODE_ENV: 'test',
       DATABASE_URL: 'postgresql://test:test@localhost:5432/thelegacy_test',
@@ -41,5 +43,20 @@ describe('EnvModule', () => {
     expect(envConfig.getWebUrl()).toBe('http://localhost:3000');
 
     await moduleRef.close();
+  });
+
+  it('[regressão CI sem .env]: com THE_LEGACY_DISABLE_ENV_FILE=1 ignora .env local e falha com ZodError quando variáveis obrigatórias faltam', async () => {
+    process.env = {
+      [DISABLE_ENV_FILE_FLAG]: '1',
+      NODE_ENV: 'test',
+    };
+
+    const dynamicModule = EnvModule.forRoot();
+
+    await expect(
+      Test.createTestingModule({
+        imports: [dynamicModule],
+      }).compile(),
+    ).rejects.toThrow(ZodError);
   });
 });
