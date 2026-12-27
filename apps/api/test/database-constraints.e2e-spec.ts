@@ -4,6 +4,7 @@ import { AppModule } from './../src/app.module';
 import { RedeemFederationInviteUseCase } from './../src/modules/federation/application/use-cases/invites/redeem-federation-invite.use-case';
 import { ClaimClubUseCase } from './../src/modules/federation/application/use-cases/onboarding/claim-and-waitlist.use-case';
 import { ClubFinancialAccountRepository } from './../src/modules/finance/domain/repositories/club-financial-account.repository';
+import { OutboxEventRepository } from './../src/modules/outbox/domain/repositories/outbox-event.repository';
 import { SquadGamePlanRepository } from './../src/modules/squad/domain/repositories/squad-game-plan.repository';
 import { TransactionManagerService } from './../src/shared/application/database/protocols/transaction-manager.protocol';
 import { PrismaService } from './../src/shared/infrastructure/database/prisma/prisma.service';
@@ -184,7 +185,7 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
         federationId,
         userId: memberUserId,
         clubId: club1Id,
-        role: 'MEMBER',
+        role: 'member',
         status: 'bound',
         bindingOrigin: 'self_pick',
         joinedAt: now,
@@ -357,7 +358,7 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
         kind: 'club_locked',
         code: `LGCY-LK1-${suffix.toUpperCase()}`,
         label: 'Convite Clube 1',
-        targetRole: 'MEMBER',
+        targetRole: 'member',
         targetClubId: club1Id,
         maxUses: 1,
         usedCount: 0,
@@ -376,7 +377,7 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
           kind: 'club_locked',
           code: `LGCY-LK2-${suffix.toUpperCase()}`,
           label: 'Convite Duplicado Clube 1',
-          targetRole: 'MEMBER',
+          targetRole: 'member',
           targetClubId: club1Id,
           maxUses: 1,
           usedCount: 0,
@@ -396,7 +397,7 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
           kind: 'general',
           code: `LGCY-OVR-${suffix.toUpperCase()}`,
           label: 'Convite Estourado',
-          targetRole: 'MEMBER',
+          targetRole: 'member',
           maxUses: 2,
           usedCount: 3,
           createdAt: now,
@@ -416,7 +417,7 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
           kind: 'general',
           code: `LGCY-REV-${suffix.toUpperCase()}`,
           label: 'Convite Revogação Inválida',
-          targetRole: 'MEMBER',
+          targetRole: 'member',
           createdAt: now,
           updatedAt: now,
         },
@@ -1141,7 +1142,7 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
         await prisma.user.deleteMany({ where: { id: { in: multiUsers } } });
       }
     } finally {
-      await prisma.auditLog.deleteMany({ where: { federationId } });
+      // PLT-AUD-01: audit_logs é append-only (sem FK para federations/users); não executa DELETE
       await prisma.outboxEvent.deleteMany({ where: { federationId } });
       await prisma.clubManagerTenure.deleteMany({
         where: {
@@ -2404,6 +2405,1147 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
       ).rejects.toThrow(/draft_auction_bids_amount_positive_check/);
     } finally {
       await prisma.draftSession.deleteMany({ where: { id: sessionId } });
+    }
+  });
+
+  it('IDN-AUT-02: M1 garante unicidade case-insensitive em users(email, username) e consistência de identities.passwordHash', async () => {
+    const localIdentityId = `test-id-local-${suffix}`;
+    const localNullHashIdentityId = `test-id-local-null-${suffix}`;
+    const googleIdentityId = `test-id-google-${suffix}`;
+
+    try {
+      // Unicidade case-insensitive de email (users_email_lower_key)
+      await expect(
+        prisma.user.create({
+          data: {
+            id: `test-user-dup-email-ci-${suffix}`,
+            name: 'Duplicate Email Case',
+            email: `OWNER-${suffix.toUpperCase()}@CONSTRAINTS.TEST`,
+            username: `unique_user_email_ci_${suffix}`,
+            password: 'hashed-password-placeholder',
+            role: 'USER',
+            status: 'ACTIVE',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      // Unicidade case-insensitive de username (users_username_lower_key)
+      await expect(
+        prisma.user.create({
+          data: {
+            id: `test-user-dup-username-ci-${suffix}`,
+            name: 'Duplicate Username Case',
+            email: `unique-user-ci-${suffix}@constraints.test`,
+            username: `OWNER_${suffix.toUpperCase()}`,
+            password: 'hashed-password-placeholder',
+            role: 'USER',
+            status: 'ACTIVE',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      // identities: LOCAL com passwordHash preenchido é aceito
+      await prisma.identity.create({
+        data: {
+          id: localIdentityId,
+          userId: ownerId,
+          provider: 'LOCAL',
+          providerId: `owner-${suffix}@constraints.test`,
+          passwordHash: '$argon2id$v=19$m=65536,t=3,p=4$test-hash',
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      // identities: LOCAL com passwordHash null (compatibilidade expand pré-1B) é aceito
+      await prisma.identity.create({
+        data: {
+          id: localNullHashIdentityId,
+          userId: memberUserId,
+          provider: 'LOCAL',
+          providerId: `member-${suffix}@constraints.test`,
+          passwordHash: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      // identities: OAuth (GOOGLE) com passwordHash null é aceito
+      await prisma.identity.create({
+        data: {
+          id: googleIdentityId,
+          userId: ownerId,
+          provider: 'GOOGLE',
+          providerId: `google-sub-${suffix}`,
+          passwordHash: null,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      // CHECK: OAuth (DISCORD) com passwordHash preenchido deve falhar
+      await expect(
+        prisma.identity.create({
+          data: {
+            id: `test-id-oauth-hash-${suffix}`,
+            userId: ownerId,
+            provider: 'DISCORD',
+            providerId: `discord-sub-${suffix}`,
+            passwordHash: '$argon2id$forbidden-on-oauth',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/identities_password_hash_consistency_check/);
+
+      // CHECK: LOCAL com passwordHash em branco deve falhar
+      await expect(
+        prisma.identity.update({
+          where: { id: localNullHashIdentityId },
+          data: { passwordHash: '   ' },
+        }),
+      ).rejects.toThrow(/identities_password_hash_consistency_check/);
+
+      // CHECK: provider fora do enum permitido deve falhar
+      await expect(
+        prisma.identity.create({
+          data: {
+            id: `test-id-bad-provider-${suffix}`,
+            userId: ownerId,
+            provider: 'GITHUB',
+            providerId: `gh-${suffix}`,
+            passwordHash: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/identities_provider_check/);
+
+      // CHECK: providerId em branco deve falhar
+      await expect(
+        prisma.identity.create({
+          data: {
+            id: `test-id-empty-pid-${suffix}`,
+            userId: memberUserId,
+            provider: 'GOOGLE',
+            providerId: '   ',
+            passwordHash: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/identities_provider_id_non_empty_check/);
+    } finally {
+      await prisma.identity.deleteMany({
+        where: {
+          id: {
+            in: [localIdentityId, localNullHashIdentityId, googleIdentityId],
+          },
+        },
+      });
+    }
+  });
+
+  it('PLT-AUD-01: triggers SQL append-only bloqueiam UPDATE/DELETE/TRUNCATE e CHECKs protegem audit_logs no PostgreSQL real', async () => {
+    class ExpectedRollbackSentinel extends Error {
+      constructor() {
+        super('EXPECTED_ROLLBACK');
+      }
+    }
+
+    const audit1Id = `test-audit-1-${suffix}`;
+
+    const runInSavepoint = async (
+      tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
+      spName: string,
+      work: () => Promise<unknown>,
+    ): Promise<Error | null> => {
+      await tx.$executeRawUnsafe(`SAVEPOINT ${spName}`);
+      try {
+        await work();
+        await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${spName}`);
+        return null;
+      } catch (err) {
+        await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT ${spName}`);
+        return err instanceof Error ? err : new Error(String(err));
+      }
+    };
+
+    let rolledBack = false;
+    try {
+      await prisma.$transaction(async (tx) => {
+        await tx.auditLog.create({
+          data: {
+            id: audit1Id,
+            federationId,
+            actorUserId: ownerId,
+            actorRole: 'owner',
+            action: 'federation.settings_updated',
+            entityType: 'federation',
+            entityId: federationId,
+            before: { name: 'Old' },
+            after: { name: 'New' },
+            createdAt: now,
+          },
+        });
+
+        // Trigger PLT-AUD-01: UPDATE em linha existente
+        const updateErr = await runInSavepoint(
+          tx,
+          'sp_audit_upd',
+          () =>
+            tx.$executeRaw`UPDATE audit_logs SET action = 'tampered' WHERE id = ${audit1Id}`,
+        );
+        expect(updateErr?.message).toMatch(/PLT-AUD-01.*UPDATE is prohibited/);
+
+        // Trigger PLT-AUD-01 (statement): UPDATE com 0 linhas afetadas também falha
+        const zeroRowUpdateErr = await runInSavepoint(
+          tx,
+          'sp_audit_upd_zero',
+          () =>
+            tx.$executeRaw`UPDATE audit_logs SET action = 'tampered' WHERE id = 'nonexistent-audit-id'`,
+        );
+        expect(zeroRowUpdateErr?.message).toMatch(
+          /PLT-AUD-01.*UPDATE is prohibited/,
+        );
+
+        // Trigger PLT-AUD-01: DELETE em linha existente
+        const deleteErr = await runInSavepoint(
+          tx,
+          'sp_audit_del',
+          () => tx.$executeRaw`DELETE FROM audit_logs WHERE id = ${audit1Id}`,
+        );
+        expect(deleteErr?.message).toMatch(/PLT-AUD-01.*DELETE is prohibited/);
+
+        // Trigger PLT-AUD-01 (statement): DELETE com 0 linhas afetadas também falha
+        const zeroRowDeleteErr = await runInSavepoint(
+          tx,
+          'sp_audit_del_zero',
+          () =>
+            tx.$executeRaw`DELETE FROM audit_logs WHERE id = 'nonexistent-audit-id'`,
+        );
+        expect(zeroRowDeleteErr?.message).toMatch(
+          /PLT-AUD-01.*DELETE is prohibited/,
+        );
+
+        // Trigger PLT-AUD-01: TRUNCATE falha
+        const truncateErr = await runInSavepoint(tx, 'sp_audit_trunc', () =>
+          tx.$executeRawUnsafe('TRUNCATE TABLE audit_logs'),
+        );
+        expect(truncateErr?.message).toMatch(
+          /PLT-AUD-01.*TRUNCATE is prohibited/,
+        );
+
+        // CHECKs de campos obrigatórios não vazios em audit_logs
+        const emptyActionErr = await runInSavepoint(tx, 'sp_audit_action', () =>
+          tx.auditLog.create({
+            data: {
+              id: `test-audit-bad-action-${suffix}`,
+              federationId,
+              action: '   ',
+              entityType: 'federation',
+              entityId: federationId,
+              createdAt: now,
+            },
+          }),
+        );
+        expect(emptyActionErr?.message).toMatch(
+          /audit_logs_action_non_empty_check/,
+        );
+
+        const emptyEntityTypeErr = await runInSavepoint(
+          tx,
+          'sp_audit_etype',
+          () =>
+            tx.auditLog.create({
+              data: {
+                id: `test-audit-bad-etype-${suffix}`,
+                federationId,
+                action: 'federation.updated',
+                entityType: '',
+                entityId: federationId,
+                createdAt: now,
+              },
+            }),
+        );
+        expect(emptyEntityTypeErr?.message).toMatch(
+          /audit_logs_entity_type_non_empty_check/,
+        );
+
+        const emptyEntityIdErr = await runInSavepoint(tx, 'sp_audit_eid', () =>
+          tx.auditLog.create({
+            data: {
+              id: `test-audit-bad-eid-${suffix}`,
+              federationId,
+              action: 'federation.updated',
+              entityType: 'federation',
+              entityId: '  ',
+              createdAt: now,
+            },
+          }),
+        );
+        expect(emptyEntityIdErr?.message).toMatch(
+          /audit_logs_entity_id_non_empty_check/,
+        );
+
+        throw new ExpectedRollbackSentinel();
+      });
+    } catch (err) {
+      if (err instanceof ExpectedRollbackSentinel) {
+        rolledBack = true;
+      } else {
+        throw err;
+      }
+    }
+
+    expect(rolledBack).toBe(true);
+    const leaked = await prisma.auditLog.findUnique({
+      where: { id: audit1Id },
+    });
+    expect(leaked).toBeNull();
+
+    // Confirma no catálogo pg_trigger que os 3 triggers append-only (ROW, STATEMENT, TRUNCATE) estão ativos
+    const triggers = await prisma.$queryRaw<
+      Array<{ tgname: string; tgenabled: string }>
+    >`
+      SELECT t.tgname, t.tgenabled::text
+      FROM pg_trigger t
+      INNER JOIN pg_class c ON c.oid = t.tgrelid
+      WHERE c.relname = 'audit_logs'
+        AND NOT t.tgisinternal
+    `;
+    const enabledTriggers = new Map(
+      triggers.map((row) => [row.tgname, row.tgenabled]),
+    );
+    expect(enabledTriggers.get('audit_logs_no_update_delete_trg')).toBe('O');
+    expect(enabledTriggers.get('audit_logs_no_update_delete_stmt_trg')).toBe(
+      'O',
+    );
+    expect(enabledTriggers.get('audit_logs_no_truncate_trg')).toBe('O');
+  });
+
+  it('IDN-DEL-01, IDN-SES-01 & OPT-VAL-01: M3 aplica CHECK constraints em users, refresh_tokens_sessions, outbox_events e option_file_snapshots', async () => {
+    const deletedUserId = `test-user-deleted-${suffix}`;
+    const suspendedUserId = `test-user-suspended-${suffix}`;
+    const validSessionId = `test-sess-valid-${suffix}`;
+    const validProcessedOutboxId = `test-outbox-proc-${suffix}`;
+    const validFailedOutboxId = `test-outbox-fail-${suffix}`;
+    const validOptId = `test-opt-valid-${suffix}`;
+    const validSha256 = 'a'.repeat(56) + suffix.padEnd(8, '0').slice(0, 8);
+
+    try {
+      // 1. users CHECKs
+      await expect(
+        prisma.user.create({
+          data: {
+            id: `test-user-bad-name-${suffix}`,
+            name: '   ',
+            email: `bad-name-${suffix}@constraints.test`,
+            username: `bad_name_${suffix}`,
+            password: 'hash',
+            role: 'USER',
+            status: 'ACTIVE',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/users_name_non_empty_check/);
+
+      await expect(
+        prisma.user.create({
+          data: {
+            id: `test-user-bad-email-${suffix}`,
+            name: 'Bad Email',
+            email: '  ',
+            username: `bad_email_${suffix}`,
+            password: 'hash',
+            role: 'USER',
+            status: 'ACTIVE',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/users_email_non_empty_check/);
+
+      await expect(
+        prisma.user.create({
+          data: {
+            id: `test-user-bad-uname-${suffix}`,
+            name: 'Bad Username',
+            email: `bad-uname-${suffix}@constraints.test`,
+            username: '',
+            password: 'hash',
+            role: 'USER',
+            status: 'ACTIVE',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/users_username_non_empty_check/);
+
+      await expect(
+        prisma.user.create({
+          data: {
+            id: `test-user-bad-role-${suffix}`,
+            name: 'Bad Role',
+            email: `bad-role-${suffix}@constraints.test`,
+            username: `bad_role_${suffix}`,
+            password: 'hash',
+            role: 'SUPERADMIN',
+            status: 'ACTIVE',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/users_role_check/);
+
+      await expect(
+        prisma.user.create({
+          data: {
+            id: `test-user-bad-status-${suffix}`,
+            name: 'Bad Status',
+            email: `bad-status-${suffix}@constraints.test`,
+            username: `bad_status_${suffix}`,
+            password: 'hash',
+            role: 'USER',
+            status: 'BANNED',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/users_status_check/);
+
+      await expect(
+        prisma.user.create({
+          data: {
+            id: `test-user-del-no-ts-${suffix}`,
+            name: 'Deleted Without Timestamp',
+            email: `del-nots-${suffix}@constraints.test`,
+            username: `del_nots_${suffix}`,
+            password: 'hash',
+            role: 'USER',
+            status: 'DELETED',
+            deletedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/users_deleted_lifecycle_check/);
+
+      await expect(
+        prisma.user.create({
+          data: {
+            id: `test-user-act-with-ts-${suffix}`,
+            name: 'Active With DeletedAt',
+            email: `act-ts-${suffix}@constraints.test`,
+            username: `act_ts_${suffix}`,
+            password: 'hash',
+            role: 'USER',
+            status: 'ACTIVE',
+            deletedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/users_deleted_lifecycle_check/);
+
+      await expect(
+        prisma.user.create({
+          data: {
+            id: `test-user-susp-with-ts-${suffix}`,
+            name: 'Suspended With DeletedAt',
+            email: `susp-ts-${suffix}@constraints.test`,
+            username: `susp_ts_${suffix}`,
+            password: 'hash',
+            role: 'USER',
+            status: 'SUSPENDED',
+            deletedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/users_deleted_lifecycle_check/);
+
+      // Soft-delete consistente (status='DELETED' + deletedAt preenchido) e SUSPENDED (deletedAt=null) são aceitos
+      await prisma.user.createMany({
+        data: [
+          {
+            id: deletedUserId,
+            name: 'Deleted User Valid',
+            email: `deleted-valid-${suffix}@constraints.test`,
+            username: `deleted_valid_${suffix}`,
+            password: 'hash',
+            role: 'ADMIN',
+            status: 'DELETED',
+            deletedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: suspendedUserId,
+            name: 'Suspended User Valid',
+            email: `suspended-valid-${suffix}@constraints.test`,
+            username: `suspended_valid_${suffix}`,
+            password: 'hash',
+            role: 'USER',
+            status: 'SUSPENDED',
+            deletedAt: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      });
+
+      // 2. refresh_tokens_sessions CHECKs
+      const future = new Date(now.getTime() + 60_000);
+      const past = new Date(now.getTime() - 60_000);
+
+      await expect(
+        prisma.refreshTokenSession.create({
+          data: {
+            id: `test-sess-empty-hash-${suffix}`,
+            userId: ownerId,
+            tokenHash: '   ',
+            familyId: `fam-${suffix}`,
+            device: 'jest',
+            ipAddress: '127.0.0.1',
+            createdAt: now,
+            expiresAt: future,
+          },
+        }),
+      ).rejects.toThrow(/refresh_tokens_sessions_token_hash_non_empty_check/);
+
+      await expect(
+        prisma.refreshTokenSession.create({
+          data: {
+            id: `test-sess-empty-fam-${suffix}`,
+            userId: ownerId,
+            tokenHash: `hash-empty-fam-${suffix}`,
+            familyId: '',
+            device: 'jest',
+            ipAddress: '127.0.0.1',
+            createdAt: now,
+            expiresAt: future,
+          },
+        }),
+      ).rejects.toThrow(/refresh_tokens_sessions_family_id_non_empty_check/);
+
+      await expect(
+        prisma.refreshTokenSession.create({
+          data: {
+            id: `test-sess-exp-eq-${suffix}`,
+            userId: ownerId,
+            tokenHash: `hash-exp-eq-${suffix}`,
+            familyId: `fam-${suffix}`,
+            device: 'jest',
+            ipAddress: '127.0.0.1',
+            createdAt: now,
+            expiresAt: now,
+          },
+        }),
+      ).rejects.toThrow(/refresh_tokens_sessions_expires_after_created_check/);
+
+      await expect(
+        prisma.refreshTokenSession.create({
+          data: {
+            id: `test-sess-rev-past-${suffix}`,
+            userId: ownerId,
+            tokenHash: `hash-rev-past-${suffix}`,
+            familyId: `fam-${suffix}`,
+            device: 'jest',
+            ipAddress: '127.0.0.1',
+            createdAt: now,
+            expiresAt: future,
+            revokedAt: past,
+          },
+        }),
+      ).rejects.toThrow(/refresh_tokens_sessions_revoked_after_created_check/);
+
+      // Borda exata: revokedAt === createdAt e expiresAt > createdAt é aceito
+      await prisma.refreshTokenSession.create({
+        data: {
+          id: validSessionId,
+          userId: ownerId,
+          tokenHash: `hash-valid-${suffix}`,
+          familyId: `fam-valid-${suffix}`,
+          device: 'jest',
+          ipAddress: '127.0.0.1',
+          createdAt: now,
+          expiresAt: future,
+          revokedAt: now,
+        },
+      });
+
+      // 3. outbox_events CHECKs
+      await expect(
+        prisma.outboxEvent.create({
+          data: {
+            id: `test-ob-bad-aggtype-${suffix}`,
+            federationId,
+            aggregateType: ' ',
+            aggregateId: 'agg-1',
+            eventType: 'DraftRoomUpdated',
+            payload: {},
+            availableAt: now,
+            createdAt: now,
+          },
+        }),
+      ).rejects.toThrow(/outbox_events_aggregate_type_non_empty_check/);
+
+      await expect(
+        prisma.outboxEvent.create({
+          data: {
+            id: `test-ob-bad-aggid-${suffix}`,
+            federationId,
+            aggregateType: 'DraftSession',
+            aggregateId: '',
+            eventType: 'DraftRoomUpdated',
+            payload: {},
+            availableAt: now,
+            createdAt: now,
+          },
+        }),
+      ).rejects.toThrow(/outbox_events_aggregate_id_non_empty_check/);
+
+      await expect(
+        prisma.outboxEvent.create({
+          data: {
+            id: `test-ob-bad-evtype-${suffix}`,
+            federationId,
+            aggregateType: 'DraftSession',
+            aggregateId: 'agg-1',
+            eventType: '   ',
+            payload: {},
+            availableAt: now,
+            createdAt: now,
+          },
+        }),
+      ).rejects.toThrow(/outbox_events_event_type_non_empty_check/);
+
+      await expect(
+        prisma.outboxEvent.create({
+          data: {
+            id: `test-ob-bad-status-${suffix}`,
+            federationId,
+            aggregateType: 'DraftSession',
+            aggregateId: 'agg-1',
+            eventType: 'DraftRoomUpdated',
+            payload: {},
+            status: 'UNKNOWN',
+            availableAt: now,
+            createdAt: now,
+          },
+        }),
+      ).rejects.toThrow(/outbox_events_status_check/);
+
+      await expect(
+        prisma.outboxEvent.create({
+          data: {
+            id: `test-ob-neg-attempts-${suffix}`,
+            federationId,
+            aggregateType: 'DraftSession',
+            aggregateId: 'agg-1',
+            eventType: 'DraftRoomUpdated',
+            payload: {},
+            attempts: -1,
+            availableAt: now,
+            createdAt: now,
+          },
+        }),
+      ).rejects.toThrow(/outbox_events_attempts_non_negative_check/);
+
+      await expect(
+        prisma.outboxEvent.create({
+          data: {
+            id: `test-ob-proc-nots-${suffix}`,
+            federationId,
+            aggregateType: 'DraftSession',
+            aggregateId: 'agg-1',
+            eventType: 'DraftRoomUpdated',
+            payload: {},
+            status: 'PROCESSED',
+            processedAt: null,
+            availableAt: now,
+            createdAt: now,
+          },
+        }),
+      ).rejects.toThrow(/outbox_events_processed_lifecycle_check/);
+
+      await expect(
+        prisma.outboxEvent.create({
+          data: {
+            id: `test-ob-pend-ts-${suffix}`,
+            federationId,
+            aggregateType: 'DraftSession',
+            aggregateId: 'agg-1',
+            eventType: 'DraftRoomUpdated',
+            payload: {},
+            status: 'PENDING',
+            processedAt: now,
+            availableAt: now,
+            createdAt: now,
+          },
+        }),
+      ).rejects.toThrow(/outbox_events_processed_lifecycle_check/);
+
+      await expect(
+        prisma.outboxEvent.create({
+          data: {
+            id: `test-ob-fail-ts-${suffix}`,
+            federationId,
+            aggregateType: 'DraftSession',
+            aggregateId: 'agg-1',
+            eventType: 'DraftRoomUpdated',
+            payload: {},
+            status: 'FAILED',
+            processedAt: now,
+            availableAt: now,
+            createdAt: now,
+          },
+        }),
+      ).rejects.toThrow(/outbox_events_processed_lifecycle_check/);
+
+      // Estados válidos PROCESSED (com processedAt) e FAILED (sem processedAt) são aceitos
+      await prisma.outboxEvent.createMany({
+        data: [
+          {
+            id: validProcessedOutboxId,
+            federationId,
+            aggregateType: 'DraftSession',
+            aggregateId: 'agg-1',
+            eventType: 'DraftRoomUpdated',
+            payload: { seq: 1 },
+            status: 'PROCESSED',
+            attempts: 0,
+            availableAt: now,
+            processedAt: now,
+            createdAt: now,
+          },
+          {
+            id: validFailedOutboxId,
+            federationId,
+            aggregateType: 'DraftSession',
+            aggregateId: 'agg-2',
+            eventType: 'DraftRoomUpdated',
+            payload: { seq: 2 },
+            status: 'FAILED',
+            attempts: 5,
+            availableAt: now,
+            processedAt: null,
+            lastError: 'permanent failure',
+            createdAt: now,
+          },
+        ],
+      });
+
+      // 4. option_file_snapshots CHECKs
+      await expect(
+        prisma.optionFileSnapshot.create({
+          data: {
+            id: `test-opt-bad-sha-${suffix}`,
+            sha256: 'INVALID-SHA256',
+            name: 'Bad SHA',
+            fileName: 'KONAMI-WIN32PES6OPT',
+            platform: 'pc_raw',
+            clubsCount: 0,
+            playersCount: 0,
+            clubsJson: [],
+            playersJson: [],
+            squadsJson: [],
+            warningsJson: [],
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/option_file_snapshots_sha256_format_check/);
+
+      await expect(
+        prisma.optionFileSnapshot.create({
+          data: {
+            id: `test-opt-upper-sha-${suffix}`,
+            sha256: 'A'.repeat(64),
+            name: 'Uppercase SHA',
+            fileName: 'KONAMI-WIN32PES6OPT',
+            platform: 'pc_raw',
+            clubsCount: 0,
+            playersCount: 0,
+            clubsJson: [],
+            playersJson: [],
+            squadsJson: [],
+            warningsJson: [],
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/option_file_snapshots_sha256_format_check/);
+
+      await expect(
+        prisma.optionFileSnapshot.create({
+          data: {
+            id: `test-opt-bad-name-${suffix}`,
+            sha256: validSha256,
+            name: '   ',
+            fileName: 'KONAMI-WIN32PES6OPT',
+            platform: 'pc_raw',
+            clubsCount: 0,
+            playersCount: 0,
+            clubsJson: [],
+            playersJson: [],
+            squadsJson: [],
+            warningsJson: [],
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/option_file_snapshots_name_non_empty_check/);
+
+      await expect(
+        prisma.optionFileSnapshot.create({
+          data: {
+            id: `test-opt-bad-fname-${suffix}`,
+            sha256: validSha256,
+            name: 'Valid Name',
+            fileName: '',
+            platform: 'pc_raw',
+            clubsCount: 0,
+            playersCount: 0,
+            clubsJson: [],
+            playersJson: [],
+            squadsJson: [],
+            warningsJson: [],
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/option_file_snapshots_file_name_non_empty_check/);
+
+      await expect(
+        prisma.optionFileSnapshot.create({
+          data: {
+            id: `test-opt-bad-plat-${suffix}`,
+            sha256: validSha256,
+            name: 'Bad Platform',
+            fileName: 'KONAMI-WIN32PES6OPT',
+            platform: 'xbox360',
+            clubsCount: 0,
+            playersCount: 0,
+            clubsJson: [],
+            playersJson: [],
+            squadsJson: [],
+            warningsJson: [],
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/option_file_snapshots_platform_check/);
+
+      await expect(
+        prisma.optionFileSnapshot.create({
+          data: {
+            id: `test-opt-neg-clubs-${suffix}`,
+            sha256: validSha256,
+            name: 'Negative Clubs',
+            fileName: 'KONAMI-WIN32PES6OPT',
+            platform: 'pc_raw',
+            clubsCount: -1,
+            playersCount: 0,
+            clubsJson: [],
+            playersJson: [],
+            squadsJson: [],
+            warningsJson: [],
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/option_file_snapshots_counts_non_negative_check/);
+
+      await expect(
+        prisma.optionFileSnapshot.create({
+          data: {
+            id: `test-opt-neg-players-${suffix}`,
+            sha256: validSha256,
+            name: 'Negative Players',
+            fileName: 'KONAMI-WIN32PES6OPT',
+            platform: 'ps2_max',
+            clubsCount: 0,
+            playersCount: -1,
+            clubsJson: [],
+            playersJson: [],
+            squadsJson: [],
+            warningsJson: [],
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/option_file_snapshots_counts_non_negative_check/);
+
+      // Snapshot válido com contagens 0 (borda exata >= 0) é aceito
+      await prisma.optionFileSnapshot.create({
+        data: {
+          id: validOptId,
+          sha256: validSha256,
+          name: 'Snapshot Valid Zero Counts',
+          fileName: 'KONAMI-WIN32PES6OPT',
+          platform: 'pc_raw',
+          clubsCount: 0,
+          playersCount: 0,
+          clubsJson: [],
+          playersJson: [],
+          squadsJson: [],
+          warningsJson: [],
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+    } finally {
+      await prisma.optionFileSnapshot.deleteMany({ where: { id: validOptId } });
+      await prisma.outboxEvent.deleteMany({
+        where: { id: { in: [validProcessedOutboxId, validFailedOutboxId] } },
+      });
+      await prisma.refreshTokenSession.deleteMany({
+        where: { id: validSessionId },
+      });
+      await prisma.user.deleteMany({
+        where: { id: { in: [deletedUserId, suspendedUserId] } },
+      });
+    }
+  });
+
+  it('consistencia-e-concorrencia: catálogo de índices M1/M3 reflete novos índices sem redundâncias e claimPendingForRelay serializa concorrência com FOR UPDATE SKIP LOCKED', async () => {
+    // 1. Verifica catálogo pg_indexes para novos índices e drop dos redundantes
+    const indexRows = await prisma.$queryRaw<
+      Array<{ indexname: string; indexdef: string }>
+    >`
+      SELECT indexname, indexdef
+      FROM pg_indexes
+      WHERE schemaname = 'public'
+        AND tablename IN (
+          'users',
+          'refresh_tokens_sessions',
+          'audit_logs',
+          'outbox_events',
+          'federation_members',
+          'club_financial_accounts'
+        )
+    `;
+    const indexNames = new Set(indexRows.map((row) => row.indexname));
+
+    // Novos índices esperados
+    expect(indexNames.has('users_email_lower_key')).toBe(true);
+    expect(indexNames.has('users_username_lower_key')).toBe(true);
+    expect(indexNames.has('outbox_events_pending_relay_idx')).toBe(true);
+    expect(indexNames.has('refresh_tokens_sessions_expiresAt_idx')).toBe(true);
+    expect(
+      indexNames.has('audit_logs_federationId_createdAt_id_desc_idx'),
+    ).toBe(true);
+
+    const pendingRelayIndex = indexRows.find(
+      (row) => row.indexname === 'outbox_events_pending_relay_idx',
+    );
+    expect(pendingRelayIndex?.indexdef).toMatch(
+      /\("eventType", "availableAt", "createdAt", id\).*WHERE.*status.*PENDING/i,
+    );
+
+    const auditDescIndex = indexRows.find(
+      (row) =>
+        row.indexname === 'audit_logs_federationId_createdAt_id_desc_idx',
+    );
+    expect(auditDescIndex?.indexdef).toMatch(
+      /\("federationId", "createdAt" DESC, id DESC\)/i,
+    );
+
+    // Índices redundantes / substituídos devem ter sido removidos
+    expect(indexNames.has('refresh_tokens_sessions_tokenHash_idx')).toBe(false);
+    expect(indexNames.has('federation_members_federationId_clubId_idx')).toBe(
+      false,
+    );
+    expect(indexNames.has('club_financial_accounts_federationId_idx')).toBe(
+      false,
+    );
+    expect(indexNames.has('audit_logs_federationId_createdAt_idx')).toBe(false);
+
+    // 2. Testa PrismaOutboxEventRepository.claimPendingForRelay no PostgreSQL real
+    const outboxRepo = moduleFixture.get(OutboxEventRepository);
+    const txManager = moduleFixture.get(TransactionManagerService);
+    const uniqueEventType = `DraftRoomUpdated_SkipLock_${suffix}`;
+    const otherEventType = `OtherEvent_SkipLock_${suffix}`;
+
+    const t1 = new Date('2026-12-13T18:00:01.000Z');
+    const t2 = new Date('2026-12-13T18:00:02.000Z');
+    const tFuture = new Date('2026-12-13T18:10:00.000Z');
+    const queryNow = new Date('2026-12-13T18:00:05.000Z');
+
+    const ev1Id = `test-ob-claim-1-${suffix}`;
+    const ev2Id = `test-ob-claim-2-${suffix}`;
+    const evFutureId = `test-ob-claim-future-${suffix}`;
+    const evProcessedId = `test-ob-claim-proc-${suffix}`;
+    const evOtherTypeId = `test-ob-claim-other-${suffix}`;
+
+    await prisma.outboxEvent.createMany({
+      data: [
+        {
+          id: ev1Id,
+          federationId,
+          aggregateType: 'DraftSession',
+          aggregateId: 'sess-1',
+          eventType: uniqueEventType,
+          payload: { order: 1 },
+          status: 'PENDING',
+          attempts: 0,
+          availableAt: t1,
+          createdAt: t1,
+        },
+        {
+          id: ev2Id,
+          federationId,
+          aggregateType: 'DraftSession',
+          aggregateId: 'sess-1',
+          eventType: uniqueEventType,
+          payload: { order: 2 },
+          status: 'PENDING',
+          attempts: 0,
+          availableAt: t2,
+          createdAt: t2,
+        },
+        {
+          id: evFutureId,
+          federationId,
+          aggregateType: 'DraftSession',
+          aggregateId: 'sess-1',
+          eventType: uniqueEventType,
+          payload: { order: 3 },
+          status: 'PENDING',
+          attempts: 0,
+          availableAt: tFuture,
+          createdAt: t1,
+        },
+        {
+          id: evProcessedId,
+          federationId,
+          aggregateType: 'DraftSession',
+          aggregateId: 'sess-1',
+          eventType: uniqueEventType,
+          payload: { order: 4 },
+          status: 'PROCESSED',
+          attempts: 0,
+          availableAt: t1,
+          processedAt: t2,
+          createdAt: t1,
+        },
+        {
+          id: evOtherTypeId,
+          federationId,
+          aggregateType: 'DraftSession',
+          aggregateId: 'sess-1',
+          eventType: otherEventType,
+          payload: { order: 5 },
+          status: 'PENDING',
+          attempts: 0,
+          availableAt: t1,
+          createdAt: t1,
+        },
+      ],
+    });
+
+    let releaseTxA: (() => void) | undefined;
+    let releaseTxB: (() => void) | undefined;
+    let txAPromise: Promise<string[]> | undefined;
+    let txBPromise: Promise<string[]> | undefined;
+
+    try {
+      // Filtro por eventTypes, status PENDING, availableAt <= now e ordem FIFO
+      const sequentialClaim = await txManager.execute(() =>
+        outboxRepo.claimPendingForRelay({
+          now: queryNow,
+          limit: 10,
+          eventTypes: [uniqueEventType],
+        }),
+      );
+      expect(sequentialClaim.map((e) => e.id)).toEqual([ev1Id, ev2Id]);
+
+      // Concorrência real FOR UPDATE SKIP LOCKED entre duas transações simultâneas:
+      // Tx A trava ev1Id e mantém a transação aberta; Tx B pula ev1Id e reivindica ev2Id imediatamente;
+      // Tx C não encontra nenhum pendente livre e retorna [].
+      const txAGate = new Promise<void>((resolve) => {
+        releaseTxA = resolve;
+      });
+      let notifyTxALocked!: () => void;
+      const txALocked = new Promise<void>((resolve) => {
+        notifyTxALocked = resolve;
+      });
+
+      txAPromise = txManager.execute(async () => {
+        const claimed = await outboxRepo.claimPendingForRelay({
+          now: queryNow,
+          limit: 1,
+          eventTypes: [uniqueEventType],
+        });
+        notifyTxALocked();
+        await txAGate;
+        return claimed.map((e) => e.id);
+      });
+
+      await txALocked;
+
+      const txBGate = new Promise<void>((resolve) => {
+        releaseTxB = resolve;
+      });
+      let notifyTxBLocked!: () => void;
+      const txBLocked = new Promise<void>((resolve) => {
+        notifyTxBLocked = resolve;
+      });
+
+      txBPromise = txManager.execute(async () => {
+        const claimed = await outboxRepo.claimPendingForRelay({
+          now: queryNow,
+          limit: 1,
+          eventTypes: [uniqueEventType],
+        });
+        notifyTxBLocked();
+        await txBGate;
+        return claimed.map((e) => e.id);
+      });
+
+      await txBLocked;
+
+      const claimedByC = await txManager.execute(() =>
+        outboxRepo.claimPendingForRelay({
+          now: queryNow,
+          limit: 1,
+          eventTypes: [uniqueEventType],
+        }),
+      );
+
+      releaseTxB?.();
+      releaseTxA?.();
+
+      const [claimedByA, claimedByB] = await Promise.all([
+        txAPromise,
+        txBPromise,
+      ]);
+
+      expect(claimedByA).toEqual([ev1Id]);
+      expect(claimedByB).toEqual([ev2Id]);
+      expect(claimedByC).toEqual([]);
+    } finally {
+      releaseTxB?.();
+      releaseTxA?.();
+      await Promise.allSettled(
+        [txAPromise, txBPromise].filter(
+          (p): p is Promise<string[]> => p !== undefined,
+        ),
+      );
+      await prisma.outboxEvent.deleteMany({
+        where: {
+          id: {
+            in: [ev1Id, ev2Id, evFutureId, evProcessedId, evOtherTypeId],
+          },
+        },
+      });
     }
   });
 });

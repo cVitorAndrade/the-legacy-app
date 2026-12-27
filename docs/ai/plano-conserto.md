@@ -76,50 +76,50 @@ _\* `7D` é um checkpoint puramente operacional (zero código novo — apenas pr
 
 > **Regra de trava operacional:** a execução avança **estritamente de cima para baixo** nesta tabela (`#01` → `#02` → ... → `#42`). Quando o desenvolvedor pedir **"execute o próximo bloco pendente"**, o agente seleciona **exclusivamente a primeira linha com `Status = pendente`**, verifica a coluna **`Plan Mode?`** (apresentando plano curto para aprovação antes de editar se **`SIM`**, ou executando diretamente se **`NÃO`**), e marca a linha como `concluido` ao fechar o bloco. É **proibido** executar uma Onda inteira em um único chat ou pular qualquer bloco de código `pendente` anterior. **Única exceção permitida:** o Checkpoint Operacional **`7D`** (`#27`, zero código) pode ser antecipado pelo desenvolvedor em qualquer momento após `1D` (quando provisionar a VM Oracle) sem quebrar a ordem dos blocos de código.
 
-| Ord. | Bloco      | Onda | Escopo Resumido (1 Bloco = 1 Chat = 1 Branch = 1 PR; `7D` = Checkpoint Operacional)                     | Migração | Plan Mode? |   Status   |
-| :--: | :--------- | :--: | :------------------------------------------------------------------------------------------------------ | :------: | :--------: | :--------: |
-| #01  | **`1A`**   |  O1  | Migrações M1 (`identities.passwordHash` expand) + M3 (triggers `audit_logs`, `CHECK`s, índices)         | M1 + M3  |   `NÃO`    | `pendente` |
-| #02  | **`1B`**   |  O1  | Backend Auth, Segurança HTTP, `nestjs-pino`, `ValidationPipe`, Outbox allowlist + M2 (drop `password`)  |    M2    |   `NÃO`    | `pendente` |
-| #03  | **`1C`**   |  O1  | Frontend Auth, Anti-Open Redirect, Higiene Next.js & Runner `"test"` em `apps/web`                      |    —     |   `NÃO`    | `pendente` |
-| #04  | **`1D`**   |  O1  | Dockerfiles ARM64, `GET /health`, Caddy, CI (`ubuntu-24.04-arm`), `.env.prod.example`, S3 & Runbook     |    —     |   `NÃO`    | `pendente` |
-| #05  | **`2A`**   |  O2  | Criação `packages/contracts` (`@repo/contracts`, ADR 0008), `@repo/ui` monetário & políticas shared     |    —     |   `NÃO`    | `pendente` |
-| #06  | **`2B`**   |  O2  | Migração M4 + Option File (`.opt` em `worker_threads`, IDOR, `growthType`, fidelidade) & `Player`       |    M4    | **`SIM`**  | `pendente` |
-| #07  | **`3A`**   |  O3  | Migração M5 (Federação/Competições/Zero Playoffs/`balance_cap_adjustment`) & `@repo/draft-core`         |    M5    | **`SIM`**  | `pendente` |
-| #08  | **`3B-1`** |  O3  | Backend DTOs estritos, `CompetitionStageCompiler` & `ProvisionSeasonCompetitionsUseCase` (DAG/UTC)      |    —     | **`SIM`**  | `pendente` |
-| #09  | **`3B-2`** |  O3  | Backend `DeployFederationUseCase` (UUIDs, `DRF-FIN-01`/`VIA-02`, IDOR OPT, `Idempotency-Key`, SHA256)   |    —     | **`SIM`**  | `pendente` |
-| #10  | **`3C-1`** |  O3  | Frontend Wizard: `wizard-storage-schemas.ts` unificado, `WizardStepHeader` & Passo 01 (`setup`)         |    —     | **`SIM`**  | `pendente` |
-| #11  | **`3C-2`** |  O3  | Frontend Wizard: Passo 02 (`competitions` — Ligas `CMP-DIV-01`, Copas `2..140`/DAG, Calendário/TZ)      |    —     |   `NÃO`    | `pendente` |
-| #12  | **`3D-1`** |  O3  | Frontend Wizard: Passo 03 (`finances` — OVR `1..99`, Tabela OVR opcional, `DRF-FIN-01`, Prêmios)        |    —     | **`SIM`**  | `pendente` |
-| #13  | **`3D-2`** |  O3  | Frontend Wizard: Passo 04 (`market`/operações — Súmula/Notas, Disciplina, Prazos/W.O., CT, Janelas)     |    —     |   `NÃO`    | `pendente` |
-| #14  | **`3D-3`** |  O3  | Frontend Wizard: Passo 05 (`draft` + `opening_auction`), Passo 06 (`review`) & Rota `/f/[slug]`         |    —     | **`SIM`**  | `pendente` |
-| #15  | **`4A`**   |  O4  | Migração M6 (Onboarding/Convites/`club_draw` multi-rodada) & verificador `club_draw` em `contracts`     |    M6    |   `NÃO`    | `pendente` |
-| #16  | **`4B`**   |  O4  | Backend Onboarding, Convites (`OWNER`/`ADMIN`, RBAC interno) & `club_draw` 100% cego pré-lock           |    —     |   `NÃO`    | `pendente` |
-| #17  | **`4C`**   |  O4  | Frontend Onboarding, Convites, Resgate (`/join/[code]`) & `ClubDrawLobby` cego multi-rodada             |    —     |   `NÃO`    | `pendente` |
-| #18  | **`5A`**   |  O5  | Migração M7 (`idempotencyKey` por tenant, FK estorno) & domínio `FinancePolicyService`/salários         |    M7    | **`SIM`**  | `pendente` |
-| #19  | **`5B`**   |  O5  | Backend `/finances`: `FED-MEM-02`, `FIN-AUT-01`, estorno unilateral, folha por divisão & SQL paging     |    —     | **`SIM`**  | `pendente` |
-| #20  | **`5C`**   |  O5  | Frontend Tesouraria (`/finances`: contrato vigente, OVR desligada, Simulador `half_up`, CSV UTF-8)      |    —     | **`SIM`**  | `pendente` |
-| #21  | **`6A`**   |  O6  | Migração M8 (`idempotencyKey` por tenant, `serverNonce`), `FED-MEM-02`, `DraftStateAssembler` & WS      |    M8    | **`SIM`**  | `pendente` |
-| #22  | **`6B`**   |  O6  | Backend `DraftRoomOrchestrator`: `DRF-FIN-01` Lobby, anti-cherry-picking, BullMQ sweeper & deltas       |    —     | **`SIM`**  | `pendente` |
-| #23  | **`6C`**   |  O6  | Frontend Sala de Draft (`/draft`: ajustes Lobby, `openingBidOverride`, Livre/Escrow, `"Top 11"`)        |    —     | **`SIM`**  | `pendente` |
-| #24  | **`7A`**   |  O7  | Migração M9 (`<= 32` SQL, drop `releaseClause`) + Backend & Frontend `/squad`, `club` e `season`        |    M9    |   `NÃO`    | `pendente` |
-| #25  | **`7B`**   |  O7  | Backend & Frontend Shell Global, Dashboard (`/app`), `/my-federations` & Catálogo (`/federations`)      |    —     |   `NÃO`    | `pendente` |
-| #26  | **`7C`**   |  O7  | Desacoplamento & Ponte Segura das Rotas Protótipo + Limpeza Stores Mortos                               |    —     |   `NÃO`    | `pendente` |
-| #27  | **`7D`**   |  O7  | **Checkpoint Operacional (Zero Código):** Ativação & Smoke Test Real (Oracle + DuckDNS + B2 → **Beta**) |    —     |   `NÃO`    | `pendente` |
-| #28  | **`8A`**   |  O8  | Migração M10 (Fase 5: Tabelas, Copas, `competition_rounds`, Partidas, Provas, Notas & Disciplina)       |   M10    |   `NÃO`    | `pendente` |
-| #29  | **`8B`**   |  O8  | Backend `modules/competition` (Gerador automático, Copas `2..140`, `CMP-QLF-02/03`, Rankings/MVP)       |    —     |   `NÃO`    | `pendente` |
-| #30  | **`8C-1`** |  O8  | Backend `modules/match` Core (Súmula 3 camadas, Disciplina, Arbitragem, W.O., Retificação, Rodadas)     |    —     | **`SIM`**  | `pendente` |
-| #31  | **`8C-2`** |  O8  | Backend Extração **IA-First** PES 6 (`POST .../reports/extract`, 3 telas, Notas `5.0–9.0`/Particip.)    |    —     |   `NÃO`    | `pendente` |
-| #32  | **`8D-1`** |  O8  | Frontend `/standings` & `/standings/[ranking]` (incl. `/standings/mvp`, `points_knockout`, Copas)       |    —     |   `NÃO`    | `pendente` |
-| #33  | **`8D-2`** |  O8  | Frontend `/matches` (`MatchReportDialog` IA-first, Arbitragem, Rodadas), `/rules` & Matchday Real       |    —     |   `NÃO`    | `pendente` |
-| #34  | **`9A`**   |  O9  | Migração M11 (Fase 6: Treinos, `player_progression_events` append-only, Janelas, Leilões, Propostas)    |   M11    |   `NÃO`    | `pendente` |
-| #35  | **`9B`**   |  O9  | Backend `modules/training` (`GK ↔ Linha`, drills puros), Motor `TRN-AGE-01` & Virada `T1 → T2`         |    —     | **`SIM`**  | `pendente` |
-| #36  | **`9C-1`** |  O9  | Backend `modules/market` (Janelas + Emergência, Propostas/Trocas N×M, Empréstimos, Agentes Livres)      |    —     | **`SIM`**  | `pendente` |
-| #37  | **`9C-2`** |  O9  | Backend `modules/auction` (Leilões Contínuos Socket.IO/BullMQ, `FOR UPDATE`, Reserva Oculta/Virtual)    |    —     | **`SIM`**  | `pendente` |
-| #38  | **`9D-1`** |  O9  | Frontend `/training` (6 estações, `growthType`, Gráfico, Selo Aposentadoria em `/squad`/`/finances`)    |    —     |   `NÃO`    | `pendente` |
-| #39  | **`9D-2`** |  O9  | Frontend `/market` (4 Abas: Leilões WS, Propostas/Trocas, Agentes Livres, Gestão + Selo Aposent.)       |    —     | **`SIM`**  | `pendente` |
-| #40  | **`10A`**  | O10  | Migração M12 (`option_file_exports`) & Storage Versionado                                               |   M12    | **`SIM`**  | `pendente` |
-| #41  | **`10B`**  | O10  | Exporter Binário Puro TS (`OptMutationPatch`), Codec PS2 `.max` (`LZARI`+`CRC32`) & Golden Tests        |    —     | **`SIM`**  | `pendente` |
-| #42  | **`10C`**  | O10  | Worker BullMQ de Exportação `.opt`, Endpoints de Download & UI (**→ V1 Completa**)                      |    —     | **`SIM`**  | `pendente` |
+| Ord. | Bloco      | Onda | Escopo Resumido (1 Bloco = 1 Chat = 1 Branch = 1 PR; `7D` = Checkpoint Operacional)                     | Migração | Plan Mode? |   Status    |
+| :--: | :--------- | :--: | :------------------------------------------------------------------------------------------------------ | :------: | :--------: | :---------: |
+| #01  | **`1A`**   |  O1  | Migrações M1 (`identities.passwordHash` expand) + M3 (triggers `audit_logs`, `CHECK`s, índices)         | M1 + M3  |   `NÃO`    | `concluido` |
+| #02  | **`1B`**   |  O1  | Backend Auth, Segurança HTTP, `nestjs-pino`, `ValidationPipe`, Outbox allowlist + M2 (drop `password`)  |    M2    |   `NÃO`    | `pendente`  |
+| #03  | **`1C`**   |  O1  | Frontend Auth, Anti-Open Redirect, Higiene Next.js & Runner `"test"` em `apps/web`                      |    —     |   `NÃO`    | `pendente`  |
+| #04  | **`1D`**   |  O1  | Dockerfiles ARM64, `GET /health`, Caddy, CI (`ubuntu-24.04-arm`), `.env.prod.example`, S3 & Runbook     |    —     |   `NÃO`    | `pendente`  |
+| #05  | **`2A`**   |  O2  | Criação `packages/contracts` (`@repo/contracts`, ADR 0008), `@repo/ui` monetário & políticas shared     |    —     |   `NÃO`    | `pendente`  |
+| #06  | **`2B`**   |  O2  | Migração M4 + Option File (`.opt` em `worker_threads`, IDOR, `growthType`, fidelidade) & `Player`       |    M4    | **`SIM`**  | `pendente`  |
+| #07  | **`3A`**   |  O3  | Migração M5 (Federação/Competições/Zero Playoffs/`balance_cap_adjustment`) & `@repo/draft-core`         |    M5    | **`SIM`**  | `pendente`  |
+| #08  | **`3B-1`** |  O3  | Backend DTOs estritos, `CompetitionStageCompiler` & `ProvisionSeasonCompetitionsUseCase` (DAG/UTC)      |    —     | **`SIM`**  | `pendente`  |
+| #09  | **`3B-2`** |  O3  | Backend `DeployFederationUseCase` (UUIDs, `DRF-FIN-01`/`VIA-02`, IDOR OPT, `Idempotency-Key`, SHA256)   |    —     | **`SIM`**  | `pendente`  |
+| #10  | **`3C-1`** |  O3  | Frontend Wizard: `wizard-storage-schemas.ts` unificado, `WizardStepHeader` & Passo 01 (`setup`)         |    —     | **`SIM`**  | `pendente`  |
+| #11  | **`3C-2`** |  O3  | Frontend Wizard: Passo 02 (`competitions` — Ligas `CMP-DIV-01`, Copas `2..140`/DAG, Calendário/TZ)      |    —     |   `NÃO`    | `pendente`  |
+| #12  | **`3D-1`** |  O3  | Frontend Wizard: Passo 03 (`finances` — OVR `1..99`, Tabela OVR opcional, `DRF-FIN-01`, Prêmios)        |    —     | **`SIM`**  | `pendente`  |
+| #13  | **`3D-2`** |  O3  | Frontend Wizard: Passo 04 (`market`/operações — Súmula/Notas, Disciplina, Prazos/W.O., CT, Janelas)     |    —     |   `NÃO`    | `pendente`  |
+| #14  | **`3D-3`** |  O3  | Frontend Wizard: Passo 05 (`draft` + `opening_auction`), Passo 06 (`review`) & Rota `/f/[slug]`         |    —     | **`SIM`**  | `pendente`  |
+| #15  | **`4A`**   |  O4  | Migração M6 (Onboarding/Convites/`club_draw` multi-rodada) & verificador `club_draw` em `contracts`     |    M6    |   `NÃO`    | `pendente`  |
+| #16  | **`4B`**   |  O4  | Backend Onboarding, Convites (`OWNER`/`ADMIN`, RBAC interno) & `club_draw` 100% cego pré-lock           |    —     |   `NÃO`    | `pendente`  |
+| #17  | **`4C`**   |  O4  | Frontend Onboarding, Convites, Resgate (`/join/[code]`) & `ClubDrawLobby` cego multi-rodada             |    —     |   `NÃO`    | `pendente`  |
+| #18  | **`5A`**   |  O5  | Migração M7 (`idempotencyKey` por tenant, FK estorno) & domínio `FinancePolicyService`/salários         |    M7    | **`SIM`**  | `pendente`  |
+| #19  | **`5B`**   |  O5  | Backend `/finances`: `FED-MEM-02`, `FIN-AUT-01`, estorno unilateral, folha por divisão & SQL paging     |    —     | **`SIM`**  | `pendente`  |
+| #20  | **`5C`**   |  O5  | Frontend Tesouraria (`/finances`: contrato vigente, OVR desligada, Simulador `half_up`, CSV UTF-8)      |    —     | **`SIM`**  | `pendente`  |
+| #21  | **`6A`**   |  O6  | Migração M8 (`idempotencyKey` por tenant, `serverNonce`), `FED-MEM-02`, `DraftStateAssembler` & WS      |    M8    | **`SIM`**  | `pendente`  |
+| #22  | **`6B`**   |  O6  | Backend `DraftRoomOrchestrator`: `DRF-FIN-01` Lobby, anti-cherry-picking, BullMQ sweeper & deltas       |    —     | **`SIM`**  | `pendente`  |
+| #23  | **`6C`**   |  O6  | Frontend Sala de Draft (`/draft`: ajustes Lobby, `openingBidOverride`, Livre/Escrow, `"Top 11"`)        |    —     | **`SIM`**  | `pendente`  |
+| #24  | **`7A`**   |  O7  | Migração M9 (`<= 32` SQL, drop `releaseClause`) + Backend & Frontend `/squad`, `club` e `season`        |    M9    |   `NÃO`    | `pendente`  |
+| #25  | **`7B`**   |  O7  | Backend & Frontend Shell Global, Dashboard (`/app`), `/my-federations` & Catálogo (`/federations`)      |    —     |   `NÃO`    | `pendente`  |
+| #26  | **`7C`**   |  O7  | Desacoplamento & Ponte Segura das Rotas Protótipo + Limpeza Stores Mortos                               |    —     |   `NÃO`    | `pendente`  |
+| #27  | **`7D`**   |  O7  | **Checkpoint Operacional (Zero Código):** Ativação & Smoke Test Real (Oracle + DuckDNS + B2 → **Beta**) |    —     |   `NÃO`    | `pendente`  |
+| #28  | **`8A`**   |  O8  | Migração M10 (Fase 5: Tabelas, Copas, `competition_rounds`, Partidas, Provas, Notas & Disciplina)       |   M10    |   `NÃO`    | `pendente`  |
+| #29  | **`8B`**   |  O8  | Backend `modules/competition` (Gerador automático, Copas `2..140`, `CMP-QLF-02/03`, Rankings/MVP)       |    —     |   `NÃO`    | `pendente`  |
+| #30  | **`8C-1`** |  O8  | Backend `modules/match` Core (Súmula 3 camadas, Disciplina, Arbitragem, W.O., Retificação, Rodadas)     |    —     | **`SIM`**  | `pendente`  |
+| #31  | **`8C-2`** |  O8  | Backend Extração **IA-First** PES 6 (`POST .../reports/extract`, 3 telas, Notas `5.0–9.0`/Particip.)    |    —     |   `NÃO`    | `pendente`  |
+| #32  | **`8D-1`** |  O8  | Frontend `/standings` & `/standings/[ranking]` (incl. `/standings/mvp`, `points_knockout`, Copas)       |    —     |   `NÃO`    | `pendente`  |
+| #33  | **`8D-2`** |  O8  | Frontend `/matches` (`MatchReportDialog` IA-first, Arbitragem, Rodadas), `/rules` & Matchday Real       |    —     |   `NÃO`    | `pendente`  |
+| #34  | **`9A`**   |  O9  | Migração M11 (Fase 6: Treinos, `player_progression_events` append-only, Janelas, Leilões, Propostas)    |   M11    |   `NÃO`    | `pendente`  |
+| #35  | **`9B`**   |  O9  | Backend `modules/training` (`GK ↔ Linha`, drills puros), Motor `TRN-AGE-01` & Virada `T1 → T2`         |    —     | **`SIM`**  | `pendente`  |
+| #36  | **`9C-1`** |  O9  | Backend `modules/market` (Janelas + Emergência, Propostas/Trocas N×M, Empréstimos, Agentes Livres)      |    —     | **`SIM`**  | `pendente`  |
+| #37  | **`9C-2`** |  O9  | Backend `modules/auction` (Leilões Contínuos Socket.IO/BullMQ, `FOR UPDATE`, Reserva Oculta/Virtual)    |    —     | **`SIM`**  | `pendente`  |
+| #38  | **`9D-1`** |  O9  | Frontend `/training` (6 estações, `growthType`, Gráfico, Selo Aposentadoria em `/squad`/`/finances`)    |    —     |   `NÃO`    | `pendente`  |
+| #39  | **`9D-2`** |  O9  | Frontend `/market` (4 Abas: Leilões WS, Propostas/Trocas, Agentes Livres, Gestão + Selo Aposent.)       |    —     | **`SIM`**  | `pendente`  |
+| #40  | **`10A`**  | O10  | Migração M12 (`option_file_exports`) & Storage Versionado                                               |   M12    | **`SIM`**  | `pendente`  |
+| #41  | **`10B`**  | O10  | Exporter Binário Puro TS (`OptMutationPatch`), Codec PS2 `.max` (`LZARI`+`CRC32`) & Golden Tests        |    —     | **`SIM`**  | `pendente`  |
+| #42  | **`10C`**  | O10  | Worker BullMQ de Exportação `.opt`, Endpoints de Download & UI (**→ V1 Completa**)                      |    —     | **`SIM`**  | `pendente`  |
 
 ---
 
@@ -211,11 +211,11 @@ _\* `7D` é um checkpoint puramente operacional (zero código novo — apenas pr
   1. `GET /health` (`@Public()`) na API verificando conectividade real com PostgreSQL (`SELECT 1`) e Redis (`PING`), sem vazar detalhes internos + testes unitários/controller.
   2. `apps/api/package.json`: mover `@repo/database` de `devDependencies` para `dependencies`; `packages/database/package.json`: script `migrate:deploy` (`prisma migrate deploy`).
   3. `apps/web/next.config.ts`: habilitar `output: 'standalone'`.
-  4. `apps/api/Dockerfile` e `apps/web/Dockerfile` multi-stage sobre **`node:22-bookworm-slim` (`>= 22.18`, `linux/arm64` / multi-arch, glibc — nunca Alpine)**, com `NEXT_PUBLIC_API_URL` via `build-arg` no `web`.
+  4. `apps/api/Dockerfile` e `apps/web/Dockerfile` multi-stage sobre **`node:22-bookworm-slim` (`>= 22.18`, `linux/arm64` / multi-arch, glibc — nunca Alpine)** usando obrigatoriamente **`turbo prune api --docker`** / **`turbo prune web --docker`** (para descobrir e compilar automaticamente os `packages/*` atuais e futuros — como `@repo/contracts` no `2A` — sem hardcode de pastas nos Dockerfiles), respeitando `onlyBuiltDependencies` do `pnpm-workspace.yaml` (`argon2`, `prisma`, `@prisma/engines`, `sharp`), incluindo `packages/database/prisma` no estágio `runner` da API (para `migrate:deploy`) e `NEXT_PUBLIC_API_URL` via `build-arg` no `web`.
   5. `docker-compose.prod.yml` + `Caddyfile`: `caddy` (HTTPS automático Let's Encrypt via `DOMAIN` DuckDNS em prod e modo HTTP/local para smoke test, volumes `caddy_data`/`caddy_config`, `handle_path /api/*` → `api:3001` incluindo `/api/socket.io` WS nativo, resto → `web:3000`), `web`, `api` (rodando `migrate:deploy` antes de `node dist/main`, volume `opt_data:/data/opt`, `OPT_STORAGE_DIR=/data/opt`), `postgres` (`postgres_data`), `redis` (`--appendonly yes --maxmemory-policy noeviction --maxmemory ...`, volume `redis_data`).
   6. `.github/workflows/ci.yml`:
      - Job de qualidade em todo PR/push (`pnpm test`, `pnpm lint`, `pnpm check-types`, `pnpm build`);
-     - Job de validação **nativa `linux/arm64`** no runner gratuito **`ubuntu-24.04-arm`** do GitHub Actions (repositório público) construindo `apps/api/Dockerfile` e `apps/web/Dockerfile` e subindo smoke test contra `GET /api/health`, comprovando compatibilidade ARM64 (`argon2`, Prisma, Next standalone) **sem depender de VM Oracle**.
+     - Job de validação **nativa `linux/arm64`** no runner gratuito **`ubuntu-24.04-arm`** do GitHub Actions (repositório público) construindo `apps/api/Dockerfile` e `apps/web/Dockerfile` com cache de camadas GHA (`type=gha`) e subindo smoke test contra `GET /api/health`, comprovando compatibilidade ARM64 (`argon2`, Prisma, Next standalone) **sem depender de VM Oracle**.
   7. `.github/workflows/deploy.yml`: acionamento via `workflow_dispatch` (e opcional em push na `main` condicionado aos secrets `DEPLOY_HOST`/`DEPLOY_SSH_KEY`, sem falhar o CI enquanto a VM não existir) executando SSH na VM Oracle `us-ashburn-1` → `git pull` → `docker compose -f docker-compose.prod.yml up -d --build` → check `GET /api/health`.
   8. **Artefatos operacionais entregues prontos no repositório:**
      - `.env.prod.example`: template completo comentado de todas as variáveis da VM (nunca commitar `.env.prod` real);
@@ -853,8 +853,8 @@ _(Você não precisa informar o ID do bloco nem escolher entre prompts diferente
 1. **Uma linha da §2.2 por chat (Trava Anti-Onda-Inteira):** é **proibido** executar uma Onda inteira (`O1`, `O3`, `O8`...) ou combinar múltiplos blocos em um único chat/PR. Se o usuário pedir uma Onda inteira por engano, o agente deve alertar e propor executar apenas o primeiro bloco `pendente` daquela Onda.
 2. **Ordem estrita sem pulo:** o agente **nunca** pode executar o bloco `#N` enquanto existir qualquer bloco `#1..#(N-1)` com `Status = pendente` na §2.2 (ex.: `3B-1` deve estar `concluido` na `main` antes de abrir `3B-2`, e `3B-2` antes de `3C-1`).
 3. **Verificação automática de `Plan Mode?` (`§2.2`):**
-   - Se a linha do bloco indicar **`Plan Mode: SIM`**: **NÃO** editar nenhum arquivo de código/migração antes de apresentar ao usuário um plano técnico curto (arquivos a criar/editar, migrações SQL se houver, contratos e cenários de teste) e receber aprovação explícita;
-   - Se indicar **`Plan Mode: NÃO`**: criar a branch dedicada a partir da `main` limpa e executar diretamente.
+   - Se a linha do bloco indicar **`Plan Mode: SIM`**: **NÃO** editar nenhum arquivo de código/migração antes de ler os arquivos afetados, apresentar ao usuário um plano técnico curto (arquivos a criar/editar, migrações SQL se houver, contratos, invariantes e cenários de teste) e receber aprovação explícita;
+   - Se indicar **`Plan Mode: NÃO`**: criar a branch dedicada a partir da `main` limpa, ler todos os arquivos afetados e **estruturar mentalmente/em lista curta (arquivos, invariantes e testes) antes da primeira edição**, executando diretamente sem pausar para aprovação.
 4. **Leitura enxuta focada no bloco:** ler apenas a seção do bloco neste plano, os achados listados nele em `docs/ai/auditoria/` e as regras da área em `.agents/rules/` e `.claude/rules/` (sem desperdiçar contexto carregando blocos de outras ondas).
 5. **Infra em Nuvem Desacoplada (`1D` vs. `7D`):**
    - No Bloco **`1D`**, validar 100% localmente com Docker + build nativo `linux/arm64` no runner `ubuntu-24.04-arm` do GitHub Actions + teste local de backup/restore S3, sem exigir VM Oracle ativa;
