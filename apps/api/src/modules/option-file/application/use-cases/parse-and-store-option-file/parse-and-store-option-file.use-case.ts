@@ -1,6 +1,11 @@
 import { Injectable } from '@nestjs/common';
 import { createHash } from 'crypto';
-import { OPT_MAX_UPLOAD_BYTES } from 'src/modules/option-file/domain/constants/opt-limits.constants';
+import { RecordAuditLogUseCase } from 'src/modules/audit/application/use-cases/record-audit-log/record-audit-log.use-case';
+import { OptionFileSnapshotDuplicateSha256Error } from 'src/modules/option-file/application/errors/option-file-snapshot-duplicate-sha256.error';
+import {
+  CURRENT_OPT_PROJECTION_VERSION,
+  OPT_MAX_UPLOAD_BYTES,
+} from 'src/modules/option-file/domain/constants/opt-limits.constants';
 import { OptionFileSnapshot } from 'src/modules/option-file/domain/entities/option-file-snapshot.entity';
 import { OptParseError } from 'src/modules/option-file/domain/errors/opt-parse.error';
 import { OptionFileBinaryStorage } from 'src/modules/option-file/domain/protocols/option-file-binary-storage.protocol';
@@ -26,6 +31,23 @@ export interface ParseAndStoreOptionFileResponse {
   cacheHit: boolean;
 }
 
+function needsProjectionUpgrade(snapshot: OptionFileSnapshot): boolean {
+  if (snapshot.projectionVersion < CURRENT_OPT_PROJECTION_VERSION) {
+    return true;
+  }
+  if (snapshot.clubsCount > 0 && snapshot.formations.length === 0) {
+    return true;
+  }
+  if (
+    snapshot.players.some(
+      (player) => player.growthType === undefined || player.growthType === null,
+    )
+  ) {
+    return true;
+  }
+  return false;
+}
+
 @Injectable()
 export class ParseAndStoreOptionFileUseCase {
   constructor(
@@ -34,6 +56,7 @@ export class ParseAndStoreOptionFileUseCase {
     private readonly optionFileBinaryStorage: OptionFileBinaryStorage,
     private readonly optionFileSnapshotRepository: OptionFileSnapshotRepository,
     private readonly transactionManagerService: TransactionManagerService,
+    private readonly recordAuditLogUseCase: RecordAuditLogUseCase,
     private readonly clock: Clock,
     private readonly random: Random,
   ) {}
@@ -50,8 +73,9 @@ export class ParseAndStoreOptionFileUseCase {
     }
 
     if (request.buffer.length > OPT_MAX_UPLOAD_BYTES) {
+      const maxMb = Math.round(OPT_MAX_UPLOAD_BYTES / (1024 * 1024));
       throw new OptParseError(
-        'O arquivo excede o tamanho máximo permitido de 5 MB.',
+        `O arquivo excede o tamanho máximo permitido de ${maxMb} MB.`,
         {
           code: 'OPT_FILE_TOO_LARGE',
           offset: 0,
@@ -69,51 +93,10 @@ export class ParseAndStoreOptionFileUseCase {
       await this.optionFileSnapshotRepository.findBySha256(sha256);
 
     if (existing) {
-      let currentSnapshot = existing;
-      const hasBinaryOnStorage = existing.storageKey
-        ? await this.optionFileBinaryStorage.exists(existing.storageKey)
-        : false;
-
-      // Garante que cache hit nunca deixe snapshot no banco sem o binário base no storage
-      if (!hasBinaryOnStorage) {
-        const repairedStorageKey = await this.optionFileBinaryStorage.save({
-          sha256: existing.sha256,
-          buffer: request.buffer,
-        });
-        if (existing.storageKey !== repairedStorageKey) {
-          const now = this.clock.now();
-          await this.optionFileSnapshotRepository.updateStorageKey({
-            id: existing.id,
-            storageKey: repairedStorageKey,
-            updatedAt: now,
-          });
-          currentSnapshot =
-            (await this.optionFileSnapshotRepository.findById(existing.id)) ??
-            existing;
-        }
-      }
-
-      if (request.setAsDefaultTemplate) {
-        const now = this.clock.now();
-        const promotedName = request.name?.trim() || currentSnapshot.name;
-        await this.transactionManagerService.execute(async () => {
-          await this.optionFileSnapshotRepository.promoteToDefaultTemplate({
-            id: currentSnapshot.id,
-            name: promotedName,
-            updatedAt: now,
-          });
-        });
-        const reloaded =
-          (await this.optionFileSnapshotRepository.findById(
-            currentSnapshot.id,
-          )) ?? currentSnapshot;
-        return { snapshot: reloaded, cacheHit: true };
-      }
-
-      return { snapshot: currentSnapshot, cacheHit: true };
+      return this.handleCacheHit(existing, request);
     }
 
-    const parsed = this.optionFileParser.parse({
+    const parsed = await this.optionFileParser.parse({
       fileName: request.fileName,
       buffer: request.buffer,
     });
@@ -126,6 +109,9 @@ export class ParseAndStoreOptionFileUseCase {
     const now = this.clock.now();
     const displayName =
       request.name?.trim() || request.fileName.trim() || 'Option File PES 6';
+    const isOfficialTemplate =
+      request.isOfficialTemplate ?? Boolean(request.setAsDefaultTemplate);
+    const snapshotId = this.random.uuid();
 
     const enrichedPlayers: ParsedOptPlayer[] = parsed.players.map((player) => ({
       ...player,
@@ -137,17 +123,163 @@ export class ParseAndStoreOptionFileUseCase {
       }),
     }));
 
-    const snapshot = new OptionFileSnapshot(
+    const baseSnapshotProps = {
+      sha256: parsed.sha256,
+      name: displayName,
+      fileName: request.fileName.trim() || 'KONAMI-WIN32PES6OPT',
+      platform: parsed.platform,
+      storageKey,
+      containerMeta: parsed.containerMeta,
+      projectionVersion: CURRENT_OPT_PROJECTION_VERSION,
+      isOfficialTemplate,
+      clubsCount: parsed.clubs.length,
+      playersCount: enrichedPlayers.length,
+      clubs: parsed.clubs,
+      players: enrichedPlayers,
+      squads: parsed.squads,
+      formations: parsed.formations ?? [],
+      warnings: parsed.warnings,
+      uploadedByUserId: request.uploadedByUserId ?? null,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    // Regra: OPT-VAL-01 (A03-02) — insere sempre com isDefaultTemplate: false antes de promoteToDefaultTemplate
+    // para nunca colidir com o índice único parcial option_file_snapshots_single_default_key
+    const snapshotToInsert = new OptionFileSnapshot(
       {
-        sha256: parsed.sha256,
-        name: displayName,
-        fileName: request.fileName.trim() || 'KONAMI-WIN32PES6OPT',
-        platform: parsed.platform,
-        storageKey,
-        containerMeta: parsed.containerMeta,
-        isOfficialTemplate:
-          request.isOfficialTemplate ?? Boolean(request.setAsDefaultTemplate),
-        isDefaultTemplate: Boolean(request.setAsDefaultTemplate),
+        ...baseSnapshotProps,
+        isDefaultTemplate: false,
+      },
+      snapshotId,
+    );
+
+    const finalSnapshot = request.setAsDefaultTemplate
+      ? new OptionFileSnapshot(
+          {
+            ...baseSnapshotProps,
+            isOfficialTemplate: true,
+            isDefaultTemplate: true,
+          },
+          snapshotId,
+        )
+      : snapshotToInsert;
+
+    try {
+      await this.transactionManagerService.execute(async () => {
+        await this.optionFileSnapshotRepository.create(snapshotToInsert);
+
+        if (request.uploadedByUserId) {
+          await this.optionFileSnapshotRepository.grantUserAccess({
+            snapshotId,
+            userId: request.uploadedByUserId,
+            grantedAt: now,
+          });
+        }
+
+        if (request.setAsDefaultTemplate) {
+          await this.optionFileSnapshotRepository.promoteToDefaultTemplate({
+            id: snapshotId,
+            name: displayName,
+            updatedAt: now,
+          });
+        }
+
+        // Regra: PLT-AUD-01 (A03-02) — registra importação de snapshot OPT em audit_logs
+        await this.recordAuditLogUseCase.execute({
+          actorUserId: request.uploadedByUserId ?? null,
+          action: 'OPT_SNAPSHOT_IMPORTED',
+          entityType: 'option_file_snapshot',
+          entityId: finalSnapshot.id,
+          after: {
+            sha256: finalSnapshot.sha256,
+            fileName: finalSnapshot.fileName,
+            platform: finalSnapshot.platform,
+            projectionVersion: finalSnapshot.projectionVersion,
+            clubsCount: finalSnapshot.clubsCount,
+            playersCount: finalSnapshot.playersCount,
+            warningsCount: finalSnapshot.warnings.length,
+            isOfficialTemplate: finalSnapshot.isOfficialTemplate,
+            isDefaultTemplate: finalSnapshot.isDefaultTemplate,
+          },
+        });
+
+        if (request.setAsDefaultTemplate) {
+          await this.recordAuditLogUseCase.execute({
+            actorUserId: request.uploadedByUserId ?? null,
+            action: 'OPT_DEFAULT_TEMPLATE_PROMOTED',
+            entityType: 'option_file_snapshot',
+            entityId: finalSnapshot.id,
+            after: {
+              name: displayName,
+              sha256: finalSnapshot.sha256,
+              isDefaultTemplate: true,
+            },
+          });
+        }
+      });
+    } catch (error) {
+      // Regra: OPT-VAL-01 (A03-02) — corrida concorrente traduzida pelo repositório converge idempotentemente para cacheHit
+      if (error instanceof OptionFileSnapshotDuplicateSha256Error) {
+        const concurrentExisting =
+          await this.optionFileSnapshotRepository.findBySha256(sha256);
+        if (concurrentExisting) {
+          return this.handleCacheHit(concurrentExisting, request);
+        }
+      }
+      throw error;
+    }
+
+    return { snapshot: finalSnapshot, cacheHit: false };
+  }
+
+  private async handleCacheHit(
+    existing: OptionFileSnapshot,
+    request: ParseAndStoreOptionFileRequest,
+  ): Promise<ParseAndStoreOptionFileResponse> {
+    let currentSnapshot = existing;
+    const hasBinaryOnStorage = existing.storageKey
+      ? await this.optionFileBinaryStorage.exists(existing.storageKey)
+      : false;
+
+    // Garante que cache hit nunca deixe snapshot no banco sem o binário base no storage (A03-02)
+    let repairedStorageKey: string | null = null;
+    if (!hasBinaryOnStorage) {
+      repairedStorageKey = await this.optionFileBinaryStorage.save({
+        sha256: existing.sha256,
+        buffer: request.buffer,
+      });
+    }
+
+    // Regra: A03-02 — re-parseia projeção legada sem formationsJson/growthType ou projectionVersion defasada
+    const shouldUpgradeProjection = needsProjectionUpgrade(existing);
+    let upgradedParsed: {
+      clubsCount: number;
+      playersCount: number;
+      clubs: OptionFileSnapshot['clubs'];
+      players: ParsedOptPlayer[];
+      squads: OptionFileSnapshot['squads'];
+      formations: OptionFileSnapshot['formations'];
+      warnings: OptionFileSnapshot['warnings'];
+    } | null = null;
+
+    if (shouldUpgradeProjection) {
+      const parsed = await this.optionFileParser.parse({
+        fileName: request.fileName,
+        buffer: request.buffer,
+      });
+      const enrichedPlayers: ParsedOptPlayer[] = parsed.players.map(
+        (player) => ({
+          ...player,
+          overall: this.playerOverallCalculator.calculate({
+            registeredPosition: player.registeredPosition,
+            attributes99: player.attributes99,
+            attributes8: player.attributes8,
+            specialSkills: player.specialSkills,
+          }),
+        }),
+      );
+      upgradedParsed = {
         clubsCount: parsed.clubs.length,
         playersCount: enrichedPlayers.length,
         clubs: parsed.clubs,
@@ -155,24 +287,139 @@ export class ParseAndStoreOptionFileUseCase {
         squads: parsed.squads,
         formations: parsed.formations ?? [],
         warnings: parsed.warnings,
-        uploadedByUserId: request.uploadedByUserId ?? null,
-        createdAt: now,
-        updatedAt: now,
-      },
-      this.random.uuid(),
-    );
+      };
+    }
 
-    await this.transactionManagerService.execute(async () => {
-      await this.optionFileSnapshotRepository.create(snapshot);
-      if (request.setAsDefaultTemplate) {
-        await this.optionFileSnapshotRepository.promoteToDefaultTemplate({
-          id: snapshot.id,
-          name: displayName,
-          updatedAt: now,
-        });
+    const shouldUpdateStorageKey =
+      repairedStorageKey !== null && existing.storageKey !== repairedStorageKey;
+    const shouldPromoteDefault = Boolean(request.setAsDefaultTemplate);
+    const shouldPromoteOfficial =
+      !shouldPromoteDefault &&
+      Boolean(request.isOfficialTemplate) &&
+      !existing.isOfficialTemplate;
+    // Regra: PLT-TEN-01 (A03-01) — usuário que enviou o mesmo .opt comunitário provou posse dos bytes e ganha acesso
+    const shouldGrantUserAccess =
+      Boolean(request.uploadedByUserId) &&
+      !existing.isOfficialTemplate &&
+      !shouldPromoteDefault &&
+      !shouldPromoteOfficial &&
+      existing.uploadedByUserId !== request.uploadedByUserId;
+
+    const hasSnapshotMutation =
+      shouldUpdateStorageKey ||
+      upgradedParsed !== null ||
+      shouldPromoteDefault ||
+      shouldPromoteOfficial;
+
+    if (hasSnapshotMutation || shouldGrantUserAccess) {
+      const now = this.clock.now();
+      const promotedName = request.name?.trim() || existing.name;
+
+      await this.transactionManagerService.execute(async () => {
+        if (shouldGrantUserAccess && request.uploadedByUserId) {
+          await this.optionFileSnapshotRepository.grantUserAccess({
+            snapshotId: existing.id,
+            userId: request.uploadedByUserId,
+            grantedAt: now,
+          });
+        }
+
+        if (shouldUpdateStorageKey && repairedStorageKey) {
+          await this.optionFileSnapshotRepository.updateStorageKey({
+            id: existing.id,
+            storageKey: repairedStorageKey,
+            updatedAt: now,
+          });
+          await this.recordAuditLogUseCase.execute({
+            actorUserId: request.uploadedByUserId ?? null,
+            action: 'OPT_BINARY_REPAIRED',
+            entityType: 'option_file_snapshot',
+            entityId: existing.id,
+            before: { storageKey: existing.storageKey },
+            after: { storageKey: repairedStorageKey },
+          });
+        }
+
+        if (upgradedParsed) {
+          await this.optionFileSnapshotRepository.updateParsedProjection({
+            id: existing.id,
+            projectionVersion: CURRENT_OPT_PROJECTION_VERSION,
+            clubsCount: upgradedParsed.clubsCount,
+            playersCount: upgradedParsed.playersCount,
+            clubs: upgradedParsed.clubs,
+            players: upgradedParsed.players,
+            squads: upgradedParsed.squads,
+            formations: upgradedParsed.formations,
+            warnings: upgradedParsed.warnings,
+            updatedAt: now,
+          });
+          await this.recordAuditLogUseCase.execute({
+            actorUserId: request.uploadedByUserId ?? null,
+            action: 'OPT_PROJECTION_UPGRADED',
+            entityType: 'option_file_snapshot',
+            entityId: existing.id,
+            before: {
+              projectionVersion: existing.projectionVersion,
+              formationsCount: existing.formations.length,
+            },
+            after: {
+              projectionVersion: CURRENT_OPT_PROJECTION_VERSION,
+              formationsCount: upgradedParsed.formations.length,
+              playersCount: upgradedParsed.playersCount,
+            },
+          });
+        }
+
+        if (shouldPromoteDefault) {
+          await this.optionFileSnapshotRepository.promoteToDefaultTemplate({
+            id: existing.id,
+            name: promotedName,
+            updatedAt: now,
+          });
+          await this.recordAuditLogUseCase.execute({
+            actorUserId: request.uploadedByUserId ?? null,
+            action: 'OPT_DEFAULT_TEMPLATE_PROMOTED',
+            entityType: 'option_file_snapshot',
+            entityId: existing.id,
+            before: {
+              name: existing.name,
+              isDefaultTemplate: existing.isDefaultTemplate,
+            },
+            after: {
+              name: promotedName,
+              isDefaultTemplate: true,
+            },
+          });
+        } else if (shouldPromoteOfficial) {
+          await this.optionFileSnapshotRepository.promoteToOfficialTemplate({
+            id: existing.id,
+            name: promotedName,
+            updatedAt: now,
+          });
+          await this.recordAuditLogUseCase.execute({
+            actorUserId: request.uploadedByUserId ?? null,
+            action: 'OPT_OFFICIAL_TEMPLATE_PROMOTED',
+            entityType: 'option_file_snapshot',
+            entityId: existing.id,
+            before: {
+              name: existing.name,
+              isOfficialTemplate: existing.isOfficialTemplate,
+            },
+            after: {
+              name: promotedName,
+              isOfficialTemplate: true,
+            },
+          });
+        }
+      });
+
+      if (hasSnapshotMutation) {
+        currentSnapshot =
+          (await this.optionFileSnapshotRepository.findById(existing.id)) ??
+          existing;
       }
-    });
+    }
 
-    return { snapshot, cacheHit: false };
+    return { snapshot: currentSnapshot, cacheHit: true };
   }
 }

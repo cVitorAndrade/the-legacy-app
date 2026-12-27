@@ -84,7 +84,8 @@ export interface ParsedOptPlayer extends ParsedRawOptPlayer {
 export interface ParsedOptSquadSlot {
   slotIndex: number;
   optPlayerId: number;
-  shirtNumber: number;
+  /** `1..99`, ou `null` quando o byte de camisa do `.opt` estiver vazio (`0xFF`). */
+  shirtNumber: number | null;
 }
 
 export interface ParsedOptSquad {
@@ -108,4 +109,27 @@ export interface ParsedOptFileResult {
   squads: ParsedOptSquad[];
   formations?: ParsedOptFormation[];
   warnings: OptParseWarning[];
+}
+
+/**
+ * Projeção leve de catálogo de OptionFileSnapshot (sem squadsJson, formationsJson nem containerMeta)
+ * para economizar RAM e I/O nos endpoints HTTP `/option-file/catalog` e `/option-file/snapshots/:id`.
+ */
+export interface OptionFileCatalogProjection {
+  id: string;
+  sha256: string;
+  name: string;
+  fileName: string;
+  platform: OptPlatform;
+  projectionVersion: number;
+  isOfficialTemplate: boolean;
+  isDefaultTemplate: boolean;
+  clubsCount: number;
+  playersCount: number;
+  clubs: ParsedOptClub[];
+  players: ParsedOptPlayer[];
+  warnings: OptParseWarning[];
+  uploadedByUserId: string | null;
+  createdAt: Date;
+  updatedAt: Date;
 }

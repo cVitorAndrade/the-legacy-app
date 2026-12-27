@@ -6,5 +6,5 @@ export interface ParseOptionFileInput {
 }
 
 export abstract class OptionFileParser {
-  abstract parse(input: ParseOptionFileInput): ParsedOptFileResult;
+  abstract parse(input: ParseOptionFileInput): Promise<ParsedOptFileResult>;
 }

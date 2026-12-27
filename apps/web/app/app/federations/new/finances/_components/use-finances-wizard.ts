@@ -3,7 +3,10 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { useRouter } from "next/navigation";
 import z from "zod";
-import type { OptionFileCatalogResponse } from "../../../../../../lib/option-file.api";
+import {
+  EMPTY_OPT_CATALOG,
+  type OptionFileCatalogResponse,
+} from "../../../../../../lib/option-file.api";
 import {
   selectDefaultCatalogClubIds,
   selectDefaultCatalogPlayerIds,
@@ -931,12 +934,19 @@ function extractMaxIdSuffix(ids: string[], fallback: number): number {
   return max + 1;
 }
 
-export function useFinancesWizard(initialCatalog: OptionFileCatalogResponse) {
+export function useFinancesWizard(initialCatalog?: OptionFileCatalogResponse) {
   const router = useRouter();
-  const { catalog, isSnapshotSettled } = useActiveOptCatalog(initialCatalog);
+  const {
+    catalog,
+    isLoadingSnapshot,
+    isSnapshotSettled,
+    snapshotLoadError,
+    snapshotFallbackNotice,
+    retry: retryCatalog,
+  } = useActiveOptCatalog(initialCatalog);
   const [state, dispatch] = useReducer(
     financesWizardReducer,
-    initialCatalog,
+    initialCatalog ?? catalog ?? EMPTY_OPT_CATALOG,
     createInitialState,
   );
   const nextSeqRef = useRef(20);
@@ -1354,6 +1364,10 @@ export function useFinancesWizard(initialCatalog: OptionFileCatalogResponse) {
   }, [router, state.config, validation.isValid]);
 
   return {
+    isLoadingSnapshot,
+    snapshotLoadError,
+    snapshotFallbackNotice,
+    retryCatalog,
     loansEnabled: state.loansEnabled,
     divisions: state.divisions,
     cups: state.cups,

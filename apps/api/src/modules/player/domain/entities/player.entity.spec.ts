@@ -239,6 +239,24 @@ describe('Player Entity', () => {
     expect(recalculated).toBe(90);
     expect(player.overall).toBe(90);
     expect(player.updatedAt).toBe(updatedAt);
+
+    // Aceita calculadora injetada e rejeita id vazio em rehydrate
+    const customRecalc = player.recalculateOverall(updatedAt, () => 94);
+    expect(customRecalc).toBe(94);
+    expect(() =>
+      Player.rehydrate(
+        {
+          federationId: 'fed-1',
+          name: 'Buffon',
+          nationality: 'Italy',
+          age: 28,
+          registeredPosition: 'GK',
+          attributes99: makeAttributes99(90),
+          attributes8: makeAttributes8(5),
+        },
+        '   ',
+      ),
+    ).toThrow(InvalidPlayerAttributeError);
   });
 
   it('TRN-EVO-03: inicializa linha de base a partir dos atributos atuais e valida baseOverall/growthType', () => {
@@ -291,5 +309,73 @@ describe('Player Entity', () => {
           growthType: 256,
         }),
     ).toThrow(InvalidPlayerAttributeError);
+  });
+
+  it('TRN-POS-01 / A03-06 / A03-14: Player.create deriva OVR e congela basePlayablePositions, bloqueando cruzamento GK <-> linha na criação e em learnPosition', () => {
+    const cf = Player.create(
+      {
+        federationId: 'fed-1',
+        optPlayerId: 1473,
+        name: 'Ronaldo',
+        nationality: 'Brazil',
+        age: 25,
+        registeredPosition: 'CF',
+        playablePositions: ['CF', 'SS'],
+        attributes99: makeAttributes99(86),
+        attributes8: makeAttributes8(5),
+        createdAt: fixedNow,
+      },
+      { id: 'p-ronaldo' },
+    );
+
+    expect(cf.id).toBe('p-ronaldo');
+    expect(cf.overall).toBe(86);
+    expect(cf.baseOverall).toBe(86);
+    expect(cf.basePlayablePositions).toEqual(['CF', 'SS']);
+    expect(cf.retiringAtSeasonEnd).toBe(false);
+
+    // Aprender posição de linha preserva basePlayablePositions e registeredPosition
+    const later = new Date('2026-12-20T00:00:00.000Z');
+    cf.learnPosition('WF', later);
+    expect(cf.playablePositions).toEqual(['CF', 'SS', 'WF']);
+    expect(cf.basePlayablePositions).toEqual(['CF', 'SS']);
+    expect(cf.registeredPosition).toBe('CF');
+    expect(cf.updatedAt).toBe(later);
+
+    // Jogador de linha não pode aprender GK
+    expect(() => cf.learnPosition('GK', later)).toThrow(
+      InvalidPlayerAttributeError,
+    );
+
+    // Goleiro não pode ser criado com posição de linha nem aprender posição de linha
+    expect(() =>
+      Player.create({
+        federationId: 'fed-1',
+        name: 'GK Invalid',
+        nationality: 'Italy',
+        age: 28,
+        registeredPosition: 'GK',
+        playablePositions: ['GK', 'CB'],
+        attributes99: makeAttributes99(80),
+        attributes8: makeAttributes8(5),
+      }),
+    ).toThrow(InvalidPlayerAttributeError);
+
+    const gk = Player.create({
+      federationId: 'fed-1',
+      name: 'Buffon',
+      nationality: 'Italy',
+      age: 28,
+      registeredPosition: 'GK',
+      playablePositions: ['GK'],
+      attributes99: makeAttributes99(88),
+      attributes8: makeAttributes8(5),
+    });
+    expect(() => gk.learnPosition('CB', later)).toThrow(
+      InvalidPlayerAttributeError,
+    );
+
+    gk.markRetiringAtSeasonEnd(true, later);
+    expect(gk.retiringAtSeasonEnd).toBe(true);
   });
 });

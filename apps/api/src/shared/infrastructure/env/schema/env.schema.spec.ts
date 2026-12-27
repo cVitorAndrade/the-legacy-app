@@ -54,6 +54,24 @@ describe('envSchema', () => {
     expect(parsed.TRUST_PROXY).toBe(1);
   });
 
+  it('A03-07: exige caminho absoluto em OPT_STORAGE_DIR quando NODE_ENV=production', () => {
+    expect(
+      envSchema.safeParse({
+        ...validRawEnv,
+        NODE_ENV: 'production',
+        OPT_STORAGE_DIR: './uploads/opt',
+      }).success,
+    ).toBe(false);
+
+    expect(
+      envSchema.safeParse({
+        ...validRawEnv,
+        NODE_ENV: 'production',
+        OPT_STORAGE_DIR: '/var/lib/the-legacy/opt',
+      }).success,
+    ).toBe(true);
+  });
+
   it('IDN-SES-02: rejeita typo em NODE_ENV (ex.: "prod" ou "Production") que desativaria cookie secure', () => {
     expect(
       envSchema.safeParse({ ...validRawEnv, NODE_ENV: 'prod' }).success,

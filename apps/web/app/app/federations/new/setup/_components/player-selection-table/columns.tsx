@@ -1,5 +1,6 @@
 "use client";
 
+import type { DecodedPes6GrowthType } from "@repo/contracts";
 import { type ColumnDef } from "@tanstack/react-table";
 import { Checkbox } from "@repo/ui/components/ui/checkbox";
 import { cn } from "@repo/ui/lib/utils";
@@ -15,6 +16,9 @@ export type Player = {
   overall: number;
   nationality: string;
   originalClub: string;
+  originalClubName?: string | null;
+  growthType?: number | null;
+  growthCurve?: DecodedPes6GrowthType;
 };
 
 export const columns: ColumnDef<Player>[] = [
@@ -60,7 +64,9 @@ export const columns: ColumnDef<Player>[] = [
       const overall = row.original.overall;
       const ratingStyle = getRatingTextColor(overall);
       return (
-        <span className={cn("font-heading font-black tabular-nums", ratingStyle)}>
+        <span
+          className={cn("font-heading font-black tabular-nums", ratingStyle)}
+        >
           {overall}
         </span>
       );
@@ -70,8 +76,32 @@ export const columns: ColumnDef<Player>[] = [
     },
   },
   {
+    id: "growthCurve",
+    accessorFn: (row) => row.growthCurve?.shortLabelPtBr ?? "Padrão",
+    header: "Curva",
+    cell: ({ row }) => {
+      const curve = row.original.growthCurve;
+      const label = curve?.shortLabelPtBr ?? "Padrão";
+      const title = curve
+        ? `${curve.labelPtBr}${curve.rawCode !== null ? ` (código ${curve.rawCode})` : ""}`
+        : "Curva de evolução padrão";
+      return (
+        <span
+          title={title}
+          className="inline-block rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-muted-foreground"
+        >
+          <span aria-hidden="true">{label}</span>
+          <span className="sr-only">{title}</span>
+        </span>
+      );
+    },
+  },
+  {
     id: "originalClub",
-    accessorKey: "originalClub",
+    accessorFn: (row) =>
+      row.originalClubName?.trim() ||
+      row.originalClub?.trim() ||
+      "Sem Clube",
     header: "Clube",
     meta: {
       filterVariant: "select",

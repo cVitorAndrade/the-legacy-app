@@ -9,6 +9,7 @@ import {
   Pes6Position,
   Pes6SpecialSkill,
 } from '@repo/contracts';
+import { InvalidPlayerAttributeError } from '../errors/invalid-player-attribute.error';
 
 export type PositionWeightMap = Readonly<
   Partial<Record<Pes6Attribute99Key, number>>
@@ -269,6 +270,22 @@ const ATTRIBUTE_8_MODIFIER_MIN = -2;
 const ATTRIBUTE_8_MODIFIER_MAX = 2;
 const SPECIAL_SKILL_BONUS_THRESHOLD = 3;
 
+// Regra: SQD-OVR-01 (A03-14) — guarda Number.isFinite impede propagação silenciosa de NaN/Infinity
+function assertFiniteAttribute(
+  value: number,
+  field: string,
+  code: 'INVALID_PLAYER_ATTRIBUTE_99' | 'INVALID_PLAYER_ATTRIBUTE_8',
+): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) {
+    throw new InvalidPlayerAttributeError(
+      `Valor numérico inválido (NaN/Infinity) para o atributo "${field}".`,
+      code,
+      { attribute: field, value },
+    );
+  }
+  return value;
+}
+
 function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
@@ -277,28 +294,45 @@ function clamp(value: number, min: number, max: number): number {
  * Calcula o ajuste suave (`[-2, +2]`) derivado dos 4 atributos na escala `1–8`
  * (`consistency`, `condition`, `weakFootAccuracy`, `weakFootFrequency`),
  * centrado no valor neutro `5`.
+ * Regra: SQD-OVR-01.
  */
 export function calculateAttributes8Modifier(
   registeredPosition: Pes6Position,
   attributes8: Pes6Attributes8,
 ): number {
   const consistency = clamp(
-    attributes8.consistency,
+    assertFiniteAttribute(
+      attributes8.consistency,
+      'consistency',
+      'INVALID_PLAYER_ATTRIBUTE_8',
+    ),
     PES6_ATTRIBUTE_8_MIN,
     PES6_ATTRIBUTE_8_MAX,
   );
   const condition = clamp(
-    attributes8.condition,
+    assertFiniteAttribute(
+      attributes8.condition,
+      'condition',
+      'INVALID_PLAYER_ATTRIBUTE_8',
+    ),
     PES6_ATTRIBUTE_8_MIN,
     PES6_ATTRIBUTE_8_MAX,
   );
   const weakFootAccuracy = clamp(
-    attributes8.weakFootAccuracy,
+    assertFiniteAttribute(
+      attributes8.weakFootAccuracy,
+      'weakFootAccuracy',
+      'INVALID_PLAYER_ATTRIBUTE_8',
+    ),
     PES6_ATTRIBUTE_8_MIN,
     PES6_ATTRIBUTE_8_MAX,
   );
   const weakFootFrequency = clamp(
-    attributes8.weakFootFrequency,
+    assertFiniteAttribute(
+      attributes8.weakFootFrequency,
+      'weakFootFrequency',
+      'INVALID_PLAYER_ATTRIBUTE_8',
+    ),
     PES6_ATTRIBUTE_8_MIN,
     PES6_ATTRIBUTE_8_MAX,
   );
@@ -345,12 +379,17 @@ export function calculatePes6Overall(params: {
   } = params;
   const weights = PES6_OVR_WEIGHTS_BY_POSITION[registeredPosition];
 
+  // Regra: SQD-OVR-01 — cálculo nativo ponderado por posição na faixa completa 1..99
   let weightedBase = 0;
   for (const [key, weight] of Object.entries(weights) as Array<
     [Pes6Attribute99Key, number]
   >) {
     const statValue = clamp(
-      attributes99[key],
+      assertFiniteAttribute(
+        attributes99[key],
+        key,
+        'INVALID_PLAYER_ATTRIBUTE_99',
+      ),
       PES6_ATTRIBUTE_99_MIN,
       PES6_ATTRIBUTE_99_MAX,
     );

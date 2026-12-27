@@ -1,4 +1,5 @@
 import { Module } from '@nestjs/common';
+import { AuditModule } from 'src/modules/audit/audit.module';
 import { PlayerModule } from 'src/modules/player/player.module';
 import { DatabaseModule } from 'src/shared/infrastructure/database/database.module';
 import { OptionFileBinaryStorage } from './domain/protocols/option-file-binary-storage.protocol';
@@ -13,7 +14,7 @@ import { GetOptionFileSnapshotUseCase } from './application/use-cases/get-option
 import { OptionFileController } from './infrastructure/http/controllers/option-file.controller';
 
 @Module({
-  imports: [DatabaseModule, PlayerModule],
+  imports: [DatabaseModule, AuditModule, PlayerModule],
   controllers: [OptionFileController],
   providers: [
     {

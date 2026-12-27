@@ -408,6 +408,7 @@ export class DeployFederationUseCase {
       try {
         snapshot = await this.getOptionFileSnapshotUseCase.execute(
           request.setup.optSnapshotId,
+          request.ownerUserId,
         );
       } catch (error) {
         if (error instanceof OptionFileSnapshotNotFoundError) {
@@ -683,7 +684,11 @@ export class DeployFederationUseCase {
     const originalShirtByClubAndPlayer = new Map<string, number>();
     for (const squad of snapshot.squads) {
       for (const slot of squad.slots) {
-        if (slot.shirtNumber >= 1 && slot.shirtNumber <= 99) {
+        if (
+          slot.shirtNumber !== null &&
+          slot.shirtNumber >= 1 &&
+          slot.shirtNumber <= 99
+        ) {
           originalShirtByClubAndPlayer.set(
             `${squad.optClubIndex}:${slot.optPlayerId}`,
             slot.shirtNumber,

@@ -1,6 +1,7 @@
 "use client";
 
 import type { OptionFileCatalogResponse } from "../../../../../../lib/option-file.api";
+import { WizardOptCatalogBanner } from "../../_shared/wizard-opt-catalog-banner";
 import { DraftContextBar } from "./draft-context-bar";
 import { DraftModeSection } from "./draft-mode-section";
 import { DraftOrderBalanceSection } from "./draft-order-balance-section";
@@ -13,11 +14,15 @@ import {
 } from "./use-draft-wizard";
 
 interface DraftWizardProps {
-  initialCatalog: OptionFileCatalogResponse;
+  initialCatalog?: OptionFileCatalogResponse;
 }
 
 export function DraftWizard({ initialCatalog }: DraftWizardProps) {
   const {
+    isLoadingSnapshot,
+    snapshotLoadError,
+    snapshotFallbackNotice,
+    retryCatalog,
     setup,
     config,
     simulation,
@@ -41,6 +46,13 @@ export function DraftWizard({ initialCatalog }: DraftWizardProps) {
   return (
     <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] 2xl:grid-cols-[minmax(0,1fr)_400px] gap-6 mt-2">
       <div className="min-w-0 flex flex-col gap-6">
+        <WizardOptCatalogBanner
+          isLoading={isLoadingSnapshot}
+          error={snapshotLoadError}
+          fallbackNotice={snapshotFallbackNotice}
+          onRetry={retryCatalog}
+        />
+
         <DraftContextBar setup={setup} validation={validation} />
 
         <DraftModeSection config={config} onUpdateConfig={updateConfig} />

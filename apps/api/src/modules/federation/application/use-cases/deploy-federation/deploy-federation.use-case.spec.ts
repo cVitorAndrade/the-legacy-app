@@ -18,6 +18,7 @@ import { GetOptionFileSnapshotUseCase } from 'src/modules/option-file/applicatio
 import { OptionFileSnapshot } from 'src/modules/option-file/domain/entities/option-file-snapshot.entity';
 import { ParsedOptPlayer } from 'src/modules/option-file/domain/types/opt-snapshot.types';
 import { EnqueueOutboxEventUseCase } from 'src/modules/outbox/application/use-cases/enqueue-outbox-event/enqueue-outbox-event.use-case';
+import { Pes6PlayerOverallCalculatorAdapter } from 'src/modules/player/infrastructure/adapters/pes6-player-overall-calculator.adapter';
 import { ProvisionFederationPlayersUseCase } from 'src/modules/player/application/use-cases/provision-federation-players/provision-federation-players.use-case';
 import { PlayerRepository } from 'src/modules/player/domain/repositories/player.repository';
 import { CreateSeasonUseCase } from 'src/modules/season/application/use-cases/create-season/create-season.use-case';
@@ -206,9 +207,14 @@ describe('DeployFederationUseCase', () => {
     {
       createMany: playerCreateMany,
       findById: jest.fn(),
+      findByOptPlayerIds: jest.fn(),
       findManyByFederation: jest.fn(),
+      findPageByFederation: jest.fn(),
       countByFederation: jest.fn(),
+      save: jest.fn(),
+      updateMany: jest.fn(),
     } as PlayerRepository,
+    new Pes6PlayerOverallCalculatorAdapter(),
     randomStub,
   );
 
@@ -411,6 +417,7 @@ describe('DeployFederationUseCase', () => {
     const createdFed = (fedCreate.mock.calls[0] as [Federation])[0];
     expect(createdFed.patchUsed).toBe('PES 6 Vanilla');
     expect(createdFed.optSnapshotId).toBe('snap-1');
+    expect(snapGetById).toHaveBeenCalledWith('snap-1', 'user-owner-1');
     expect(createdFed.currencySymbol).toBe('€');
     expect(createdFed.currencyPreset).toBe('EUR');
     expect(memCreate).toHaveBeenCalledTimes(1);

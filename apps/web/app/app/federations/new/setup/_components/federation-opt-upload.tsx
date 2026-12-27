@@ -25,6 +25,7 @@ import { Button } from "@repo/ui/components/ui/button";
 import { cn } from "@repo/ui/lib/utils";
 import {
   parseOptFileClient,
+  type OptParseWarningDto,
   type OptionFileCatalogResponse,
 } from "../../../../../../lib/option-file.api";
 import type { OptFileStatus } from "./draft-setup-types";
@@ -44,13 +45,18 @@ interface LocalOptUploadFile {
   errorMessage?: string;
 }
 
-interface FederationOptUploadProps {
+export interface FederationOptUploadProps {
   persistedStatus?: OptFileStatus;
   persistedFileName?: string | null;
   catalogClubsCount?: number;
   catalogPlayersCount?: number;
   hasDefaultTemplate?: boolean;
   defaultTemplateLabel?: string | null;
+  snapshotWarnings?: readonly OptParseWarningDto[];
+  isLoadingCatalog?: boolean;
+  catalogLoadError?: string | null;
+  catalogFallbackNotice?: string | null;
+  onRetryCatalog?: () => void;
   onStatusChange?: (status: OptFileStatus, fileName: string | null) => void;
   onCatalogLoaded?: (catalog: OptionFileCatalogResponse) => void;
   onResetToDefault?: () => void;
@@ -68,25 +74,65 @@ function getUploadStageLabel(progress: number): string {
   return "Extraindo clubes, elencos e atributos do Option File...";
 }
 
-function extractBackendErrorMessage(error: unknown): string {
+// Regra: contratos-de-api, estados-de-interface (A03-08, A03-09) — mapeia erro exclusivamente por code estável
+export function extractOptUploadErrorMessage(error: unknown): string {
   if (axios.isAxiosError(error)) {
-    const data = error.response?.data as
-      | { message?: string | string[] }
-      | undefined;
-    if (typeof data?.message === "string" && data.message.trim().length > 0) {
-      return data.message;
-    }
-    if (Array.isArray(data?.message) && data.message.length > 0) {
-      return data.message.join(" ");
-    }
-    if (error.response?.status === 401) {
-      return "Sua sessão expirou. Faça login novamente para enviar um Option File personalizado.";
+    const status = error.response?.status;
+    const data = error.response?.data as { code?: unknown } | undefined;
+    const code =
+      typeof data?.code === "string" && data.code.trim().length > 0
+        ? data.code.trim()
+        : undefined;
+
+    switch (code) {
+      case "OPT_EMPTY_FILE":
+        return "O arquivo Option File enviado está vazio. Exporte o arquivo novamente e tente de novo.";
+      case "OPT_FILE_TOO_LARGE":
+      case "PAYLOAD_TOO_LARGE":
+        return "Arquivo acima do limite máximo permitido de 5 MB.";
+      case "OPT_PS2_MAX_NOT_YET_SUPPORTED":
+        return "O container PS2 .max (Action Replay MAX) será suportado na Fase 7. Envie PC (KONAMI-WIN32PES6OPT / KONAMI-WIN32WEXUOPT / .opt) ou PS2 (.psu / .xps).";
+      case "OPT_INVALID_SIZE":
+        return "Tamanho de arquivo incompatível com um Option File PES 6 válido (1.191.936 bytes no PC ou save PS2 íntegro).";
+      case "OPT_INVALID_MAGIC":
+        return "Assinatura binária inválida. Verifique se o arquivo selecionado é realmente um Option File do PES 6.";
+      case "OPT_INVALID_PS2_GAME_ID":
+        return "Save PS2 incompatível com PES 6 / Winning Eleven 2007.";
+      case "OPT_CHECKSUM_MISMATCH":
+        return "Checksum inválido detectado em um dos blocos do Option File. O arquivo está corrompido ou truncado.";
+      case "OPT_SNAPSHOT_INVALID":
+        return "O arquivo Option File possui metadados inválidos ou corrompidos e não pôde ser processado.";
+      case "OPT_BINARY_NOT_FOUND":
+        return "O binário base do Option File não foi localizado no armazenamento. Reenvie o arquivo.";
+      case "RATE_LIMIT_EXCEEDED":
+        return "Muitos envios em sequência. Aguarde um minuto antes de importar outro Option File.";
+      case "UNAUTHENTICATED":
+        return "Sua sessão expirou. Faça login novamente para enviar um Option File personalizado.";
+      default:
+        if (error.code === "ECONNABORTED") {
+          return "Tempo limite excedido ao processar o Option File. Verifique sua conexão e tente novamente.";
+        }
+        if (status === 413) {
+          return "Arquivo acima do limite máximo permitido de 5 MB.";
+        }
+        if (status === 401) {
+          return "Sua sessão expirou. Faça login novamente para enviar um Option File personalizado.";
+        }
+        if (status === 429) {
+          return "Muitos envios em sequência. Aguarde um minuto antes de importar outro Option File.";
+        }
+        break;
     }
   }
+
   return "Não foi possível processar o Option File no servidor. Verifique se o arquivo é válido e tente novamente.";
 }
 
-function validateOptFile(file: File): { isValid: boolean; errorMessage?: string } {
+// Regra: A03-09 — aceita KONAMI-WIN32PES6OPT, KONAMI-WIN32WEXUOPT, .opt, .psu, .xps e PC raw sem extensão de 1.191.936 B
+export function validateOptFile(file: File): {
+  isValid: boolean;
+  errorMessage?: string;
+} {
   const trimmedName = file.name.trim();
   const upperName = trimmedName.toUpperCase();
 
@@ -94,21 +140,7 @@ function validateOptFile(file: File): { isValid: boolean; errorMessage?: string 
     return {
       isValid: false,
       errorMessage:
-        "O formato PS2 Action Replay MAX (.max) ainda não é suportado nesta fase. Envie KONAMI-WIN32PES6OPT (PC), .opt, .psu ou .xps.",
-    };
-  }
-
-  const isSupportedFormat =
-    upperName.endsWith(".OPT") ||
-    upperName.endsWith(".PSU") ||
-    upperName.endsWith(".XPS") ||
-    /^KONAMI-WIN32PES6OPT(?:\s*\(\d+\))?$/i.test(trimmedName);
-
-  if (!isSupportedFormat) {
-    return {
-      isValid: false,
-      errorMessage:
-        "Formato não reconhecido. Selecione KONAMI-WIN32PES6OPT (PC sem extensão), .opt, .psu ou .xps do PES 6.",
+        "O formato PS2 Action Replay MAX (.max) ainda não é suportado nesta fase. Envie KONAMI-WIN32PES6OPT / KONAMI-WIN32WEXUOPT (PC), .opt, .psu ou .xps.",
     };
   }
 
@@ -128,6 +160,22 @@ function validateOptFile(file: File): { isValid: boolean; errorMessage?: string 
     };
   }
 
+  const hasExtension = /\.[^./\\]+$/.test(trimmedName);
+  const isSupportedFormat =
+    upperName.endsWith(".OPT") ||
+    upperName.endsWith(".PSU") ||
+    upperName.endsWith(".XPS") ||
+    /^KONAMI-WIN32(?:PES6|WEXU)OPT(?:\s*\(\d+\))?$/i.test(trimmedName) ||
+    (!hasExtension && file.size === PES6_OPT_STANDARD_BYTES);
+
+  if (!isSupportedFormat) {
+    return {
+      isValid: false,
+      errorMessage:
+        "Formato não reconhecido. Selecione KONAMI-WIN32PES6OPT, KONAMI-WIN32WEXUOPT (PC sem extensão), .opt, .psu ou .xps do PES 6.",
+    };
+  }
+
   return { isValid: true };
 }
 
@@ -138,13 +186,21 @@ export function FederationOptUpload({
   catalogPlayersCount = 0,
   hasDefaultTemplate = false,
   defaultTemplateLabel = null,
+  snapshotWarnings = [],
+  isLoadingCatalog = false,
+  catalogLoadError = null,
+  catalogFallbackNotice = null,
+  onRetryCatalog,
   onStatusChange,
   onCatalogLoaded,
   onResetToDefault,
 }: FederationOptUploadProps) {
   const isMountedRef = useRef(true);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
+  const uploadInFlightRef = useRef(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const pickerTriggerRef = useRef<HTMLButtonElement>(null);
   const pathGuideId = useId();
 
   const [activeFile, setActiveFile] = useState<LocalOptUploadFile | null>(null);
@@ -152,10 +208,19 @@ export function FederationOptUpload({
   const [showPathGuide, setShowPathGuide] = useState(false);
   const [copiedPath, setCopiedPath] = useState(false);
 
+  const syncedFileName =
+    persistedStatus === "completed"
+      ? (persistedFileName ?? "KONAMI-WIN32PES6OPT")
+      : null;
+  const hasPreviousSyncedOpt = Boolean(syncedFileName);
+
   useEffect(() => {
     isMountedRef.current = true;
     return () => {
       isMountedRef.current = false;
+      uploadInFlightRef.current = false;
+      uploadAbortRef.current?.abort();
+      uploadAbortRef.current = null;
       if (copyTimerRef.current !== null) {
         clearTimeout(copyTimerRef.current);
       }
@@ -164,6 +229,9 @@ export function FederationOptUpload({
 
   const selectFile = useCallback(
     (file: File) => {
+      uploadAbortRef.current?.abort();
+      uploadAbortRef.current = null;
+
       const validation = validateOptFile(file);
       const nextFile: LocalOptUploadFile = {
         file,
@@ -175,9 +243,11 @@ export function FederationOptUpload({
         errorMessage: validation.errorMessage,
       };
       setActiveFile(nextFile);
-      onStatusChange?.(validation.isValid ? "ready" : "error", file.name);
+      if (!hasPreviousSyncedOpt) {
+        onStatusChange?.(validation.isValid ? "ready" : "error", file.name);
+      }
     },
-    [onStatusChange],
+    [hasPreviousSyncedOpt, onStatusChange],
   );
 
   const onDragOver = useCallback((event: React.DragEvent<HTMLElement>) => {
@@ -227,6 +297,7 @@ export function FederationOptUpload({
 
   const handleStartUpload = useCallback(async () => {
     if (
+      uploadInFlightRef.current ||
       !activeFile ||
       (activeFile.status !== "idle" &&
         !(activeFile.status === "error" && activeFile.errorSource === "server"))
@@ -234,7 +305,12 @@ export function FederationOptUpload({
       return;
     }
 
+    uploadInFlightRef.current = true;
     const targetFile = activeFile.file;
+    uploadAbortRef.current?.abort();
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+
     setActiveFile((prev) =>
       prev
         ? {
@@ -246,19 +322,25 @@ export function FederationOptUpload({
           }
         : prev,
     );
-    onStatusChange?.("uploading", targetFile.name);
+    // Crítico #2: não sobrescreve optStatus/optFileName do pai durante substituição de OPT já sincronizado
+    if (!hasPreviousSyncedOpt) {
+      onStatusChange?.("uploading", targetFile.name);
+    }
 
     try {
-      const parsedCatalog = await parseOptFileClient(targetFile, (percent) => {
-        if (!isMountedRef.current) return;
-        setActiveFile((prev) =>
-          prev && prev.file === targetFile
-            ? { ...prev, progress: Math.max(prev.progress, percent) }
-            : prev,
-        );
+      const parsedCatalog = await parseOptFileClient(targetFile, {
+        signal: controller.signal,
+        onUploadProgress: (percent) => {
+          if (!isMountedRef.current || controller.signal.aborted) return;
+          setActiveFile((prev) =>
+            prev && prev.file === targetFile
+              ? { ...prev, progress: Math.max(prev.progress, percent) }
+              : prev,
+          );
+        },
       });
 
-      if (!isMountedRef.current) return;
+      if (!isMountedRef.current || controller.signal.aborted) return;
       const resolvedName = parsedCatalog.snapshot?.fileName ?? targetFile.name;
       setActiveFile((prev) =>
         prev && prev.file === targetFile
@@ -274,8 +356,9 @@ export function FederationOptUpload({
       onCatalogLoaded?.(parsedCatalog);
       onStatusChange?.("completed", resolvedName);
     } catch (error) {
-      if (!isMountedRef.current) return;
-      const message = extractBackendErrorMessage(error);
+      if (!isMountedRef.current || controller.signal.aborted) return;
+      if (axios.isCancel(error)) return;
+      const message = extractOptUploadErrorMessage(error);
       setActiveFile((prev) =>
         prev && prev.file === targetFile
           ? {
@@ -287,11 +370,42 @@ export function FederationOptUpload({
             }
           : prev,
       );
-      onStatusChange?.("error", targetFile.name);
+      if (!hasPreviousSyncedOpt) {
+        onStatusChange?.("error", targetFile.name);
+      }
+    } finally {
+      uploadInFlightRef.current = false;
+      if (uploadAbortRef.current === controller) {
+        uploadAbortRef.current = null;
+      }
     }
-  }, [activeFile, onCatalogLoaded, onStatusChange]);
+  }, [activeFile, hasPreviousSyncedOpt, onCatalogLoaded, onStatusChange]);
 
-  const handleRemoveFile = useCallback(() => {
+  // Regra: A03-18 — cancelar seleção local com erro/idle não descarta OPT customizado já sincronizado anteriormente
+  const handleDismissPendingFile = useCallback(() => {
+    uploadInFlightRef.current = false;
+    uploadAbortRef.current?.abort();
+    uploadAbortRef.current = null;
+    setActiveFile(null);
+    if (fileInputRef.current) {
+      fileInputRef.current.value = "";
+    }
+
+    if (hasPreviousSyncedOpt) {
+      onStatusChange?.("completed", syncedFileName);
+    } else {
+      onStatusChange?.("idle", null);
+    }
+
+    requestAnimationFrame(() => {
+      pickerTriggerRef.current?.focus();
+    });
+  }, [hasPreviousSyncedOpt, syncedFileName, onStatusChange]);
+
+  const handleResetToDefault = useCallback(() => {
+    uploadInFlightRef.current = false;
+    uploadAbortRef.current?.abort();
+    uploadAbortRef.current = null;
     setActiveFile(null);
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
@@ -302,7 +416,7 @@ export function FederationOptUpload({
 
   const hasLocalFile = Boolean(activeFile);
   const isRestoredCompleted =
-    !hasLocalFile && persistedStatus === "completed";
+    !hasLocalFile && (persistedStatus === "completed" || hasPreviousSyncedOpt);
 
   const isUploading = activeFile?.status === "uploading";
   const isAllCompleted =
@@ -310,25 +424,53 @@ export function FederationOptUpload({
   const hasError = activeFile?.status === "error";
   const isReady = hasLocalFile && activeFile?.status === "idle";
   const hasCatalogData = catalogClubsCount > 0 && catalogPlayersCount > 0;
+  const warningsCount = snapshotWarnings.length;
 
-  let badgeLabel = hasCatalogData ? "Base Padrão PES 6" : "OPT Necessário";
-  let badgePulse = false;
-  let badgeTone = hasCatalogData
-    ? "bg-muted/70 border-border text-muted-foreground"
-    : "bg-quaternary/15 border-quaternary/40 text-quaternary";
-  let dotTone = hasCatalogData ? "bg-muted-foreground" : "bg-quaternary";
-  let accentBarTone = hasCatalogData ? "bg-border" : "bg-quaternary";
+  let badgeLabel = isLoadingCatalog
+    ? "Carregando Base"
+    : catalogLoadError && !hasCatalogData
+      ? "Erro ao Carregar"
+      : hasCatalogData
+        ? "Base Padrão PES 6"
+        : "OPT Necessário";
+  let badgePulse = isLoadingCatalog;
+  let badgeTone = isLoadingCatalog
+    ? "bg-primary/10 border-primary/30 text-primary"
+    : catalogLoadError && !hasCatalogData
+      ? "bg-destructive/15 border-destructive/40 text-destructive"
+      : hasCatalogData
+        ? "bg-muted/70 border-border text-muted-foreground"
+        : "bg-quaternary/15 border-quaternary/40 text-quaternary";
+  let dotTone = isLoadingCatalog
+    ? "bg-primary"
+    : catalogLoadError && !hasCatalogData
+      ? "bg-destructive"
+      : hasCatalogData
+        ? "bg-muted-foreground"
+        : "bg-quaternary";
+  let accentBarTone = isLoadingCatalog
+    ? "bg-primary"
+    : catalogLoadError && !hasCatalogData
+      ? "bg-destructive"
+      : hasCatalogData
+        ? "bg-border"
+        : "bg-quaternary";
 
   if (hasError) {
     badgeLabel = "Arquivo Inválido";
+    badgePulse = false;
     badgeTone = "bg-destructive/15 border-destructive/40 text-destructive";
     dotTone = "bg-destructive";
     accentBarTone = "bg-destructive";
   } else if (isAllCompleted) {
-    badgeLabel = "OPT Sincronizado";
-    badgeTone = "bg-primary/15 border-primary/40 text-primary";
-    dotTone = "bg-primary";
-    accentBarTone = "bg-primary";
+    badgeLabel = warningsCount > 0 ? "OPT c/ Avisos" : "OPT Sincronizado";
+    badgePulse = false;
+    badgeTone =
+      warningsCount > 0
+        ? "bg-quaternary/15 border-quaternary/40 text-quaternary"
+        : "bg-primary/15 border-primary/40 text-primary";
+    dotTone = warningsCount > 0 ? "bg-quaternary" : "bg-primary";
+    accentBarTone = warningsCount > 0 ? "bg-quaternary" : "bg-primary";
   } else if (isUploading) {
     badgeLabel = "Importando";
     badgePulse = true;
@@ -337,6 +479,7 @@ export function FederationOptUpload({
     accentBarTone = "bg-primary";
   } else if (isReady) {
     badgeLabel = "Pronto p/ Importar";
+    badgePulse = false;
     badgeTone = "bg-secondary/15 border-secondary/40 text-secondary";
     dotTone = "bg-secondary";
     accentBarTone = "bg-secondary";
@@ -345,7 +488,7 @@ export function FederationOptUpload({
   const displayFileName =
     activeFile?.name ??
     (isRestoredCompleted
-      ? (persistedFileName ?? "KONAMI-WIN32PES6OPT")
+      ? (syncedFileName ?? persistedFileName ?? "KONAMI-WIN32PES6OPT")
       : null);
 
   const isStandardSize = activeFile?.size === PES6_OPT_STANDARD_BYTES;
@@ -406,7 +549,7 @@ export function FederationOptUpload({
           <p className="font-mono text-[11px] text-muted-foreground">
             {hasLocalFile || isRestoredCompleted
               ? "O arquivo atual será substituído automaticamente"
-              : "KONAMI-WIN32PES6OPT, .opt, .psu ou .xps"}
+              : "KONAMI-WIN32PES6OPT, KONAMI-WIN32WEXUOPT, .opt, .psu ou .xps"}
           </p>
         </div>
       )}
@@ -492,6 +635,48 @@ export function FederationOptUpload({
         </div>
       </div>
 
+      {/* Alerta de erro ao carregar catálogo do servidor (com ação de retentativa — A03-09) */}
+      {catalogLoadError && (
+        <div
+          role="alert"
+          className="relative z-10 rounded-lg border border-destructive/40 bg-destructive/10 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-3"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <AlertTriangle
+              className="w-4 h-4 text-destructive shrink-0"
+              aria-hidden="true"
+            />
+            <p className="text-xs font-medium text-destructive">
+              {catalogLoadError}
+            </p>
+          </div>
+          {onRetryCatalog && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={onRetryCatalog}
+              className="border-destructive/40 text-destructive hover:bg-destructive/15 font-heading text-[11px] font-bold uppercase tracking-wider shrink-0 cursor-pointer"
+            >
+              <RefreshCw className="w-3 h-3" aria-hidden="true" />
+              Tentar Novamente
+            </Button>
+          )}
+        </div>
+      )}
+
+      {/* Aviso não-bloqueante quando snapshot anterior expirou e base padrão foi restaurada */}
+      {!catalogLoadError && catalogFallbackNotice && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="relative z-10 rounded-lg border border-quaternary/40 bg-quaternary/10 px-3.5 py-2.5 flex items-center gap-2 text-xs font-medium text-quaternary"
+        >
+          <AlertTriangle className="w-4 h-4 shrink-0" aria-hidden="true" />
+          <span>{catalogFallbackNotice}</span>
+        </div>
+      )}
+
       {/* Guia expansível de caminho padrão no Windows */}
       {showPathGuide && (
         <div
@@ -530,9 +715,9 @@ export function FederationOptUpload({
             {PES6_DEFAULT_SAVE_PATH}
           </code>
           <p className="text-[11px] text-muted-foreground leading-snug">
-            O arquivo original do PES 6 de PC não tem extensão e possui{" "}
-            <strong className="text-foreground">1,14 MB</strong> (1.191.936
-            bytes). Para PS2, exporte o save em formato{" "}
+            O arquivo original do PES 6 / WE 2007 de PC não tem extensão e
+            possui <strong className="text-foreground">1,14 MB</strong>{" "}
+            (1.191.936 bytes). Para PS2, exporte o save em formato{" "}
             <strong className="text-foreground">.psu</strong> ou{" "}
             <strong className="text-foreground">.xps</strong>.
           </p>
@@ -543,14 +728,32 @@ export function FederationOptUpload({
         type="file"
         ref={fileInputRef}
         onChange={onFileInputChange}
-        aria-label="Selecionar Option File KONAMI-WIN32PES6OPT, .opt, .psu ou .xps"
+        aria-label="Selecionar Option File KONAMI-WIN32PES6OPT, KONAMI-WIN32WEXUOPT, .opt, .psu ou .xps"
         className="hidden"
       />
 
+      {/* Estado Carregando Catálogo Inicial */}
+      {isLoadingCatalog && !hasLocalFile && !isRestoredCompleted && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="relative z-10 rounded-lg border border-border bg-card/50 px-5 py-6 flex items-center gap-3 text-muted-foreground"
+        >
+          <Loader2
+            className="w-5 h-5 text-primary motion-safe:animate-spin shrink-0"
+            aria-hidden="true"
+          />
+          <span className="text-xs font-medium">
+            Carregando catálogo oficial do Option File PES 6...
+          </span>
+        </div>
+      )}
+
       {/* Estado Idle: Dropzone */}
-      {!hasLocalFile && !isRestoredCompleted && (
+      {!isLoadingCatalog && !hasLocalFile && !isRestoredCompleted && (
         <div className="flex flex-col gap-3 relative z-10">
           <button
+            ref={pickerTriggerRef}
             type="button"
             onClick={openPicker}
             className="w-full bg-card/40 rounded-lg border-2 border-dashed border-border hover:border-primary/50 hover:bg-card/70 px-5 py-6 flex flex-col sm:flex-row items-center justify-between gap-4 cursor-pointer transition-all motion-reduce:transition-none text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
@@ -570,17 +773,19 @@ export function FederationOptUpload({
                 <span className="text-xs text-muted-foreground font-medium">
                   {hasCatalogData
                     ? `Base oficial PES 6 já carregada (${catalogClubsCount} clubes e ${catalogPlayersCount} atletas). Envie um OPT próprio se usar patch customizado.`
-                    : "Nenhum catálogo padrão configurado no servidor. Envie seu Option File PES 6 para carregar clubes e jogadores reais."}
+                    : catalogLoadError
+                      ? "A base padrão não pôde ser carregada no momento. Tente novamente acima ou envie seu próprio Option File PES 6."
+                      : "Nenhum catálogo padrão configurado no servidor. Envie seu Option File PES 6 para carregar clubes e jogadores reais."}
                 </span>
                 <span className="flex flex-wrap items-center justify-center sm:justify-start gap-1.5 mt-1">
                   <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-sm bg-muted border border-border/80 text-muted-foreground">
                     KONAMI-WIN32PES6OPT
                   </span>
                   <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-sm bg-muted border border-border/80 text-muted-foreground">
-                    .OPT
+                    KONAMI-WIN32WEXUOPT
                   </span>
                   <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-sm bg-muted border border-border/80 text-muted-foreground">
-                    .PSU / .XPS
+                    .OPT / .PSU / .XPS
                   </span>
                   <span className="font-mono text-[10px] font-bold px-1.5 py-0.5 rounded-sm bg-muted border border-border/80 text-muted-foreground">
                     Máx. 5 MB
@@ -751,12 +956,20 @@ export function FederationOptUpload({
               )}
             </div>
 
-            {(hasError || isReady) && (
+            {(hasError || isReady || isUploading) && (
               <button
                 type="button"
-                onClick={handleRemoveFile}
-                title="Remover arquivo selecionado"
-                aria-label="Remover arquivo selecionado"
+                onClick={handleDismissPendingFile}
+                title={
+                  isUploading
+                    ? "Cancelar importação"
+                    : "Remover arquivo selecionado"
+                }
+                aria-label={
+                  isUploading
+                    ? "Cancelar importação"
+                    : "Remover arquivo selecionado"
+                }
                 className="p-1.5 rounded-md text-muted-foreground hover:text-destructive hover:bg-destructive/10 transition-colors motion-reduce:transition-none cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <X className="size-4" aria-hidden="true" />
@@ -787,18 +1000,68 @@ export function FederationOptUpload({
                 </span>
               </div>
 
-              <div className="rounded-md border border-primary/25 bg-primary/5 px-3 py-2 flex items-center justify-between gap-2">
+              <div
+                className={cn(
+                  "rounded-md border px-3 py-2 flex items-center justify-between gap-2",
+                  warningsCount > 0
+                    ? "border-quaternary/35 bg-quaternary/10"
+                    : "border-primary/25 bg-primary/5",
+                )}
+              >
                 <span className="inline-flex items-center gap-1.5 text-[10px] font-heading font-bold uppercase tracking-wider text-muted-foreground">
-                  <CheckCircle2
-                    className="w-3.5 h-3.5 text-primary"
-                    aria-hidden="true"
-                  />
+                  {warningsCount > 0 ? (
+                    <AlertTriangle
+                      className="w-3.5 h-3.5 text-quaternary"
+                      aria-hidden="true"
+                    />
+                  ) : (
+                    <CheckCircle2
+                      className="w-3.5 h-3.5 text-primary"
+                      aria-hidden="true"
+                    />
+                  )}
                   Integridade
                 </span>
-                <span className="font-mono font-bold text-[11px] uppercase text-primary">
-                  OK
+                <span
+                  className={cn(
+                    "font-mono font-bold text-[11px] uppercase",
+                    warningsCount > 0 ? "text-quaternary" : "text-primary",
+                  )}
+                >
+                  {warningsCount > 0
+                    ? `${warningsCount} aviso${warningsCount > 1 ? "s" : ""}`
+                    : "OK"}
                 </span>
               </div>
+            </div>
+          )}
+
+          {/* Avisos não-bloqueantes emitidos pelo parser binário (A03-09) */}
+          {isAllCompleted && warningsCount > 0 && (
+            <div
+              role="status"
+              aria-label="Avisos de leitura do Option File"
+              className="rounded-lg border border-quaternary/35 bg-quaternary/5 px-3.5 py-2.5 flex flex-col gap-1.5"
+            >
+              <div className="flex items-center gap-1.5 font-heading text-[11px] font-bold uppercase tracking-wider text-quaternary">
+                <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                Avisos detectados na leitura do Option File ({warningsCount})
+              </div>
+              <ul className="list-disc pl-4 space-y-0.5 text-[11px] text-muted-foreground">
+                {snapshotWarnings.slice(0, 5).map((warning, idx) => (
+                  <li key={`${warning.code}-${idx}`}>
+                    <span className="font-mono text-[10px] text-foreground/80">
+                      [{warning.code}]
+                    </span>{" "}
+                    {warning.message}
+                  </li>
+                ))}
+                {warningsCount > 5 && (
+                  <li className="font-medium text-foreground/80">
+                    + {warningsCount - 5} aviso(s) adicional(is) sanitizados automaticamente.
+                  </li>
+                )}
+              </ul>
             </div>
           )}
         </div>
@@ -810,13 +1073,17 @@ export function FederationOptUpload({
           <Database className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
           <span className="text-[11px] font-medium truncate">
             {isAllCompleted
-              ? "Dados reais extraídos do Option File enviado"
+              ? warningsCount > 0
+                ? "Option File sincronizado com avisos sanitizados automaticamente"
+                : "Dados reais extraídos do Option File enviado"
               : isUploading
                 ? "Decodificando estrutura binária do Option File no servidor..."
                 : isReady
                   ? "Aguardando confirmação para processar o binário"
                   : hasError
-                    ? "Selecione um Option File válido para substituir"
+                    ? hasPreviousSyncedOpt
+                      ? `OPT anterior (${syncedFileName}) preservado — feche o erro ou selecione outro arquivo`
+                      : "Selecione um Option File válido para substituir"
                     : hasCatalogData
                       ? `Base oficial ${defaultTemplateLabel ?? "PES 6"} ativa até você importar outro OPT`
                       : "Envie um Option File PES 6 para carregar clubes e jogadores"}
@@ -830,10 +1097,11 @@ export function FederationOptUpload({
                 <Button
                   type="button"
                   size="sm"
+                  disabled={isUploading}
                   onClick={() => {
                     void handleStartUpload();
                   }}
-                  className="bg-primary text-primary-foreground hover:bg-primary/90 font-heading text-xs font-black px-3.5 uppercase tracking-wider cursor-pointer"
+                  className="bg-primary text-primary-foreground hover:bg-primary/90 font-heading text-xs font-black px-3.5 uppercase tracking-wider cursor-pointer disabled:opacity-50"
                 >
                   <RefreshCw className="w-3.5 h-3.5" aria-hidden="true" />
                   Tentar Novamente
@@ -857,7 +1125,7 @@ export function FederationOptUpload({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  onClick={handleRemoveFile}
+                  onClick={handleResetToDefault}
                   className="font-heading text-xs font-bold uppercase tracking-wider text-muted-foreground hover:text-destructive hover:bg-destructive/10 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -865,6 +1133,7 @@ export function FederationOptUpload({
                 </Button>
               )}
               <Button
+                ref={pickerTriggerRef}
                 type="button"
                 variant="outline"
                 size="sm"

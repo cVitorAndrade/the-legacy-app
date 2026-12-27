@@ -395,7 +395,7 @@ Relação matemática exata entre endereço do slot e da camisa:
   - `baseOptSha256`: `string | null`
   - `baseOptContainerMeta`: `Json | null` (`gameID`, `headerDataBase64`, `gameName`, `saveName`, `notes`, `fileCount`)
   - `patchUsed`: `string | null`
-  - *(Nota de migração pendente antes da Fase 3: atualmente esses campos ainda residem em `Season` na migração da Fase 1 e serão movidos para `Federation` conforme ADR 0003.)*
+  - *(Migrado de `Season` para `Federation` em `20261213171000_consolidate_multi_season_foundation`, conforme ADR 0003.)*
 - **`Club`** *(permanente na federação; participação/divisão por temporada em `SeasonClub`)*:
   - `optClubIndex`: `Int?` (`0..139`, único por `federationId` quando vinculado a OPT, com `CHECK` no PostgreSQL)
   - `abbreviation`: `String` (3 chars)
@@ -410,11 +410,12 @@ Relação matemática exata entre endereço do slot e da camisa:
   - `favouredSide`: `'S' | 'O' | 'B'`
   - `injuryTolerance`: `'A' | 'B' | 'C'`
   - `registeredPosition`: enum das 12 posições PES 6 (`GK | SW | CB | SB | DM | WB | CM | SM | AM | WF | SS | CF`)
-  - `playablePositions`: array das 12 posições aptas e `basePlayablePositions` (linha de base original do `.opt`, adicionada na Fase 5/Treinos — `TRN-POS-01`)
+  - `playablePositions`: array das 12 posições aptas e `basePlayablePositions` (linha de base original do `.opt`, entregue na migração M4 — `TRN-POS-01`)
   - **`attributes99`** (26 inteiros `1..99`) e **`baseAttributes99`** (linha de base original do `.opt`)
   - **`attributes8`** (4 inteiros `1..8`: `condition`, `consistency`, `weakFootFrequency`, `weakFootAccuracy`) e **`baseAttributes8`**
   - **`specialSkills`** (subconjunto das 23 estrelas especiais) e **`baseSpecialSkills`**
-  - `growthType`: `Int?` (byte `86` do `.opt`, curva de evolução nativa)
+  - `growthType`: `Int?` (byte `86` do `.opt`, curva de evolução nativa decodificada via `@repo/contracts`)
+  - `retiringAtSeasonEnd`: `Boolean` (ciclo de aposentadoria em 2 etapas — `TRN-AGE-01`, entregue na migração M4)
   - `overall`: `Int` (calculado nativamente pela plataforma ponderado por posição; recalculado em import/treino) e `baseOverall`: `Int`
 - **`ClubPlayer`** *(por temporada — copiado na virada T → T+1 preservando histórico)*:
   - `optSlotIndex`: `Int?` (`0..31`, com `CHECK` no PostgreSQL)
@@ -425,10 +426,11 @@ Relação matemática exata entre endereço do slot e da camisa:
 - **`OptionFileExport`** *(cache versionado de exportações por temporada — ADR 0006)*:
   - `federationId`, `seasonId`, `versionNumber` (`@@unique([seasonId, versionNumber])`), `label`, `platform` (`pc_raw | ps2_psu | ps2_xps | ps2_max`), `status` (`queued | processing | ready | failed`), `storageKey` (`exports/<federationId>/<seasonId>/v<N>.opt.bin`), `sha256`, `changesSummaryJson`, `requestedByUserId`, `createdAt`, `completedAt`. Download entrega o nome de arquivo esperado pelo PES 6 (ex.: `KONAMI-WIN32PES6OPT` no PC).
 
-### 7.1.1 Pendências Técnicas Mapeadas no Storage/Parser Atual
-- **`cacheHit` sem validação de existência do binário:** em `ParseAndStoreOptionFileUseCase`, quando o `sha256` já existe em `option_file_snapshots`, verificar `!existing.storageKey || !(await optionFileBinaryStorage.exists(existing.storageKey))` e regravar o binário recebido se ausente no disco (atualizando `storageKey` quando `null`).
-- **Leitura do binário no storage:** adicionar `read(storageKey): Promise<Uint8Array>` na porta `OptionFileBinaryStorage` e em `LocalOptionFileBinaryStorage` antes de implementar o exporter.
-- **Diretório padrão local (`OPT_STORAGE_DIR`):** padronizar resolução para evitar dependência do `cwd` (hoje `./uploads/opt` resolve em `apps/api/uploads/opt` via Turborepo) e separar arquivos base (`base/`) de futuros artefatos exportados (`exports/<federationId>/<seasonId>/`).
+### 7.1.1 Estado Atual do Storage e Parser Binário (Atualizado no Bloco `2B`)
+- **Parsing fora do event loop (`A03-01`):** `POST /option-file/parse` executa o parser puro em `worker_threads` com semáforo de concorrência (`Pes6OptionFileParserAdapter`) e rate limit dedicado.
+- **`cacheHit` resiliente e versionado (`A03-02`):** `ParseAndStoreOptionFileUseCase` valida a presença do binário em disco (auto-reparo transacional + `audit_log`), trata corridas `P2002` idempotentemente e re-parseia snapshots com `projectionVersion` defasada ou sem `formationsJson`/`growthType`.
+- **Storage atômico e particionado (`A03-07`):** `OptionFileBinaryStorage` expõe `save`, `exists` e `read`; `LocalOptionFileBinaryStorage` exige caminho absoluto em `OPT_STORAGE_DIR` em produção, ancora defaults relativos à raiz de `apps/api`, realiza escrita atômica (`.tmp.<uuid>` + `rename()` com verificação de `sha256` em `EEXIST`) e suporta `base/<sha256>.opt.bin`, `exports/<federationId>/<seasonId>/v<N>.opt.bin` e chaves legadas `<sha256>.opt.bin` com bloqueio de path traversal.
+- **Pendente para a Fase 7 (Onda 10):** tabela `option_file_exports`, Exporter binário puro (`OptMutationPatch`), codec PS2 `.max` (`LZARI` + `CRC32`) e worker BullMQ de exportação.
 
 ### 7.2 Contrato das Portas do Módulo `option-file`
 

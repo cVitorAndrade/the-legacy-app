@@ -143,6 +143,7 @@ describe('PrismaOptionFileSnapshotMapper', () => {
       platform: 'pc_raw',
       storageKey: null,
       containerMeta: null,
+      projectionVersion: 1,
       isOfficialTemplate: false,
       isDefaultTemplate: false,
       clubsCount: 0,
@@ -182,6 +183,65 @@ describe('PrismaOptionFileSnapshotMapper', () => {
       PrismaOptionFileSnapshotMapper.toDomain({
         ...validRaw,
         containerMeta: ['bad-array'],
+      }),
+    ).toThrow(OptParseError);
+  });
+
+  it('OPT-VAL-01 / A03-12: toCatalogProjection mapeia projeção leve sem squads/formations e rejeita plataforma ou JSON corrompidos', () => {
+    const validCatalogRow = {
+      id: 'snap-proj-1',
+      sha256: validSha,
+      name: 'PES 6 Vanilla',
+      fileName: 'KONAMI-WIN32PES6OPT',
+      platform: 'pc_raw',
+      projectionVersion: 2,
+      isOfficialTemplate: true,
+      isDefaultTemplate: true,
+      clubsCount: 1,
+      playersCount: 0,
+      clubsJson: [
+        {
+          optClubIndex: 0,
+          name: 'Arsenal',
+          abbreviation: 'ASN',
+          primaryColorHex: '#ff0000',
+          secondaryColorHex: '#ffffff',
+          stadiumIndex: 1,
+          emblemId: 115,
+        },
+      ] as Prisma.JsonValue,
+      playersJson: [] as Prisma.JsonValue,
+      warningsJson: [] as Prisma.JsonValue,
+      uploadedByUserId: 'user-1',
+      createdAt,
+      updatedAt: createdAt,
+    };
+
+    const projection =
+      PrismaOptionFileSnapshotMapper.toCatalogProjection(validCatalogRow);
+    expect(projection.id).toBe('snap-proj-1');
+    expect(projection.projectionVersion).toBe(2);
+    expect(projection.clubs).toHaveLength(1);
+    expect(projection.players).toEqual([]);
+
+    expect(() =>
+      PrismaOptionFileSnapshotMapper.toCatalogProjection({
+        ...validCatalogRow,
+        platform: 'invalid_platform',
+      }),
+    ).toThrow(OptParseError);
+
+    expect(() =>
+      PrismaOptionFileSnapshotMapper.toCatalogProjection({
+        ...validCatalogRow,
+        playersJson: { corrupted: true },
+      }),
+    ).toThrow(OptParseError);
+
+    expect(() =>
+      PrismaOptionFileSnapshotMapper.toCatalogProjection({
+        ...validCatalogRow,
+        warningsJson: 'not-an-array',
       }),
     ).toThrow(OptParseError);
   });

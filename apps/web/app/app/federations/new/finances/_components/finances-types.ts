@@ -149,7 +149,7 @@ export type WizardClubContext = {
   id: string;
   name: string;
   abbreviation: string;
-  logoUrl: string;
+  logoUrl?: string;
 };
 
 export type FinanceSectionId =

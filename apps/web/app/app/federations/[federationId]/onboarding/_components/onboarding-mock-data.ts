@@ -491,7 +491,7 @@ export function buildOnboardingScenarioFromCatalogFederation(
         id: club.id,
         name: club.name,
         abbreviation: club.abbreviation,
-        logoUrl: club.logoUrl,
+        logoUrl: club.logoUrl ?? "",
         divisionId: division.id,
         divisionName: division.name,
         divisionLevel: division.divisionLevel,

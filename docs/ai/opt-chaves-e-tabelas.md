@@ -221,3 +221,19 @@ export const PES6_FORMATION_PRESETS: Record<string, readonly number[]> = {
   '5-3-2 C': [9, 72, 9, 52, 9, 32, 12, 87, 12, 17, 26, 77, 26, 52, 26, 27, 43, 66, 43, 38, 0, 7, 3, 1, 9, 8, 21, 19, 17, 40, 36],
 };
 ```
+
+---
+
+## 6. Tabela Oficial de Decodificação de `growthType` (byte `86`, `A03-05`, `TRN-AGE-01`)
+
+> Fonte única de verdade em código: [`packages/contracts/src/pes6/growth-type.ts`](../../packages/contracts/src/pes6/growth-type.ts) (`decodePes6GrowthType`).
+> Verificada contra `COFPES-OF-Editor-6` (`PlayerAttributeGrowthType`). Códigos fora das listas conhecidas (ex.: patches comunitários customizados) ou `null`/`undefined` caem de forma segura em **`standard`** (*Padrão*) com `isKnownCode = false`, sem jamais falhar o parse.
+
+| Curva (`curveId`) | Rótulo pt-BR | Curva Etária (`TRN-AGE-01`) | Duradoura? | Códigos Byte `86` (`0..255`) |
+| --- | --- | :---: | :---: | --- |
+| `early` | Precoce | `early` | Não | `9, 49, 105, 118, 123, 124, 126, 128, 130, 141, 146, 149, 154, 164, 166, 168, 170, 174, 175, 176, 178, 188, 190, 210, 212, 244, 248` |
+| `early_lasting` | Precoce / Duradoura | `early` | Sim | `25, 51, 67, 70, 82, 88, 89, 107, 121, 127, 136, 142, 148, 161, 172, 173, 189, 193, 202, 204, 242, 247` |
+| `standard` | Padrão | `standard` | Não | `0, 1, 3, 4, 6, 12, 16, 18, 19, 20, 26, 28, 29, 30, 31, 40, 42, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 65, 68, 69, 72, 73, 74, 75, 76, 77, 78, 79, 80, 83, 84, 85, 87, 94, 95, 97, 100, 101, 104, 106, 112, 114, 115, 116, 119, 120, 122, 125, 132, 139, 144, 145, 147, 150, 152, 153, 155, 159, 162, 165, 169, 177, 179, 180, 181, 183, 187, 192, 194, 198, 200, 201, 203, 208, 221, 234, 243, 245` |
+| `standard_lasting` | Padrão / Duradoura | `standard` | Sim | `5, 7, 11, 13, 14, 15, 23, 32, 34, 36, 38, 47, 48, 81, 91, 92, 96, 99, 108, 110, 113, 129, 131, 135, 138, 143, 151, 160, 182, 186, 191, 195, 196, 211, 216, 223, 237` |
+| `late` | Tardia | `late` | Não | `2, 8, 17, 21, 22, 33, 35, 37, 39, 43, 44, 46, 64, 66, 71, 86, 93, 98, 102, 103, 109, 111, 117, 133, 137, 140, 156, 157, 163, 171, 184, 185, 199, 206, 207, 209, 215, 217, 218, 225, 232, 233, 252` |
+| `late_lasting` | Tardia / Duradoura | `late` | Sim | `10, 24, 41, 90, 134, 167, 197, 205, 228` |

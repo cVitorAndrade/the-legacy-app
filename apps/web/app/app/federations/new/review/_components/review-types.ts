@@ -4,7 +4,6 @@ import {
   type ClubAssignmentPolicy,
 } from "../../../_shared/club-assignment";
 import {
-  getDefaultSelectedPlayerIds,
   selectDefaultCatalogClubIds,
   selectDefaultCatalogPlayerIds,
 } from "../../_shared/default-player-pool";
@@ -325,7 +324,7 @@ export function createDefaultStep1Snapshot(
     optFileName: null,
     positionCounts: { ...INITIAL_POSITION_COUNTS },
     selectedClubIds: [...INITIAL_SELECTED_CLUB_IDS],
-    selectedPlayerIds: getDefaultSelectedPlayerIds(allPlayers),
+    selectedPlayerIds: selectDefaultCatalogPlayerIds(allPlayers),
     overallRules: INITIAL_OVERALL_RULES.map((rule) => ({
       ...rule,
       range: { ...rule.range },
@@ -447,7 +446,12 @@ export function buildDraftSetupContext(
   return {
     optFileName: snapshot.step1.optFileName,
     positionCounts: snapshot.step1.positionCounts,
-    selectedClubs: catalogClubs.filter((club) => clubSet.has(club.id)),
+    selectedClubs: catalogClubs
+      .filter((club) => clubSet.has(club.id))
+      .map((club) => ({
+        ...club,
+        logoUrl: club.logoUrl ?? "",
+      })),
     selectedPlayers: allPlayers.filter((player) => playerSet.has(player.id)),
     overallRules: snapshot.step1.overallRules,
     preAllocatedPlayers: snapshot.step1.preAllocatedPlayers,
