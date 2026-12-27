@@ -28,17 +28,21 @@ const Drawer = ({
    */
   position?: "left" | "top" | "right" | "bottom";
   children: React.ReactNode;
-}) => (
-  <DrawerPositionContext.Provider value={position}>
-    <DrawerPrimitive.Root
-      shouldScaleBackground={shouldScaleBackground}
-      direction={position}
-      {...props}
-    >
-      {children}
-    </DrawerPrimitive.Root>
-  </DrawerPositionContext.Provider>
-);
+}) => {
+  // Descartado propositalmente para que `position` seja a única fonte da direção do drawer.
+  void direction;
+  return (
+    <DrawerPositionContext.Provider value={position}>
+      <DrawerPrimitive.Root
+        shouldScaleBackground={shouldScaleBackground}
+        direction={position}
+        {...props}
+      >
+        {children}
+      </DrawerPrimitive.Root>
+    </DrawerPositionContext.Provider>
+  );
+};
 Drawer.displayName = "Drawer";
 
 const DrawerTrigger = DrawerPrimitive.Trigger;

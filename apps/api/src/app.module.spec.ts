@@ -1,6 +1,7 @@
 import { Test } from '@nestjs/testing';
-import { AppModule } from './app.module';
 import { AuthController } from './modules/auth/infrastructure/http/controllers/auth.controller';
+import { HealthController } from './modules/health/infrastructure/http/controllers/health.controller';
+import { CheckHealthUseCase } from './modules/health/application/use-cases/check-health/check-health.use-case';
 import { RecordAuditLogUseCase } from './modules/audit/application/use-cases/record-audit-log/record-audit-log.use-case';
 import { ListFederationAuditLogsUseCase } from './modules/audit/application/use-cases/list-federation-audit-logs/list-federation-audit-logs.use-case';
 import { EnqueueOutboxEventUseCase } from './modules/outbox/application/use-cases/enqueue-outbox-event/enqueue-outbox-event.use-case';
@@ -31,6 +32,7 @@ describe('AppModule', () => {
       ACCESS_TOKEN_EXPIRES_IN_MS: '900000',
       REFRESH_TOKEN_EXPIRES_IN_MS: '604800000',
       WEB_URL: 'http://localhost:3000',
+      REDIS_URL: '',
     };
   });
 
@@ -39,6 +41,10 @@ describe('AppModule', () => {
   });
 
   it('compila o grafo raiz completo da aplicação com módulos da Fase 1 e PrismaFederationAccessChecker real', async () => {
+    // Carregamento sob demanda após beforeEach garantir process.env determinístico (AppModule chama EnvModule.forRoot() no load)
+    const { AppModule } = jest.requireActual<{
+      AppModule: new () => unknown;
+    }>('./app.module');
     const prismaStub = { $connect: jest.fn() };
 
     const moduleRef = await Test.createTestingModule({
@@ -51,6 +57,10 @@ describe('AppModule', () => {
       .compile();
 
     expect(moduleRef.get(AuthController)).toBeInstanceOf(AuthController);
+    expect(moduleRef.get(HealthController)).toBeInstanceOf(HealthController);
+    expect(moduleRef.get(CheckHealthUseCase)).toBeInstanceOf(
+      CheckHealthUseCase,
+    );
     expect(moduleRef.get(OptionFileController)).toBeInstanceOf(
       OptionFileController,
     );
@@ -73,6 +83,7 @@ describe('AppModule', () => {
     expect(moduleRef.get(Clock)).toBeDefined();
     expect(moduleRef.get(Random)).toBeDefined();
     expect(moduleRef.get(EnvConfig)).toBeDefined();
+    expect(moduleRef.get(EnvConfig).getAppPort()).toBe(3999);
     expect(moduleRef.get(TransactionManagerService)).toBeDefined();
     expect(moduleRef.get(JwtAuthGuard)).toBeInstanceOf(JwtAuthGuard);
     expect(moduleRef.get(FederationRoleGuard)).toBeInstanceOf(

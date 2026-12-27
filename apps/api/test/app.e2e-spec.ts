@@ -3,6 +3,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import { Test, TestingModule } from '@nestjs/testing';
 import request from 'supertest';
 import { AppModule } from './../src/app.module';
+import { DatabaseHealthIndicator } from './../src/modules/health/domain/protocols/database-health-indicator.protocol';
 import { PrismaService } from './../src/shared/infrastructure/database/prisma/prisma.service';
 import { EnvConfig } from './../src/shared/infrastructure/env/protocols/env-config.protocol';
 import { configureHttpApp } from './../src/shared/infrastructure/http/configure-http-app';
@@ -66,6 +67,58 @@ describe('Auth & Security Foundation (e2e)', () => {
     }
     await app.close();
     process.env.NODE_ENV = originalNodeEnv;
+  });
+
+  it('GET /health é público, responde 200 com PostgreSQL/Redis saudáveis e não vaza detalhes internos', async () => {
+    const response = await request(app.getHttpServer())
+      .get('/health')
+      .expect(200);
+
+    expect(response.headers['cache-control']).toBe('no-store');
+    expect(response.body).toEqual({
+      status: 'ok',
+      timestamp: expect.any(String) as string,
+      checks: {
+        database: 'up',
+        redis: expect.stringMatching(/^(up|not_configured)$/) as string,
+      },
+    });
+    expect(
+      Object.keys(response.body as Record<string, unknown>).sort(),
+    ).toEqual(['checks', 'status', 'timestamp']);
+  });
+
+  it('GET /health responde 503 SERVICE_UNAVAILABLE com correlationId e sem detalhes internos quando PostgreSQL falha', async () => {
+    const dbIndicator = app.get(DatabaseHealthIndicator);
+    const checkSpy = jest
+      .spyOn(dbIndicator, 'check')
+      .mockRejectedValueOnce(new Error('ECONNREFUSED postgresql://secret'));
+
+    try {
+      const response = await request(app.getHttpServer())
+        .get('/health')
+        .set('x-correlation-id', `e2e-health-503-${runSuffix}`)
+        .expect(503);
+
+      expect(response.headers['cache-control']).toBe('no-store');
+      expect(response.headers['x-correlation-id']).toBe(
+        `e2e-health-503-${runSuffix}`,
+      );
+      expect(response.body).toMatchObject({
+        statusCode: 503,
+        error: 'Service Unavailable',
+        code: 'SERVICE_UNAVAILABLE',
+        correlationId: `e2e-health-503-${runSuffix}`,
+        status: 'error',
+        checks: {
+          database: 'down',
+        },
+      });
+      expect(JSON.stringify(response.body)).not.toContain('ECONNREFUSED');
+      expect(JSON.stringify(response.body)).not.toContain('secret');
+    } finally {
+      checkSpy.mockRestore();
+    }
   });
 
   it('GET /auth/me rejeita requisição sem Bearer token com 401 UNAUTHENTICATED, propaga x-correlation-id e headers helmet', async () => {

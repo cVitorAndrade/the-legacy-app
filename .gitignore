@@ -23,6 +23,7 @@ docker-data/
 .env
 .env.*
 !.env.example
+!.env.prod.example
 
 # 🧪 Testes
 coverage/
