@@ -1,7 +1,9 @@
 # ADR 0003 — Modelo Multi-Temporada, Clubes Permanentes, `.opt` Fixo na Federação e Evolução Híbrida de Atletas
 
-- **Status:** Aceito
+- **Status:** Aceito *(parcialmente retificado em `A08`/`A10`/`A14`/`A19` — ver nota abaixo)*
 - **Data:** 2026-12-13
+
+> **Nota de Retificação (`A08`/`A10`/`A14`/`A19`, Premissas #16, #18, #22 e #27):** (1) Treinos no CT, envelhecimento/declínio (`growthType`) e aposentadoria foram unificados em um **toggle único mestre** (`trainingEnabled` — `TRN-AGE-01`), executando envelhecimento/aposentadoria `1×`/temporada na virada (`CloseSeason → StartNextSeason`) com atletas aposentados retornando **sempre para a Pool do Admin** (sem "Draft de Novatos" no MVP); (2) nos `CHECK`s monetários, `financial_ledger_entries.amount > 0` (`FIN-LED-03`), lances de Leilão de Abertura exigem `>= 1` (`DRF-FIN-01`), vendas diretas/agentes livres permitem `>= 0` (`FIN-VAL-01`) e `accountingBalance` pode ficar negativo por débitos compulsórios (`FIN-CAP-01`).
 
 ## Contexto
 

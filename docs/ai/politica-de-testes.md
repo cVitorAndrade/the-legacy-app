@@ -44,7 +44,7 @@ Ao criar ou alterar qualquer arquivo em `apps/api/src/`, os testes correspondent
 | **Mapper Prisma** (`infrastructure/database/prisma/mappers/prisma-*.mapper.ts`) | `*.mapper.spec.ts` | Conversão `toPersistence`, `toDomain` e round-trip completo; tratamento de campos `null` / `Prisma.DbNull`; validação/rejeição de dados corrompidos ou inesperados do banco (enums/JSON inválidos). |
 | **Repositório Prisma** (`infrastructure/database/prisma/repositories/prisma-*.repository.ts`) | `*.repository.spec.ts` | Filtros obrigatórios (`federationId`, chaves compostas, `revokedAt: null`), ordenação e limites (`orderBy`, `take`), retorno `null` quando registro não existe, atualização restrita às colunas esperadas, delegação pelo mapper. |
 | **DTO HTTP** (`infrastructure/http/dtos/*-request.dto.ts`) | `*.dto.spec.ts` | Validação real com `class-validator` + `class-transformer` nos limites exatos (`min - 1`, `min`, `max`, `max + 1`), formatos inválidos, campos obrigatórios vazios e tipos incorretos. |
-| **Controller HTTP** (`infrastructure/http/controllers/*.controller.ts`) | `*.controller.spec.ts` | Delegação limpa ao Use Case (sem regra de negócio), fallback de headers/cookies ausentes ou malformados, flags de cookie (`httpOnly`, `sameSite: 'strict'`, `secure` em `development` vs `production`), projeção segura da resposta (nunca retornar `rawRefreshToken` ou `password` no JSON). |
+| **Controller HTTP** (`infrastructure/http/controllers/*.controller.ts`) | `*.controller.spec.ts` | Delegação limpa ao Use Case (sem regra de negócio), fallback de headers/cookies ausentes ou malformados, flags de cookie (`httpOnly`, `sameSite` vindo de `COOKIE_SAME_SITE` [default `'lax'`, `ADR 0007`], `secure` em `development` vs `production`), projeção segura da resposta (nunca retornar `rawRefreshToken`, `password` ou `passwordHash` no JSON). |
 | **Guards, Filters e Decorators** (`shared/infrastructure/http/**`) | `*.spec.ts` | Rotas públicas vs autenticadas, rejeição de tokens expirados/malformados/incompletos, isolamento multi-tenant (`params.federationId`, nunca confiar em `body`), RBAC por papel, modo fail-closed, mapeamento de todos os `ErrorKind` para HTTP status. |
 | **Módulo NestJS** (`*.module.ts`) | `*.module.spec.ts` | Compilação real com `Test.createTestingModule` (usando stubs para `PrismaService` e `EnvConfig` sem depender de banco ou `.env`), garantindo que todos os tokens abstratos (`abstract class`), fábricas (`useFactory`), controllers, guards e exports resolvem para as classes corretas. |
 | **Adapters de Infraestrutura** (`shared/infrastructure/**`) | `*.spec.ts` | Comportamento real do adaptador (hash Argon2, SHA-256 com vetor conhecido, JWT HS256 rejeitando `alg: none`/expirado/adulterado, `envSchema` Zod com coerção e campos ausentes, `CryptoRandomAdapter` com seed determinística e limites, `SystemClockAdapter`, `PrismaTransactionManagerService`, proxy do `DatabaseModule`). |
@@ -62,10 +62,10 @@ Antes de encerrar os testes de qualquer funcionalidade, verifique sistematicamen
 2. **Entradas inválidas e malformadas**:
    - Strings vazias `""`, apenas espaços `"   "`, `null`, `undefined`, tipos inesperados em runtime (ex.: objeto ou array no cookie ou `req.params`).
 3. **Segurança e Privacidade**:
-   - Nenhum retorno expõe `password`, `tokenHash` ou segredos.
+   - Nenhum retorno expõe `password`, `passwordHash`, `tokenHash` ou segredos.
    - Falhas de login não diferenciam "usuário inexistente", "senha incorreta" ou "conta suspensa" (anti-enumeração).
    - Tokens JWT rejeitam `alg: none`, assinatura adulterada, segredo errado, expiração e claims faltantes/em branco.
-   - Cookies de autenticação usam `httpOnly: true`, `sameSite: 'strict'` e `secure: true` em `production`.
+   - Cookies de autenticação usam `httpOnly: true`, `sameSite` parametrizado via `COOKIE_SAME_SITE` (default `'lax'`, `ADR 0007`) e `secure: true` em `production`.
 4. **Isolamento Multi-Tenant (`federationId`)**:
    - Usuário autenticado sem vínculo na federação recebe `404` (`FederationNotFoundOrForbiddenError`, `code: 'FEDERATION_NOT_FOUND'`), nunca `403` ou dados da federação.
    - `federationId` vem exclusivamente da rota/contexto autenticado, nunca do `body`.

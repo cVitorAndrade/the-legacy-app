@@ -15,8 +15,8 @@ description: "Invariantes globais de arquitetura, segurança, isolamento multi-t
    - Apenas `apps/api` (via repositórios em `infrastructure/database/prisma/`) acessa o `@repo/database`.
    - `apps/web` **nunca** importa `@repo/database` nem acessa o banco diretamente; toda comunicação ocorre via HTTP/WebSockets com `apps/api`.
 4. **Segurança & Credenciais:**
-   - Nunca exponha hashes de senha (`user.password`), hashes de refresh token (`tokenHash`) ou segredos de JWT nos retornos de Use Cases ou respostas HTTP.
-   - O `refresh_token` trafega exclusivamente em cookie `httpOnly`, `sameSite: 'strict'`, `secure` em produção.
+   - Nunca exponha hashes de senha (`user.password`, `identities.passwordHash`), hashes de refresh token (`tokenHash`) ou segredos de JWT nos retornos de Use Cases ou respostas HTTP.
+   - O `refresh_token` trafega exclusivamente em cookie `httpOnly`, `sameSite: 'lax'` (parametrizado via `COOKIE_SAME_SITE`, default `lax` conforme `ADR 0007` para não quebrar links externos `/app/federations/join/[code]`), `secure` em produção.
    - Nunca leia variáveis de ambiente diretamente sem validação; use o schema Zod do `EnvModule` no backend.
 5. **Qualidade & Tipagem:**
    - Não introduza `console.log` em código de produção.

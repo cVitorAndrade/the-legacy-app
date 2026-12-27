@@ -35,7 +35,7 @@ paths:
 ## Segurança do upload
 
 - Trate o arquivo como **não confiável**: limite de tamanho, validação antes de processar, sem path traversal e sem `eval`.
-- Parsing e exportação pesados fora do event loop HTTP via worker **BullMQ** (sobre Redis).
+- Parsing de upload (`POST /option-file/parse`) fora do event loop HTTP via **`worker_threads`** (com rate limit e limite de concorrência — `A03` Decisão #3); **exportação `.opt` assíncrona** (`option_file_exports`, Fase 7) via worker **BullMQ** (sobre Redis).
 
 ## Testes
 

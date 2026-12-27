@@ -1,7 +1,9 @@
 # ADR 0002 — Modelagem de Competições por Fases (`Competition` → `CompetitionStage`)
 
-- **Status:** Aceito
+- **Status:** Aceito *(parcialmente retificado em `A05`/`A06` — ver nota abaixo)*
 - **Data:** 2026-12-06
+
+> **Nota de Retificação (`A05`/`A06`, Premissas #1, #13 e #14):** não existem playoffs de acesso, descenso/permanência nem *"Playoffs da Copa"* (`promotionPlayoffSlots`/`relegationPlayoffSlots` removidos — `CMP-ZON-01`). O formato `points_knockout` permanece como competição em 2 fases (*1ª Fase Classificatória* + *2ª Fase Mata-Mata Final*, sem usar o termo "playoff"), exigindo `clubsCount >= 4` e `qualifiers <= clubsCount` potência de 2.
 
 ## Contexto
 

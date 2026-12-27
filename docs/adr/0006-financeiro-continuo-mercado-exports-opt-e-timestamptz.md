@@ -1,7 +1,9 @@
 # ADR 0006 — Ledger Contínuo sem Reset, Mercado de Propostas/Trocas sem Multa Rescisória, Exports Versionados de `.opt`, `@db.Timestamptz(3)` e Soft-Delete de Usuários
 
-- **Status:** Aceito
+- **Status:** Aceito *(complementado em `A08`/`A10`/`A14`/`A15`/`A19`/`T00` — ver nota abaixo)*
 - **Data:** 2026-12-13
+
+> **Nota de Atualização (`A08`/`A10`/`A14`/`A15`/`A19`/`T00`, Premissas #16, #18, #22, #23, #27 e #29):** (1) no ledger, `idempotencyKey` tem unicidade escopada por tenant (`@@unique([federationId, idempotencyKey])`, `FIN-LED-04`), teto de segurança `<= 1_000_000_000_000`/lançamento e `|saldo| <= Number.MAX_SAFE_INTEGER` (`FIN-LED-03`), estorno manual restrito a lançamentos unilaterais (`FIN-LED-02`), categoria `balance_cap_adjustment` na virada (`FIN-ROL-01`) e multa de W.O. em `fine` (`MAT-WO-01`); (2) no mercado, mantidos os 3 regimes (`always_open | fixed_windows | closed`) com **Janela de Emergência nativa** exclusiva de `owner`/`admin` em `/market`, `surplusPolicy` simplificado para `free_agents | admin_pool`, arquitetura de 4 abas e reserva virtual de vaga (`<= 32` e `maxIncomingPerWindow`, `AUC-BID-04`).
 
 ## Contexto
 
