@@ -1,7 +1,7 @@
 import type { Stats } from 'fs';
 import { OPT_MAX_UPLOAD_BYTES } from 'src/modules/option-file/domain/constants/opt-limits.constants';
 import { OptionFileSnapshot } from 'src/modules/option-file/domain/entities/option-file-snapshot.entity';
-import { runImportOptTemplateCli } from './import-opt-template.cli';
+import { runImportOptTemplateCli } from './import-opt-template.runner';
 
 describe('runImportOptTemplateCli', () => {
   it('A03-13 [regressão CI sem .env]: carrega e executa sem depender de .env nem variáveis de ambiente quando createUseCase é injetado', () => {
@@ -12,6 +12,7 @@ describe('runImportOptTemplateCli', () => {
 
   it('A03-13: valida stat() antes de chamar readFile e bloqueia diretório, arquivo vazio ou > 5 MB', async () => {
     const readFileMock = jest.fn();
+    const createUseCaseMock = jest.fn();
 
     await expect(
       runImportOptTemplateCli(['--file', 'dir-path'], {
@@ -20,9 +21,11 @@ describe('runImportOptTemplateCli', () => {
           size: 100,
         } as unknown as Stats),
         readFileContent: readFileMock,
+        createUseCase: createUseCaseMock,
       }),
     ).rejects.toThrow('arquivo regular');
     expect(readFileMock).not.toHaveBeenCalled();
+    expect(createUseCaseMock).not.toHaveBeenCalled();
 
     await expect(
       runImportOptTemplateCli(['--file', 'empty.opt'], {
@@ -31,9 +34,11 @@ describe('runImportOptTemplateCli', () => {
           size: 0,
         } as unknown as Stats),
         readFileContent: readFileMock,
+        createUseCase: createUseCaseMock,
       }),
     ).rejects.toThrow('vazio');
     expect(readFileMock).not.toHaveBeenCalled();
+    expect(createUseCaseMock).not.toHaveBeenCalled();
 
     await expect(
       runImportOptTemplateCli(['--file', 'giant.opt'], {
@@ -42,9 +47,11 @@ describe('runImportOptTemplateCli', () => {
           size: OPT_MAX_UPLOAD_BYTES + 1,
         } as unknown as Stats),
         readFileContent: readFileMock,
+        createUseCase: createUseCaseMock,
       }),
     ).rejects.toThrow('tamanho máximo');
     expect(readFileMock).not.toHaveBeenCalled();
+    expect(createUseCaseMock).not.toHaveBeenCalled();
   });
 
   it('A03-13: executa importação com sucesso, imprime JSON de resumo e fecha contexto NestJS', async () => {

@@ -40,6 +40,6 @@ A obrigatoriedade e a matriz de cobertura estão em `docs/ai/politica-de-testes.
 ## Higiene
 
 - Testes isolados: nenhum estado compartilhado entre `it`; `beforeEach` recria fakes.
-- Determinísticos: proibido depender de horário, fuso da máquina, ordem de execução, rede ou `.env` local. Em `apps/api`, `jest.unit.setup.js` ativa `THE_LEGACY_DISABLE_ENV_FILE=1` e limpa variáveis de aplicação do `process.env` para manter paridade estrita com o CI; jamais importe `AppModule` estaticamente no topo de CLIs/helpers testáveis ou de `*.spec.ts` (use import dinâmico sob demanda ou `jest.requireActual` após popular `process.env`).
+- Determinísticos: proibido depender de horário, fuso da máquina, ordem de execução, rede ou `.env` local. Em `apps/api`, `jest.unit.setup.js` ativa `THE_LEGACY_DISABLE_ENV_FILE=1` e limpa variáveis de aplicação do `process.env` para manter paridade estrita com o CI; jamais importe `AppModule` em runners testáveis ou estaticamente no topo de `*.spec.ts` (mantenha `AppModule` apenas no entrypoint `main.ts`/`*.cli.ts`, ou use `jest.requireActual` após popular `process.env`).
 - Teste que falha intermitentemente é bug: corrija a causa, não repita a execução.
 - Bug corrigido = teste de regressão que falha sem a correção (`'<ID> [regressão #N]: ...'`).
