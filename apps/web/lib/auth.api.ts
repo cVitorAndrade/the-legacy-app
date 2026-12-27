@@ -1,13 +1,23 @@
 import axios from "axios";
+import type { AuthUserRole } from "../store/auth.store";
+
+export const AUTH_REQUEST_TIMEOUT_MS = 10_000;
 
 export interface AuthResponse {
   accessToken: string;
-  user: { id: string; email: string; name: string; username: string };
+  user: {
+    id: string;
+    email: string;
+    name: string;
+    username: string;
+    role: AuthUserRole;
+  };
 }
 
-const authBase = axios.create({
+export const authBase = axios.create({
   baseURL: process.env.NEXT_PUBLIC_API_URL,
   withCredentials: true,
+  timeout: AUTH_REQUEST_TIMEOUT_MS,
 });
 
 export const authApi = {
@@ -20,9 +30,6 @@ export const authApi = {
 
   login: (data: { email: string; password: string }) =>
     authBase.post<AuthResponse>("/auth/login", data).then((r) => r.data),
-
-  refresh: () =>
-    authBase.post<{ accessToken: string }>("/auth/refresh").then((r) => r.data),
 
   logout: () => authBase.post("/auth/logout").then((r) => r.data),
 };

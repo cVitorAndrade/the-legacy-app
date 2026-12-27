@@ -61,7 +61,7 @@ apps/web/
    - **Proibido** importar via caminho relativo atravessando pacotes (ex.: `../../../../packages/ui/dist/...`).
 6. **Autenticação & Sessão:**
    - O cookie `refresh_token` (`httpOnly`) é gerenciado pela API e verificado no servidor pelo `proxy.ts` para redirecionar rotas `/app/*` (protegidas) e `/login` ou `/signup` (guest-only).
-   - O `accessToken` JWT vive apenas em memória na store Zustand (`useAuthStore` em `store/auth.store.ts`), hidratado no boot pelo `AuthProvider` via `authApi.refresh()`.
+   - O `accessToken` JWT vive apenas em memória na store Zustand (`useAuthStore` em `store/auth.store.ts`), hidratado em rotas protegidas pelo `AuthProvider` via `refreshAccessTokenSingleFlight()` (`lib/api.ts`).
    - Para requisições autenticadas no cliente, use sempre a instância `api` de `lib/api.ts`, que injeta `Authorization: Bearer <token>` e faz refresh single-flight automático em respostas `401`, disparando o evento `auth:session-expired` quando a sessão expira.
 7. **Formulários & Validação:**
    - Use `react-hook-form` + `@hookform/resolvers/zod` + `zod` (v4).

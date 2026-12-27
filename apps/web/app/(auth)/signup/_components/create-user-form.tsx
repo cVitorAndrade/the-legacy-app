@@ -2,59 +2,58 @@
 
 import { zodResolver } from "@hookform/resolvers/zod";
 import { Button } from "@repo/ui/components/ui/button";
+import { Checkbox } from "@repo/ui/components/ui/checkbox";
 import { Input } from "@repo/ui/components/ui/input";
 import { Label } from "@repo/ui/components/ui/label";
-import { Checkbox } from "@repo/ui/components/ui/checkbox";
-import { AtSign, Key, Lock, Mail, UserSquare } from "lucide-react";
+import {
+  AlertCircle,
+  AtSign,
+  Key,
+  Loader2,
+  Lock,
+  Mail,
+  UserSquare,
+} from "lucide-react";
 import Link from "next/link";
+import { useRef, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
-import z from "zod";
-import { useAuthActions } from "../../../../hooks/use-auth-actions";
-import { useState } from "react";
-import { isAxiosError } from "axios";
+import {
+  buildAuthPageHref,
+  useAuthActions,
+} from "../../../../hooks/use-auth-actions";
+import {
+  createUserFormSchema,
+  mapRegisterError,
+  type CreateUserFormValues,
+  type RegisterServerField,
+} from "../../../../lib/auth-form-errors";
+import {
+  AuthFormFooter,
+  AuthSocialButtons,
+} from "../../_components/auth-social-buttons";
 
-const createUserSchema = z
-  .object({
-    name: z
-      .string("O nome é obrigatório.")
-      .min(4, "O nome deve ter no mínimo 4 caracteres"),
+const NAME_INPUT_ID = "signup-name";
+const NAME_ERROR_ID = "signup-name-error";
+const EMAIL_INPUT_ID = "signup-email";
+const EMAIL_ERROR_ID = "signup-email-error";
+const USERNAME_INPUT_ID = "signup-username";
+const USERNAME_ERROR_ID = "signup-username-error";
+const PASSWORD_INPUT_ID = "signup-password";
+const PASSWORD_ERROR_ID = "signup-password-error";
+const MATCH_PASSWORD_INPUT_ID = "signup-match-password";
+const MATCH_PASSWORD_ERROR_ID = "signup-match-password-error";
+const TERMS_INPUT_ID = "signup-terms";
+const TERMS_ERROR_ID = "signup-terms-error";
 
-    email: z
-      .email("Endereço de e-mail inválido.")
-      .min(1, "O e-mail não pode estar vazio."),
+export function CreateUserForm() {
+  const { register: registerAction, rawRedirect } = useAuthActions();
+  const [formError, setFormError] = useState<string | null>(null);
+  const submittingRef = useRef(false);
 
-    username: z
-      .string("O nome de usuário é obrigatório.")
-      .min(4, "O nome de usuário deve ter no mínimo 4 caracteres.")
-      .max(64, "O nome de usuário deve ter no máximo 64 caracteres."),
-
-    password: z
-      .string("A senha é obrigatória.")
-      .min(8, "A senha deve ter no mínimo 8 caracteres.")
-      .max(64, "A senha deve ter no máximo 64 caracteres."),
-
-    matchPassword: z
-      .string("A confirmação de senha é obrigatória.")
-      .min(1, "A confirmação de senha não pode estar vazia."),
-    acceptedTermsAndPrivacyPolicy: z.boolean().refine((val) => val === true, {
-      error:
-        "Você precisa aceitar os Termos de Uso e a Política de Privacidade.",
-    }),
-  })
-  .refine((data) => data.password === data.matchPassword, {
-    message: "As senhas não coincidem.",
-    path: ["matchPassword"],
-  });
-
-type createUserSchemaType = z.infer<typeof createUserSchema>;
-
-export default function CreateUserForm() {
-  const { register: registerAction } = useAuthActions();
-  const [error, setError] = useState<string | null>(null);
-
-  const createUserForm = useForm<createUserSchemaType>({
-    resolver: zodResolver(createUserSchema),
-    mode: "onChange",
+  const createUserForm = useForm<CreateUserFormValues>({
+    resolver: zodResolver(createUserFormSchema),
+    mode: "onBlur",
+    reValidateMode: "onChange",
     defaultValues: {
       name: "",
       username: "",
@@ -65,53 +64,87 @@ export default function CreateUserForm() {
     },
   });
 
+  const { isSubmitting, errors } = createUserForm.formState;
+  const loginHref = buildAuthPageHref("/login", rawRedirect);
+
   const onSubmit = async ({
     name,
     email,
     password,
     username,
-  }: createUserSchemaType) => {
-    setError(null);
+  }: CreateUserFormValues) => {
+    if (submittingRef.current) return;
+    submittingRef.current = true;
+    setFormError(null);
 
     try {
       await registerAction({ email, name, password, username });
     } catch (error) {
-      if (isAxiosError(error)) {
-        const status = error.response?.status;
-        if (status === 409) {
-          setError("Email ou username já cadastrado");
-        } else {
-          setError("Erro ao criar conta. Tente novamente.");
+      const mapped = mapRegisterError(error);
+      setFormError(mapped.bannerMessage);
+
+      const fieldsWithErrors = Object.entries(mapped.fieldErrors) as Array<
+        [RegisterServerField, string | undefined]
+      >;
+      let firstInvalidField: RegisterServerField | null = null;
+      for (const [field, message] of fieldsWithErrors) {
+        if (!message) continue;
+        createUserForm.setError(field, { type: "server", message });
+        if (!firstInvalidField) {
+          firstInvalidField = field;
         }
       }
+
+      if (firstInvalidField) {
+        createUserForm.setFocus(firstInvalidField);
+      }
+    } finally {
+      submittingRef.current = false;
     }
   };
 
   return (
-    <div className="w-full max-w-md mx-auto space-y-6">
+    <div className="mx-auto w-full max-w-md space-y-6">
       <div>
-        <h2 className="font-heading font-black text-3xl tracking-tighter uppercase text-foreground mb-2">
+        <h1 className="mb-2 font-heading text-3xl font-black tracking-tighter text-foreground uppercase">
           Inicie Sua Jornada
-        </h2>
-        <p className="text-muted-foreground text-sm font-medium">
-          Registre-se, monte seu esquadrão e prepare-se para disputar o topo do
-          ranking.
+        </h1>
+        <p className="text-sm font-medium text-muted-foreground">
+          Registre-se, monte seu elenco e prepare-se para disputar o topo da
+          federação.
         </p>
       </div>
 
+      {formError ? (
+        <div
+          role="alert"
+          className="flex items-start gap-2.5 rounded-md border border-destructive/40 bg-destructive/10 px-3.5 py-3 text-sm text-destructive"
+        >
+          <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <span>{formError}</span>
+        </div>
+      ) : null}
+
       <form
+        noValidate
         onSubmit={createUserForm.handleSubmit(onSubmit)}
         className="flex flex-col gap-4"
       >
         <div className="flex flex-col gap-4">
           <div className="flex flex-col gap-2">
-            <Label className="text-[10px] font-bold text-muted-foreground tracking-widest block uppercase">
+            <Label
+              htmlFor={NAME_INPUT_ID}
+              className="block text-[10px] font-bold tracking-widest text-muted-foreground uppercase"
+            >
               Nome
             </Label>
 
-            <div className="relative group">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <UserSquare className="w-4 h-4 text-muted-foreground" />
+            <div className="group relative">
+              <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
+                <UserSquare
+                  className="size-4 text-muted-foreground"
+                  aria-hidden="true"
+                />
               </div>
 
               <Controller
@@ -119,32 +152,45 @@ export default function CreateUserForm() {
                 control={createUserForm.control}
                 render={({ field }) => (
                   <Input
-                    className="focus-visible:ring-2 bg-card border-border/50 pr-4 rounded-md h-auto py-3 pl-9 placeholder:text-muted-foreground/50"
-                    placeholder="Castolo Legend"
                     {...field}
+                    id={NAME_INPUT_ID}
+                    type="text"
+                    autoComplete="name"
+                    disabled={isSubmitting}
+                    aria-invalid={Boolean(errors.name)}
+                    aria-describedby={errors.name ? NAME_ERROR_ID : undefined}
+                    className="h-auto rounded-md border-border/50 bg-card py-3 pr-4 pl-9 placeholder:text-muted-foreground/75 focus-visible:ring-2"
+                    placeholder="Castolo Legend"
                   />
                 )}
               />
             </div>
 
-            {createUserForm.formState.errors.name &&
-              createUserForm.formState.errors.name.message && (
-                <div>
-                  <span className="text-xs text-destructive ">
-                    {createUserForm.formState.errors.name.message}
-                  </span>
-                </div>
-              )}
+            {errors.name?.message ? (
+              <p
+                id={NAME_ERROR_ID}
+                aria-live="polite"
+                className="text-xs text-destructive"
+              >
+                {errors.name.message}
+              </p>
+            ) : null}
           </div>
 
           <div className="flex flex-col gap-2">
-            <Label className="text-[10px] font-bold text-muted-foreground tracking-widest block uppercase">
+            <Label
+              htmlFor={EMAIL_INPUT_ID}
+              className="block text-[10px] font-bold tracking-widest text-muted-foreground uppercase"
+            >
               E-mail
             </Label>
 
-            <div className="relative group">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <Mail className="w-4 h-4 text-muted-foreground" />
+            <div className="group relative">
+              <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
+                <Mail
+                  className="size-4 text-muted-foreground"
+                  aria-hidden="true"
+                />
               </div>
 
               <Controller
@@ -152,32 +198,46 @@ export default function CreateUserForm() {
                 control={createUserForm.control}
                 render={({ field }) => (
                   <Input
-                    className="focus-visible:ring-2 bg-card border-border/50 pr-4 rounded-md h-auto py-3 pl-9 placeholder:text-muted-foreground/50"
-                    placeholder="castolo@the-legacy.gg"
                     {...field}
+                    id={EMAIL_INPUT_ID}
+                    type="email"
+                    inputMode="email"
+                    autoComplete="email"
+                    disabled={isSubmitting}
+                    aria-invalid={Boolean(errors.email)}
+                    aria-describedby={errors.email ? EMAIL_ERROR_ID : undefined}
+                    className="h-auto rounded-md border-border/50 bg-card py-3 pr-4 pl-9 placeholder:text-muted-foreground/75 focus-visible:ring-2"
+                    placeholder="castolo@the-legacy.gg"
                   />
                 )}
               />
             </div>
 
-            {createUserForm.formState.errors.email &&
-              createUserForm.formState.errors.email.message && (
-                <div>
-                  <span className="text-xs text-destructive ">
-                    {createUserForm.formState.errors.email.message}
-                  </span>
-                </div>
-              )}
+            {errors.email?.message ? (
+              <p
+                id={EMAIL_ERROR_ID}
+                aria-live="polite"
+                className="text-xs text-destructive"
+              >
+                {errors.email.message}
+              </p>
+            ) : null}
           </div>
 
           <div className="flex flex-col gap-2">
-            <Label className="text-[10px] font-bold text-muted-foreground tracking-widest block uppercase">
+            <Label
+              htmlFor={USERNAME_INPUT_ID}
+              className="block text-[10px] font-bold tracking-widest text-muted-foreground uppercase"
+            >
               Nome de Usuário
             </Label>
 
-            <div className="relative group">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <AtSign className="w-4 h-4 text-muted-foreground" />
+            <div className="group relative">
+              <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
+                <AtSign
+                  className="size-4 text-muted-foreground"
+                  aria-hidden="true"
+                />
               </div>
 
               <Controller
@@ -185,32 +245,47 @@ export default function CreateUserForm() {
                 control={createUserForm.control}
                 render={({ field }) => (
                   <Input
-                    className="focus-visible:ring-2 bg-card border-border/50 pr-4 rounded-md h-auto py-3 pl-9 placeholder:text-muted-foreground/50"
-                    placeholder="castolo_legend"
                     {...field}
+                    id={USERNAME_INPUT_ID}
+                    type="text"
+                    autoComplete="username"
+                    disabled={isSubmitting}
+                    aria-invalid={Boolean(errors.username)}
+                    aria-describedby={
+                      errors.username ? USERNAME_ERROR_ID : undefined
+                    }
+                    className="h-auto rounded-md border-border/50 bg-card py-3 pr-4 pl-9 placeholder:text-muted-foreground/75 focus-visible:ring-2"
+                    placeholder="castolo_legend"
                   />
                 )}
               />
             </div>
 
-            {createUserForm.formState.errors.username &&
-              createUserForm.formState.errors.username.message && (
-                <div>
-                  <span className="text-xs text-destructive ">
-                    {createUserForm.formState.errors.username.message}
-                  </span>
-                </div>
-              )}
+            {errors.username?.message ? (
+              <p
+                id={USERNAME_ERROR_ID}
+                aria-live="polite"
+                className="text-xs text-destructive"
+              >
+                {errors.username.message}
+              </p>
+            ) : null}
           </div>
 
           <div className="flex flex-col gap-2">
-            <Label className="text-[10px] font-bold text-muted-foreground tracking-widest block uppercase">
+            <Label
+              htmlFor={PASSWORD_INPUT_ID}
+              className="block text-[10px] font-bold tracking-widest text-muted-foreground uppercase"
+            >
               Senha
             </Label>
 
-            <div className="relative group">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <Key className="w-4 h-4 text-muted-foreground" />
+            <div className="group relative">
+              <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
+                <Key
+                  className="size-4 text-muted-foreground"
+                  aria-hidden="true"
+                />
               </div>
 
               <Controller
@@ -218,33 +293,47 @@ export default function CreateUserForm() {
                 control={createUserForm.control}
                 render={({ field }) => (
                   <Input
-                    className="focus-visible:ring-2 bg-card border-border/50 pr-4 rounded-md h-auto py-3 pl-9 placeholder:text-muted-foreground/50"
                     {...field}
+                    id={PASSWORD_INPUT_ID}
                     type="password"
+                    autoComplete="new-password"
+                    disabled={isSubmitting}
+                    aria-invalid={Boolean(errors.password)}
+                    aria-describedby={
+                      errors.password ? PASSWORD_ERROR_ID : undefined
+                    }
+                    className="h-auto rounded-md border-border/50 bg-card py-3 pr-4 pl-9 placeholder:text-muted-foreground/75 focus-visible:ring-2"
                     placeholder="••••••••••••"
                   />
                 )}
               />
             </div>
 
-            {createUserForm.formState.errors.password &&
-              createUserForm.formState.errors.password.message && (
-                <div>
-                  <span className="text-xs text-destructive ">
-                    {createUserForm.formState.errors.password.message}
-                  </span>
-                </div>
-              )}
+            {errors.password?.message ? (
+              <p
+                id={PASSWORD_ERROR_ID}
+                aria-live="polite"
+                className="text-xs text-destructive"
+              >
+                {errors.password.message}
+              </p>
+            ) : null}
           </div>
 
           <div className="flex flex-col gap-2">
-            <Label className="text-[10px] font-bold text-muted-foreground tracking-widest block uppercase">
+            <Label
+              htmlFor={MATCH_PASSWORD_INPUT_ID}
+              className="block text-[10px] font-bold tracking-widest text-muted-foreground uppercase"
+            >
               Confirmar Senha
             </Label>
 
-            <div className="relative group">
-              <div className="absolute inset-y-0 left-0 pl-3 flex items-center pointer-events-none">
-                <Lock className="w-4 h-4 text-muted-foreground" />
+            <div className="group relative">
+              <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3">
+                <Lock
+                  className="size-4 text-muted-foreground"
+                  aria-hidden="true"
+                />
               </div>
 
               <Controller
@@ -252,137 +341,128 @@ export default function CreateUserForm() {
                 control={createUserForm.control}
                 render={({ field }) => (
                   <Input
-                    className="focus-visible:ring-2 bg-card border-border/50 pr-4 rounded-md h-auto py-3 pl-9 placeholder:text-muted-foreground/50"
-                    placeholder="••••••••••••"
-                    type="password"
                     {...field}
+                    id={MATCH_PASSWORD_INPUT_ID}
+                    type="password"
+                    autoComplete="new-password"
+                    disabled={isSubmitting}
+                    aria-invalid={Boolean(errors.matchPassword)}
+                    aria-describedby={
+                      errors.matchPassword ? MATCH_PASSWORD_ERROR_ID : undefined
+                    }
+                    className="h-auto rounded-md border-border/50 bg-card py-3 pr-4 pl-9 placeholder:text-muted-foreground/75 focus-visible:ring-2"
+                    placeholder="••••••••••••"
                   />
                 )}
               />
             </div>
 
-            {createUserForm.formState.errors.matchPassword &&
-              createUserForm.formState.errors.matchPassword.message && (
-                <div>
-                  <span className="text-xs text-destructive ">
-                    {createUserForm.formState.errors.matchPassword.message}
-                  </span>
-                </div>
-              )}
+            {errors.matchPassword?.message ? (
+              <p
+                id={MATCH_PASSWORD_ERROR_ID}
+                aria-live="polite"
+                className="text-xs text-destructive"
+              >
+                {errors.matchPassword.message}
+              </p>
+            ) : null}
           </div>
         </div>
 
         <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-3 mt-4">
-            <div className="flex items-center h-5">
+          <div className="mt-4 flex items-center gap-3">
+            <div className="flex h-5 items-center">
               <Controller
                 name="acceptedTermsAndPrivacyPolicy"
                 control={createUserForm.control}
                 render={({ field }) => (
                   <Checkbox
-                    id="terms"
+                    id={TERMS_INPUT_ID}
+                    ref={field.ref}
+                    name={field.name}
                     checked={field.value}
-                    onCheckedChange={field.onChange}
+                    disabled={isSubmitting}
+                    aria-invalid={Boolean(errors.acceptedTermsAndPrivacyPolicy)}
+                    aria-describedby={
+                      errors.acceptedTermsAndPrivacyPolicy
+                        ? TERMS_ERROR_ID
+                        : undefined
+                    }
+                    onBlur={field.onBlur}
+                    onCheckedChange={(checked) =>
+                      field.onChange(checked === true)
+                    }
                   />
                 )}
               />
             </div>
-            <Label className="text-xs text-muted-foreground" htmlFor="terms">
+            <Label
+              className="text-xs text-muted-foreground"
+              htmlFor={TERMS_INPUT_ID}
+            >
               Eu aceito os{" "}
-              <a className="text-primary hover:underline font-bold" href="#">
+              <a
+                className="rounded-xs font-bold text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                href="#"
+              >
                 Termos de Uso
               </a>{" "}
               e{" "}
-              <a className="text-primary hover:underline font-bold" href="#">
+              <a
+                className="rounded-xs font-bold text-primary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                href="#"
+              >
                 Política de Privacidade
               </a>
               .
             </Label>
           </div>
 
-          {createUserForm.formState.errors.acceptedTermsAndPrivacyPolicy &&
-            createUserForm.formState.errors.acceptedTermsAndPrivacyPolicy
-              .message && (
-              <div>
-                <span className="text-xs text-destructive ">
-                  {
-                    createUserForm.formState.errors
-                      .acceptedTermsAndPrivacyPolicy.message
-                  }
-                </span>
-              </div>
-            )}
+          {errors.acceptedTermsAndPrivacyPolicy?.message ? (
+            <p
+              id={TERMS_ERROR_ID}
+              aria-live="polite"
+              className="text-xs text-destructive"
+            >
+              {errors.acceptedTermsAndPrivacyPolicy.message}
+            </p>
+          ) : null}
         </div>
 
-        <Button className="flex w-full items-center justify-center gap-2 px-5 py-2.5 bg-linear-to-br from-[#9cff93] to-[#00fc40] text-[#006413] font-sans font-black text-xs tracking-widest uppercase rounded-md hover:brightness-105 transition-all shadow-[0_0_15px_rgba(0,252,64,0.2)] cursor-pointer">
-          Criar Conta
+        <Button
+          type="submit"
+          disabled={isSubmitting}
+          aria-busy={isSubmitting}
+          className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-primary px-5 py-2.5 font-sans text-xs font-black tracking-widest text-primary-foreground uppercase shadow-md shadow-primary/20 transition-all hover:bg-primary/90 disabled:cursor-not-allowed disabled:opacity-60"
+        >
+          {isSubmitting ? (
+            <>
+              <Loader2 className="size-4 animate-spin" aria-hidden="true" />
+              Criando conta...
+            </>
+          ) : (
+            "Criar Conta"
+          )}
         </Button>
       </form>
 
-      <div className="relative flex items-center py-2">
-        <div className="grow border-t border-border/50"></div>
-        <span className="shrink-0 mx-4 text-muted-foreground text-[10px] uppercase tracking-widest font-bold">
-          Ou Cadastre-se via
-        </span>
-        <div className="grow border-t border-border/50"></div>
-      </div>
+      <AuthSocialButtons
+        dividerLabel="Ou Cadastre-se via"
+        actionPrefix="Cadastro"
+      />
 
-      <div className="grid grid-cols-2 gap-4">
-        <button
-          className="flex items-center justify-center gap-2 bg-card border border-border/50 py-3 rounded-md hover:brightness-70 transition-all  cursor-pointer text-sm font-medium text-foreground"
-          type="button"
-        >
-          <svg
-            aria-hidden="true"
-            className="w-5 h-5 text-[#5865F2]"
-            fill="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path d="M20.317 4.3698a19.7913 19.7913 0 00-4.8851-1.5152.0741.0741 0 00-.0785.0371c-.211.3753-.4447.8648-.6083 1.2495-1.8447-.2762-3.68-.2762-5.4868 0-.1636-.3933-.4058-.8742-.6177-1.2495a.077.077 0 00-.0785-.037 19.7363 19.7363 0 00-4.8852 1.515.0699.0699 0 00-.0321.0277C.5334 9.0458-.319 13.5799.0992 18.0578a.0824.0824 0 00.0312.0561c2.0528 1.5076 4.0413 2.4228 5.9929 3.0294a.0777.0777 0 00.0842-.0276c.4616-.6304.8731-1.2952 1.226-1.9942a.076.076 0 00-.0416-.1057c-.6528-.2476-1.2743-.5495-1.8722-.8923a.077.077 0 01-.0076-.1277c.1258-.0943.2517-.1923.3718-.2914a.0743.0743 0 01.0776-.0105c3.9278 1.7933 8.18 1.7933 12.0614 0a.0739.0739 0 01.0785.0095c.1202.099.246.1981.3728.2924a.077.077 0 01-.0066.1276 12.2986 12.2986 0 01-1.873.8914.0766.0766 0 00-.0407.1067c.3604.698.7719 1.3628 1.225 1.9932a.076.076 0 00.0842.0286c1.961-.6067 3.9495-1.5219 6.0023-3.0294a.077.077 0 00.0313-.0552c.5004-5.177-.8382-9.6739-3.5485-13.6604a.061.061 0 00-.0312-.0286zM8.02 15.3312c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9555-2.4189 2.157-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.9555 2.4189-2.1569 2.4189zm7.9748 0c-1.1825 0-2.1569-1.0857-2.1569-2.419 0-1.3332.9554-2.4189 2.1569-2.4189 1.2108 0 2.1757 1.0952 2.1568 2.419 0 1.3332-.946 2.4189-2.1568 2.4189z"></path>
-          </svg>
-          Discord
-        </button>
-        <button
-          className="flex items-center justify-center gap-2 bg-card border border-border/50 py-3 rounded-md hover:brightness-70 transition-all  cursor-pointer text-sm font-medium text-foreground"
-          type="button"
-        >
-          <svg className="w-5 h-5" viewBox="0 0 24 24">
-            <path
-              d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z"
-              fill="#4285F4"
-            ></path>
-            <path
-              d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z"
-              fill="#34A853"
-            ></path>
-            <path
-              d="M5.84 14.09c-.22-.66-.35-1.36-.35-2.09s.13-1.43.35-2.09V7.07H2.18C1.43 8.55 1 10.22 1 12s.43 3.45 1.18 4.93l2.85-2.22.81-.62z"
-              fill="#FBBC05"
-            ></path>
-            <path
-              d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z"
-              fill="#EA4335"
-            ></path>
-          </svg>
-          Google
-        </button>
-      </div>
-
-      <p className="text-center text-sm text-muted-foreground pt-4">
+      <p className="pt-4 text-center text-sm text-muted-foreground">
         Já possui uma conta?{" "}
         <Link
-          className="text-secondary font-bold hover:underline"
-          href="/login"
+          className="rounded-xs font-bold text-secondary hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+          href={loginHref}
         >
-          Clique aqui
+          Entrar
         </Link>
         .
       </p>
 
-      <div className="mt-auto pt-8 flex items-center justify-center gap-2 text-[10px] uppercase tracking-widest font-bold text-muted-foreground/60">
-        <span className="w-2 h-2 rounded-full bg-primary animate-pulse shadow-[0_0_8px_hsl(var(--primary)/0.8)]"></span>
-        STATUS: READY TO BUILD YOUR LEGACY
-      </div>
+      <AuthFormFooter />
     </div>
   );
 }
