@@ -18,7 +18,7 @@ description: "Use ao lidar com datas, horários, prazos, fusos, durações, rel�
 ## Dinheiro
 
 - Inteiros na unidade da federação (`bigint` / VO `Money`); nunca `number` fracionário, `parseFloat` ou `toFixed` em cálculo.
-- Percentuais (incremento de lance, taxa de mercado) em pontos-base inteiros (`bps`, 1% = 100) ou fração racional explícita [CONFIRMAR]; arredondamento só dentro de `Money`, com regra explícita e testada.
+- **Percentuais (zero float em toda a stack — `ADR 0008`):** proibido estritamente `float` para percentuais e valores monetários. Em DTOs, configurações da federação e Wizard, percentuais inteiros usam `Int` de `0` a `100` com sufixo explícito `*Percent` (`@IsInt()`, ex.: `marketTaxPercent`, `releaseRefundPercent`, `minBidIncrementPercent`). Na camada de cálculo monetário (backend e simuladores do frontend), converta `percent * 100` para basis points (`bps`, escala `0..10_000`) e execute o cálculo sempre em `BigInt` via `Money.applyBasisPoints(bps, 'half_up')` (eliminando `Math.trunc` em float). Caso alguma regra futura exija frações decimais (ex.: `2,5%`), modele explicitamente com sufixo `*Bps` (`Int 0..10_000`).
 - Exibição por um único helper de formatação com símbolo/nome da moeda da federação e `tabular-nums`. Entrada pelo `<MonetaryInput />`, que entrega inteiro.
 - Soma de valores sempre em `bigint`; conversão para `number` só na borda com `Number.isSafeInteger`.
 

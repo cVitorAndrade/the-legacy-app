@@ -7,9 +7,10 @@ description: "Use ao tratar erros, exceções, filtros globais, logging estrutur
 
 ## Logs
 
-- Logs estruturados (JSON em produção) via abstração injetável de logger [CONFIRMAR biblioteca: `Logger` do Nest ou `nestjs-pino`]. Proibido `console.*`.
-- Todo log de negócio carrega contexto: `correlationId`, `federationId`, `userId` e o ID do agregado (`seasonId`, `auctionId`, `draftId`, `jobId`).
-- `correlationId` nasce na borda (header `x-correlation-id` ou gerado), vive no `nestjs-cls` e é propagado para jobs BullMQ (no `data` do job), eventos de outbox e payloads de WebSocket.
+- Logs estruturados via **`nestjs-pino`** (logger oficial da API): saída estruturada em **JSON** em produção e **pretty-print** em desenvolvimento local. Proibido `console.*`.
+- Injeção automática de `requestId` (`correlationId`) em toda requisição HTTP e job, propagado via `nestjs-cls` nos logs de domínio/erro, no header de resposta, em jobs BullMQ (no `data` do job), em eventos de outbox e em payloads WebSocket.
+- Configurar `redact` nativo no `nestjs-pino` bloqueando vazamento de `req.headers.authorization`, `req.headers.cookie`, `password`, `passwordHash`, tokens e segredos (ver `seguranca-de-aplicacao.md`).
+- Todo log de negócio carrega contexto: `requestId`/`correlationId`, `federationId`, `userId` e o ID do agregado (`seasonId`, `auctionId`, `draftId`, `jobId`).
 - Níveis:
   - `error`: falha inesperada que exige ação (bug, infraestrutura fora).
   - `warn`: situação anômala tratada (retry, conflito de concorrência acima do normal, checksum de OPT inválido).
@@ -30,9 +31,10 @@ description: "Use ao tratar erros, exceções, filtros globais, logging estrutur
 
 - `audit_log` é **dado de negócio** (quem, o quê, `before`/`after`, quando), gravado na mesma transação da ação. Log técnico é diagnóstico e pode ser descartado. Um não substitui o outro.
 
-## Métricas mínimas (quando a infraestrutura existir)
+## Escopo de observabilidade (MVP → escala)
 
-- Latência e taxa de erro por rota; lances/s e latência de liquidação; duração e falhas de parsing/exportação de OPT; profundidade e falhas das filas.
+- **Escopo oficial do MVP:** manter apenas a fundação enxuta — logs estruturados em JSON via `nestjs-pino` (com `requestId` e `redact`) + healthcheck básico (`GET /health`) verificando PostgreSQL e Redis (`A01-23`), **sem** provisionar stack pesada de métricas/tracing (Prometheus, Grafana, Loki, OpenTelemetry) nesta etapa.
+- **Evolução futura (produção com usuários reais):** base estruturada pronta para acoplar Sentry, Loki ou OpenTelemetry, medindo latência e taxa de erro por rota, lances/s e latência de liquidação, duração/falhas de parsing/exportação de OPT e profundidade/falhas das filas.
 
 ## Testes
 
