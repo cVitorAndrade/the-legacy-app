@@ -377,10 +377,10 @@
 | **`T06-18`** | `MÉDIA` | `catalogo-de-regras.md` marca `Status = implementada` em 12 regras cujas extensões de `A04`–`A19` ainda não estão no código | `catalogo-de-regras.md:31` | Marcar essas 12 linhas como `parcial (pendências no plano-conserto)` até execução das ondas. |
 | **`T06-19`** | `BAIXA` | Pipes `\|` não escapados quebrando tabela em `plano-micro-auditoria.md:231, 233`; título `A01:95` (`A01-20` vs `A01-24`); pistas históricas na Seção 5 de `plano-micro-auditoria.md` | `plano-micro-auditoria.md` §3 e `A01:7` | Escapar `\|`, atualizar `A01:95` e adicionar nota de histórico na Seção 5 de `plano-micro-auditoria.md`. |
 
-### Notas de `[CONFIRMAR]` técnicos mapeados para o `plano-conserto.md` (não bloqueiam `T00`)
-- **Onda 1 (`A01`):** formato definitivo de `code`/`details` do `ValidationPipe` (`A01-04`, `contratos-de-api.md:15`) e `Logger` Nest vs `nestjs-pino` (`observabilidade-e-erros.md:10`).
-- **Ondas de Domínio/Contratos:** criar `@repo/contracts` via ADR ou manter contratos compartilhados em `@repo/draft-core` (`fonte-unica-de-regras.md:23`), e representação de percentuais (`bps` vs inteiro `0..100`, `tempo-dinheiro-e-unidades.md:21`).
-- **Fase 5/6 (`TRN-AGE-01`):** curva numérica exata de deltas/aposentadoria por idade para cada `growthType` (`produto-e-dominio.md:206`).
+### Notas de `[CONFIRMAR]` técnicos mapeados para o `plano-conserto.md` — **TODOS RESOLVIDOS em 2026-12-27 (Premissa #30 & `ADR 0008`)**
+- **Onda 1 (`A01` — RESOLVIDO):** `ValidationPipe` com `exceptionFactory` estruturado (`statusCode: 400`, `code: "VALIDATION_ERROR"`, `message` pt-BR, `details: Array<{ field, code, message }>` preservando caminhos aninhados) e **`nestjs-pino`** como logger oficial (JSON em prod, pretty-print em dev, `requestId` automático, `redact` nativo + escopo MVP enxuto com `GET /health` sem Prometheus/Grafana/Loki/OTel).
+- **Ondas de Domínio/Contratos (`ADR 0008` — RESOLVIDO):** criação formal de **`@repo/contracts`** (`packages/contracts`, TS puro) separando contratos/regras compartilhadas do escopo estrito de `@repo/draft-core`; percentuais **zero-float** com `Int 0..100` (`*Percent`) em DTOs/Wizard (ou `*Bps` `Int 0..10_000` para futuras frações) convertidos para `bps` (`BigInt` `Money.applyBasisPoints(bps, 'half_up')`) na camada de cálculo.
+- **Fase 5/6 (`TRN-AGE-01` — RESOLVIDO):** motor etário 100% automatizado e desacoplado sobre catálogo declarativo global `AgingPolicyConfig` (3 curvas `early`/`standard`/`late` + offset `GK +3` anos, grupos Físico vs Técnico, piso `40`/teto `99` preservando `< 40` do `.opt`, PRNG `seasonSeed + playerId`) e ciclo de aposentadoria em 2 etapas com aviso prévio `players.retiringAtSeasonEnd` (*"Aposenta ao fim da temporada"* em `/squad`, `/finances`, `/training` e `/market`).
 
 ---
 

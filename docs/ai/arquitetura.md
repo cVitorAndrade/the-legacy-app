@@ -42,8 +42,9 @@ apps/
     providers/            # AuthProvider, ActiveFederationProvider
     store/                # Zustand stores
 packages/
+  contracts/              # fonte única TS pura de contratos, enums, mapas PES 6, regras puras e schemas Zod (@repo/contracts — ADR 0008)
   database/               # Prisma 7 + PostgreSQL (@repo/database)
-  draft-core/             # motor puro compartilhado de regras e viabilidade do Draft (@repo/draft-core)
+  draft-core/             # motor puro compartilhado de Draft, Solver 2D (Posição × OVR) e simulação determinística (@repo/draft-core)
   ui/                     # design system compartilhado (@repo/ui)
 docs/
   ai/                     # documentação de domínio, arquitetura e formato OPT
@@ -73,8 +74,9 @@ docs/
 
 ## Observabilidade
 
-- Logs estruturados com `federationId`, `seasonId`, `auctionId`/`draftId` e `correlationId`.
-- Métricas mínimas: lances por segundo, latência de liquidação, falhas de parsing/checksum de OPT.
+- **Logger oficial da API (`nestjs-pino`):** saída estruturada em JSON em produção e pretty-print em desenvolvimento local, com injeção automática de `requestId` (`correlationId`) propagado em logs HTTP/domínio/erro, header de resposta, jobs BullMQ, outbox e WS, além de `redact` nativo para `req.headers.authorization`, `req.headers.cookie`, `password`, `passwordHash`, tokens e segredos.
+- **Escopo do MVP:** fundação enxuta composta por logs JSON estruturados (`nestjs-pino`) + healthcheck básico (`GET /health` verificando PostgreSQL e Redis), sem provisionar stack pesada de métricas/tracing (Prometheus, Grafana, Loki, OpenTelemetry) nesta etapa — mantendo a base estruturada pronta para acoplar Sentry/Loki/OTel quando a plataforma entrar em produção com usuários reais.
+- **Validação na borda (`ValidationPipe`):** `exceptionFactory` estruturado retornando sempre `statusCode: 400`, `code: "VALIDATION_ERROR"`, `message` pt-BR e `details: Array<{ field, code, message }>` com caminhos aninhados (ex.: `leagues[0].pointsWin`, `overallRules[1].max`).
 
 ## Estratégia de testes
 
