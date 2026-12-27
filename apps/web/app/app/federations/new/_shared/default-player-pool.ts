@@ -1,18 +1,5 @@
+import { resolvePes6PositionCategory } from "@repo/contracts";
 import type { PositionCategory } from "../../../../../types/players";
-import { resolveDraftPositionCategory } from "../draft/_components/draft-types";
-
-export const DEFAULT_EXCLUDED_POOL_IDS: ReadonlySet<string> = new Set([
-  "166",
-  "167",
-  "168",
-  "169",
-  "170",
-  "171",
-  "172",
-  "173",
-  "174",
-  "175",
-]);
 
 export const DEFAULT_INITIAL_CLUBS_COUNT = 6;
 const LARGE_OPT_CATALOG_THRESHOLD = 300;
@@ -50,19 +37,35 @@ const DEFAULT_TIER_QUOTAS: ReadonlyArray<{
   },
 ];
 
+const TARGET_TOTAL_BY_CATEGORY: Readonly<Record<PositionCategory, number>> = {
+  GK: 24,
+  DEF: 60,
+  MID: 76,
+  FWD: 40,
+};
+
+const TARGET_LARGE_POOL_SIZE =
+  TARGET_TOTAL_BY_CATEGORY.GK +
+  TARGET_TOTAL_BY_CATEGORY.DEF +
+  TARGET_TOTAL_BY_CATEGORY.MID +
+  TARGET_TOTAL_BY_CATEGORY.FWD;
+
 export function selectDefaultCatalogClubIds(
   clubs: ReadonlyArray<{ id: string }>,
   targetCount = DEFAULT_INITIAL_CLUBS_COUNT,
 ): string[] {
   if (clubs.length === 0) return [];
-  return clubs.slice(0, Math.min(targetCount, clubs.length)).map((club) => club.id);
+  return clubs
+    .slice(0, Math.min(targetCount, clubs.length))
+    .map((club) => club.id);
 }
 
 /**
  * Seleciona uma fatia inicial balanceada e determinística de jogadores a partir
- * de um catálogo OPT completo (ex: 4.690 atletas do PES 6) para que o Passo 01
- * inicie 100% válido nas cotas de posição e faixas de OVR com folga para leilão.
- * Para catálogos pequenos (fixtures/testes), mantém o comportamento clássico.
+ * de um catálogo OPT completo na faixa integral `1..99` (`SQD-OVR-01`, Premissa #10, `A03-11`).
+ * Preenche primeiro as faixas superiores (`70..99`) e completa automaticamente
+ * com os melhores OVRs disponíveis por categoria (`GK/DEF/MID/FWD`) mesmo quando
+ * o patch possuir atletas abaixo de 70 OVR.
  */
 export function selectDefaultCatalogPlayerIds<T extends DefaultPoolCandidate>(
   allPlayers: readonly T[],
@@ -70,9 +73,7 @@ export function selectDefaultCatalogPlayerIds<T extends DefaultPoolCandidate>(
   if (allPlayers.length === 0) return [];
 
   if (allPlayers.length <= LARGE_OPT_CATALOG_THRESHOLD) {
-    return allPlayers
-      .filter((player) => !DEFAULT_EXCLUDED_POOL_IDS.has(player.id))
-      .map((player) => player.id);
+    return allPlayers.map((player) => player.id);
   }
 
   const sorted = [...allPlayers].sort((a, b) => {
@@ -82,51 +83,81 @@ export function selectDefaultCatalogPlayerIds<T extends DefaultPoolCandidate>(
 
   const selectedIds: string[] = [];
   const selectedSet = new Set<string>();
+  const selectedByCategory: Record<PositionCategory, number> = {
+    GK: 0,
+    DEF: 0,
+    MID: 0,
+    FWD: 0,
+  };
+
+  const addCandidate = (player: T, category: PositionCategory | null) => {
+    selectedSet.add(player.id);
+    selectedIds.push(player.id);
+    if (category) {
+      selectedByCategory[category] += 1;
+    }
+  };
 
   for (const tier of DEFAULT_TIER_QUOTAS) {
     const remaining: Record<PositionCategory, number> = { ...tier.byCategory };
-    const tierOverflow: T[] = [];
+    const tierOverflow: Array<{ player: T; category: PositionCategory }> = [];
 
     for (const player of sorted) {
       if (selectedSet.has(player.id)) continue;
       if (player.overall < tier.min || player.overall > tier.max) continue;
 
-      const category = resolveDraftPositionCategory(player.position);
+      const category = resolvePes6PositionCategory(player.position);
       if (!category) continue;
 
       if (remaining[category] > 0) {
-        selectedSet.add(player.id);
-        selectedIds.push(player.id);
+        addCandidate(player, category);
         remaining[category] -= 1;
       } else {
-        tierOverflow.push(player);
+        tierOverflow.push({ player, category });
       }
     }
 
-    // Se alguma posição específica faltou nessa faixa de OVR, completa a cota da faixa com atletas da mesma faixa
     const missingInTier =
       remaining.GK + remaining.DEF + remaining.MID + remaining.FWD;
     if (missingInTier > 0) {
-      for (const player of tierOverflow.slice(0, missingInTier)) {
-        selectedSet.add(player.id);
-        selectedIds.push(player.id);
+      for (const item of tierOverflow.slice(0, missingInTier)) {
+        addCandidate(item.player, item.category);
       }
     }
   }
 
+  // Fallback global na faixa 1..99 (A03-11): garante preenchimento por categoria mesmo em patches < 70 OVR
+  if (selectedIds.length < TARGET_LARGE_POOL_SIZE) {
+    const remainingByCategory: Record<PositionCategory, number> = {
+      GK: Math.max(0, TARGET_TOTAL_BY_CATEGORY.GK - selectedByCategory.GK),
+      DEF: Math.max(0, TARGET_TOTAL_BY_CATEGORY.DEF - selectedByCategory.DEF),
+      MID: Math.max(0, TARGET_TOTAL_BY_CATEGORY.MID - selectedByCategory.MID),
+      FWD: Math.max(0, TARGET_TOTAL_BY_CATEGORY.FWD - selectedByCategory.FWD),
+    };
+
+    const fallbackOverflow: Array<{ player: T; category: PositionCategory }> =
+      [];
+
+    for (const player of sorted) {
+      if (selectedIds.length >= TARGET_LARGE_POOL_SIZE) break;
+      if (selectedSet.has(player.id)) continue;
+
+      const category = resolvePes6PositionCategory(player.position);
+      if (!category) continue;
+
+      if (remainingByCategory[category] > 0) {
+        addCandidate(player, category);
+        remainingByCategory[category] -= 1;
+      } else {
+        fallbackOverflow.push({ player, category });
+      }
+    }
+
+    for (const item of fallbackOverflow) {
+      if (selectedIds.length >= TARGET_LARGE_POOL_SIZE) break;
+      addCandidate(item.player, item.category);
+    }
+  }
+
   return selectedIds;
-}
-
-export function getDefaultSelectedPlayers<T extends { id: string }>(
-  allPlayers: readonly T[],
-): T[] {
-  return allPlayers.filter(
-    (player) => !DEFAULT_EXCLUDED_POOL_IDS.has(player.id),
-  );
-}
-
-export function getDefaultSelectedPlayerIds<T extends { id: string }>(
-  allPlayers: readonly T[],
-): string[] {
-  return getDefaultSelectedPlayers(allPlayers).map((player) => player.id);
 }

@@ -4,6 +4,20 @@ export interface ImportOptTemplateCliArgs {
   setAsDefault: boolean;
 }
 
+const USAGE_MESSAGE =
+  'Uso: pnpm --filter api opt:import-template -- --file <caminho-do-opt> [--name "PES 6 Vanilla"] [--default]';
+
+function assertFlagValue(flag: string, value: string | undefined): string {
+  const trimmed = value?.trim() ?? '';
+  if (!trimmed || trimmed.startsWith('--')) {
+    throw new Error(
+      `Valor ausente ou inválido para a flag "${flag}". ${USAGE_MESSAGE}`,
+    );
+  }
+  return trimmed;
+}
+
+// Regra: A03-13 — parse estrito de flags na CLI rejeitando flags desconhecidas e valores iniciados com "--"
 export function parseImportOptCliArgs(
   argv: readonly string[],
 ): ImportOptTemplateCliArgs {
@@ -13,26 +27,32 @@ export function parseImportOptCliArgs(
 
   for (let i = 0; i < argv.length; i++) {
     const token = argv[i];
-    if (token === '--file' && argv[i + 1]) {
-      filePath = argv[i + 1];
+    if (token === '--') {
+      continue;
+    }
+
+    if (token === '--file') {
+      filePath = assertFlagValue('--file', argv[i + 1]);
       i++;
     } else if (token.startsWith('--file=')) {
-      filePath = token.slice('--file='.length);
-    } else if (token === '--name' && argv[i + 1]) {
-      name = argv[i + 1];
+      filePath = assertFlagValue('--file', token.slice('--file='.length));
+    } else if (token === '--name') {
+      name = assertFlagValue('--name', argv[i + 1]);
       i++;
     } else if (token.startsWith('--name=')) {
-      name = token.slice('--name='.length);
+      name = assertFlagValue('--name', token.slice('--name='.length));
     } else if (token === '--default') {
       setAsDefault = true;
+    } else {
+      throw new Error(
+        `Flag ou argumento não reconhecido: "${token}". ${USAGE_MESSAGE}`,
+      );
     }
   }
 
   const trimmedFile = filePath.trim();
   if (!trimmedFile) {
-    throw new Error(
-      'Uso: pnpm --filter api opt:import-template -- --file <caminho-do-opt> [--name "PES 6 Vanilla"] [--default]',
-    );
+    throw new Error(USAGE_MESSAGE);
   }
 
   return {

@@ -3544,4 +3544,359 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
 
     expect(columns).toHaveLength(0);
   });
+
+  it('OPT-VAL-01 / SQD-PLY-01 / TRN-POS-01: M4 impõe projectionVersion >= 1, único defaultTemplate em option_file_snapshots e todos os CHECKs em players', async () => {
+    const optBadVerId = `test-m4-opt-badver-${suffix}`;
+    const optDef1Id = `test-m4-opt-def1-${suffix}`;
+    const optDef2Id = `test-m4-opt-def2-${suffix}`;
+    const optDefNextId = `test-m4-opt-next-${suffix}`;
+    const validPlayerId = `test-m4-player-ok-${suffix}`;
+
+    const sha = (char: string) =>
+      `${char.repeat(56)}${suffix
+        .replace(/[^a-f0-9]/gi, '0')
+        .padEnd(8, '0')
+        .slice(0, 8)}`.toLowerCase();
+
+    const basePlayerData = {
+      federationId,
+      optPlayerId: 1234,
+      name: 'M4 Check Player',
+      nationality: 'Brazil',
+      nationalityCode: 45,
+      age: 24,
+      heightCm: 182,
+      weightKg: 76,
+      preferredFoot: 'R',
+      favouredSide: 'S',
+      injuryTolerance: 'B',
+      registeredPosition: 'CF',
+      playablePositions: ['CF', 'SS'],
+      basePlayablePositions: ['CF', 'SS'],
+      overall: 82,
+      baseOverall: 82,
+      attributes99: {},
+      baseAttributes99: {},
+      attributes8: {},
+      baseAttributes8: {},
+      specialSkills: [],
+      baseSpecialSkills: [],
+      growthType: 55,
+      retiringAtSeasonEnd: false,
+      isRetired: false,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    try {
+      // 1. projectionVersion < 1 rejeitado
+      await expect(
+        prisma.optionFileSnapshot.create({
+          data: {
+            id: optBadVerId,
+            sha256: sha('1'),
+            name: 'Bad Proj Version',
+            fileName: 'KONAMI-WIN32PES6OPT',
+            platform: 'pc_raw',
+            projectionVersion: 0,
+            clubsCount: 0,
+            playersCount: 0,
+            clubsJson: [],
+            playersJson: [],
+            squadsJson: [],
+            warningsJson: [],
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(
+        /option_file_snapshots_projection_version_positive_check/,
+      );
+
+      // 2. Índice único parcial garante no máximo 1 template padrão simultâneo
+      const existingDefault = await prisma.optionFileSnapshot.findFirst({
+        where: { isDefaultTemplate: true },
+        select: { id: true },
+      });
+
+      if (!existingDefault) {
+        await prisma.optionFileSnapshot.create({
+          data: {
+            id: optDef1Id,
+            sha256: sha('2'),
+            name: 'Default 1',
+            fileName: 'KONAMI-WIN32PES6OPT',
+            platform: 'pc_raw',
+            projectionVersion: 2,
+            isOfficialTemplate: true,
+            isDefaultTemplate: true,
+            clubsCount: 0,
+            playersCount: 0,
+            clubsJson: [],
+            playersJson: [],
+            squadsJson: [],
+            warningsJson: [],
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+      }
+
+      const singleDefaultIndex = await prisma.$queryRaw<
+        Array<{ indexname: string; indexdef: string }>
+      >`
+        SELECT indexname, indexdef
+        FROM pg_indexes
+        WHERE schemaname = 'public'
+          AND tablename = 'option_file_snapshots'
+          AND indexname = 'option_file_snapshots_single_default_key'
+      `;
+      expect(singleDefaultIndex).toHaveLength(1);
+
+      await expect(
+        prisma.optionFileSnapshot.create({
+          data: {
+            id: optDef2Id,
+            sha256: sha('3'),
+            name: 'Default 2 Conflict',
+            fileName: 'KONAMI-WIN32PES6OPT',
+            platform: 'pc_raw',
+            projectionVersion: 2,
+            isOfficialTemplate: true,
+            isDefaultTemplate: true,
+            clubsCount: 0,
+            playersCount: 0,
+            clubsJson: [],
+            playersJson: [],
+            squadsJson: [],
+            warningsJson: [],
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      // 2b. Troca real de template padrão A -> novo B (inserido com isDefaultTemplate=false e promovido atomicamente — Crítico #1)
+      await prisma.$transaction(async (tx) => {
+        await tx.optionFileSnapshot.create({
+          data: {
+            id: optDefNextId,
+            sha256: sha('4'),
+            name: 'Default Next',
+            fileName: 'KONAMI-WIN32PES6OPT',
+            platform: 'pc_raw',
+            projectionVersion: 2,
+            isOfficialTemplate: true,
+            isDefaultTemplate: false,
+            clubsCount: 0,
+            playersCount: 0,
+            clubsJson: [],
+            playersJson: [],
+            squadsJson: [],
+            warningsJson: [],
+            createdAt: now,
+            updatedAt: now,
+          },
+        });
+        await tx.optionFileSnapshot.updateMany({
+          where: { isDefaultTemplate: true, NOT: { id: optDefNextId } },
+          data: { isDefaultTemplate: false, updatedAt: now },
+        });
+        await tx.optionFileSnapshot.update({
+          where: { id: optDefNextId },
+          data: { isDefaultTemplate: true, updatedAt: now },
+        });
+      });
+
+      const currentDefaults = await prisma.optionFileSnapshot.findMany({
+        where: { isDefaultTemplate: true },
+        select: { id: true },
+      });
+      expect(currentDefaults.map((d) => d.id)).toEqual([optDefNextId]);
+
+      // Restaura default anterior caso já existisse antes do teste
+      if (existingDefault) {
+        await prisma.$transaction(async (tx) => {
+          await tx.optionFileSnapshot.updateMany({
+            where: { isDefaultTemplate: true, NOT: { id: existingDefault.id } },
+            data: { isDefaultTemplate: false, updatedAt: now },
+          });
+          await tx.optionFileSnapshot.update({
+            where: { id: existingDefault.id },
+            data: { isDefaultTemplate: true, updatedAt: now },
+          });
+        });
+      }
+
+      // 2c. Tabela option_file_snapshot_accesses: unique (snapshotId, userId) e ON DELETE CASCADE (Crítico #2)
+      await prisma.optionFileSnapshotAccess.create({
+        data: {
+          id: `test-m4-acc-1-${suffix}`,
+          snapshotId: optDefNextId,
+          userId: ownerId,
+          grantedAt: now,
+        },
+      });
+      await expect(
+        prisma.optionFileSnapshotAccess.create({
+          data: {
+            id: `test-m4-acc-dup-${suffix}`,
+            snapshotId: optDefNextId,
+            userId: ownerId,
+            grantedAt: now,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      await prisma.optionFileSnapshot.delete({ where: { id: optDefNextId } });
+      const remainingAccesses = await prisma.optionFileSnapshotAccess.count({
+        where: { snapshotId: optDefNextId },
+      });
+      expect(remainingAccesses).toBe(0);
+
+      // 3. CHECKs de players em ambos os extremos de cada faixa (A03-06)
+      for (const invalidOptId of [0, 5000, 32767, 32952]) {
+        await expect(
+          prisma.player.create({
+            data: {
+              ...basePlayerData,
+              id: `bad-optid-${invalidOptId}-${suffix}`,
+              optPlayerId: invalidOptId,
+            },
+          }),
+        ).rejects.toThrow(/players_opt_player_id_range_check/);
+      }
+
+      for (const invalidHeight of [147, 212]) {
+        await expect(
+          prisma.player.create({
+            data: {
+              ...basePlayerData,
+              id: `bad-height-${invalidHeight}-${suffix}`,
+              optPlayerId: 1235,
+              heightCm: invalidHeight,
+            },
+          }),
+        ).rejects.toThrow(/players_height_cm_range_check/);
+      }
+
+      for (const invalidWeight of [0, 128]) {
+        await expect(
+          prisma.player.create({
+            data: {
+              ...basePlayerData,
+              id: `bad-weight-${invalidWeight}-${suffix}`,
+              optPlayerId: 1236,
+              weightKg: invalidWeight,
+            },
+          }),
+        ).rejects.toThrow(/players_weight_kg_range_check/);
+      }
+
+      for (const invalidNat of [-1, 106]) {
+        await expect(
+          prisma.player.create({
+            data: {
+              ...basePlayerData,
+              id: `bad-nat-${invalidNat}-${suffix}`,
+              optPlayerId: 1237,
+              nationalityCode: invalidNat,
+            },
+          }),
+        ).rejects.toThrow(/players_nationality_code_range_check/);
+      }
+
+      await expect(
+        prisma.player.create({
+          data: {
+            ...basePlayerData,
+            id: `bad-foot-${suffix}`,
+            optPlayerId: 1238,
+            preferredFoot: 'X',
+          },
+        }),
+      ).rejects.toThrow(/players_preferred_foot_check/);
+
+      await expect(
+        prisma.player.create({
+          data: {
+            ...basePlayerData,
+            id: `bad-side-${suffix}`,
+            optPlayerId: 1239,
+            favouredSide: 'Z',
+          },
+        }),
+      ).rejects.toThrow(/players_favoured_side_check/);
+
+      await expect(
+        prisma.player.create({
+          data: {
+            ...basePlayerData,
+            id: `bad-inj-${suffix}`,
+            optPlayerId: 1240,
+            injuryTolerance: 'D',
+          },
+        }),
+      ).rejects.toThrow(/players_injury_tolerance_check/);
+
+      await expect(
+        prisma.player.create({
+          data: {
+            ...basePlayerData,
+            id: `bad-pos-${suffix}`,
+            optPlayerId: 1241,
+            registeredPosition: 'SWB',
+          },
+        }),
+      ).rejects.toThrow(/players_registered_position_check/);
+
+      await expect(
+        prisma.player.create({
+          data: {
+            ...basePlayerData,
+            id: `bad-gk-mix-${suffix}`,
+            optPlayerId: 1242,
+            registeredPosition: 'GK',
+            playablePositions: ['GK', 'CF'],
+            basePlayablePositions: ['GK'],
+          },
+        }),
+      ).rejects.toThrow(/players_playable_positions_gk_outfield_check/);
+
+      await expect(
+        prisma.player.create({
+          data: {
+            ...basePlayerData,
+            id: `bad-base-gk-mix-${suffix}`,
+            optPlayerId: 1243,
+            registeredPosition: 'CF',
+            playablePositions: ['CF'],
+            basePlayablePositions: ['CF', 'GK'],
+          },
+        }),
+      ).rejects.toThrow(/players_base_playable_positions_gk_outfield_check/);
+
+      // Jogador válido nas bordas exatas com retiringAtSeasonEnd e basePlayablePositions passa
+      const created = await prisma.player.create({
+        data: {
+          ...basePlayerData,
+          id: validPlayerId,
+          optPlayerId: 32951,
+          heightCm: 211,
+          weightKg: 127,
+          nationalityCode: 105,
+          retiringAtSeasonEnd: true,
+        },
+      });
+      expect(created.basePlayablePositions).toEqual(['CF', 'SS']);
+      expect(created.retiringAtSeasonEnd).toBe(true);
+    } finally {
+      await prisma.player.deleteMany({ where: { id: validPlayerId } });
+      await prisma.optionFileSnapshot.deleteMany({
+        where: {
+          id: { in: [optBadVerId, optDef1Id, optDef2Id, optDefNextId] },
+        },
+      });
+    }
+  });
 });

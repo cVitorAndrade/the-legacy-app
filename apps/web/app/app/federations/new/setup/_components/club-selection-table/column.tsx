@@ -14,7 +14,7 @@ import { ColumnDef } from "@tanstack/react-table";
 
 export type Club = {
   id: string;
-  logoUrl: string;
+  logoUrl?: string;
   name: string;
   abbreviation: string;
 };

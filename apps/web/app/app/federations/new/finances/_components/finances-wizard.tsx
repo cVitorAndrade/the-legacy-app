@@ -1,6 +1,7 @@
 "use client";
 
 import type { OptionFileCatalogResponse } from "../../../../../../lib/option-file.api";
+import { WizardOptCatalogBanner } from "../../_shared/wizard-opt-catalog-banner";
 import { BudgetSection } from "./budget-section";
 import { ControlSection } from "./control-section";
 import { ExtraEconomySection } from "./extra-economy-section";
@@ -16,11 +17,15 @@ import {
 } from "./use-finances-wizard";
 
 interface FinancesWizardProps {
-  initialCatalog: OptionFileCatalogResponse;
+  initialCatalog?: OptionFileCatalogResponse;
 }
 
 export function FinancesWizard({ initialCatalog }: FinancesWizardProps) {
   const {
+    isLoadingSnapshot,
+    snapshotLoadError,
+    snapshotFallbackNotice,
+    retryCatalog,
     loansEnabled,
     divisions,
     cups,
@@ -60,6 +65,13 @@ export function FinancesWizard({ initialCatalog }: FinancesWizardProps) {
   return (
     <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] 2xl:grid-cols-[minmax(0,1fr)_400px] gap-6 mt-2">
       <div className="min-w-0 flex flex-col gap-6">
+        <WizardOptCatalogBanner
+          isLoading={isLoadingSnapshot}
+          error={snapshotLoadError}
+          fallbackNotice={snapshotFallbackNotice}
+          onRetry={retryCatalog}
+        />
+
         <FinancesContextBar
           loansEnabled={loansEnabled}
           clubsCount={clubs.length}

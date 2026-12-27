@@ -65,6 +65,7 @@ describe('ApplicationErrorFilter', () => {
     ['FORBIDDEN', 403],
     ['NOT_FOUND', 404],
     ['CONFLICT', 409],
+    ['PAYLOAD_TOO_LARGE', 413],
     ['DOMAIN_RULE', 422],
   ])(
     'traduz ErrorKind "%s" para HTTP %i incluindo correlationId e header x-correlation-id',
@@ -235,6 +236,39 @@ describe('ApplicationErrorFilter', () => {
       }),
     );
     expect((errorLogSpy.mock.calls[0] as unknown[]).length).toBe(1);
+  });
+
+  it('OPT-VAL-01 / A03-08: normaliza PayloadTooLargeException do Multer em /option-file/parse para 413 OPT_FILE_TOO_LARGE e mantém PAYLOAD_TOO_LARGE em outras rotas', () => {
+    const optHost = createMockHost({
+      url: '/option-file/parse',
+    });
+    filter.catch(new PayloadTooLargeException('File too large'), optHost.host);
+
+    expect(optHost.status).toHaveBeenCalledWith(413);
+    expect(optHost.json).toHaveBeenCalledWith({
+      statusCode: 413,
+      error: 'Payload Too Large',
+      code: 'OPT_FILE_TOO_LARGE',
+      message: 'O arquivo excede o tamanho máximo permitido de 5 MB.',
+      correlationId: 'corr-fixed-123',
+    });
+
+    const otherUploadHost = createMockHost({
+      url: '/uploads/avatar',
+    });
+    filter.catch(
+      new PayloadTooLargeException('File too large'),
+      otherUploadHost.host,
+    );
+
+    expect(otherUploadHost.status).toHaveBeenCalledWith(413);
+    expect(otherUploadHost.json).toHaveBeenCalledWith({
+      statusCode: 413,
+      error: 'Payload Too Large',
+      code: 'PAYLOAD_TOO_LARGE',
+      message: 'O tamanho da requisição excede o limite permitido.',
+      correlationId: 'corr-fixed-123',
+    });
   });
 
   it('faz fallback para HTTP 400 caso um kind desconhecido chegue em runtime', () => {

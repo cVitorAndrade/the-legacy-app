@@ -47,8 +47,15 @@ import {
   OPT_CIPHER_CONST,
   OPT_CLUBS_COUNT,
   OPT_CLUBS_START,
+  OPT_CLUB_ABBR_BYTES,
+  OPT_CLUB_ABBR_OFFSET,
+  OPT_CLUB_EMBLEM_OFFSET,
+  OPT_CLUB_NAME_BYTES,
+  OPT_CLUB_PRIMARY_RGB_OFFSET,
   OPT_CLUB_RECORD_SIZE,
+  OPT_CLUB_SECONDARY_RGB_OFFSET,
   OPT_CLUB_SQUAD_SLOTS,
+  OPT_CLUB_STADIUM_OFFSET,
   OPT_EDIT_PLAYER_MAX_ID,
   OPT_EDIT_PLAYER_MIN_ID,
   OPT_EDIT_PLAYER_START,
@@ -68,15 +75,41 @@ import {
   OPT_FORMATION_SLOT_PERM_OFFSET,
   OPT_FORMATION_STRATEGY_AUTO_OFFSET,
   OPT_PAYLOAD_LENGTH,
+  OPT_PLAYER_AGE_BASE,
+  OPT_PLAYER_AGE_MAX,
+  OPT_PLAYER_AGE_OFFSET,
+  OPT_PLAYER_ATTR8_BYTE0_OFFSET,
+  OPT_PLAYER_ATTR8_BYTE1_OFFSET,
   OPT_PLAYER_ATTR99_BYTE_ORDER,
+  OPT_PLAYER_ATTR99_START_OFFSET,
+  OPT_PLAYER_FOOT_OFFSET,
   OPT_PLAYER_GROWTH_TYPE_OFFSET,
+  OPT_PLAYER_HEIGHT_BASE_CM,
+  OPT_PLAYER_HEIGHT_MAX_CM,
+  OPT_PLAYER_HEIGHT_OFFSET,
+  OPT_PLAYER_NAME_BYTES,
+  OPT_PLAYER_NAME_MAX_CHARS,
+  OPT_PLAYER_NAME_OFFSET,
+  OPT_PLAYER_NATIONALITY_OFFSET,
   OPT_PLAYER_POSITION_BIT7_ORDER,
   OPT_PLAYER_RECORD_SIZE,
+  OPT_PLAYER_REG_POS_OFFSET,
+  OPT_PLAYER_SHIRT_NAME_BYTES,
+  OPT_PLAYER_SHIRT_NAME_MAX_CHARS,
+  OPT_PLAYER_SHIRT_NAME_OFFSET,
   OPT_PLAYER_SKILLS_BYTES_66_79,
   OPT_PLAYER_SKILLS_BYTE_82,
+  OPT_PLAYER_SKILLS_BYTE82_OFFSET,
+  OPT_PLAYER_SKILLS_BYTE84_OFFSET,
   OPT_PLAYER_SKILL_BYTE_84_BIT7,
+  OPT_PLAYER_WEIGHT_MAX_KG,
+  OPT_PLAYER_WEIGHT_MIN_KG,
+  OPT_PLAYER_WEIGHT_OFFSET,
+  OPT_SQUAD_NUM32_CLUB_STRIDE,
   OPT_SQUAD_NUM32_START,
+  OPT_SQUAD_SLOT32_CLUB_STRIDE,
   OPT_SQUAD_SLOT32_START,
+  OPT_SQUAD_SLOT_ENTRY_BYTES,
   PES6_NATIONALITIES,
 } from './pes6-opt.constants';
 
@@ -92,6 +125,7 @@ function rgbToHex(r: number, g: number, b: number): string {
   return `#${hex(r)}${hex(g)}${hex(b)}`;
 }
 
+// Regra: OPT-STR-01 — nome de clube em UTF-8 null-terminated
 function decodeUtf8NullTerminated(
   bytes: Uint8Array,
   start: number,
@@ -110,18 +144,65 @@ function decodeAsciiNullTerminated(
   start: number,
   maxLength: number,
 ): string {
-  let end = start;
   const limit = Math.min(bytes.length, start + maxLength);
-  while (end < limit && bytes[end] !== 0) {
-    end++;
+  let output = '';
+  for (let i = start; i < limit; i++) {
+    const byte = bytes[i];
+    if (byte === 0) break;
+    if (byte >= 0x20 && byte <= 0x7e) {
+      output += String.fromCharCode(byte);
+    }
   }
-  return Buffer.from(bytes.subarray(start, end)).toString('ascii').trim();
+  return output.trim();
 }
 
+// Regra: OPT-STR-01 (A03-04) — nome de camisa estritamente ASCII uppercase, máx. 15 chars, sem bytes >= 0x80
+function decodeShirtNameAscii(params: {
+  bytes: Uint8Array;
+  start: number;
+  maxLength: number;
+  optPlayerId: number;
+  warnings: OptParseWarning[];
+}): string | null {
+  const { bytes, start, maxLength, optPlayerId, warnings } = params;
+  const limit = Math.min(bytes.length, start + maxLength);
+  let rawAscii = '';
+  let discardedInvalidBytes = false;
+
+  for (let i = start; i < limit; i++) {
+    const byte = bytes[i];
+    if (byte === 0) break;
+    if (byte >= 0x20 && byte <= 0x7e) {
+      rawAscii += String.fromCharCode(byte);
+    } else {
+      discardedInvalidBytes = true;
+    }
+  }
+
+  if (discardedInvalidBytes) {
+    warnings.push({
+      code: 'INVALID_SHIRT_NAME_BYTES',
+      message: `Bytes não-ASCII ignorados no shirtName do jogador ${optPlayerId}.`,
+      offset: start,
+    });
+  }
+
+  const sanitized = rawAscii
+    .toUpperCase()
+    .replace(/[^A-Z0-9._ -]/g, '')
+    .trim()
+    .slice(0, OPT_PLAYER_SHIRT_NAME_MAX_CHARS)
+    .trim();
+
+  return sanitized.length > 0 ? sanitized : null;
+}
+
+// Regra: OPT-STR-01 (A03-04) — nome do jogador em UTF-16LE completo, máx. 15 chars
 function decodeUtf16LeNullTerminated(
   bytes: Uint8Array,
   start: number,
   byteLength: number,
+  maxChars?: number,
 ): string {
   const limit = Math.min(bytes.length, start + byteLength);
   let end = start;
@@ -131,9 +212,16 @@ function decodeUtf16LeNullTerminated(
     }
     end += 2;
   }
-  return Buffer.from(bytes.subarray(start, end)).toString('utf16le').trim();
+  const decoded = Buffer.from(bytes.subarray(start, end))
+    .toString('utf16le')
+    .trim();
+  if (maxChars !== undefined && decoded.length > maxChars) {
+    return decoded.slice(0, maxChars).trim();
+  }
+  return decoded;
 }
 
+// Regra: OPT-VAL-01 (A03-04) — validação 100% estrita dos 10 checksums de bloco antes da Camada 2
 export function validateBlockChecksums(payload: Uint8Array): void {
   const view = new DataView(
     payload.buffer,
@@ -202,32 +290,40 @@ function parseClubs(payload: Uint8Array): ParsedOptClub[] {
 
   for (let optClubIndex = 0; optClubIndex < OPT_CLUBS_COUNT; optClubIndex++) {
     const addr = OPT_CLUBS_START + optClubIndex * OPT_CLUB_RECORD_SIZE;
-    const rawName = decodeUtf8NullTerminated(payload, addr, 49);
+    const rawName = decodeUtf8NullTerminated(
+      payload,
+      addr,
+      OPT_CLUB_NAME_BYTES,
+    );
     const name = rawName || `Club ${optClubIndex + 1}`;
-    const rawAbbr = decodeAsciiNullTerminated(payload, addr + 49, 3)
+    const rawAbbr = decodeAsciiNullTerminated(
+      payload,
+      addr + OPT_CLUB_ABBR_OFFSET,
+      OPT_CLUB_ABBR_BYTES,
+    )
       .toUpperCase()
       .replace(/[^A-Z0-9]/g, '');
     const abbreviation =
-      rawAbbr.length === 3
+      rawAbbr.length === OPT_CLUB_ABBR_BYTES
         ? rawAbbr
         : name
             .toUpperCase()
             .replace(/[^A-Z0-9]/g, '')
-            .slice(0, 3)
-            .padEnd(3, 'X');
+            .slice(0, OPT_CLUB_ABBR_BYTES)
+            .padEnd(OPT_CLUB_ABBR_BYTES, 'X');
 
-    const emblemId = view.getUint16(addr + 60, true);
+    const emblemId = view.getUint16(addr + OPT_CLUB_EMBLEM_OFFSET, true);
     const primaryColorHex = rgbToHex(
-      payload[addr + 72],
-      payload[addr + 73],
-      payload[addr + 74],
+      payload[addr + OPT_CLUB_PRIMARY_RGB_OFFSET],
+      payload[addr + OPT_CLUB_PRIMARY_RGB_OFFSET + 1],
+      payload[addr + OPT_CLUB_PRIMARY_RGB_OFFSET + 2],
     );
     const secondaryColorHex = rgbToHex(
-      payload[addr + 76],
-      payload[addr + 77],
-      payload[addr + 78],
+      payload[addr + OPT_CLUB_SECONDARY_RGB_OFFSET],
+      payload[addr + OPT_CLUB_SECONDARY_RGB_OFFSET + 1],
+      payload[addr + OPT_CLUB_SECONDARY_RGB_OFFSET + 2],
     );
-    const stadiumIndex = payload[addr + 81];
+    const stadiumIndex = payload[addr + OPT_CLUB_STADIUM_OFFSET];
 
     clubs.push({
       optClubIndex,
@@ -294,16 +390,22 @@ function parseClubSquads(
       seenPhysicalSlots.add(physSlot);
 
       const slotAddr =
-        OPT_SQUAD_SLOT32_START + optClubIndex * 64 + physSlot * 2;
+        OPT_SQUAD_SLOT32_START +
+        optClubIndex * OPT_SQUAD_SLOT32_CLUB_STRIDE +
+        physSlot * OPT_SQUAD_SLOT_ENTRY_BYTES;
       const optPlayerId = view.getUint16(slotAddr, true);
       if (optPlayerId === 0) {
         continue;
       }
 
-      const numAddr = OPT_SQUAD_NUM32_START + optClubIndex * 32 + physSlot;
+      const numAddr =
+        OPT_SQUAD_NUM32_START +
+        optClubIndex * OPT_SQUAD_NUM32_CLUB_STRIDE +
+        physSlot;
       const rawNum = payload[numAddr];
+      // Regra: SQD-ELE-02 (A03-04) — 0xFF representa vaga sem camisa (`null`, nunca `0`)
       const shirtNumber =
-        rawNum === OPT_EMPTY_SHIRT_BYTE ? 0 : clamp(rawNum + 1, 1, 99);
+        rawNum === OPT_EMPTY_SHIRT_BYTE ? null : clamp(rawNum + 1, 1, 99);
 
       slots.push({
         slotIndex: logicalSlot,
@@ -325,16 +427,64 @@ function parseClubSquads(
   return { squads, playerToClubIndex };
 }
 
+function sanitizeClubSquads(params: {
+  rawSquads: ParsedOptSquad[];
+  validPlayerIds: ReadonlySet<number>;
+  warnings: OptParseWarning[];
+}): ParsedOptSquad[] {
+  const { rawSquads, validPlayerIds, warnings } = params;
+  const seenValidPlayers = new Map<number, number>();
+  const sanitizedSquads: ParsedOptSquad[] = [];
+
+  for (const squad of rawSquads) {
+    const cleanSlots: ParsedOptSquadSlot[] = [];
+
+    for (const slot of squad.slots) {
+      if (!validPlayerIds.has(slot.optPlayerId)) {
+        warnings.push({
+          code: 'GHOST_SQUAD_PLAYER_IGNORED',
+          message: `Jogador fantasma/placeholder (optPlayerId ${slot.optPlayerId}) ignorado no elenco do clube ${squad.optClubIndex}, vaga ${slot.slotIndex}.`,
+        });
+        continue;
+      }
+
+      const existingClubIndex = seenValidPlayers.get(slot.optPlayerId);
+      if (existingClubIndex !== undefined) {
+        warnings.push({
+          code: 'DUPLICATE_PLAYER_IN_MULTIPLE_CLUBS',
+          message: `Jogador ${slot.optPlayerId} aparece duplicado nos clubes ${existingClubIndex} e ${squad.optClubIndex}; ocorrência no clube ${squad.optClubIndex} foi ignorada.`,
+        });
+        continue;
+      }
+
+      seenValidPlayers.set(slot.optPlayerId, squad.optClubIndex);
+      cleanSlots.push(slot);
+    }
+
+    sanitizedSquads.push({
+      optClubIndex: squad.optClubIndex,
+      slots: cleanSlots,
+    });
+  }
+
+  return sanitizedSquads;
+}
+
 /**
  * Lê o bloco completo de 364 bytes de formações/táticas dos 140 clubes (Bloco 5).
- * Regra: SQD-TAC-01, OPT-ISO-01 (docs/ai/opt-formato.md §6).
+ * Regra: SQD-TAC-01, OPT-ISO-01 (docs/ai/opt-formato.md §6, A03-04).
  */
-function parseClubFormations(payload: Uint8Array): ParsedOptFormation[] {
+function parseClubFormations(
+  payload: Uint8Array,
+  populatedClubIndices: ReadonlySet<number>,
+  warnings: OptParseWarning[],
+): ParsedOptFormation[] {
   const formations: ParsedOptFormation[] = [];
 
   for (let optClubIndex = 0; optClubIndex < OPT_CLUBS_COUNT; optClubIndex++) {
     const formTeam = OPT_FORMATION_CLUB_TEAM_BASE + optClubIndex;
     const base = OPT_FORMATIONS_START + OPT_FORMATION_RECORD_SIZE * formTeam;
+    const isPopulatedClub = populatedClubIndices.has(optClubIndex);
 
     const maxStarterIndex = PES6_STARTERS_COUNT - 1;
 
@@ -353,10 +503,11 @@ function parseClubFormations(payload: Uint8Array): ParsedOptFormation[] {
       }
     }
 
+    // Regra: SQD-TAC-01 (A03-04) — fallback seguro para jogador de linha (1), nunca GK (0)
     const resolveStarterIndex = (rawIndex: number): number => {
       const mapped = physToLogicalStarter.get(rawIndex);
       if (mapped !== undefined) return mapped;
-      return rawIndex <= maxStarterIndex ? rawIndex : 0;
+      return rawIndex >= 1 && rawIndex <= maxStarterIndex ? rawIndex : 1;
     };
 
     const quickStrategies: [number, number, number, number] = [
@@ -402,12 +553,30 @@ function parseClubFormations(payload: Uint8Array): ParsedOptFormation[] {
       const planBase =
         base + OPT_FORMATION_PLANS_OFFSET + altIndex * OPT_FORMATION_PLAN_SIZE;
       const slots: ParsedOptFormationSlot[] = [];
+      const seenOutfieldRoles = new Set<number>();
+      let hasAnyNonZeroOutfieldRole = false;
+      let hasInvalidRole = false;
+      let hasDuplicateRole = false;
 
       for (let slotIndex = 0; slotIndex < PES6_STARTERS_COUNT; slotIndex++) {
         const rawRole =
           payload[planBase + OPT_FORMATION_PLAN_ROLES_OFFSET + slotIndex];
+        if (slotIndex > 0) {
+          if (rawRole !== 0) {
+            hasAnyNonZeroOutfieldRole = true;
+          }
+          if (rawRole === 0 || rawRole > PES6_ROLE_CODE_MAX) {
+            hasInvalidRole = true;
+          }
+        }
         const roleCode =
           slotIndex === 0 ? 0 : clamp(rawRole, 1, PES6_ROLE_CODE_MAX);
+        if (slotIndex > 0) {
+          if (seenOutfieldRoles.has(roleCode)) {
+            hasDuplicateRole = true;
+          }
+          seenOutfieldRoles.add(roleCode);
+        }
 
         let pesX: number | null = null;
         let pesY: number | null = null;
@@ -454,6 +623,24 @@ function parseClubFormations(payload: Uint8Array): ParsedOptFormation[] {
           attackArrows: rawArrows,
           defenseMentality,
         });
+      }
+
+      // Emite warnings explícitos para clubes populados ou planos parcialmente preenchidos
+      if (isPopulatedClub || hasAnyNonZeroOutfieldRole) {
+        if (hasInvalidRole) {
+          warnings.push({
+            code: 'INVALID_FORMATION_ROLE_CODE',
+            message: `Role tático zerado ou fora de 1..40 na formação do clube ${optClubIndex} (${planId}); aplicado clamp defensivo.`,
+            offset: planBase + OPT_FORMATION_PLAN_ROLES_OFFSET,
+          });
+        }
+        if (hasDuplicateRole) {
+          warnings.push({
+            code: 'DUPLICATE_FORMATION_ROLE_CODE',
+            message: `Roles táticos duplicados detectados na formação do clube ${optClubIndex} (${planId}).`,
+            offset: planBase + OPT_FORMATION_PLAN_ROLES_OFFSET,
+          });
+        }
       }
 
       const tsBase = planBase + OPT_FORMATION_PLAN_TEAM_SETTINGS_OFFSET;
@@ -505,30 +692,47 @@ function parseSinglePlayer(params: {
   optPlayerId: number;
   clubByIndex: ReadonlyMap<number, ParsedOptClub>;
   playerToClubIndex: ReadonlyMap<number, number>;
+  warnings: OptParseWarning[];
 }): ParsedRawOptPlayer | null {
-  const { payload, address, optPlayerId, clubByIndex, playerToClubIndex } =
-    params;
+  const {
+    payload,
+    address,
+    optPlayerId,
+    clubByIndex,
+    playerToClubIndex,
+    warnings,
+  } = params;
 
-  const name = decodeUtf16LeNullTerminated(payload, address, 32);
+  const name = decodeUtf16LeNullTerminated(
+    payload,
+    address + OPT_PLAYER_NAME_OFFSET,
+    OPT_PLAYER_NAME_BYTES,
+    OPT_PLAYER_NAME_MAX_CHARS,
+  );
   if (!name || PLACEHOLDER_PLAYER_NAME_PATTERN.test(name)) {
     return null;
   }
 
-  const rawShirtName = decodeAsciiNullTerminated(payload, address + 32, 16);
-  const shirtName = rawShirtName.length > 0 ? rawShirtName : null;
+  const shirtName = decodeShirtNameAscii({
+    bytes: payload,
+    start: address + OPT_PLAYER_SHIRT_NAME_OFFSET,
+    maxLength: OPT_PLAYER_SHIRT_NAME_BYTES,
+    optPlayerId,
+    warnings,
+  });
 
-  const byte52 = payload[address + 52];
+  const byte52 = payload[address + OPT_PLAYER_FOOT_OFFSET];
   const preferredFoot: Pes6PreferredFoot = (byte52 & 0x01) === 1 ? 'L' : 'R';
 
-  const byte53 = payload[address + 53];
+  const byte53 = payload[address + OPT_PLAYER_REG_POS_OFFSET];
   const regPosCode = (byte53 >> 4) & 0x0f;
 
   const attributes99 = {} as Pes6Attributes99;
-  const playablePositions: Pes6Position[] = [];
+  let playablePositions: Pes6Position[] = [];
   const specialSkills: Pes6SpecialSkill[] = [];
 
   for (let i = 0; i < OPT_PLAYER_ATTR99_BYTE_ORDER.length; i++) {
-    const b = payload[address + 54 + i];
+    const b = payload[address + OPT_PLAYER_ATTR99_START_OFFSET + i];
     const statValue = clamp(
       b & 0x7f,
       PES6_ATTRIBUTE_99_MIN,
@@ -550,15 +754,45 @@ function parseSinglePlayer(params: {
     }
   }
 
+  const mappedRegPos = PES6_REG_POS_CODE_TO_POSITION[regPosCode];
+  if (!mappedRegPos) {
+    warnings.push({
+      code: 'INVALID_REGISTERED_POSITION',
+      message: `Código regPos inválido (${regPosCode}) no jogador ${optPlayerId} ("${name}"); aplicado fallback de posição.`,
+      offset: address + OPT_PLAYER_REG_POS_OFFSET,
+    });
+  }
   const registeredPosition: Pes6Position =
-    PES6_REG_POS_CODE_TO_POSITION[regPosCode] ?? playablePositions[0] ?? 'CF';
+    mappedRegPos ?? playablePositions[0] ?? 'CF';
 
-  if (!playablePositions.includes(registeredPosition)) {
-    playablePositions.unshift(registeredPosition);
+  // Regra: TRN-POS-01 (A03-04, A03-06) — sanitiza mistura GK <-> linha de patches editados emitindo warning explícito
+  if (registeredPosition === 'GK') {
+    const hadOutfield = playablePositions.some((pos) => pos !== 'GK');
+    if (hadOutfield) {
+      warnings.push({
+        code: 'INVALID_GK_OUTFIELD_MIX',
+        message: `Goleiro ${optPlayerId} ("${name}") possuía posições de linha no .opt; sanitizado para apenas GK.`,
+        offset: address + OPT_PLAYER_ATTR99_START_OFFSET,
+      });
+    }
+    playablePositions = ['GK'];
+  } else {
+    const hadGk = playablePositions.includes('GK');
+    if (hadGk) {
+      warnings.push({
+        code: 'INVALID_GK_OUTFIELD_MIX',
+        message: `Jogador de linha ${optPlayerId} ("${name}") possuía flag GK no .opt; flag GK removida.`,
+        offset: address + OPT_PLAYER_ATTR99_START_OFFSET,
+      });
+      playablePositions = playablePositions.filter((pos) => pos !== 'GK');
+    }
+    if (!playablePositions.includes(registeredPosition)) {
+      playablePositions.unshift(registeredPosition);
+    }
   }
 
-  const byte80 = payload[address + 80];
-  const byte81 = payload[address + 81];
+  const byte80 = payload[address + OPT_PLAYER_ATTR8_BYTE0_OFFSET];
+  const byte81 = payload[address + OPT_PLAYER_ATTR8_BYTE1_OFFSET];
 
   const attributes8: Pes6Attributes8 = {
     consistency: (byte80 & 0x07) + 1,
@@ -570,30 +804,51 @@ function parseSinglePlayer(params: {
   const injuryTolerance = decodeInjuryTolerance((byte80 >> 6) & 0x03);
   const favouredSide = decodeFavouredSide((byte81 >> 6) & 0x03);
 
-  const byte82 = payload[address + 82];
+  const byte82 = payload[address + OPT_PLAYER_SKILLS_BYTE82_OFFSET];
   for (let bit = 0; bit < OPT_PLAYER_SKILLS_BYTE_82.length; bit++) {
     if ((byte82 & (1 << bit)) !== 0) {
       specialSkills.push(OPT_PLAYER_SKILLS_BYTE_82[bit]);
     }
   }
 
-  const byte84 = payload[address + 84];
+  const byte84 = payload[address + OPT_PLAYER_SKILLS_BYTE84_OFFSET];
   if ((byte84 & 0x80) !== 0) {
     specialSkills.push(OPT_PLAYER_SKILL_BYTE_84_BIT7);
   }
 
   const growthType = payload[address + OPT_PLAYER_GROWTH_TYPE_OFFSET] & 0xff;
-  const heightCm = clamp((payload[address + 88] & 0x3f) + 148, 148, 211);
-  const weightKg = clamp(payload[address + 89] & 0x7f, 1, 127);
+  const heightCm = clamp(
+    (payload[address + OPT_PLAYER_HEIGHT_OFFSET] & 0x3f) +
+      OPT_PLAYER_HEIGHT_BASE_CM,
+    OPT_PLAYER_HEIGHT_BASE_CM,
+    OPT_PLAYER_HEIGHT_MAX_CM,
+  );
+  const weightKg = clamp(
+    payload[address + OPT_PLAYER_WEIGHT_OFFSET] & 0x7f,
+    OPT_PLAYER_WEIGHT_MIN_KG,
+    OPT_PLAYER_WEIGHT_MAX_KG,
+  );
 
-  const rawNatCode = payload[address + 112] & 0xff;
+  const rawNatCode = payload[address + OPT_PLAYER_NATIONALITY_OFFSET] & 0xff;
+  if (rawNatCode >= PES6_NATIONALITIES.length) {
+    warnings.push({
+      code: 'INVALID_NATIONALITY_CODE',
+      message: `Código de nacionalidade fora da tabela (${rawNatCode}) no jogador ${optPlayerId} ("${name}"); aplicado fallback Free Nationality.`,
+      offset: address + OPT_PLAYER_NATIONALITY_OFFSET,
+    });
+  }
   const nationalityCode =
     rawNatCode < PES6_NATIONALITIES.length
       ? rawNatCode
       : PES6_NATIONALITIES.length - 1;
   const nationality = PES6_NATIONALITIES[nationalityCode];
 
-  const age = clamp(((payload[address + 113] >> 1) & 0x1f) + 15, 15, 46);
+  const age = clamp(
+    ((payload[address + OPT_PLAYER_AGE_OFFSET] >> 1) & 0x1f) +
+      OPT_PLAYER_AGE_BASE,
+    OPT_PLAYER_AGE_BASE,
+    OPT_PLAYER_AGE_MAX,
+  );
 
   const originalClubIndex = playerToClubIndex.get(optPlayerId) ?? null;
   const originalClubName =
@@ -627,6 +882,7 @@ function parseSinglePlayer(params: {
 /**
  * Pipeline completo e puro de leitura de um PES 6 Option File (PC raw ou PS2 .psu/.xps).
  * Não muta o buffer de entrada e valida todos os 10 checksums antes de decifrar a Camada 2.
+ * Regra: OPT-ISO-01, OPT-VAL-01, OPT-STR-01.
  */
 export function parsePes6OptionFile(
   fileName: string,
@@ -658,10 +914,13 @@ export function parsePes6OptionFile(
     clubs.map((club) => [club.optClubIndex, club]),
   );
 
-  const { squads, playerToClubIndex } = parseClubSquads(payload, warnings);
-  const formations = parseClubFormations(payload);
+  const { squads: rawSquads, playerToClubIndex } = parseClubSquads(
+    payload,
+    warnings,
+  );
 
   const players: ParsedRawOptPlayer[] = [];
+  const validPlayerIds = new Set<number>();
 
   for (
     let optPlayerId = OPT_BASE_PLAYER_MIN_ID;
@@ -676,9 +935,11 @@ export function parsePes6OptionFile(
       optPlayerId,
       clubByIndex,
       playerToClubIndex,
+      warnings,
     });
     if (parsed) {
       players.push(parsed);
+      validPlayerIds.add(parsed.optPlayerId);
     }
   }
 
@@ -696,11 +957,28 @@ export function parsePes6OptionFile(
       optPlayerId,
       clubByIndex,
       playerToClubIndex,
+      warnings,
     });
     if (parsed) {
       players.push(parsed);
+      validPlayerIds.add(parsed.optPlayerId);
     }
   }
+
+  const squads = sanitizeClubSquads({
+    rawSquads,
+    validPlayerIds,
+    warnings,
+  });
+
+  const populatedClubIndices = new Set<number>(
+    squads.filter((squad) => squad.slots.length > 0).map((s) => s.optClubIndex),
+  );
+  const formations = parseClubFormations(
+    payload,
+    populatedClubIndices,
+    warnings,
+  );
 
   return {
     platform,

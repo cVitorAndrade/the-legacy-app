@@ -9,8 +9,12 @@ import {
   useState,
 } from "react";
 import { useRouter } from "next/navigation";
+import { MAX_OVR, MIN_OVR } from "@repo/contracts";
 import z from "zod";
-import type { OptionFileCatalogResponse } from "../../../../../../lib/option-file.api";
+import {
+  EMPTY_OPT_CATALOG,
+  type OptionFileCatalogResponse,
+} from "../../../../../../lib/option-file.api";
 import {
   selectDefaultCatalogClubIds,
   selectDefaultCatalogPlayerIds,
@@ -60,8 +64,8 @@ const persistedDraftSchema = z.object({
       z.object({
         id: z.string().min(1),
         range: z.object({
-          min: z.number().int().min(60).max(99),
-          max: z.number().int().min(60).max(99),
+          min: z.number().int().min(MIN_OVR).max(MAX_OVR),
+          max: z.number().int().min(MIN_OVR).max(MAX_OVR),
         }),
         quantity: z.number().int().min(1).max(MAX_PLAYERS_PER_CLUB),
       }),
@@ -347,18 +351,31 @@ export function scrollToDraftSection(sectionId: DraftSectionId) {
   });
 }
 
-export function useDraftSetupWizard(initialCatalog: OptionFileCatalogResponse) {
+export function useDraftSetupWizard(
+  initialCatalog?: OptionFileCatalogResponse,
+) {
   const router = useRouter();
   const nextIdCounterRef = useRef(10);
   const hydratedSnapshotKeyRef = useRef<string | null>(null);
   const [filterResetNonce, setFilterResetNonce] = useState(0);
 
-  const { catalog, setCatalog, isSnapshotSettled } =
-    useActiveOptCatalog(initialCatalog);
+  const {
+    catalog,
+    defaultCatalog,
+    setCatalog,
+    resetToDefault,
+    retry: retryCatalog,
+    isLoadingSnapshot,
+    isSnapshotSettled,
+    snapshotLoadError,
+    snapshotFallbackNotice,
+  } = useActiveOptCatalog(initialCatalog);
+
+  const seedCatalog = initialCatalog ?? catalog ?? EMPTY_OPT_CATALOG;
 
   const [state, dispatch] = useReducer(
     draftSetupReducer,
-    initialCatalog,
+    seedCatalog,
     (initial): DraftSetupState => ({
       optSnapshotId: initial.snapshot?.id ?? null,
       optStatus: "idle",
@@ -381,10 +398,34 @@ export function useDraftSetupWizard(initialCatalog: OptionFileCatalogResponse) {
 
     try {
       const raw = window.sessionStorage.getItem(STORAGE_KEY);
-      if (!raw) return;
+      if (!raw) {
+        if (catalog.clubs.length > 0 || catalog.players.length > 0) {
+          dispatch({
+            type: "HYDRATE",
+            payload: {
+              optSnapshotId: catalog.snapshot?.id ?? null,
+              selectedClubIds: selectDefaultCatalogClubIds(catalog.clubs),
+              selectedPlayerIds: selectDefaultCatalogPlayerIds(catalog.players),
+            },
+          });
+        }
+        return;
+      }
       const parsed: unknown = JSON.parse(raw);
       const result = persistedDraftSchema.safeParse(parsed);
-      if (!result.success) return;
+      if (!result.success) {
+        if (catalog.clubs.length > 0 || catalog.players.length > 0) {
+          dispatch({
+            type: "HYDRATE",
+            payload: {
+              optSnapshotId: catalog.snapshot?.id ?? null,
+              selectedClubIds: selectDefaultCatalogClubIds(catalog.clubs),
+              selectedPlayerIds: selectDefaultCatalogPlayerIds(catalog.players),
+            },
+          });
+        }
+        return;
+      }
 
       const payload = result.data;
       const validClubIds = new Set(catalog.clubs.map((club) => club.id));
@@ -517,41 +558,46 @@ export function useDraftSetupWizard(initialCatalog: OptionFileCatalogResponse) {
   );
 
   const resetToDefaultCatalog = useCallback(() => {
-    const defaultSnapshotId = initialCatalog.snapshot?.id ?? null;
-    const defaultClubIds = selectDefaultCatalogClubIds(initialCatalog.clubs);
-    const defaultPlayerIds = selectDefaultCatalogPlayerIds(
-      initialCatalog.players,
-    );
+    void resetToDefault().then((resolvedDefault) => {
+      if (!resolvedDefault.snapshot && resolvedDefault.clubs.length === 0) {
+        return;
+      }
 
-    hydratedSnapshotKeyRef.current = defaultSnapshotId ?? "__empty__";
-    setCatalog(initialCatalog);
-    dispatch({
-      type: "APPLY_OPT_CATALOG",
-      snapshotId: defaultSnapshotId,
-      status: "idle",
-      fileName: null,
-      selectedClubIds: defaultClubIds,
-      selectedPlayerIds: defaultPlayerIds,
-    });
+      const defaultSnapshotId = resolvedDefault.snapshot?.id ?? null;
+      const defaultClubIds = selectDefaultCatalogClubIds(resolvedDefault.clubs);
+      const defaultPlayerIds = selectDefaultCatalogPlayerIds(
+        resolvedDefault.players,
+      );
 
-    try {
-      const persisted: PersistedDraftPayload = {
-        optSnapshotId: defaultSnapshotId,
-        optStatus: "idle",
-        optFileName: null,
-        positionCounts,
+      hydratedSnapshotKeyRef.current = defaultSnapshotId ?? "__empty__";
+      dispatch({
+        type: "APPLY_OPT_CATALOG",
+        snapshotId: defaultSnapshotId,
+        status: "idle",
+        fileName: null,
         selectedClubIds: defaultClubIds,
         selectedPlayerIds: defaultPlayerIds,
-        overallRules,
-        preAllocatedPlayers: [],
-      };
-      window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(persisted));
-    } catch {
-      // Ignora indisponibilidade de sessionStorage
-    }
+      });
 
-    setFilterResetNonce((prev) => prev + 1);
-  }, [initialCatalog, overallRules, positionCounts, setCatalog]);
+      try {
+        const persisted: PersistedDraftPayload = {
+          optSnapshotId: defaultSnapshotId,
+          optStatus: "idle",
+          optFileName: null,
+          positionCounts,
+          selectedClubIds: defaultClubIds,
+          selectedPlayerIds: defaultPlayerIds,
+          overallRules,
+          preAllocatedPlayers: [],
+        };
+        window.sessionStorage.setItem(STORAGE_KEY, JSON.stringify(persisted));
+      } catch {
+        // Ignora indisponibilidade de sessionStorage
+      }
+
+      setFilterResetNonce((prev) => prev + 1);
+    });
+  }, [overallRules, positionCounts, resetToDefault]);
 
   const incrementPosition = useCallback((position: keyof PositionCounts) => {
     dispatch({ type: "INCREMENT_POSITION", position });
@@ -694,6 +740,11 @@ export function useDraftSetupWizard(initialCatalog: OptionFileCatalogResponse) {
 
   return {
     catalog,
+    defaultCatalog,
+    isLoadingSnapshot,
+    snapshotLoadError,
+    snapshotFallbackNotice,
+    retryCatalog,
     state,
     validation,
     filterResetNonce,

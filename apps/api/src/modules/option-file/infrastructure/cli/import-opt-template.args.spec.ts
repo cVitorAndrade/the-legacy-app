@@ -25,8 +25,17 @@ describe('parseImportOptCliArgs', () => {
     });
   });
 
-  it('lança erro claro quando --file está ausente ou vazio', () => {
+  it('A03-13: rejeita --file ausente, valores iniciados com -- e flags desconhecidas', () => {
     expect(() => parseImportOptCliArgs([])).toThrow('--file');
     expect(() => parseImportOptCliArgs(['--file', '   '])).toThrow('--file');
+    expect(() => parseImportOptCliArgs(['--file', '--default'])).toThrow(
+      '--file',
+    );
+    expect(() =>
+      parseImportOptCliArgs(['--file', 'a.opt', '--name', '--default']),
+    ).toThrow('--name');
+    expect(() =>
+      parseImportOptCliArgs(['--file', 'a.opt', '--unknown-flag']),
+    ).toThrow('--unknown-flag');
   });
 });

@@ -6,6 +6,7 @@ import {
   Pes6Position,
   normalizePes6Position,
 } from '@repo/contracts';
+import { InvalidPlayerAttributeError } from '../errors/invalid-player-attribute.error';
 import {
   PES6_OVR_WEIGHTS_BY_POSITION,
   calculateAttributes8Modifier,
@@ -200,5 +201,29 @@ describe('pes6-overall-calculator', () => {
     ['UNKNOWN', null],
   ])('normaliza label de posição %s para %s', (input, expected) => {
     expect(normalizePes6Position(input)).toBe(expected);
+  });
+
+  it('SQD-OVR-01 / A03-14: rejeita NaN ou Infinity em atributos 1–99 e 1–8 em vez de propagar NaN', () => {
+    const attrsWithNaN = buildUniformAttributes99(80);
+    attrsWithNaN.attack = Number.NaN;
+
+    expect(() =>
+      calculatePes6Overall({
+        registeredPosition: 'CF',
+        attributes99: attrsWithNaN,
+        attributes8: NEUTRAL_ATTRS_8,
+      }),
+    ).toThrow(InvalidPlayerAttributeError);
+
+    expect(() =>
+      calculatePes6Overall({
+        registeredPosition: 'CF',
+        attributes99: buildUniformAttributes99(80),
+        attributes8: {
+          ...NEUTRAL_ATTRS_8,
+          condition: Number.POSITIVE_INFINITY,
+        },
+      }),
+    ).toThrow(InvalidPlayerAttributeError);
   });
 });

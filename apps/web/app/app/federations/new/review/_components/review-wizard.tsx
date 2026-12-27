@@ -1,6 +1,7 @@
 "use client";
 
 import type { OptionFileCatalogResponse } from "../../../../../../lib/option-file.api";
+import { WizardOptCatalogBanner } from "../../_shared/wizard-opt-catalog-banner";
 import { DeployConfirmDialog } from "./deploy-confirm-dialog";
 import { ReviewClubAssignmentSection } from "./review-club-assignment-section";
 import { ReviewDeploySuccess } from "./review-deploy-success";
@@ -13,7 +14,7 @@ import { ReviewSummarySidebar } from "./review-summary-sidebar";
 import { scrollToReviewSection, useReviewWizard } from "./use-review-wizard";
 
 interface ReviewWizardProps {
-  initialCatalog: OptionFileCatalogResponse;
+  initialCatalog?: OptionFileCatalogResponse;
 }
 
 export function ReviewWizard({ initialCatalog }: ReviewWizardProps) {
@@ -21,6 +22,8 @@ export function ReviewWizard({ initialCatalog }: ReviewWizardProps) {
     catalog,
     isLoadingSnapshot,
     snapshotLoadError,
+    snapshotFallbackNotice,
+    retryCatalog,
     snapshot,
     identity,
     simulation,
@@ -66,6 +69,13 @@ export function ReviewWizard({ initialCatalog }: ReviewWizardProps) {
     <>
       <div className="mt-2 grid grid-cols-1 gap-6 xl:grid-cols-[minmax(0,1fr)_360px] 2xl:grid-cols-[minmax(0,1fr)_400px]">
         <div className="flex min-w-0 flex-col gap-6">
+          <WizardOptCatalogBanner
+            isLoading={isLoadingSnapshot}
+            error={snapshotLoadError}
+            fallbackNotice={snapshotFallbackNotice}
+            onRetry={retryCatalog}
+          />
+
           <ReviewReadinessBar
             stepStatuses={audit.stepStatuses}
             readinessPct={audit.readinessPct}

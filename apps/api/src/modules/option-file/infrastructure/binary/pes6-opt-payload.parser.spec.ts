@@ -6,10 +6,63 @@ import { OptParseError } from 'src/modules/option-file/domain/errors/opt-parse.e
 import { parsePes6OptionFile } from './pes6-opt-payload.parser';
 import {
   buildSyntheticPcOptBuffer,
+  buildSyntheticPlainPayload,
   buildSyntheticPs2PsuBuffer,
   buildSyntheticPs2XpsBuffer,
 } from './pes6-opt-synthetic.builder';
-import { OPT_BLOCK_START, OPT_PAYLOAD_LENGTH } from './pes6-opt.constants';
+import {
+  OF_KEY,
+  OF_KEY_PC,
+  OPT_BLOCK_SIZE,
+  OPT_BLOCK_START,
+  OPT_CHECKSUM_OFFSET_FROM_BLOCK_START,
+  OPT_CIPHER_CONST,
+  OPT_PAYLOAD_LENGTH,
+} from './pes6-opt.constants';
+
+function finalizePlainToPcOpt(plainPayload: Uint8Array): Uint8Array {
+  const payload = Uint8Array.from(plainPayload);
+  const view = new DataView(
+    payload.buffer,
+    payload.byteOffset,
+    payload.byteLength,
+  );
+
+  for (let blockIndex = 1; blockIndex < OPT_BLOCK_START.length; blockIndex++) {
+    const start = OPT_BLOCK_START[blockIndex];
+    const end = start + OPT_BLOCK_SIZE[blockIndex];
+    let k = 0;
+    for (let pos = start; pos + 4 <= end; pos += 4) {
+      const plain = view.getUint32(pos, true);
+      const cipher =
+        (OF_KEY[k] +
+          (((plain ^ OPT_CIPHER_CONST) >>> 0) - OPT_CIPHER_CONST)) >>>
+        0;
+      view.setUint32(pos, cipher, true);
+      k = (k + 1) % OF_KEY.length;
+    }
+  }
+
+  for (let blockIndex = 0; blockIndex < OPT_BLOCK_START.length; blockIndex++) {
+    const start = OPT_BLOCK_START[blockIndex];
+    const end = start + OPT_BLOCK_SIZE[blockIndex];
+    let sum = 0;
+    for (let pos = start; pos + 4 <= end; pos += 4) {
+      sum = (sum + view.getUint32(pos, true)) >>> 0;
+    }
+    view.setUint32(
+      start - OPT_CHECKSUM_OFFSET_FROM_BLOCK_START,
+      sum >>> 0,
+      true,
+    );
+  }
+
+  const pc = new Uint8Array(OPT_PAYLOAD_LENGTH);
+  for (let i = 0; i < OPT_PAYLOAD_LENGTH; i++) {
+    pc[i] = payload[i] ^ OF_KEY_PC[i & 0xff];
+  }
+  return pc;
+}
 
 function makeStats99(overrides?: Partial<Pes6Attributes99>): Pes6Attributes99 {
   const base = {} as Pes6Attributes99;
@@ -187,6 +240,27 @@ describe('parsePes6OptionFile (PC + PS2 .psu/.xps)', () => {
     duplicatePermutation[1] = 0; // duplica índice físico 0
 
     const buffer = buildSyntheticPcOptBuffer({
+      players: [
+        {
+          optPlayerId: 100,
+          name: 'Slot Dup Player',
+          nationalityCode: 45,
+          age: 23,
+          heightCm: 180,
+          weightKg: 75,
+          preferredFoot: 'R',
+          favouredSide: 'S',
+          injuryTolerance: 'B',
+          registeredPosition: 'CF',
+          attributes99: makeStats99(80),
+          attributes8: {
+            condition: 5,
+            consistency: 5,
+            weakFootFrequency: 5,
+            weakFootAccuracy: 5,
+          },
+        },
+      ],
       squads: [
         {
           optClubIndex: 0,
@@ -307,6 +381,27 @@ describe('parsePes6OptionFile (PC + PS2 .psu/.xps)', () => {
     permutation[9] = 5;
 
     const buffer = buildSyntheticPcOptBuffer({
+      players: [
+        {
+          optPlayerId: 100,
+          name: 'Slot Dup Player',
+          nationalityCode: 45,
+          age: 23,
+          heightCm: 180,
+          weightKg: 75,
+          preferredFoot: 'R',
+          favouredSide: 'S',
+          injuryTolerance: 'B',
+          registeredPosition: 'CF',
+          attributes99: makeStats99(80),
+          attributes8: {
+            condition: 5,
+            consistency: 5,
+            weakFootFrequency: 5,
+            weakFootAccuracy: 5,
+          },
+        },
+      ],
       squads: [
         {
           optClubIndex: 3,
@@ -416,4 +511,217 @@ describe('parsePes6OptionFile (PC + PS2 .psu/.xps)', () => {
     expect(club3.plans.plan_b.planId).toBe('plan_b');
     expect(club3.plans.plan_c.planId).toBe('plan_c');
   });
+
+  it('OPT-STR-01 / TRN-POS-01 / SQD-ELE-02 / A03-04: sanitiza shirtName ASCII, limita name a 15 chars, retorna shirtNumber null para 0xFF, descarta fantasmas/duplicados e emite warnings explícitos', () => {
+    const plain = buildSyntheticPlainPayload({
+      clubs: [
+        { optClubIndex: 0, name: 'Club A', abbreviation: 'CLA' },
+        { optClubIndex: 1, name: 'Club B', abbreviation: 'CLB' },
+      ],
+      players: [
+        {
+          optPlayerId: 200,
+          name: 'Valid Striker',
+          shirtName: 'striker',
+          nationalityCode: 45,
+          age: 24,
+          heightCm: 180,
+          weightKg: 75,
+          preferredFoot: 'R',
+          favouredSide: 'S',
+          injuryTolerance: 'B',
+          registeredPosition: 'CF',
+          playablePositions: ['CF', 'GK'], // mistura proibida GK <-> linha
+          attributes99: makeStats99(80),
+          attributes8: {
+            condition: 5,
+            consistency: 5,
+            weakFootFrequency: 5,
+            weakFootAccuracy: 5,
+          },
+        },
+        {
+          optPlayerId: 201,
+          name: '<Unused>',
+          nationalityCode: 45,
+          age: 20,
+          heightCm: 180,
+          weightKg: 75,
+          preferredFoot: 'R',
+          favouredSide: 'S',
+          injuryTolerance: 'B',
+          registeredPosition: 'CB',
+          attributes99: makeStats99(60),
+          attributes8: {
+            condition: 5,
+            consistency: 5,
+            weakFootFrequency: 5,
+            weakFootAccuracy: 5,
+          },
+        },
+        {
+          optPlayerId: 202,
+          name: '<Empty>',
+          nationalityCode: 45,
+          age: 20,
+          heightCm: 180,
+          weightKg: 75,
+          preferredFoot: 'R',
+          favouredSide: 'S',
+          injuryTolerance: 'B',
+          registeredPosition: 'CB',
+          attributes99: makeStats99(60),
+          attributes8: {
+            condition: 5,
+            consistency: 5,
+            weakFootFrequency: 5,
+            weakFootAccuracy: 5,
+          },
+        },
+        {
+          optPlayerId: 203,
+          name: '<Edited> 1',
+          nationalityCode: 45,
+          age: 20,
+          heightCm: 180,
+          weightKg: 75,
+          preferredFoot: 'R',
+          favouredSide: 'S',
+          injuryTolerance: 'B',
+          registeredPosition: 'CB',
+          attributes99: makeStats99(60),
+          attributes8: {
+            condition: 5,
+            consistency: 5,
+            weakFootFrequency: 5,
+            weakFootAccuracy: 5,
+          },
+        },
+        {
+          optPlayerId: 204,
+          name: 'Bad RegPos',
+          nationalityCode: 45,
+          age: 22,
+          heightCm: 180,
+          weightKg: 75,
+          preferredFoot: 'R',
+          favouredSide: 'S',
+          injuryTolerance: 'B',
+          registeredPosition: 'CF',
+          attributes99: makeStats99(70),
+          attributes8: {
+            condition: 5,
+            consistency: 5,
+            weakFootFrequency: 5,
+            weakFootAccuracy: 5,
+          },
+        },
+      ],
+      squads: [
+        {
+          optClubIndex: 0,
+          physicalSlots: [
+            { physicalIndex: 0, optPlayerId: 200, shirtNumber: 0 }, // será sobrescrito para 0xFF abaixo
+            { physicalIndex: 1, optPlayerId: 201, shirtNumber: 9 }, // fantasma
+          ],
+        },
+        {
+          optClubIndex: 1,
+          physicalSlots: [
+            { physicalIndex: 0, optPlayerId: 200, shirtNumber: 10 }, // duplicado entre clubes
+          ],
+        },
+      ],
+      formations: [
+        {
+          optClubIndex: 0,
+          rawSetPieces: [20, 21, 22, 23, 24, 25], // índices de reserva -> fallback deve ser 1 (nunca 0 GK)
+        },
+      ],
+    });
+
+    // Injeta bordas binárias diretamente no registro do jogador 200
+    const p200Addr = 37_116 + 200 * 124;
+    // Nome UTF-16LE sem terminador (16 chars -> trunca para 15)
+    plain.set(Buffer.from('ABCDEFGHIJKLMNOP', 'utf16le'), p200Addr);
+    // shirtName com minúsculas + byte não-ASCII 0xFF
+    plain.set(
+      Uint8Array.from([0x73, 0x74, 0xff, 0x72, 0x69, 0x6b, 0x65, 0x72, 0x00]),
+      p200Addr + 32,
+    );
+    // regPos = 1 (reservado "?") no jogador 204
+    const p204Addr = 37_116 + 204 * 124;
+    plain[p204Addr + 53] = (1 & 0x0f) << 4;
+    // nationalityCode >= 106 (fora da tabela)
+    plain[p200Addr + 112] = 200;
+    // Camisa vazia (0xFF) na vaga 0 do clube 0
+    plain[659_635 + 0 * 32 + 0] = 0xff;
+
+    const view = new DataView(plain.buffer, plain.byteOffset, plain.byteLength);
+    view.setUint32(0, 4844, true);
+    plain[45] = 1;
+    plain[46] = 1;
+    plain[5938] = 1;
+    plain[5939] = 1;
+
+    // Encripta Camada 2 + Checksums + XOR PC usando o pipeline do builder
+    const pcBuffer = finalizePlainToPcOpt(plain);
+    const parsed = parsePes6OptionFile('KONAMI-WIN32PES6OPT', pcBuffer);
+
+    // Placeholders descartados (mantém 200 e 204)
+    expect(parsed.players.map((p) => p.optPlayerId)).toEqual([200, 204]);
+
+    const p200 = parsed.players[0];
+    expect(p200.name).toBe('ABCDEFGHIJKLMNO'); // máx 15 chars UTF-16LE
+    expect(p200.shirtName).toBe('STRIKER'); // ASCII uppercase sem 0xFF
+    expect(p200.nationalityCode).toBe(105); // fallback Free Nationality
+    expect(p200.registeredPosition).toBe('CF');
+    expect(p200.playablePositions).not.toContain('GK'); // TRN-POS-01 sanitizado
+
+    // Squad 0: mantém apenas jogador 200 com shirtNumber null (0xFF); fantasma 201 removido
+    const squad0 = parsed.squads[0];
+    expect(squad0.slots).toEqual([
+      { slotIndex: 0, optPlayerId: 200, shirtNumber: null },
+    ]);
+    // Squad 1: ocorrência duplicada de 200 removida com warning
+    expect(parsed.squads[1].slots).toEqual([]);
+
+    // Formação clube 0: setPieces de reserva caem no fallback 1 (linha, nunca GK 0)
+    const form0 = parsed.formations![0];
+    expect(form0.setPieces).toEqual({
+      longFreeKick: 1,
+      shortFreeKick: 1,
+      leftCorner: 1,
+      rightCorner: 1,
+      penalty: 1,
+      captain: 1,
+    });
+
+    const warningCodes = new Set(parsed.warnings.map((w) => w.code));
+    expect(warningCodes.has('INVALID_SHIRT_NAME_BYTES')).toBe(true);
+    expect(warningCodes.has('INVALID_REGISTERED_POSITION')).toBe(true);
+    expect(warningCodes.has('INVALID_NATIONALITY_CODE')).toBe(true);
+    expect(warningCodes.has('INVALID_GK_OUTFIELD_MIX')).toBe(true);
+    expect(warningCodes.has('GHOST_SQUAD_PLAYER_IGNORED')).toBe(true);
+    expect(warningCodes.has('DUPLICATE_PLAYER_IN_MULTIPLE_CLUBS')).toBe(true);
+    expect(warningCodes.has('INVALID_FORMATION_ROLE_CODE')).toBe(true);
+  });
+
+  it.each([0, 1, 2, 3, 4, 5, 6, 7, 8, 9])(
+    'OPT-VAL-01: rejeita estritamente checksum corrompido no bloco %i com OPT_CHECKSUM_MISMATCH',
+    (blockIndex) => {
+      const buffer = Uint8Array.from(buildSyntheticPcOptBuffer({}));
+      const targetOffset = OPT_BLOCK_START[blockIndex] + 4;
+      buffer[targetOffset] ^= 0xff;
+
+      try {
+        parsePes6OptionFile('KONAMI-WIN32PES6OPT', buffer);
+        fail(`Esperava OPT_CHECKSUM_MISMATCH no bloco ${blockIndex}`);
+      } catch (error) {
+        expect(error).toBeInstanceOf(OptParseError);
+        expect((error as OptParseError).code).toBe('OPT_CHECKSUM_MISMATCH');
+        expect((error as OptParseError).details?.block).toBe(blockIndex);
+      }
+    },
+  );
 });

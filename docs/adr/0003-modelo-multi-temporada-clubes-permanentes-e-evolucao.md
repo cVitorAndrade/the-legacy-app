@@ -44,9 +44,10 @@ Durante a revisão arquitetural do banco de dados (`packages/database/prisma/sch
    - Se um jogador em treino for vendido ou emprestado, a sessão de treino em andamento é **cancelada automaticamente**, preservando integralmente o histórico de treinos já concluídos ligado a `(playerId, clubId, seasonId)`.
    - Envelhecimento e aposentadoria são **configuráveis por federação** (admin decide se a federação usa evolução etária/aposentadoria ou idade congelada). Quando aposentado no modo com idade, o atleta retorna à pool reaproveitando seu `optPlayerId` (detalhes de entrada na pool — mercado livre vs. draft de novatos — ficam para definição na etapa de Treinos).
 
-6. **Pendências Técnicas Associadas (executar antes da Fase 3 / Fase 7):**
-   - Refatorar `schema.prisma` + entidades/use cases da Fase 1 para aplicar os itens 1, 2 e 3 + `CHECK` constraints de domínio (`shirtNumber 1..99`, `optSlotIndex 0..31`, `optClubIndex 0..139`, `age 15..46`, `overall 1..99`, valores monetários `>= 0`) e índice único parcial de temporada ativa.
-   - Corrigir `cacheHit` em `ParseAndStoreOptionFileUseCase` (regravar binário via `OptionFileBinaryStorage.save()` caso `storageKey` seja `null` ou `exists(storageKey)` retorne `false`) e adicionar `read(storageKey)` na porta de storage antes do exporter.
+6. **Pendências Técnicas Associadas (status atualizado no Bloco `2B`):**
+   - **Concluído (`20261213171000`, `20261213182000` e M4 `20261227153123`):** refatoração de `Club` → `Club` + `SeasonClub`, `Federation.baseOpt*` e `currency*`, `ClubPlayer`, `Player` (`basePlayablePositions`, `retiringAtSeasonEnd`, `growthType`) e `CHECK` constraints + índice único parcial de temporada ativa e de template padrão OPT.
+   - **Concluído (`2B`):** auto-reparo transacional de binário em `cacheHit`, upgrade automático de projeção legada, método `read(storageKey)`, escrita atômica + subpastas `base/`/`exports/` em `LocalOptionFileBinaryStorage` e execução do parser em `worker_threads`.
+   - **Pendente para a Fase 7 (Onda 10):** `option_file_exports`, exporter binário `.opt` e codec PS2 `.max` (`LZARI` + `CRC32`).
 
 ## Alternativas Consideradas
 

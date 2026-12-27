@@ -12,12 +12,17 @@ import { FederationPlayerSelector } from "./federation-player-selector";
 import { RealTimeValidation } from "./real-time-validation";
 
 interface DraftSetupWizardProps {
-  initialCatalog: OptionFileCatalogResponse;
+  initialCatalog?: OptionFileCatalogResponse;
 }
 
 export function DraftSetupWizard({ initialCatalog }: DraftSetupWizardProps) {
   const {
     catalog,
+    defaultCatalog,
+    isLoadingSnapshot,
+    snapshotLoadError,
+    snapshotFallbackNotice,
+    retryCatalog,
     state,
     validation,
     filterResetNonce,
@@ -61,8 +66,16 @@ export function DraftSetupWizard({ initialCatalog }: DraftSetupWizardProps) {
             persistedFileName={state.optFileName}
             catalogClubsCount={catalog.clubs.length}
             catalogPlayersCount={catalog.players.length}
-            hasDefaultTemplate={Boolean(initialCatalog.snapshot)}
-            defaultTemplateLabel={initialCatalog.snapshot?.name ?? null}
+            hasDefaultTemplate={Boolean(
+              defaultCatalog.snapshot ||
+                (catalog.snapshot && !catalog.snapshot.isDefaultTemplate),
+            )}
+            defaultTemplateLabel={defaultCatalog.snapshot?.name ?? null}
+            snapshotWarnings={catalog.snapshot?.warnings ?? []}
+            isLoadingCatalog={isLoadingSnapshot}
+            catalogLoadError={snapshotLoadError}
+            catalogFallbackNotice={snapshotFallbackNotice}
+            onRetryCatalog={retryCatalog}
             onStatusChange={setOptStatus}
             onCatalogLoaded={applyParsedCatalog}
             onResetToDefault={resetToDefaultCatalog}

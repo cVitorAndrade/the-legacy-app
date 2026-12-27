@@ -4,7 +4,8 @@ export type ErrorKind =
   | 'UNAUTHENTICATED'
   | 'FORBIDDEN'
   | 'NOT_FOUND'
-  | 'CONFLICT';
+  | 'CONFLICT'
+  | 'PAYLOAD_TOO_LARGE';
 
 export interface ApplicationErrorOptions {
   code?: string;

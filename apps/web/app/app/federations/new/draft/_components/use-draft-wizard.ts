@@ -2,8 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { useRouter } from "next/navigation";
+import { MAX_OVR, MIN_OVR } from "@repo/contracts";
 import z from "zod";
-import type { OptionFileCatalogResponse } from "../../../../../../lib/option-file.api";
+import {
+  EMPTY_OPT_CATALOG,
+  type OptionFileCatalogResponse,
+} from "../../../../../../lib/option-file.api";
 import {
   WIZARD_ROUTES,
   WIZARD_STORAGE_KEYS,
@@ -77,8 +81,8 @@ const step1StorageSchema = z.object({
         .object({
           id: z.string().min(1),
           range: z.object({
-            min: z.number().int().min(60).max(99),
-            max: z.number().int().min(60).max(99),
+            min: z.number().int().min(MIN_OVR).max(MAX_OVR),
+            max: z.number().int().min(MIN_OVR).max(MAX_OVR),
           }),
           quantity: z.number().int().min(1).max(MAX_PLAYERS_PER_CLUB),
         })
@@ -211,7 +215,10 @@ function createDefaultSetupContext(
   return {
     optFileName: catalog.snapshot?.fileName ?? null,
     positionCounts: { ...INITIAL_POSITION_COUNTS },
-    selectedClubs: defaultClubs,
+    selectedClubs: defaultClubs.map((club) => ({
+      ...club,
+      logoUrl: club.logoUrl ?? "",
+    })),
     selectedPlayers: defaultPlayers,
     overallRules: INITIAL_OVERALL_RULES.map((rule) => ({
       ...rule,
@@ -644,12 +651,19 @@ export function scrollToDraftStepSection(sectionId: DraftSectionId) {
   element.focus({ preventScroll: true });
 }
 
-export function useDraftWizard(initialCatalog: OptionFileCatalogResponse) {
+export function useDraftWizard(initialCatalog?: OptionFileCatalogResponse) {
   const router = useRouter();
-  const { catalog, isSnapshotSettled } = useActiveOptCatalog(initialCatalog);
+  const {
+    catalog,
+    isLoadingSnapshot,
+    isSnapshotSettled,
+    snapshotLoadError,
+    snapshotFallbackNotice,
+    retry: retryCatalog,
+  } = useActiveOptCatalog(initialCatalog);
   const [state, dispatch] = useReducer(
     draftWizardReducer,
-    initialCatalog,
+    initialCatalog ?? catalog ?? EMPTY_OPT_CATALOG,
     createInitialWizardState,
   );
   const hydratedSnapshotKeyRef = useRef<string | null>(null);
@@ -688,7 +702,10 @@ export function useDraftWizard(initialCatalog: OptionFileCatalogResponse) {
               idSet.has(club.id),
             );
             if (resolvedClubs.length > 0) {
-              setup.selectedClubs = resolvedClubs;
+              setup.selectedClubs = resolvedClubs.map((club) => ({
+                ...club,
+                logoUrl: club.logoUrl ?? "",
+              }));
             }
           }
           if (data.selectedPlayerIds) {
@@ -964,6 +981,10 @@ export function useDraftWizard(initialCatalog: OptionFileCatalogResponse) {
   ]);
 
   return {
+    isLoadingSnapshot,
+    snapshotLoadError,
+    snapshotFallbackNotice,
+    retryCatalog,
     setup: state.setup,
     config: state.config,
     simulation,

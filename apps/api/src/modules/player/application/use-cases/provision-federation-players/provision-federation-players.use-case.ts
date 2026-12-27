@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Player } from 'src/modules/player/domain/entities/player.entity';
+import { InvalidPlayerAttributeError } from 'src/modules/player/domain/errors/invalid-player-attribute.error';
 import { PlayerRepository } from 'src/modules/player/domain/repositories/player.repository';
-import { calculatePes6Overall } from 'src/modules/player/domain/services/pes6-overall-calculator';
 import {
   Pes6Attributes8,
   Pes6Attributes99,
@@ -11,6 +11,7 @@ import {
   Pes6PreferredFoot,
   Pes6SpecialSkill,
 } from 'src/shared/domain/pes6/pes6-player.constants';
+import { PlayerOverallCalculator } from 'src/shared/domain/protocols/player-overall-calculator.protocol';
 import { Random } from 'src/shared/domain/protocols/random.protocol';
 
 export interface ProvisionPlayerInputItem {
@@ -45,6 +46,7 @@ export interface ProvisionedPlayerSummary {
 export class ProvisionFederationPlayersUseCase {
   constructor(
     private readonly playerRepository: PlayerRepository,
+    private readonly playerOverallCalculator: PlayerOverallCalculator,
     private readonly random: Random,
   ) {}
 
@@ -55,16 +57,21 @@ export class ProvisionFederationPlayersUseCase {
   }): Promise<Map<number, ProvisionedPlayerSummary>> {
     const result = new Map<number, ProvisionedPlayerSummary>();
     const entities: Player[] = [];
+    const seenOptPlayerIds = new Set<number>();
 
     for (const raw of params.players) {
-      const overall = calculatePes6Overall({
-        registeredPosition: raw.registeredPosition,
-        attributes99: raw.attributes99,
-        attributes8: raw.attributes8,
-        specialSkills: raw.specialSkills,
-      });
+      // Regra: A03-10 — rejeita optPlayerId duplicado no lote antes de bater na constraint P2002 do banco
+      if (seenOptPlayerIds.has(raw.optPlayerId)) {
+        throw new InvalidPlayerAttributeError(
+          `optPlayerId duplicado (${raw.optPlayerId}) no lote de provisionamento de jogadores.`,
+          'DUPLICATE_OPT_PLAYER_ID',
+          { optPlayerId: raw.optPlayerId },
+        );
+      }
+      seenOptPlayerIds.add(raw.optPlayerId);
 
-      const player = new Player(
+      // Regra: SQD-OVR-01, TRN-EVO-03, TRN-POS-01 (A03-06, A03-10)
+      const player = Player.create(
         {
           federationId: params.federationId,
           optPlayerId: raw.optPlayerId,
@@ -82,18 +89,17 @@ export class ProvisionFederationPlayersUseCase {
           registeredPosition: raw.registeredPosition,
           playablePositions: raw.playablePositions,
           attributes99: raw.attributes99,
-          baseAttributes99: raw.attributes99,
           attributes8: raw.attributes8,
-          baseAttributes8: raw.attributes8,
           specialSkills: raw.specialSkills,
-          baseSpecialSkills: raw.specialSkills,
           growthType: raw.growthType ?? null,
-          overall,
-          baseOverall: overall,
           createdAt: params.createdAt,
           updatedAt: params.createdAt,
         },
-        this.random.uuid(),
+        {
+          id: this.random.uuid(),
+          calculateOverall: (input) =>
+            this.playerOverallCalculator.calculate(input),
+        },
       );
 
       entities.push(player);

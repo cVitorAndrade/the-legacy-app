@@ -5,8 +5,16 @@ import {
   Pes6Position,
   Pes6SpecialSkill,
 } from '@repo/contracts';
+import { OPT_MAX_CONTAINER_HEADER_BYTES } from 'src/modules/option-file/domain/constants/opt-limits.constants';
 
-export { OPT_MAX_UPLOAD_BYTES, OPT_PAYLOAD_LENGTH };
+export {
+  OPT_MAX_CONTAINER_HEADER_BYTES,
+  OPT_MAX_UPLOAD_BYTES,
+  OPT_PAYLOAD_LENGTH,
+};
+
+export const OPT_PLAYER_NAME_MAX_CHARS = 15;
+export const OPT_PLAYER_SHIRT_NAME_MAX_CHARS = 15;
 
 /** Primeiros 4 bytes de um arquivo PC cifrado (4844 LE XOR OF_KEY_PC[0..3]). */
 export const OPT_PC_HEADER_MAGIC = [0x9f, 0x72, 0xe1, 0xc6] as const;
@@ -37,8 +45,30 @@ export const OPT_CHECKSUM_OFFSET_FROM_BLOCK_START = 8;
 export const OPT_BASE_PLAYER_START = 37_116;
 export const OPT_EDIT_PLAYER_START = 14_288;
 export const OPT_PLAYER_RECORD_SIZE = 124;
+/** Offsets e faixas internas do registro de 124 bytes do jogador PES 6 (`docs/ai/opt-formato.md` §5). */
+export const OPT_PLAYER_NAME_OFFSET = 0;
+export const OPT_PLAYER_NAME_BYTES = 32;
+export const OPT_PLAYER_SHIRT_NAME_OFFSET = 32;
+export const OPT_PLAYER_SHIRT_NAME_BYTES = 16;
+export const OPT_PLAYER_FOOT_OFFSET = 52;
+export const OPT_PLAYER_REG_POS_OFFSET = 53;
+export const OPT_PLAYER_ATTR99_START_OFFSET = 54;
+export const OPT_PLAYER_ATTR8_BYTE0_OFFSET = 80;
+export const OPT_PLAYER_ATTR8_BYTE1_OFFSET = 81;
+export const OPT_PLAYER_SKILLS_BYTE82_OFFSET = 82;
+export const OPT_PLAYER_SKILLS_BYTE84_OFFSET = 84;
 /** Byte relativo da curva de crescimento (growthType, 0..255) no registro do jogador. */
 export const OPT_PLAYER_GROWTH_TYPE_OFFSET = 86;
+export const OPT_PLAYER_HEIGHT_OFFSET = 88;
+export const OPT_PLAYER_WEIGHT_OFFSET = 89;
+export const OPT_PLAYER_NATIONALITY_OFFSET = 112;
+export const OPT_PLAYER_AGE_OFFSET = 113;
+export const OPT_PLAYER_HEIGHT_BASE_CM = 148;
+export const OPT_PLAYER_HEIGHT_MAX_CM = 211;
+export const OPT_PLAYER_WEIGHT_MIN_KG = 1;
+export const OPT_PLAYER_WEIGHT_MAX_KG = 127;
+export const OPT_PLAYER_AGE_BASE = 15;
+export const OPT_PLAYER_AGE_MAX = 46;
 export const OPT_BASE_PLAYER_MIN_ID = 1;
 export const OPT_BASE_PLAYER_MAX_ID = 4_999;
 export const OPT_EDIT_PLAYER_MIN_ID = 32_768;
@@ -47,10 +77,22 @@ export const OPT_EDIT_PLAYER_MAX_ID = 32_951;
 export const OPT_CLUBS_START = 751_472;
 export const OPT_CLUB_RECORD_SIZE = 88;
 export const OPT_CLUBS_COUNT = 140;
+/** Offsets internos do registro de 88 bytes de clube (`docs/ai/opt-formato.md` §6.1). */
+export const OPT_CLUB_NAME_BYTES = 49;
+export const OPT_CLUB_ABBR_OFFSET = 49;
+export const OPT_CLUB_ABBR_BYTES = 3;
+export const OPT_CLUB_EMBLEM_OFFSET = 60;
+export const OPT_CLUB_PRIMARY_RGB_OFFSET = 72;
+export const OPT_CLUB_SECONDARY_RGB_OFFSET = 76;
+export const OPT_CLUB_STADIUM_OFFSET = 81;
 
 export const OPT_SQUAD_SLOT32_START = 667_730;
 export const OPT_SQUAD_NUM32_START = 659_635;
 export const OPT_CLUB_SQUAD_SLOTS = 32;
+export const OPT_SQUAD_SLOT_ENTRY_BYTES = 2;
+export const OPT_SQUAD_SLOT32_CLUB_STRIDE =
+  OPT_CLUB_SQUAD_SLOTS * OPT_SQUAD_SLOT_ENTRY_BYTES;
+export const OPT_SQUAD_NUM32_CLUB_STRIDE = OPT_CLUB_SQUAD_SLOTS;
 export const OPT_EMPTY_SHIRT_BYTE = 0xff;
 
 export const OPT_FORMATIONS_START = 677_202;

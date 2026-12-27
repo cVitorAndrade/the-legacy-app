@@ -148,6 +148,7 @@ export class PrismaPlayerMapper {
       injuryTolerance: player.injuryTolerance,
       registeredPosition: player.registeredPosition,
       playablePositions: player.playablePositions,
+      basePlayablePositions: player.basePlayablePositions,
       overall: player.overall,
       baseOverall: player.baseOverall,
       attributes99: player.attributes99 as unknown as Prisma.InputJsonValue,
@@ -159,14 +160,39 @@ export class PrismaPlayerMapper {
       specialSkills: player.specialSkills,
       baseSpecialSkills: player.baseSpecialSkills,
       growthType: player.growthType,
+      retiringAtSeasonEnd: player.retiringAtSeasonEnd,
       isRetired: player.isRetired,
       createdAt: player.createdAt,
       updatedAt: player.updatedAt,
     };
   }
 
+  static toUpdateData(player: Player): Prisma.PlayerUncheckedUpdateManyInput {
+    return {
+      age: player.age,
+      injuryTolerance: player.injuryTolerance,
+      playablePositions: player.playablePositions,
+      overall: player.overall,
+      attributes99: player.attributes99 as unknown as Prisma.InputJsonValue,
+      attributes8: player.attributes8 as unknown as Prisma.InputJsonValue,
+      specialSkills: player.specialSkills,
+      retiringAtSeasonEnd: player.retiringAtSeasonEnd,
+      isRetired: player.isRetired,
+      updatedAt: player.updatedAt,
+    };
+  }
+
   static toDomain(raw: PrismaPlayer): Player {
-    return new Player(
+    const playablePositions = raw.playablePositions.map(assertPosition);
+    const rawBasePlayable = Array.isArray(raw.basePlayablePositions)
+      ? raw.basePlayablePositions
+      : [];
+    const basePlayablePositions =
+      rawBasePlayable.length > 0
+        ? rawBasePlayable.map(assertPosition)
+        : [...playablePositions];
+
+    return Player.rehydrate(
       {
         federationId: raw.federationId,
         optPlayerId: raw.optPlayerId,
@@ -182,7 +208,8 @@ export class PrismaPlayerMapper {
         favouredSide: assertFavouredSide(raw.favouredSide),
         injuryTolerance: assertInjuryTolerance(raw.injuryTolerance),
         registeredPosition: assertPosition(raw.registeredPosition),
-        playablePositions: raw.playablePositions.map(assertPosition),
+        playablePositions,
+        basePlayablePositions,
         overall: raw.overall,
         baseOverall: raw.baseOverall,
         attributes99: parseAttributes99(raw.attributes99),
@@ -192,6 +219,7 @@ export class PrismaPlayerMapper {
         specialSkills: assertSpecialSkills(raw.specialSkills),
         baseSpecialSkills: assertSpecialSkills(raw.baseSpecialSkills),
         growthType: raw.growthType,
+        retiringAtSeasonEnd: raw.retiringAtSeasonEnd ?? false,
         isRetired: raw.isRetired,
         createdAt: raw.createdAt,
         updatedAt: raw.updatedAt,

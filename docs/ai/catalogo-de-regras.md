@@ -201,12 +201,12 @@ Camadas que devem aplicar a regra: **UI** (feedback), **API** (DTO/guard), **Dom
 
 | ID         | Regra                                                                                                    | Reforço esperado | Fonte            | Status      |
 | ---------- | -------------------------------------------------------------------------------------------------------- | ---------------- | ---------------- | ----------- |
-| OPT-ISO-01 | Parser/exporter puro em TS, sem regra de negócio e sem mutar o buffer de entrada.                        | Adaptador        | AGENTS.md inv. 4 | documentada |
-| OPT-VAL-01 | Validar tamanho, magic/CRC e os 10 checksums de bloco antes de interpretar.                              | Adaptador        | opt-parser       | documentada |
+| OPT-ISO-01 | Parser/exporter puro em TS, sem regra de negócio e sem mutar o buffer de entrada (`worker_threads` no upload/parse; BullMQ na exportação). | Adaptador        | AGENTS.md inv. 4; A03 | parcial (leitura implementada em 2B; exportação Onda 10) |
+| OPT-VAL-01 | Validar tamanho, magic/CRC, teto de `headerData` (`256 KB`) e os 10 checksums de bloco (100% estritos) antes de interpretar. | Adaptador        | opt-parser; A03  | parcial (leitura implementada em 2B; `.max`/exportação Onda 10) |
 | OPT-EXP-01 | Exportação sobre cópia imutável do arquivo base, com checksums recalculados e bits vizinhos preservados. | Adaptador        | opt-parser       | documentada |
 | OPT-EXP-02 | Round-trip preserva byte a byte os campos não editados (PC e PS2).                                       | Adaptador        | opt-parser       | documentada |
 | OPT-EXP-03 | Exportações são versionadas e mantidas em cache (`option_file_exports`), entregando o download com o nome compatível com o jogo sem reprocessar a cada clique. | Dom + BD + Storage | ADR 0006; opt-formato | documentada |
-| OPT-STR-01 | Nome do jogador em UTF-16LE completo; nome de camisa em ASCII uppercase; nome de clube em UTF-8.         | Adaptador        | opt-parser       | documentada |
+| OPT-STR-01 | Nome do jogador em UTF-16LE completo (máx. 15 chars); nome de camisa em ASCII uppercase (máx. 15 chars); nome de clube em UTF-8. | Adaptador        | opt-parser; A03  | parcial (leitura implementada em 2B; exportação Onda 10) |
 
 ## GAM — Gamificação
 

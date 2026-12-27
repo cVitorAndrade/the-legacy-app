@@ -28,6 +28,7 @@ model User {
   revokedFederationInvites  FederationInvite[]           @relation("InviteRevoker")
   redeemedFederationInvites FederationInviteRedemption[]
   uploadedOptSnapshots      OptionFileSnapshot[]         @relation("OptSnapshotUploader")
+  optSnapshotAccesses       OptionFileSnapshotAccess[]   @relation("OptSnapshotAccessUser")
   federationJoinRequests    FederationJoinRequest[]      @relation("JoinRequestUser")
   reviewedJoinRequests      FederationJoinRequest[]      @relation("JoinRequestReviewer")
   resolvedPreferenceReqs    ClubPreferenceRequest[]      @relation("PreferenceRequestResolver")
@@ -127,6 +128,7 @@ model OptionFileSnapshot {
   platform           String
   storageKey         String?
   containerMeta      Json?
+  projectionVersion  Int      @default(1)
   isOfficialTemplate Boolean  @default(false)
   isDefaultTemplate  Boolean  @default(false)
   clubsCount         Int
@@ -140,13 +142,27 @@ model OptionFileSnapshot {
   createdAt          DateTime @db.Timestamptz(3)
   updatedAt          DateTime @updatedAt @db.Timestamptz(3)
 
-  uploadedBy  User?        @relation("OptSnapshotUploader", fields: [uploadedByUserId], references: [id], onDelete: SetNull)
+  uploadedBy  User?                      @relation("OptSnapshotUploader", fields: [uploadedByUserId], references: [id], onDelete: SetNull)
+  accesses    OptionFileSnapshotAccess[]
   federations Federation[]
 
-  @@index([isDefaultTemplate])
   @@index([isOfficialTemplate])
   @@index([uploadedByUserId])
   @@map("option_file_snapshots")
+}
+
+model OptionFileSnapshotAccess {
+  id         String   @id @default(uuid())
+  snapshotId String
+  userId     String
+  grantedAt  DateTime @default(now()) @db.Timestamptz(3)
+
+  snapshot OptionFileSnapshot @relation(fields: [snapshotId], references: [id], onDelete: Cascade)
+  user     User               @relation("OptSnapshotAccessUser", fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([snapshotId, userId])
+  @@index([userId])
+  @@map("option_file_snapshot_accesses")
 }
 
 model Federation {
@@ -657,18 +673,20 @@ model Player {
   preferredFoot      String
   favouredSide       String
   injuryTolerance    String
-  registeredPosition String
-  playablePositions  String[]
-  overall            Int
-  baseOverall        Int
-  attributes99       Json
-  baseAttributes99   Json
-  attributes8        Json
-  baseAttributes8    Json
-  specialSkills      String[]
-  baseSpecialSkills  String[]
-  growthType         Int?
-  isRetired          Boolean  @default(false)
+  registeredPosition    String
+  playablePositions     String[]
+  basePlayablePositions String[] @default([])
+  overall               Int
+  baseOverall           Int
+  attributes99          Json
+  baseAttributes99      Json
+  attributes8           Json
+  baseAttributes8       Json
+  specialSkills         String[]
+  baseSpecialSkills     String[]
+  growthType            Int?
+  retiringAtSeasonEnd   Boolean  @default(false)
+  isRetired             Boolean  @default(false)
   createdAt          DateTime @db.Timestamptz(3)
   updatedAt          DateTime @updatedAt @db.Timestamptz(3)
 

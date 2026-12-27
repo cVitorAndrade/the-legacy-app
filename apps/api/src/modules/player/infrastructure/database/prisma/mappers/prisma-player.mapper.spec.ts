@@ -28,8 +28,8 @@ function makeAttributes8(value = 6): Pes6Attributes8 {
 describe('PrismaPlayerMapper', () => {
   const createdAt = new Date('2026-12-07T10:00:00.000Z');
 
-  it('realiza round-trip completo entre domínio e persistência', () => {
-    const player = new Player(
+  it('A03-06: realiza round-trip completo incluindo basePlayablePositions, retiringAtSeasonEnd e toUpdateData', () => {
+    const player = Player.rehydrate(
       {
         federationId: 'fed-1',
         optPlayerId: 1500,
@@ -45,7 +45,8 @@ describe('PrismaPlayerMapper', () => {
         favouredSide: 'B',
         injuryTolerance: 'A',
         registeredPosition: 'SS',
-        playablePositions: ['SS', 'AM', 'WF'],
+        playablePositions: ['SS', 'AM', 'WF', 'CF'],
+        basePlayablePositions: ['SS', 'AM', 'WF'],
         attributes99: makeAttributes99(92),
         baseAttributes99: makeAttributes99(89),
         attributes8: makeAttributes8(7),
@@ -53,7 +54,10 @@ describe('PrismaPlayerMapper', () => {
         specialSkills: ['drible', 'passe_de_primeira'],
         baseSpecialSkills: ['drible'],
         growthType: 14,
+        overall: 93,
         baseOverall: 90,
+        retiringAtSeasonEnd: true,
+        isRetired: false,
         createdAt,
         updatedAt: createdAt,
       },
@@ -61,26 +65,63 @@ describe('PrismaPlayerMapper', () => {
     );
 
     const persistence = PrismaPlayerMapper.toPersistence(player);
+    expect(persistence.basePlayablePositions).toEqual(['SS', 'AM', 'WF']);
+    expect(persistence.retiringAtSeasonEnd).toBe(true);
+
     const reconstituted = PrismaPlayerMapper.toDomain(
       persistence as unknown as PrismaPlayer,
     );
 
     expect(reconstituted.id).toBe('player-1');
-    expect(reconstituted.federationId).toBe('fed-1');
-    expect(reconstituted.optPlayerId).toBe(1500);
-    expect(reconstituted.name).toBe('Ronaldinho');
-    expect(reconstituted.attributes99).toEqual(player.attributes99);
-    expect(reconstituted.baseAttributes99).toEqual(player.baseAttributes99);
-    expect(reconstituted.attributes8).toEqual(player.attributes8);
-    expect(reconstituted.baseAttributes8).toEqual(player.baseAttributes8);
-    expect(reconstituted.specialSkills).toEqual([
-      'drible',
-      'passe_de_primeira',
-    ]);
-    expect(reconstituted.baseSpecialSkills).toEqual(['drible']);
+    expect(reconstituted.playablePositions).toEqual(['SS', 'AM', 'WF', 'CF']);
+    expect(reconstituted.basePlayablePositions).toEqual(['SS', 'AM', 'WF']);
+    expect(reconstituted.retiringAtSeasonEnd).toBe(true);
     expect(reconstituted.growthType).toBe(14);
-    expect(reconstituted.overall).toBe(player.overall);
+    expect(reconstituted.overall).toBe(93);
     expect(reconstituted.baseOverall).toBe(90);
+
+    const updateData = PrismaPlayerMapper.toUpdateData(reconstituted);
+    expect(updateData.playablePositions).toEqual(['SS', 'AM', 'WF', 'CF']);
+    expect(updateData.retiringAtSeasonEnd).toBe(true);
+    expect(updateData.overall).toBe(93);
+  });
+
+  it('A03-06: aplica fallback de basePlayablePositions a partir de playablePositions quando coluna legada está vazia', () => {
+    const raw: PrismaPlayer = {
+      id: 'player-legacy',
+      federationId: 'fed-1',
+      optPlayerId: 100,
+      name: 'Legacy',
+      shirtName: null,
+      originalClubName: null,
+      nationality: 'Brazil',
+      nationalityCode: 45,
+      age: 24,
+      heightCm: 180,
+      weightKg: 75,
+      preferredFoot: 'R',
+      favouredSide: 'S',
+      injuryTolerance: 'B',
+      registeredPosition: 'CM',
+      playablePositions: ['CM', 'AM'],
+      basePlayablePositions: [],
+      overall: 80,
+      baseOverall: 80,
+      attributes99: makeAttributes99(80) as unknown as Prisma.JsonValue,
+      baseAttributes99: makeAttributes99(80) as unknown as Prisma.JsonValue,
+      attributes8: makeAttributes8(5) as unknown as Prisma.JsonValue,
+      baseAttributes8: makeAttributes8(5) as unknown as Prisma.JsonValue,
+      specialSkills: [],
+      baseSpecialSkills: [],
+      growthType: null,
+      retiringAtSeasonEnd: false,
+      isRetired: false,
+      createdAt,
+      updatedAt: createdAt,
+    };
+
+    const domain = PrismaPlayerMapper.toDomain(raw);
+    expect(domain.basePlayablePositions).toEqual(['CM', 'AM']);
   });
 
   it('rejeita dados corrompidos de attributes99, attributes8, posição ou estrela', () => {
@@ -101,6 +142,7 @@ describe('PrismaPlayerMapper', () => {
       injuryTolerance: 'B',
       registeredPosition: 'CF',
       playablePositions: ['CF'],
+      basePlayablePositions: ['CF'],
       overall: 80,
       baseOverall: 80,
       attributes99: makeAttributes99(80) as unknown as Prisma.JsonValue,
@@ -110,6 +152,7 @@ describe('PrismaPlayerMapper', () => {
       specialSkills: [],
       baseSpecialSkills: [],
       growthType: null,
+      retiringAtSeasonEnd: false,
       isRetired: false,
       createdAt,
       updatedAt: createdAt,

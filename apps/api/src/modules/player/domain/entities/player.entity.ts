@@ -29,6 +29,7 @@ import {
   Pes6SpecialSkill,
   isValidOptPlayerId,
 } from '@repo/contracts';
+import { CalculatePlayerOverallInput } from 'src/shared/domain/protocols/player-overall-calculator.protocol';
 import { InvalidPlayerAttributeError } from '../errors/invalid-player-attribute.error';
 import { calculatePes6Overall } from '../services/pes6-overall-calculator';
 
@@ -54,6 +55,7 @@ export interface PlayerProps {
   injuryTolerance: Pes6InjuryTolerance;
   registeredPosition: Pes6Position;
   playablePositions: Pes6Position[];
+  basePlayablePositions: Pes6Position[];
   overall: number;
   baseOverall: number;
   attributes99: Pes6Attributes99;
@@ -63,10 +65,69 @@ export interface PlayerProps {
   specialSkills: Pes6SpecialSkill[];
   baseSpecialSkills: Pes6SpecialSkill[];
   growthType: number | null;
+  retiringAtSeasonEnd: boolean;
   isRetired: boolean;
   createdAt: Date;
   updatedAt: Date;
 }
+
+export type PlayerCreateInput = Replace<
+  Omit<
+    PlayerProps,
+    | 'overall'
+    | 'baseOverall'
+    | 'baseAttributes99'
+    | 'baseAttributes8'
+    | 'baseSpecialSkills'
+    | 'basePlayablePositions'
+    | 'retiringAtSeasonEnd'
+    | 'isRetired'
+  >,
+  {
+    optPlayerId?: number | null;
+    shirtName?: string | null;
+    originalClubName?: string | null;
+    nationalityCode?: number | null;
+    heightCm?: number | null;
+    weightKg?: number | null;
+    preferredFoot?: Pes6PreferredFoot;
+    favouredSide?: Pes6FavouredSide;
+    injuryTolerance?: Pes6InjuryTolerance;
+    playablePositions?: Pes6Position[];
+    specialSkills?: Pes6SpecialSkill[];
+    growthType?: number | null;
+    createdAt?: Date;
+    updatedAt?: Date;
+  }
+>;
+
+export type PlayerConstructorInput = Replace<
+  PlayerProps,
+  {
+    optPlayerId?: number | null;
+    shirtName?: string | null;
+    originalClubName?: string | null;
+    nationalityCode?: number | null;
+    heightCm?: number | null;
+    weightKg?: number | null;
+    preferredFoot?: Pes6PreferredFoot;
+    favouredSide?: Pes6FavouredSide;
+    injuryTolerance?: Pes6InjuryTolerance;
+    playablePositions?: Pes6Position[];
+    basePlayablePositions?: Pes6Position[];
+    specialSkills?: Pes6SpecialSkill[];
+    baseSpecialSkills?: Pes6SpecialSkill[];
+    overall?: number;
+    baseOverall?: number;
+    baseAttributes99?: Pes6Attributes99;
+    baseAttributes8?: Pes6Attributes8;
+    growthType?: number | null;
+    retiringAtSeasonEnd?: boolean;
+    isRetired?: boolean;
+    createdAt?: Date;
+    updatedAt?: Date;
+  }
+>;
 
 function validateAndCloneAttributes99(raw: Pes6Attributes99): Pes6Attributes99 {
   const clone = {} as Pes6Attributes99;
@@ -110,6 +171,25 @@ function validateAndCloneAttributes8(raw: Pes6Attributes8): Pes6Attributes8 {
   return clone;
 }
 
+// Regra: SQD-PLY-01, TRN-POS-01 (A03-06) — proíbe cruzamento entre GK e posições de linha
+function assertGkOutfieldBoundary(
+  registeredPosition: Pes6Position,
+  candidatePosition: Pes6Position,
+): void {
+  const registeredIsGk = registeredPosition === 'GK';
+  const candidateIsGk = candidatePosition === 'GK';
+
+  if (registeredIsGk !== candidateIsGk) {
+    throw new InvalidPlayerAttributeError(
+      registeredIsGk
+        ? `Goleiro (GK) não pode atuar nem aprender posição de linha ("${candidatePosition}").`
+        : 'Jogador de linha não pode atuar nem aprender a posição de goleiro ("GK").',
+      'INVALID_PLAYER_POSITION',
+      { registeredPosition, position: candidatePosition },
+    );
+  }
+}
+
 function validateAndDedupePositions(
   registeredPosition: Pes6Position,
   playablePositions: readonly Pes6Position[],
@@ -131,6 +211,7 @@ function validateAndDedupePositions(
         { position },
       );
     }
+    assertGkOutfieldBoundary(registeredPosition, position);
     deduped.add(position);
   }
 
@@ -158,34 +239,72 @@ export class Player {
   private _id: string;
   private props: PlayerProps;
 
-  constructor(
-    props: Replace<
-      PlayerProps,
+  /**
+   * Cria um novo jogador da federação derivando `overall`/`baseOverall` dos atributos
+   * e congelando a linha de base (`baseAttributes*`, `baseSpecialSkills`, `basePlayablePositions`).
+   * Regra: SQD-OVR-01, TRN-EVO-03, TRN-POS-01 (A03-06, A03-14).
+   */
+  static create(
+    props: PlayerCreateInput,
+    options?: {
+      id?: string;
+      calculateOverall?: (input: CalculatePlayerOverallInput) => number;
+    },
+  ): Player {
+    const calculator = options?.calculateOverall ?? calculatePes6Overall;
+    const attributes99 = validateAndCloneAttributes99(props.attributes99);
+    const attributes8 = validateAndCloneAttributes8(props.attributes8);
+    const playablePositions = validateAndDedupePositions(
+      props.registeredPosition,
+      props.playablePositions ?? [props.registeredPosition],
+    );
+    const specialSkills = validateAndDedupeSkills(props.specialSkills ?? []);
+
+    const computedOverall = calculator({
+      registeredPosition: props.registeredPosition,
+      attributes99,
+      attributes8,
+      specialSkills,
+    });
+
+    return new Player(
       {
-        optPlayerId?: number | null;
-        shirtName?: string | null;
-        originalClubName?: string | null;
-        nationalityCode?: number | null;
-        heightCm?: number | null;
-        weightKg?: number | null;
-        preferredFoot?: Pes6PreferredFoot;
-        favouredSide?: Pes6FavouredSide;
-        injuryTolerance?: Pes6InjuryTolerance;
-        playablePositions?: Pes6Position[];
-        specialSkills?: Pes6SpecialSkill[];
-        baseSpecialSkills?: Pes6SpecialSkill[];
-        overall?: number;
-        baseOverall?: number;
-        baseAttributes99?: Pes6Attributes99;
-        baseAttributes8?: Pes6Attributes8;
-        growthType?: number | null;
-        isRetired?: boolean;
-        createdAt?: Date;
-        updatedAt?: Date;
-      }
-    >,
-    id?: string,
-  ) {
+        ...props,
+        attributes99,
+        baseAttributes99: { ...attributes99 },
+        attributes8,
+        baseAttributes8: { ...attributes8 },
+        playablePositions,
+        basePlayablePositions: [...playablePositions],
+        specialSkills,
+        baseSpecialSkills: [...specialSkills],
+        overall: computedOverall,
+        baseOverall: computedOverall,
+        retiringAtSeasonEnd: false,
+        isRetired: false,
+      },
+      options?.id,
+    );
+  }
+
+  /**
+   * Re-hidrata um jogador já persistido no banco de dados preservando o estado materializado
+   * e a linha de base original do `.opt`.
+   * Regra: A03-14.
+   */
+  static rehydrate(props: PlayerProps, id: string): Player {
+    const trimmedId = id.trim();
+    if (!trimmedId) {
+      throw new InvalidPlayerAttributeError(
+        'O identificador do jogador é obrigatório para re-hidratação.',
+        'INVALID_PLAYER_METADATA',
+        { field: 'id' },
+      );
+    }
+    return new Player(props, trimmedId);
+  }
+
+  constructor(props: PlayerConstructorInput, id?: string) {
     const federationId = props.federationId.trim();
     if (!federationId) {
       throw new InvalidPlayerAttributeError(
@@ -315,6 +434,12 @@ export class Player {
       props.registeredPosition,
       props.playablePositions ?? [props.registeredPosition],
     );
+    const basePlayablePositions = props.basePlayablePositions
+      ? validateAndDedupePositions(
+          props.registeredPosition,
+          props.basePlayablePositions,
+        )
+      : [...playablePositions];
     const specialSkills = validateAndDedupeSkills(props.specialSkills ?? []);
     const baseSpecialSkills = props.baseSpecialSkills
       ? validateAndDedupeSkills(props.baseSpecialSkills)
@@ -385,6 +510,7 @@ export class Player {
       injuryTolerance,
       registeredPosition: props.registeredPosition,
       playablePositions,
+      basePlayablePositions,
       overall: computedOverall,
       baseOverall,
       attributes99,
@@ -394,6 +520,7 @@ export class Player {
       specialSkills,
       baseSpecialSkills,
       growthType,
+      retiringAtSeasonEnd: props.retiringAtSeasonEnd ?? false,
       isRetired: props.isRetired ?? false,
       createdAt: now,
       updatedAt: props.updatedAt ?? now,
@@ -464,6 +591,10 @@ export class Player {
     return [...this.props.playablePositions];
   }
 
+  get basePlayablePositions(): Pes6Position[] {
+    return [...this.props.basePlayablePositions];
+  }
+
   get overall(): number {
     return this.props.overall;
   }
@@ -500,6 +631,10 @@ export class Player {
     return this.props.growthType;
   }
 
+  get retiringAtSeasonEnd(): boolean {
+    return this.props.retiringAtSeasonEnd;
+  }
+
   get isRetired(): boolean {
     return this.props.isRetired;
   }
@@ -512,8 +647,42 @@ export class Player {
     return this.props.updatedAt;
   }
 
-  recalculateOverall(updatedAt: Date): number {
-    this.props.overall = calculatePes6Overall({
+  /**
+   * Adiciona nova posição jogável por treino preservando `registeredPosition` e `basePlayablePositions`,
+   * bloqueando qualquer cruzamento `GK ↔ linha` (`TRN-POS-01`).
+   */
+  learnPosition(position: Pes6Position, updatedAt: Date): void {
+    if (!VALID_POSITIONS_SET.has(position)) {
+      throw new InvalidPlayerAttributeError(
+        `Posição jogável inválida: "${String(position)}".`,
+        'INVALID_PLAYER_POSITION',
+        { position },
+      );
+    }
+
+    assertGkOutfieldBoundary(this.props.registeredPosition, position);
+
+    if (!this.props.playablePositions.includes(position)) {
+      this.props.playablePositions = [
+        ...this.props.playablePositions,
+        position,
+      ];
+      this.props.updatedAt = updatedAt;
+    }
+  }
+
+  markRetiringAtSeasonEnd(retiring: boolean, updatedAt: Date): void {
+    this.props.retiringAtSeasonEnd = retiring;
+    this.props.updatedAt = updatedAt;
+  }
+
+  recalculateOverall(
+    updatedAt: Date,
+    calculateOverall: (
+      input: CalculatePlayerOverallInput,
+    ) => number = calculatePes6Overall,
+  ): number {
+    this.props.overall = calculateOverall({
       registeredPosition: this.props.registeredPosition,
       attributes99: this.props.attributes99,
       attributes8: this.props.attributes8,

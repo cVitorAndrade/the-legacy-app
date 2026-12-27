@@ -22,6 +22,7 @@ export interface OptionFileSnapshotProps {
   platform: OptPlatform;
   storageKey: string | null;
   containerMeta: OptContainerMeta | null;
+  projectionVersion: number;
   isOfficialTemplate: boolean;
   isDefaultTemplate: boolean;
   clubsCount: number;
@@ -46,6 +47,7 @@ export class OptionFileSnapshot {
       {
         storageKey?: string | null;
         containerMeta?: OptContainerMeta | null;
+        projectionVersion?: number;
         isOfficialTemplate?: boolean;
         isDefaultTemplate?: boolean;
         clubsCount?: number;
@@ -96,6 +98,17 @@ export class OptionFileSnapshot {
       );
     }
 
+    const projectionVersion = props.projectionVersion ?? 1;
+    if (!Number.isInteger(projectionVersion) || projectionVersion < 1) {
+      throw new OptParseError(
+        'Versão de projeção inválida para OptionFileSnapshot.',
+        {
+          code: 'OPT_SNAPSHOT_INVALID',
+          field: 'projectionVersion',
+        },
+      );
+    }
+
     const now = props.createdAt ?? new Date();
     this._id = id ?? randomUUID();
     this.props = {
@@ -105,6 +118,7 @@ export class OptionFileSnapshot {
       platform: props.platform,
       storageKey: props.storageKey ?? null,
       containerMeta: props.containerMeta ?? null,
+      projectionVersion,
       isOfficialTemplate: props.isOfficialTemplate ?? false,
       isDefaultTemplate: props.isDefaultTemplate ?? false,
       clubsCount: props.clubsCount ?? props.clubs.length,
@@ -146,6 +160,10 @@ export class OptionFileSnapshot {
 
   get containerMeta(): OptContainerMeta | null {
     return this.props.containerMeta;
+  }
+
+  get projectionVersion(): number {
+    return this.props.projectionVersion;
   }
 
   get isOfficialTemplate(): boolean {

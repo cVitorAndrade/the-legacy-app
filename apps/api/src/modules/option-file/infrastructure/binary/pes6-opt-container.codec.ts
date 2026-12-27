@@ -5,6 +5,7 @@ import {
 } from 'src/modules/option-file/domain/types/opt-snapshot.types';
 import {
   OF_KEY_PC,
+  OPT_MAX_CONTAINER_HEADER_BYTES,
   OPT_MAX_MAGIC,
   OPT_MAX_UPLOAD_BYTES,
   OPT_PAYLOAD_LENGTH,
@@ -63,6 +64,20 @@ export function isPs2Pes6GameId(gameId: string): boolean {
   );
 }
 
+function looksLikePs2PsuByContent(buffer: Uint8Array): boolean {
+  const headerLength = buffer.length - OPT_PAYLOAD_LENGTH;
+  if (headerLength < OPT_PSU_GAME_ID_OFFSET + OPT_PSU_GAME_ID_LENGTH) {
+    return false;
+  }
+  const gameId = readAsciiSlice(
+    buffer,
+    OPT_PSU_GAME_ID_OFFSET,
+    OPT_PSU_GAME_ID_LENGTH,
+  );
+  return isPs2Pes6GameId(gameId);
+}
+
+// Regra: OPT-VAL-01 (A03-04) — valida tamanho exato, magic bytes e preserva buffer de entrada imutável
 function extractPcRaw(buffer: Uint8Array): ExtractedOptContainer {
   if (buffer.length !== OPT_PAYLOAD_LENGTH) {
     throw new OptParseError(
@@ -108,6 +123,22 @@ function extractPs2Psu(buffer: Uint8Array): ExtractedOptContainer {
         code: 'OPT_INVALID_SIZE',
         offset: 0,
         field: 'fileSize',
+      },
+    );
+  }
+
+  // Regra: OPT-VAL-01 (A03-04) — teto seguro para headerData evita abuso de JSONB em containerMeta
+  if (headerLength > OPT_MAX_CONTAINER_HEADER_BYTES) {
+    throw new OptParseError(
+      `Cabeçalho do container PS2 .psu excede o limite máximo de ${OPT_MAX_CONTAINER_HEADER_BYTES} bytes.`,
+      {
+        code: 'OPT_INVALID_SIZE',
+        offset: 0,
+        field: 'headerData',
+        details: {
+          maxBytes: OPT_MAX_CONTAINER_HEADER_BYTES,
+          actual: headerLength,
+        },
       },
     );
   }
@@ -174,9 +205,9 @@ function extractPs2Xps(buffer: Uint8Array): ExtractedOptContainer {
     }
     const len = view.getUint32(cursor, true);
     cursor += 4;
-    if (cursor + len > buffer.length) {
+    if (len > OPT_MAX_CONTAINER_HEADER_BYTES || cursor + len > buffer.length) {
       throw new OptParseError(
-        `String ${field} ultrapassa o fim do arquivo .xps.`,
+        `String ${field} ultrapassa o fim ou o limite do arquivo .xps.`,
         {
           code: 'OPT_INVALID_SIZE',
           offset: cursor,
@@ -206,6 +237,38 @@ function extractPs2Xps(buffer: Uint8Array): ExtractedOptContainer {
         field: 'headerData',
       },
     );
+  }
+
+  const headerLength = payloadStart - cursor;
+  // Regra: OPT-VAL-01 (A03-04) — teto seguro para headerData em .xps
+  if (headerLength > OPT_MAX_CONTAINER_HEADER_BYTES) {
+    throw new OptParseError(
+      `Cabeçalho do container PS2 .xps excede o limite máximo de ${OPT_MAX_CONTAINER_HEADER_BYTES} bytes.`,
+      {
+        code: 'OPT_INVALID_SIZE',
+        offset: cursor,
+        field: 'headerData',
+        details: {
+          maxBytes: OPT_MAX_CONTAINER_HEADER_BYTES,
+          actual: headerLength,
+        },
+      },
+    );
+  }
+
+  // Regra: OPT-VAL-01 (A03-04) — validar os 4 bytes finais (0x00) do container .xps
+  const trailingStart = payloadStart + OPT_PAYLOAD_LENGTH;
+  for (let i = 0; i < OPT_XPS_TRAILING_BYTES; i++) {
+    if (buffer[trailingStart + i] !== 0x00) {
+      throw new OptParseError(
+        'Rodapé final de 4 bytes inválido no arquivo PS2 .xps (esperado 0x00000000).',
+        {
+          code: 'OPT_INVALID_MAGIC',
+          offset: trailingStart + i,
+          field: 'xpsTrailingBytes',
+        },
+      );
+    }
   }
 
   const headerData = buffer.subarray(cursor, payloadStart);
@@ -246,6 +309,7 @@ function extractPs2Xps(buffer: Uint8Array): ExtractedOptContainer {
 /**
  * Extrai a payload canônica de 1.191.936 bytes (PC raw, PS2 .psu ou PS2 .xps)
  * sem mutar o buffer original de entrada.
+ * Regra: OPT-ISO-01, OPT-VAL-01 (A03-04).
  */
 export function extractOptContainer(
   fileName: string,
@@ -288,7 +352,8 @@ export function extractOptContainer(
     return extractPs2Xps(buffer);
   }
 
-  if (lowerName.endsWith('.psu')) {
+  // Regra: OPT-VAL-01 (A03-04) — detecta .psu por extensão ou por conteúdo (gameID em headerData[64..82])
+  if (lowerName.endsWith('.psu') || looksLikePs2PsuByContent(buffer)) {
     return extractPs2Psu(buffer);
   }
 

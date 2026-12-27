@@ -2,13 +2,17 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { useRouter } from "next/navigation";
+import { MAX_OVR, MIN_OVR } from "@repo/contracts";
 import axios from "axios";
 import z from "zod";
 import {
   buildDeployFederationApiPayload,
   deployFederationClient,
 } from "../../../../../../lib/federations.api";
-import type { OptionFileCatalogResponse } from "../../../../../../lib/option-file.api";
+import {
+  EMPTY_OPT_CATALOG,
+  type OptionFileCatalogResponse,
+} from "../../../../../../lib/option-file.api";
 import { useActiveOptCatalog } from "../../_shared/use-active-opt-catalog";
 import {
   createDefaultClubAssignmentPolicy,
@@ -112,8 +116,8 @@ const step1StorageSchema = z.object({
         .object({
           id: z.string().min(1),
           range: z.object({
-            min: z.number().int().min(60).max(99),
-            max: z.number().int().min(60).max(99),
+            min: z.number().int().min(MIN_OVR).max(MAX_OVR),
+            max: z.number().int().min(MIN_OVR).max(MAX_OVR),
           }),
           quantity: z.number().int().min(1).max(MAX_PLAYERS_PER_CLUB),
         })
@@ -944,13 +948,21 @@ function extractDeployErrorMessage(error: unknown): string {
   return "Não foi possível publicar a federação no servidor. Verifique sua conexão e tente novamente.";
 }
 
-export function useReviewWizard(initialCatalog: OptionFileCatalogResponse) {
+export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
   const router = useRouter();
-  const { catalog, isLoadingSnapshot, isSnapshotSettled, snapshotLoadError } =
-    useActiveOptCatalog(initialCatalog);
+  const {
+    catalog,
+    defaultCatalog,
+    resetToDefault,
+    retry: retryCatalog,
+    isLoadingSnapshot,
+    isSnapshotSettled,
+    snapshotLoadError,
+    snapshotFallbackNotice,
+  } = useActiveOptCatalog(initialCatalog);
   const [state, dispatch] = useReducer(
     reviewWizardReducer,
-    initialCatalog,
+    initialCatalog ?? catalog ?? EMPTY_OPT_CATALOG,
     createInitialReviewState,
   );
   const hydratedSnapshotKeyRef = useRef<string | null>(null);
@@ -1531,16 +1543,25 @@ export function useReviewWizard(initialCatalog: OptionFileCatalogResponse) {
       // Continua mesmo sem acesso ao storage
     }
 
+    // Aviso #4: limpa OPT customizado da federação anterior no contexto do layout
+    void resetToDefault();
+    const freshCatalog = defaultCatalog.snapshot ? defaultCatalog : catalog;
     dispatch({
       type: "RESET_DEPLOYED_STATE",
       snapshot: createDefaultReviewSnapshot(
-        catalog.players,
-        catalog.clubs,
-        catalog.snapshot?.id ?? null,
+        freshCatalog.players,
+        freshCatalog.clubs,
+        freshCatalog.snapshot?.id ?? null,
       ),
     });
     router.push(WIZARD_ROUTES.setup);
-  }, [catalog.clubs, catalog.players, catalog.snapshot?.id, clearPendingTimers, router]);
+  }, [
+    catalog,
+    clearPendingTimers,
+    defaultCatalog,
+    resetToDefault,
+    router,
+  ]);
 
   const reopenReviewFromReceipt = useCallback(() => {
     clearPendingTimers();
@@ -1557,6 +1578,8 @@ export function useReviewWizard(initialCatalog: OptionFileCatalogResponse) {
     catalog,
     isLoadingSnapshot: effectiveIsLoadingSnapshot,
     snapshotLoadError,
+    snapshotFallbackNotice,
+    retryCatalog,
     snapshot: state.snapshot,
     identity: state.identity,
     simulation,

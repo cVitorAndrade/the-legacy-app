@@ -9,6 +9,7 @@ import {
   OptContainerMeta,
   OptParseWarning,
   OptPlatform,
+  OptionFileCatalogProjection,
   ParsedOptClub,
   ParsedOptFormation,
   ParsedOptPlayer,
@@ -16,6 +17,25 @@ import {
 } from 'src/modules/option-file/domain/types/opt-snapshot.types';
 
 const VALID_PLATFORMS = new Set<string>(OPT_PLATFORMS);
+
+export interface PrismaOptionFileCatalogRow {
+  id: string;
+  sha256: string;
+  name: string;
+  fileName: string;
+  platform: string;
+  projectionVersion: number;
+  isOfficialTemplate: boolean;
+  isDefaultTemplate: boolean;
+  clubsCount: number;
+  playersCount: number;
+  clubsJson: Prisma.JsonValue;
+  playersJson: Prisma.JsonValue;
+  warningsJson: Prisma.JsonValue;
+  uploadedByUserId: string | null;
+  createdAt: Date;
+  updatedAt: Date;
+}
 
 function toNullableJson(
   value: OptContainerMeta | null,
@@ -57,6 +77,19 @@ function parseJsonArray<T>(raw: Prisma.JsonValue, field: string): T[] {
   return raw as unknown as T[];
 }
 
+function assertPlatform(rawPlatform: string): OptPlatform {
+  if (!VALID_PLATFORMS.has(rawPlatform)) {
+    throw new OptParseError(
+      `Plataforma OPT corrompida no banco: "${rawPlatform}".`,
+      {
+        code: 'OPT_SNAPSHOT_INVALID',
+        field: 'platform',
+      },
+    );
+  }
+  return rawPlatform as OptPlatform;
+}
+
 export class PrismaOptionFileSnapshotMapper {
   static toPersistence(
     snapshot: OptionFileSnapshot,
@@ -69,6 +102,7 @@ export class PrismaOptionFileSnapshotMapper {
       platform: snapshot.platform,
       storageKey: snapshot.storageKey,
       containerMeta: toNullableJson(snapshot.containerMeta),
+      projectionVersion: snapshot.projectionVersion,
       isOfficialTemplate: snapshot.isOfficialTemplate,
       isDefaultTemplate: snapshot.isDefaultTemplate,
       clubsCount: snapshot.clubsCount,
@@ -88,24 +122,17 @@ export class PrismaOptionFileSnapshotMapper {
   }
 
   static toDomain(raw: PrismaOptionFileSnapshot): OptionFileSnapshot {
-    if (!VALID_PLATFORMS.has(raw.platform)) {
-      throw new OptParseError(
-        `Plataforma OPT corrompida no banco: "${raw.platform}".`,
-        {
-          code: 'OPT_SNAPSHOT_INVALID',
-          field: 'platform',
-        },
-      );
-    }
+    const platform = assertPlatform(raw.platform);
 
     return new OptionFileSnapshot(
       {
         sha256: raw.sha256,
         name: raw.name,
         fileName: raw.fileName,
-        platform: raw.platform as OptPlatform,
+        platform,
         storageKey: raw.storageKey,
         containerMeta: parseContainerMeta(raw.containerMeta),
+        projectionVersion: raw.projectionVersion ?? 1,
         isOfficialTemplate: raw.isOfficialTemplate,
         isDefaultTemplate: raw.isDefaultTemplate,
         clubsCount: raw.clubsCount,
@@ -133,5 +160,33 @@ export class PrismaOptionFileSnapshotMapper {
       },
       raw.id,
     );
+  }
+
+  static toCatalogProjection(
+    raw: PrismaOptionFileCatalogRow,
+  ): OptionFileCatalogProjection {
+    const platform = assertPlatform(raw.platform);
+
+    return {
+      id: raw.id,
+      sha256: raw.sha256,
+      name: raw.name,
+      fileName: raw.fileName,
+      platform,
+      projectionVersion: raw.projectionVersion ?? 1,
+      isOfficialTemplate: raw.isOfficialTemplate,
+      isDefaultTemplate: raw.isDefaultTemplate,
+      clubsCount: raw.clubsCount,
+      playersCount: raw.playersCount,
+      clubs: parseJsonArray<ParsedOptClub>(raw.clubsJson, 'clubsJson'),
+      players: parseJsonArray<ParsedOptPlayer>(raw.playersJson, 'playersJson'),
+      warnings: parseJsonArray<OptParseWarning>(
+        raw.warningsJson,
+        'warningsJson',
+      ),
+      uploadedByUserId: raw.uploadedByUserId,
+      createdAt: raw.createdAt,
+      updatedAt: raw.updatedAt,
+    };
   }
 }

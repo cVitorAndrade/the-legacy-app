@@ -9,6 +9,7 @@ import {
   Optional,
 } from '@nestjs/common';
 import { ThrottlerException } from '@nestjs/throttler';
+import { OPT_MAX_UPLOAD_BYTES } from '@repo/contracts';
 import type { Request, Response } from 'express';
 import { CorrelationIdProvider } from 'src/shared/application/observability/protocols/correlation-id-provider.protocol';
 import {
@@ -26,6 +27,7 @@ const ERROR_KIND_TO_HTTP_STATUS: Readonly<Record<ErrorKind, HttpStatus>> = {
   FORBIDDEN: HttpStatus.FORBIDDEN,
   NOT_FOUND: HttpStatus.NOT_FOUND,
   CONFLICT: HttpStatus.CONFLICT,
+  PAYLOAD_TOO_LARGE: HttpStatus.PAYLOAD_TOO_LARGE,
   DOMAIN_RULE: HttpStatus.UNPROCESSABLE_ENTITY,
 };
 
@@ -96,7 +98,11 @@ interface BodyParserLikeError {
 }
 
 function isBodyParserTooLargeError(exception: unknown): boolean {
-  if (typeof exception !== 'object' || exception === null) {
+  if (
+    exception instanceof HttpException ||
+    typeof exception !== 'object' ||
+    exception === null
+  ) {
     return false;
   }
   const candidate = exception as BodyParserLikeError;
@@ -135,6 +141,22 @@ function isMalformedJsonMessage(message: unknown): boolean {
   return /json|unexpected token|unexpected end|unterminated string/i.test(
     message,
   );
+}
+
+const OPT_MAX_UPLOAD_MB = Math.round(OPT_MAX_UPLOAD_BYTES / (1024 * 1024));
+
+// Regra: contratos-de-api (A03-08) — restringe OPT_FILE_TOO_LARGE estritamente ao upload de Option File
+function isOptMulterFileTooLarge(
+  rawResponse: Record<string, unknown>,
+  request?: Request,
+): boolean {
+  const url = request?.url ?? '';
+  if (!/\/option-file\/parse(?:\?|$|\/)/i.test(url)) {
+    return false;
+  }
+  const message =
+    typeof rawResponse.message === 'string' ? rawResponse.message : '';
+  return /file too large/i.test(message) || message.length === 0;
 }
 
 @Injectable()
@@ -253,29 +275,37 @@ export class ApplicationErrorFilter implements ExceptionFilter {
           !hasExplicitCode &&
           status === Number(HttpStatus.BAD_REQUEST) &&
           isMalformedJsonMessage(rawResponse.message);
+        const isOptMulterTooLarge =
+          !hasExplicitCode &&
+          status === Number(HttpStatus.PAYLOAD_TOO_LARGE) &&
+          isOptMulterFileTooLarge(rawResponse, request);
 
         const rawCode = hasExplicitCode
           ? (rawResponse.code as string)
-          : isMalformedJsonBadRequest
-            ? 'INVALID_JSON_BODY'
-            : fallbackMeta.code;
+          : isOptMulterTooLarge
+            ? 'OPT_FILE_TOO_LARGE'
+            : isMalformedJsonBadRequest
+              ? 'INVALID_JSON_BODY'
+              : fallbackMeta.code;
         const rawError =
           typeof rawResponse.error === 'string' &&
           rawResponse.error.trim().length > 0
             ? rawResponse.error
             : fallbackMeta.error;
-        const rawMessage = isMalformedJsonBadRequest
-          ? 'O corpo JSON enviado está malformado.'
-          : rawCode === 'VALIDATION_ERROR' &&
-              typeof rawResponse.message === 'string'
-            ? rawResponse.message
-            : status === Number(HttpStatus.NOT_FOUND) ||
-                status === Number(HttpStatus.PAYLOAD_TOO_LARGE)
-              ? fallbackMeta.message
-              : typeof rawResponse.message === 'string' &&
-                  rawResponse.message.trim().length > 0
-                ? rawResponse.message
-                : fallbackMeta.message;
+        const rawMessage = isOptMulterTooLarge
+          ? `O arquivo excede o tamanho máximo permitido de ${OPT_MAX_UPLOAD_MB} MB.`
+          : isMalformedJsonBadRequest
+            ? 'O corpo JSON enviado está malformado.'
+            : rawCode === 'VALIDATION_ERROR' &&
+                typeof rawResponse.message === 'string'
+              ? rawResponse.message
+              : status === Number(HttpStatus.NOT_FOUND) ||
+                  status === Number(HttpStatus.PAYLOAD_TOO_LARGE)
+                ? fallbackMeta.message
+                : typeof rawResponse.message === 'string' &&
+                    rawResponse.message.trim().length > 0
+                  ? rawResponse.message
+                  : fallbackMeta.message;
 
         const payload: Record<string, unknown> = {
           statusCode: status,

@@ -1,3 +1,4 @@
+import { isAbsolute } from 'path';
 import { z } from 'zod';
 
 export type CookieSameSite = 'lax' | 'strict' | 'none';
@@ -80,6 +81,15 @@ export const envSchema = z
         path: ['ACCESS_TOKEN_SECRET'],
         message:
           'ACCESS_TOKEN_SECRET deve ter pelo menos 32 caracteres fora do ambiente de teste.',
+      });
+    }
+
+    if (data.NODE_ENV === 'production' && !isAbsolute(data.OPT_STORAGE_DIR)) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['OPT_STORAGE_DIR'],
+        message:
+          'OPT_STORAGE_DIR deve ser um caminho absoluto em ambiente de produção.',
       });
     }
 
