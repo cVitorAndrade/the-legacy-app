@@ -24,7 +24,7 @@ O contrato entre `apps/api` e `apps/web` é público e estável. Quebrá-lo sem 
 ## Formatos no fio
 
 - Datas: ISO-8601 em UTC com `Z`. Datas sem hora: `YYYY-MM-DD`.
-- Dinheiro: inteiro na unidade da federação, nunca fração. Conversão `bigint → number` só na borda, com guarda `Number.isSafeInteger` (falhar alto em vez de perder precisão); acima desse limite, string [CONFIRMAR formato definitivo].
+- Dinheiro: inteiro na unidade da federação, nunca fração. Conversão `bigint → number` só na borda via helper único com guarda `Number.isSafeInteger` (falhar alto com `422 MONETARY_RANGE_OVERFLOW` em vez de perder precisão); teto seguro validado de `<= 1_000_000_000_000` por lançamento e `|saldo| <= Number.MAX_SAFE_INTEGER` antes de gravar (`FIN-LED-03`, `A15` Decisão #2b).
 - IDs: UUID string. Nunca exponha contadores internos (`sequence`) como identificador.
 - Enums: strings literais, nunca índice numérico.
 - `null` significa "conhecido e vazio"; campo omitido significa "não se aplica". Seja consistente por endpoint.

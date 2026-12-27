@@ -30,7 +30,7 @@ Complementa `core-invariants.md` (credenciais e cookies) e o isolamento por `fed
 
 ## Sessão e abuso (A07)
 
-- Rate limit por IP e por usuário em login, signup, refresh, resgate de convite e lances [CONFIRMAR biblioteca: `@nestjs/throttler` com Redis].
+- Rate limit por IP e por usuário em login, signup, refresh, resgate de convite, uploads/parse de `.opt` e lances usando `@nestjs/throttler` com storage Redis (`A01` Decisão #5).
 - Tokens e códigos gerados por `Random` criptográfico com entropia adequada; convites com expiração, limite de uso e rate limit no resgate.
 - Armazene apenas hash de tokens; compare segredos em tempo constante.
 
@@ -44,7 +44,7 @@ Complementa `core-invariants.md` (credenciais e cookies) e o isolamento por `fed
 
 - Proibido `dangerouslySetInnerHTML` com conteúdo de usuário.
 - URLs fornecidas pelo usuário (logo, avatar, links) são validadas com allowlist de esquema (`https:`); nunca `javascript:` nem `data:` arbitrário.
-- API com headers de segurança (`helmet`) e CORS com allowlist de origens vinda do `EnvConfig` [CONFIRMAR].
+- API com headers de segurança (`helmet`), `TRUST_PROXY` numérico (1 hop em prod sob Caddy / 0 em dev) e CORS com allowlist de origens (`CORS_ORIGINS`) vinda do `EnvConfig` (`A01` Decisão #1 / `ADR 0007`).
 
 ## Dependências (A06)
 

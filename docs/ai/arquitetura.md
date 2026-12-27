@@ -65,11 +65,11 @@ docs/
 
 ## Tempo real e Filas (a partir da Fase 4)
 
-- **Stack confirmada:** **Socket.IO** (`@nestjs/websockets` + `@nestjs/platform-socket.io`) + **Redis** + **BullMQ**. *(Fases 0 a 3 rodam apenas sobre PostgreSQL para reduzir peso de infra inicial.)*
+- **Stack confirmada:** **Socket.IO** (`@nestjs/websockets` + `@nestjs/platform-socket.io`) + **Redis** + **BullMQ**. _(Fases 0 a 3 rodam apenas sobre PostgreSQL para reduzir peso de infra inicial.)_
 - Gateway fino em `infrastructure/ws/`: autentica JWT no handshake, autoriza por `federationId` + papel, aplica rate limit e delega ao caso de uso.
 - Eventos com `sequence` monotônico por sala de draft/leilão; reconexão por snapshot + eventos desde `lastSequence`.
 - Broadcast só depois do commit. Timers persistentes (timeout de turno de draft, encerramento/anti-sniping de leilão) rodam via **BullMQ**, nunca `setTimeout` solto em memória.
-- Processamento pesado de `.opt` (PC e PS2, 100% TypeScript puro) roda via worker **BullMQ** (detalhes em `docs/ai/opt-formato.md`).
+- Processamento pesado de `.opt` (PC e PS2, 100% TypeScript puro): upload/parse (`POST /option-file/parse`) executa fora do event loop HTTP via **`worker_threads`** com limite de concorrência e rate limit (`A03`), enquanto a **exportação `.opt` assíncrona** (`option_file_exports`, Fase 7) roda via worker **BullMQ** (detalhes em `docs/ai/opt-formato.md`).
 
 ## Observabilidade
 
@@ -80,15 +80,36 @@ docs/
 
 > **Política completa e obrigatória:** leia `docs/ai/politica-de-testes.md`. Nenhum módulo, entidade, caso de uso, mapper, repositório, DTO, controller, guard, adapter ou bug fix pode ser entregue sem testes automatizados cobrindo caminho feliz, erros tipados e casos de borda.
 
-| Camada | Tipo | Observações |
-| --- | --- | --- |
-| Domínio e regras do draft | Unitário puro, tabular | Sem Nest, sem banco |
-| Casos de uso | Unitário com fakes das portas | `Clock` e `Random` falsos |
-| Infraestrutura | Integração com PostgreSQL real | Migrações Prisma aplicadas do zero |
-| Ledger | Propriedades e idempotência | Saldo == soma dos lançamentos |
-| Leilão | Concorrência e tempo simulado | Lances simultâneos, anti-sniping, reconexão |
-| Parser/Exporter OPT | Golden files + round-trip (PC & PS2) | Fixtures sintéticas pequenas + validação de checksum e bits vizinhos |
-| Frontend | Hooks, engines puros e E2E dos fluxos críticos | |
+| Camada                    | Tipo                                           | Observações                                                          |
+| ------------------------- | ---------------------------------------------- | -------------------------------------------------------------------- |
+| Domínio e regras do draft | Unitário puro, tabular                         | Sem Nest, sem banco                                                  |
+| Casos de uso              | Unitário com fakes das portas                  | `Clock` e `Random` falsos                                            |
+| Infraestrutura            | Integração com PostgreSQL real                 | Migrações Prisma aplicadas do zero                                   |
+| Ledger                    | Propriedades e idempotência                    | Saldo == soma dos lançamentos                                        |
+| Leilão                    | Concorrência e tempo simulado                  | Lances simultâneos, anti-sniping, reconexão                          |
+| Parser/Exporter OPT       | Golden files + round-trip (PC & PS2)           | Fixtures sintéticas pequenas + validação de checksum e bits vizinhos |
+| Frontend                  | Hooks, engines puros e E2E dos fluxos críticos |                                                                      |
+
+## Implantação (produção)
+
+A topologia oficial da fase inicial mantém **100% da stack em origem única** dentro de **1 VM Oracle Cloud Always Free — Free Tier puro (sem PAYG)** (Ampere A1 `linux/arm64`, _home region_ **`us-ashburn-1`** — iniciando em `1 OCPU / 6 GB RAM` com upgrade gratuito até `2 OCPU / 12 GB / 200 GB disco`) usando `docker compose` e imagens `linux/arm64` base `node:22-bookworm-slim` (`>= 22.18`, Debian slim / glibc), sem rewrites do Next.js:
+
+```
+Navegador ──▶ Caddy (HTTPS automático Let's Encrypt · DuckDNS / DOMAIN)
+                ├── /*                       ──▶ web:3000 (Next.js standalone)
+                └── /api/* e /api/socket.io  ──▶ api:3001 (NestJS · strip /api · WS nativo)
+                                                    ├── PostgreSQL 15 (volume postgres_data + cron pg_dump → S3 off-Oracle / Backblaze B2)
+                                                    ├── Redis 7 (volume redis_data · AOF appendonly yes · noeviction · BullMQ resiliente)
+                                                    └── Disco persistente .opt (volume opt_data → /data/opt)
+
+GitHub Actions (repo público: pnpm test · lint · check-types)
+  └── merge aprovado ──▶ SSH na VM ──▶ git pull ──▶ build ARM64 local (docker compose up -d --build) + migrate:deploy
+```
+
+- **Autenticação e proxy:** origem única resolve `proxy.ts` + cookie `refresh_token` (`sameSite: 'lax'`, parametrizado por `COOKIE_SAME_SITE`, `COOKIE_DOMAIN`, `CORS_ORIGINS` e `TRUST_PROXY=1`).
+- **Resiliência obrigatória em qualquer região:** backup diário desacoplado do PostgreSQL fora da Oracle via protocolo S3 (`BACKUP_S3_*`, iniciando com Backblaze B2 10 GB grátis sem cartão), Redis com AOF (`--appendonly yes` + `noeviction`) para que jobs do BullMQ de fechamento de leilões/draft sobrevivam a reinícios, e imagens Docker `linux/arm64`.
+- **Portabilidade:** o mesmo `docker-compose.prod.yml` roda em qualquer VPS Linux (ex.: Hetzner) e aceita migração para domínio próprio apenas trocando `DOMAIN`.
+- **Decisão completa, alternativas rejeitadas e riscos (Free Tier puro / `us-ashburn-1` / backups):** ver [ADR 0007 — Topologia de Produção em Origem Única](../adr/0007-topologia-de-producao-origem-unica.md).
 
 ## ADRs
 

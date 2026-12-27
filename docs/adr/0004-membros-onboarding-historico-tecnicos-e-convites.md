@@ -1,7 +1,9 @@
 # ADR 0004 — Separação de Pedidos de Entrada/Preferência/Troca, Histórico de Técnicos (`ClubManagerTenure`), Sorteio Persistido e Alinhamento de Convites
 
-- **Status:** Aceito
+- **Status:** Aceito *(complementado em `A12`/`A13` — ver nota abaixo)*
 - **Data:** 2026-12-13
+
+> **Nota de Atualização (`A12`/`A13`, Premissas #20 e #21):** (1) `federation_members.status` inclui o status dedicado **`spectator`** (para `member` que escolhe *"Continuar sem clube"* quando `allowSpectatorOrAdminWithoutClub = true`, `FED-MEM-09`, removendo `'pending_request'` morto); (2) `club_draw_sessions` evoluiu para sorteio **100% cego pré-lock** com entropia `CSPRNG` server-side, múltiplas rodadas (`roundNumber`), 3 modos (`drawMode`: `random_all | top_down_divisions | division_pots` com potes parciais substituindo o booleano `respectDivisions`), e persistência real de `unassignedMemberIds`/`unassignedClubIds` (`FED-MEM-05`); (3) gestão e listagem de convites são exclusivas de `owner` e `admin` (`FED-INV-03`).
 
 ## Contexto
 

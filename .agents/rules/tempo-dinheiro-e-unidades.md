@@ -9,7 +9,7 @@ description: "Use ao lidar com datas, horários, prazos, fusos, durações, rel�
 
 - O servidor é a fonte do "agora": `Clock` injetado em domínio e aplicação; proibido `new Date()`/`Date.now()` fora do adapter de relógio (e de testes do próprio adapter).
 - Armazene e trafegue **sempre em UTC** (ISO-8601 com `Z`). Converta para o fuso do usuário **só na exibição** (`Intl.DateTimeFormat('pt-BR', { timeZone })`).
-- Fuso de referência de calendário (rodadas, janelas de transferência) é configuração da federação [CONFIRMAR], nunca o fuso do servidor.
+- Fuso de referência de calendário (rodadas, janelas de transferência) é configuração explícita da federação (`Federation.timezone`, IANA, default `"America/Sao_Paulo"` — validado na `A07`), nunca o fuso do servidor.
 - Intervalos são semiabertos `[início, fim)`. Teste `fim - 1ms`, `fim` e `fim + 1ms`.
 - Prazo de negócio (turno de draft, fim de leilão, expiração de convite) é decidido no servidor. O cliente exibe `endsAt` + offset de sincronização.
 - Durações são inteiros com a unidade no nome: `antiSnipingWindowSec`, `turnTimeoutMs`. Nunca `timeout: 30` sem unidade.
