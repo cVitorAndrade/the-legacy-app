@@ -2,8 +2,13 @@ import type { NextConfig } from "next";
 import dotenv from "dotenv";
 import path from "path";
 
-dotenv.config({ path: path.resolve(process.cwd(), "../../.env"), quiet: true });
+const monorepoRoot = path.resolve(import.meta.dirname, "../..");
 
-const nextConfig: NextConfig = {};
+dotenv.config({ path: path.resolve(monorepoRoot, ".env"), quiet: true });
+
+const nextConfig: NextConfig = {
+  output: "standalone",
+  outputFileTracingRoot: monorepoRoot,
+};
 
 export default nextConfig;

@@ -1,0 +1,174 @@
+name: Deploy Production (SSH ARM64)
+
+on:
+  workflow_dispatch:
+    inputs:
+      git_ref:
+        description: "Branch ou tag a implantar na VM (padrão: main)"
+        required: false
+        default: "main"
+        type: string
+  push:
+    branches: [main]
+
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy on Oracle Cloud Always Free (ARM64)
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Validate deploy secrets availability
+        id: check
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+        run: |
+          set -euo pipefail
+          MISSING=()
+          [[ -z "$DEPLOY_HOST" ]] && MISSING+=("DEPLOY_HOST")
+          [[ -z "$DEPLOY_USER" ]] && MISSING+=("DEPLOY_USER")
+          [[ -z "$DEPLOY_SSH_KEY" ]] && MISSING+=("DEPLOY_SSH_KEY")
+          [[ -z "$DEPLOY_PATH" ]] && MISSING+=("DEPLOY_PATH")
+
+          if (( ${#MISSING[@]} > 0 )); then
+            if [[ "${{ github.event_name }}" == "push" ]]; then
+              echo "::notice::Deploy automático ignorado: secrets ausentes (${MISSING[*]}). Configure-os ao executar o Checkpoint 7D."
+              echo "configured=false" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+            echo "::error::Secrets obrigatórios ausentes para deploy manual: ${MISSING[*]}"
+            exit 1
+          fi
+
+          echo "configured=true" >> "$GITHUB_OUTPUT"
+
+      - name: Validate git_ref input
+        if: steps.check.outputs.configured == 'true'
+        id: ref
+        env:
+          INPUT_GIT_REF: ${{ inputs.git_ref || 'main' }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$INPUT_GIT_REF" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]] || [[ "$INPUT_GIT_REF" == *".."* ]]; then
+            echo "::error::git_ref inválido: '${INPUT_GIT_REF}'"
+            exit 1
+          fi
+          echo "git_ref=${INPUT_GIT_REF}" >> "$GITHUB_OUTPUT"
+
+      - name: Deploy via SSH and verify healthcheck
+        if: steps.check.outputs.configured == 'true'
+        env:
+          DEPLOY_HOST: ${{ secrets.DEPLOY_HOST }}
+          DEPLOY_USER: ${{ secrets.DEPLOY_USER }}
+          DEPLOY_SSH_KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          DEPLOY_SSH_KNOWN_HOSTS: ${{ secrets.DEPLOY_SSH_KNOWN_HOSTS }}
+          DEPLOY_PORT: ${{ secrets.DEPLOY_PORT || '22' }}
+          DEPLOY_PATH: ${{ secrets.DEPLOY_PATH }}
+          TARGET_REF: ${{ steps.ref.outputs.git_ref }}
+        run: |
+          set -euo pipefail
+
+          SSH_DIR="$(mktemp -d)"
+          KEY_FILE="${SSH_DIR}/deploy_key"
+          KNOWN_HOSTS_FILE="${SSH_DIR}/known_hosts"
+          trap 'rm -rf "$SSH_DIR"' EXIT
+
+          printf '%s\n' "$DEPLOY_SSH_KEY" > "$KEY_FILE"
+          chmod 600 "$KEY_FILE"
+
+          SSH_OPTS=(
+            -i "$KEY_FILE"
+            -p "$DEPLOY_PORT"
+            -o BatchMode=yes
+            -o ConnectTimeout=15
+          )
+          if [[ -n "$DEPLOY_SSH_KNOWN_HOSTS" ]]; then
+            printf '%s\n' "$DEPLOY_SSH_KNOWN_HOSTS" > "$KNOWN_HOSTS_FILE"
+            chmod 600 "$KNOWN_HOSTS_FILE"
+            SSH_OPTS+=(-o StrictHostKeyChecking=yes -o "UserKnownHostsFile=${KNOWN_HOSTS_FILE}")
+          else
+            SSH_OPTS+=(-o StrictHostKeyChecking=accept-new)
+          fi
+
+          REMOTE_CMD="bash -s -- $(printf '%q' "$DEPLOY_PATH") $(printf '%q' "$TARGET_REF")"
+
+          ssh "${SSH_OPTS[@]}" "${DEPLOY_USER}@${DEPLOY_HOST}" "$REMOTE_CMD" <<'REMOTE_EOF'
+          set -euo pipefail
+
+          DEPLOY_PATH="$1"
+          TARGET_REF="$2"
+
+          cd "$DEPLOY_PATH"
+
+          if [[ ! -f .env.prod ]]; then
+            echo "ERRO: arquivo .env.prod não encontrado em ${DEPLOY_PATH}" >&2
+            exit 1
+          fi
+
+          echo "=== Atualizando código (${TARGET_REF}) ==="
+          git fetch --prune --tags origin
+          if git show-ref --verify --quiet "refs/remotes/origin/${TARGET_REF}"; then
+            git checkout -B "$TARGET_REF" "origin/${TARGET_REF}" --
+          elif git show-ref --verify --quiet "refs/tags/${TARGET_REF}"; then
+            git checkout --detach "refs/tags/${TARGET_REF}" --
+          else
+            echo "ERRO: referência git '${TARGET_REF}' não encontrada em origin (nem branch nem tag)." >&2
+            exit 1
+          fi
+
+          echo "=== Construindo e subindo stack ARM64 ==="
+          docker compose --env-file .env.prod -f docker-compose.prod.yml up -d --build --remove-orphans
+
+          echo "=== Validando healthcheck interno da API ==="
+          API_PORT_VAL="$(grep -E '^API_PORT=' .env.prod | tail -n 1 | cut -d= -f2- | tr -d '"\r ' || true)"
+          API_PORT_VAL="${API_PORT_VAL:-3001}"
+          HEALTH_OK=0
+          for i in $(seq 1 30); do
+            if docker compose --env-file .env.prod -f docker-compose.prod.yml exec -T api \
+              curl -fsS "http://127.0.0.1:${API_PORT_VAL}/health" >/dev/null 2>&1; then
+              HEALTH_OK=1
+              break
+            fi
+            sleep 3
+          done
+          if [[ "$HEALTH_OK" != "1" ]]; then
+            echo "ERRO: healthcheck interno da API falhou após 90s" >&2
+            docker compose --env-file .env.prod -f docker-compose.prod.yml logs --tail=100 api
+            exit 1
+          fi
+
+          DOMAIN_VAL="$(grep -E '^DOMAIN=' .env.prod | tail -n 1 | cut -d= -f2- | tr -d '"\r ' || true)"
+          if [[ -n "$DOMAIN_VAL" && "$DOMAIN_VAL" != :* ]]; then
+            echo "=== Validando healthcheck público HTTPS (https://${DOMAIN_VAL}/api/health) ==="
+            PUBLIC_OK=0
+            for i in $(seq 1 20); do
+              if curl -fsS "https://${DOMAIN_VAL}/api/health"; then
+                echo ""
+                PUBLIC_OK=1
+                break
+              fi
+              sleep 3
+            done
+            if [[ "$PUBLIC_OK" != "1" ]]; then
+              echo "ERRO: healthcheck HTTPS público falhou em https://${DOMAIN_VAL}/api/health" >&2
+              docker compose --env-file .env.prod -f docker-compose.prod.yml logs --tail=100 caddy
+              exit 1
+            fi
+          fi
+
+          echo "=== Status dos serviços ==="
+          docker compose --env-file .env.prod -f docker-compose.prod.yml ps
+
+          echo "=== Limpando imagens órfãs ==="
+          docker image prune -f
+          REMOTE_EOF

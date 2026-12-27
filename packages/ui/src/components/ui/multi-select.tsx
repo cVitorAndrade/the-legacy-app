@@ -83,7 +83,7 @@ interface MultiSelectOption {
   /** The unique value associated with the option. */
   value: string;
   /** Optional icon component to display alongside the option. */
-  icon?: React.ComponentType<{ className?: string }>;
+  icon?: React.ComponentType<{ className?: string; fill?: string }>;
   /** Whether this option is disabled */
   disabled?: boolean;
   /** Custom styling for the option */
@@ -337,6 +337,7 @@ export const MultiSelect = React.forwardRef<MultiSelectRef, MultiSelectProps>(
     },
     ref,
   ) => {
+    void asChild;
     const [selectedValues, setSelectedValues] =
       React.useState<string[]>(defaultValue);
     const [isPopoverOpen, setIsPopoverOpen] = React.useState(false);
@@ -373,8 +374,8 @@ export const MultiSelect = React.forwardRef<MultiSelectRef, MultiSelectProps>(
       (
         opts: MultiSelectOption[] | MultiSelectGroup[],
       ): opts is MultiSelectGroup[] => {
-        // @ts-ignore
-        return opts.length > 0 && "heading" in opts[0];
+        const first = opts[0];
+        return first !== undefined && "heading" in first;
       },
       [],
     );
@@ -884,7 +885,6 @@ export const MultiSelect = React.forwardRef<MultiSelectRef, MultiSelectProps>(
                           >
                             {IconComponent && !responsiveSettings.hideIcons && (
                               <IconComponent
-                                // @ts-ignore
                                 fill="currentColor"
                                 className={cn(
                                   "h-4 w-4 mr-2 text-quaternary",
@@ -1180,7 +1180,6 @@ export const MultiSelect = React.forwardRef<MultiSelectRef, MultiSelectProps>(
                           </div>
                           {option.icon && (
                             <option.icon
-                              // @ts-ignore
                               fill="currentColor"
                               className="mr-2 h-4 w-4 text-quaternary"
                               aria-hidden="true"

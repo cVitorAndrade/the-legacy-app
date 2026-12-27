@@ -7,6 +7,7 @@ import { SecurityModule } from './shared/infrastructure/http/security.module';
 import { ThrottlingModule } from './shared/infrastructure/http/throttling/throttling.module';
 import { RealtimeModule } from './shared/infrastructure/realtime/realtime.module';
 import { AuditModule } from './modules/audit/audit.module';
+import { HealthModule } from './modules/health/health.module';
 import { OutboxModule } from './modules/outbox/outbox.module';
 import { UserModule } from './modules/user/user.module';
 import { AuthModule } from './modules/auth/auth.module';
@@ -34,6 +35,7 @@ import { PrismaFederationAccessChecker } from './modules/federation/infrastructu
       federationAccessChecker: PrismaFederationAccessChecker,
     }),
     RealtimeModule,
+    HealthModule,
     AuditModule,
     OutboxModule,
     UserModule,

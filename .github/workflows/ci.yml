@@ -1,0 +1,229 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  quality:
+    name: Quality (Lint, Types, Tests, Build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Generate Prisma Client
+        env:
+          DATABASE_URL: postgresql://ci:ci@localhost:5432/ci?schema=public
+        run: pnpm --filter @repo/database exec prisma generate
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Check types
+        run: pnpm check-types
+
+      - name: Run test suites
+        run: pnpm test
+
+      - name: Test backup & restore shell scripts
+        run: node --test scripts/backup-restore.test.mjs
+
+      - name: Build monorepo
+        env:
+          NEXT_PUBLIC_API_URL: http://localhost:3001
+        run: pnpm build
+
+  docker-arm64-smoke:
+    name: Docker ARM64 Build & Stack Smoke Test
+    runs-on: ubuntu-24.04-arm
+    needs: quality
+    timeout-minutes: 30
+    env:
+      API_IMAGE: thelegacy-api:arm64-ci
+      WEB_IMAGE: thelegacy-web:arm64-ci
+      DOMAIN: ":80"
+      NEXT_PUBLIC_API_URL: http://localhost/api
+      WEB_URL: http://localhost
+      CORS_ORIGINS: http://localhost
+      NODE_ENV: production
+      API_PORT: "3001"
+      TRUST_PROXY: "1"
+      COOKIE_SAME_SITE: lax
+      COOKIE_DOMAIN: ""
+      POSTGRES_USER: thelegacy
+      POSTGRES_PASSWORD: ci_smoke_password_123456
+      POSTGRES_DB: thelegacy
+      DATABASE_URL: postgresql://thelegacy:ci_smoke_password_123456@postgres:5432/thelegacy?schema=public
+      REDIS_URL: redis://redis:6379
+      REDIS_MAXMEMORY: 256mb
+      ACCESS_TOKEN_SECRET: ci-smoke-access-token-secret-minimum-32-chars-0001
+      ACCESS_TOKEN_EXPIRES_IN_MS: "900000"
+      REFRESH_TOKEN_EXPIRES_IN_MS: "604800000"
+      OPT_STORAGE_DIR: /data/opt
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Verify native ARM64 runner
+        run: |
+          uname -m
+          test "$(uname -m)" = "aarch64"
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build API image (linux/arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          platforms: linux/arm64
+          load: true
+          tags: thelegacy-api:arm64-ci
+          cache-from: type=gha,scope=api-arm64
+          cache-to: type=gha,mode=max,scope=api-arm64
+
+      - name: Build Web image (linux/arm64)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          platforms: linux/arm64
+          load: true
+          tags: thelegacy-web:arm64-ci
+          build-args: |
+            NEXT_PUBLIC_API_URL=http://localhost/api
+          cache-from: type=gha,scope=web-arm64
+          cache-to: type=gha,mode=max,scope=web-arm64
+
+      - name: Start production compose stack (HTTP local mode behind Caddy)
+        run: |
+          docker compose -f docker-compose.prod.yml up -d --no-build --wait
+
+      - name: Verify GET /api/health, Web /login, Auth cookies, Redis AOF & Backup/Restore
+        run: |
+          set -euo pipefail
+
+          echo "=== 1. Healthcheck via Caddy (/api/health) ==="
+          HEALTH_BODY=""
+          for i in $(seq 1 30); do
+            if HEALTH_BODY="$(curl -fsS http://127.0.0.1/api/health 2>/dev/null)"; then
+              break
+            fi
+            sleep 2
+          done
+          echo "Health response: ${HEALTH_BODY}"
+          node -e '
+            const body = JSON.parse(process.argv[1]);
+            if (body.status !== "ok" || body.checks?.database !== "up" || body.checks?.redis !== "up") {
+              console.error("Healthcheck inesperado:", body);
+              process.exit(1);
+            }
+          ' "$HEALTH_BODY"
+
+          echo "=== 2. Frontend standalone via Caddy (/login) ==="
+          LOGIN_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1/login)"
+          echo "GET /login -> HTTP ${LOGIN_STATUS}"
+          test "$LOGIN_STATUS" = "200"
+
+          echo "=== 3. Auth cycle behind Caddy (IDN-SES-02: HttpOnly + Secure + SameSite=Lax) ==="
+          # Em NODE_ENV=production o cookie nasce com flag Secure; como este smoke roda em HTTP local (:80),
+          # validamos as flags no Set-Cookie e reenviamos explicitamente via header Cookie (libcurl omite cookies Secure em http://).
+          extract_refresh_header() {
+            grep -i '^set-cookie: refresh_token=' "$1" | tail -n 1 | tr -d '\r'
+          }
+          extract_cookie_pair() {
+            echo "$1" | sed -E 's/^[Ss]et-[Cc]ookie:[[:space:]]*([^;]+).*/\1/'
+          }
+
+          REG_HEADERS="$(mktemp)"
+          REF_HEADERS="$(mktemp)"
+          LOG_HEADERS="$(mktemp)"
+          trap 'rm -f "$REG_HEADERS" "$REF_HEADERS" "$LOG_HEADERS"' EXIT
+
+          curl -fsS -D "$REG_HEADERS" \
+            -H "Content-Type: application/json" \
+            -d '{"name":"CI Smoke","username":"cismoke01","email":"cismoke01@thelegacy.gg","password":"StrongPassword#2026"}' \
+            http://127.0.0.1/api/auth/register >/dev/null
+
+          REG_SET_COOKIE="$(extract_refresh_header "$REG_HEADERS")"
+          echo "$REG_SET_COOKIE" | grep -iq 'httponly'
+          echo "$REG_SET_COOKIE" | grep -iq 'secure'
+          echo "$REG_SET_COOKIE" | grep -iq 'samesite=lax'
+          INITIAL_COOKIE="$(extract_cookie_pair "$REG_SET_COOKIE")"
+          test -n "${INITIAL_COOKIE#refresh_token=}"
+
+          curl -fsS -D "$REF_HEADERS" \
+            -H "Cookie: ${INITIAL_COOKIE}" \
+            -X POST http://127.0.0.1/api/auth/refresh >/dev/null
+
+          REF_SET_COOKIE="$(extract_refresh_header "$REF_HEADERS")"
+          echo "$REF_SET_COOKIE" | grep -iq 'httponly'
+          echo "$REF_SET_COOKIE" | grep -iq 'secure'
+          echo "$REF_SET_COOKIE" | grep -iq 'samesite=lax'
+          ROTATED_COOKIE="$(extract_cookie_pair "$REF_SET_COOKIE")"
+          test -n "${ROTATED_COOKIE#refresh_token=}"
+          test "$ROTATED_COOKIE" != "$INITIAL_COOKIE"
+
+          curl -fsS -D "$LOG_HEADERS" \
+            -H "Cookie: ${ROTATED_COOKIE}" \
+            -X POST http://127.0.0.1/api/auth/logout >/dev/null
+
+          LOG_SET_COOKIE="$(extract_refresh_header "$LOG_HEADERS")"
+          CLEARED_COOKIE="$(extract_cookie_pair "$LOG_SET_COOKIE")"
+          test "$CLEARED_COOKIE" = "refresh_token="
+
+          echo "=== 4. Redis AOF + noeviction ==="
+          REDIS_AOF="$(docker compose -f docker-compose.prod.yml exec -T redis redis-cli CONFIG GET appendonly | tail -n 1 | tr -d '\r')"
+          REDIS_POLICY="$(docker compose -f docker-compose.prod.yml exec -T redis redis-cli CONFIG GET maxmemory-policy | tail -n 1 | tr -d '\r')"
+          echo "Redis appendonly=${REDIS_AOF}, maxmemory-policy=${REDIS_POLICY}"
+          test "$REDIS_AOF" = "yes"
+          test "$REDIS_POLICY" = "noeviction"
+
+          echo "=== 5. Backup & Restore real contra PostgreSQL ==="
+          BACKUP_DIR="$(mktemp -d)"
+          BACKUP_SKIP_S3=1 BACKUP_KEEP_LOCAL_DIR="$BACKUP_DIR" ENV_FILE=/nonexistent ./scripts/backup-postgres-s3.sh
+          ARCHIVE_FILE="$(ls -1 "$BACKUP_DIR"/thelegacy-pg-*.sql.gz | head -n 1)"
+          ENV_FILE=/nonexistent ./scripts/restore-postgres.sh \
+            --file "$ARCHIVE_FILE" \
+            --target-db thelegacy_restore_smoke \
+            --create-db \
+            --drop-after-verify \
+            --min-tables 5
+          rm -rf "$BACKUP_DIR"
+
+      - name: Dump compose logs on failure
+        if: failure()
+        run: |
+          docker compose -f docker-compose.prod.yml ps || true
+          docker compose -f docker-compose.prod.yml logs --no-color --tail=200 || true
+
+      - name: Tear down smoke stack
+        if: always()
+        run: |
+          docker compose -f docker-compose.prod.yml down -v --remove-orphans || true

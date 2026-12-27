@@ -1,0 +1,32 @@
+# THE LEGACY — Proxy Reverso de Origem Única (ADR 0007)
+#
+# Produção (TLS automático via Let's Encrypt):
+#   DOMAIN=thelegacy.duckdns.org
+#
+# Smoke test local / CI (HTTP puro sem ACME):
+#   DOMAIN=:80
+
+{$DOMAIN::80} {
+	encode zstd gzip
+
+	request_body {
+		max_size 25MB
+	}
+
+	header {
+		-Server
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "SAMEORIGIN"
+		Referrer-Policy "strict-origin-when-cross-origin"
+	}
+
+	# API REST + Socket.IO (/api/socket.io) removendo o prefixo /api
+	handle_path /api/* {
+		reverse_proxy api:{$API_PORT:3001}
+	}
+
+	# Frontend Next.js (App Router + assets estáticos)
+	handle {
+		reverse_proxy web:3000
+	}
+}
