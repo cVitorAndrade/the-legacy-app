@@ -24,9 +24,10 @@ import {
   getRatingTextColor,
 } from "../../../../../../lib/utils";
 import {
-  computeOpeningBidByOvr,
+  computeOpeningAuctionBid,
   formatDraftCurrency,
   formatDraftRuleViolation,
+  resolveRoomOpeningBidPolicy,
   type DraftPickValidationResult,
   type DraftPlayer,
   type DraftRoomState,
@@ -59,10 +60,9 @@ export function DraftPickConfirmDialog({
   const posStyle = player ? getPlayerPositionStyle(player.position) : null;
   const openingBid =
     player && isAuction
-      ? computeOpeningBidByOvr(
+      ? computeOpeningAuctionBid(
           player.overall,
-          roomState.config.openingBidByOvrReference,
-          roomState.config.minReservePerRemainingSlot,
+          resolveRoomOpeningBidPolicy(roomState.config).policy,
         )
       : null;
 

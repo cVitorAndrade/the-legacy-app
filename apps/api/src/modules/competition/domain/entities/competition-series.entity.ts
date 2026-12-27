@@ -1,3 +1,4 @@
+import { MAX_DIVISIONS } from '@repo/contracts';
 import { randomUUID } from 'crypto';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
 import { Replace } from 'src/utils/replace';
@@ -10,6 +11,7 @@ import {
 
 const VALID_KINDS = new Set<string>(COMPETITION_KINDS);
 const VALID_CATEGORIES = new Set<string>(CUP_CATEGORIES);
+const HEX_COLOR_PATTERN = /^#[0-9A-Fa-f]{6}$/;
 
 export interface CompetitionSeriesProps {
   federationId: string;
@@ -76,13 +78,53 @@ export class CompetitionSeries {
     }
 
     const divisionLevel = props.divisionLevel ?? null;
-    if (
-      divisionLevel !== null &&
-      (!Number.isInteger(divisionLevel) || divisionLevel < 1)
-    ) {
-      throw new DomainError('divisionLevel deve ser um inteiro >= 1.', {
-        code: 'INVALID_COMPETITION_SERIES',
-      });
+    if (props.kind === 'league') {
+      if (category !== null) {
+        throw new DomainError(
+          'Uma série de liga não pode definir categoria de copa.',
+          {
+            code: 'INVALID_COMPETITION_SERIES',
+          },
+        );
+      }
+      if (
+        divisionLevel === null ||
+        !Number.isInteger(divisionLevel) ||
+        divisionLevel < 1 ||
+        divisionLevel > MAX_DIVISIONS
+      ) {
+        throw new DomainError(
+          `divisionLevel da liga deve ser um inteiro entre 1 e ${MAX_DIVISIONS}.`,
+          { code: 'INVALID_COMPETITION_SERIES' },
+        );
+      }
+    } else {
+      if (category === null) {
+        throw new DomainError(
+          'Categoria de copa é obrigatória na série de copa.',
+          {
+            code: 'INVALID_COMPETITION_SERIES',
+          },
+        );
+      }
+      if (divisionLevel !== null) {
+        throw new DomainError(
+          'Uma série de copa não pode definir divisionLevel.',
+          {
+            code: 'INVALID_COMPETITION_SERIES',
+          },
+        );
+      }
+    }
+
+    const color = props.color.trim() || '#9cff93';
+    if (!HEX_COLOR_PATTERN.test(color)) {
+      throw new DomainError(
+        'Cor da série deve ser um hexadecimal válido (#RRGGBB).',
+        {
+          code: 'INVALID_COMPETITION_SERIES',
+        },
+      );
     }
 
     const now = props.createdAt ?? new Date();
@@ -93,7 +135,7 @@ export class CompetitionSeries {
       category,
       name,
       acronym,
-      color: props.color.trim() || '#9cff93',
+      color,
       divisionLevel,
       trophyName: props.trophyName?.trim() || null,
       trophyAssetUrl: props.trophyAssetUrl?.trim() || null,

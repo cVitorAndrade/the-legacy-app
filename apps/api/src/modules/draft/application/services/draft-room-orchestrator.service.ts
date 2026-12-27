@@ -1,14 +1,15 @@
 import { createHash } from 'crypto';
 import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import {
+  advanceOpeningAuctionSchedule as advanceOpeningAuctionScheduleCore,
   checkInitialDraftSetupFeasibility,
   computeDraftSnapshotFingerprint,
-  computeOpeningBidByOvr,
   deriveNextSeed,
   getTotalTargetPlayers,
   resolveDraftPositionCategory,
   selectAutoPickCandidate,
   simulateBalancedDraft,
+  validateAuctionNomination,
   validateDraftPick,
   validateOpeningAuctionBid,
   type DraftRoomState,
@@ -215,80 +216,27 @@ function advanceOpeningAuctionSchedule(params: {
   turnStartedAt: Date | null;
   turnEndsAt: Date | null;
 } {
-  const nextSchedule = params.schedule.map((slot) => ({ ...slot }));
-  if (nextSchedule[params.completedSlotIndex]) {
-    nextSchedule[params.completedSlotIndex] = {
-      ...nextSchedule[params.completedSlotIndex],
-      status: 'picked',
-      pickId: params.pickId,
-    };
-  }
+  // Regra: A14-16 — delega à função pura única em @repo/draft-core
+  const core = advanceOpeningAuctionScheduleCore({
+    schedule: params.schedule,
+    completedSlotIndex: params.completedSlotIndex,
+    pickId: params.pickId,
+    clubOrder: params.clubOrder,
+    targetSquadSize: params.targetSquadSize,
+    picksCountByClub: params.picksCountByClub,
+    remainingPoolCount: params.remainingPoolCount,
+  });
 
-  // Pula automaticamente slots futuros de clubes que já atingiram a cota completa
-  for (let i = params.completedSlotIndex + 1; i < nextSchedule.length; i += 1) {
-    const slot = nextSchedule[i];
-    if (slot.status !== 'pending') continue;
-    const count = params.picksCountByClub.get(slot.clubId) ?? 0;
-    if (count >= params.targetSquadSize) {
-      nextSchedule[i] = { ...slot, status: 'skipped', pickId: null };
-    }
-  }
-
-  let nextIdx = -1;
-  for (let i = params.completedSlotIndex + 1; i < nextSchedule.length; i += 1) {
-    if (nextSchedule[i].status === 'pending') {
-      nextIdx = i;
-      break;
-    }
-  }
-
-  // Se não há próximo slot pendente mas ainda existem clubes incompletos e atletas na pool,
-  // gera rodada extra de nomeação para os clubes incompletos (espelho de @repo/draft-core).
-  if (nextIdx === -1 && params.remainingPoolCount > 0) {
-    const incompleteClubs = params.clubOrder.filter(
-      (clubId) =>
-        (params.picksCountByClub.get(clubId) ?? 0) < params.targetSquadSize,
-    );
-    if (incompleteClubs.length > 0) {
-      const lastSlot = nextSchedule[nextSchedule.length - 1];
-      const nextRound = (lastSlot?.roundNumber ?? 0) + 1;
-      let nextPickNumber = (lastSlot?.overallPickNumber ?? 0) + 1;
-      nextIdx = nextSchedule.length;
-      let pickInRound = 1;
-      for (const clubId of incompleteClubs) {
-        nextSchedule.push({
-          slotIndex: nextSchedule.length,
-          overallPickNumber: nextPickNumber++,
-          roundNumber: nextRound,
-          pickInRound: pickInRound++,
-          clubId,
-          requiredCategory: null,
-          status: 'pending',
-          pickId: null,
-        });
-      }
-    }
-  }
-
-  if (nextIdx === -1) {
+  if (core.isCompleted) {
     return {
-      nextSchedule,
-      nextSlotIndex: nextSchedule.length,
-      isCompleted: true,
+      ...core,
       turnStartedAt: null,
       turnEndsAt: null,
     };
   }
 
-  nextSchedule[nextIdx] = {
-    ...nextSchedule[nextIdx],
-    status: 'active',
-  };
-
   return {
-    nextSchedule,
-    nextSlotIndex: nextIdx,
-    isCompleted: false,
+    ...core,
     turnStartedAt: params.now,
     turnEndsAt: new Date(params.now.getTime() + params.pickTimerSeconds * 1000),
   };
@@ -1504,15 +1452,17 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
       includeAllShortlists: true,
     });
 
-    const validation = validateDraftPick(coreState, {
+    // Regra: A14-16, FIN-VAL-01, DRF-FIN-01 — função pura única do @repo/draft-core com cache WeakMap
+    const nominationCheck = validateAuctionNomination(coreState, {
       clubId: targetClubId,
       playerId: input.playerId,
+      openingBidOverride: input.openingBidOverride,
       nowMs: now.getTime(),
     });
-    if (!validation.valid) {
+    if (!nominationCheck.valid) {
       throw new DraftRuleValidationError(
         'Nomeação bloqueada pelas regras oficiais do Leilão de Abertura.',
-        validation.violations,
+        nominationCheck.validation.violations,
       );
     }
 
@@ -1525,78 +1475,7 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
 
     const player = context.players.find((p) => p.id === input.playerId)!;
     const club = context.clubs.find((c) => c.clubId === targetClubId)!;
-
-    const baseOpeningBid = computeOpeningBidByOvr(
-      player.overall,
-      session.configSnapshot.openingBidByOvrReference,
-      session.configSnapshot.minReservePerRemainingSlot,
-    );
-    const openingBidNumber = input.openingBidOverride ?? baseOpeningBid;
-
-    if (
-      !Number.isSafeInteger(openingBidNumber) ||
-      openingBidNumber < baseOpeningBid
-    ) {
-      throw new DraftRuleValidationError(
-        'Lance inicial abaixo do valor mínimo configurado.',
-        [
-          {
-            code: 'DRAFT_AUCTION_BID_TOO_LOW',
-            severity: 'error',
-            messageKey: 'draft.room.auction_bid_too_low',
-            params: {
-              amount: openingBidNumber,
-              minRequired: baseOpeningBid,
-              currencySymbol: session.configSnapshot.currencySymbol,
-            },
-          },
-        ],
-      );
-    }
-
-    // Valida orçamento se override informado usando avaliador do core (mesmo quando baseOpeningBid < minBidIncrement)
-    if (input.openingBidOverride !== undefined) {
-      const syntheticMinIncrement = Math.min(
-        session.configSnapshot.minBidIncrement,
-        baseOpeningBid,
-      );
-      const tempLotCheck = validateOpeningAuctionBid(
-        {
-          ...coreState,
-          activeAuction: {
-            id: 'dry-nom',
-            slotIndex: activeSlot.slotIndex,
-            overallPickNumber: activeSlot.overallPickNumber,
-            roundNumber: activeSlot.roundNumber,
-            nominatedByClubId: club.clubId,
-            playerId: player.id,
-            playerName: player.name,
-            playerPosition: player.registeredPosition,
-            category: resolveDraftPositionCategory(player.registeredPosition)!,
-            overall: player.overall,
-            nationality: player.nationality,
-            originalClub: player.originalClubName ?? 'Sem Clube',
-            openingBid: baseOpeningBid,
-            currentBid: baseOpeningBid - syntheticMinIncrement,
-            leadingClubId: '__nomination_check__',
-            minIncrement: syntheticMinIncrement,
-            endsAtMs: now.getTime() + 30_000,
-            bids: [],
-          },
-        },
-        {
-          clubId: club.clubId,
-          amount: openingBidNumber,
-          nowMs: now.getTime(),
-        },
-      );
-      if (!tempLotCheck.valid) {
-        throw new DraftRuleValidationError(
-          'Lance de abertura viola teto financeiro ou viabilidade da sala.',
-          tempLotCheck.violations,
-        );
-      }
-    }
+    const openingBidNumber = nominationCheck.openingBid;
 
     const openingBidBigInt = BigInt(openingBidNumber);
     const lotId = this.random.uuid();

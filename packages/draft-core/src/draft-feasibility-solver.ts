@@ -1,4 +1,16 @@
-import type { PositionCategory } from "./draft-types";
+import {
+  MAX_OVR,
+  MIN_OVR,
+  applyPercentHalfUpNumber,
+  type OvrReferenceValueTier,
+} from "@repo/contracts";
+import {
+  DEFAULT_OPENING_BID_OVR_PERCENT,
+  MAX_OPENING_BID_OVR_PERCENT,
+  MIN_OPENING_BID_OVR_PERCENT,
+  type OpeningAuctionPricingPolicy,
+  type PositionCategory,
+} from "./draft-types";
 
 export const FEASIBILITY_POSITION_ORDER: readonly PositionCategory[] = [
   "GK",
@@ -53,10 +65,32 @@ export interface DraftFeasibilityCheckResult {
   witness: DraftFeasibilityWitness | null;
 }
 
+export type OverallRuleStructureErrorCode =
+  | "DUPLICATE_OVERALL_RULE_ID"
+  | "OVERLAPPING_OVERALL_RULES"
+  | "INVALID_OVERALL_RULE_RANGE"
+  | "INVALID_OVERALL_RULE_QUANTITY";
+
+export interface OverallRuleStructureViolation {
+  code: OverallRuleStructureErrorCode;
+  ruleId: string;
+  conflictingRuleId?: string;
+  min?: number;
+  max?: number;
+}
+
+export interface OverallRuleStructureValidationResult {
+  valid: boolean;
+  isDisjoint: boolean;
+  hasDuplicateIds: boolean;
+  errors: OverallRuleStructureViolation[];
+}
+
 export interface InitialSetupFeasibilityResult {
   feasible: boolean;
   blockingCategory: PositionCategory | null;
   blockingRule: FeasibilityOverallRule | null;
+  structureError?: OverallRuleStructureViolation | null;
 }
 
 export interface AuctionBudgetCheckResult {
@@ -68,7 +102,11 @@ export interface AuctionBudgetCheckResult {
 
 export interface DraftFeasibilityEvaluator {
   readonly isDisjointRules: boolean;
+  readonly hasValidRulesStructure: boolean;
+  readonly ruleStructureErrors: readonly OverallRuleStructureViolation[];
   isCurrentStateFeasible(): boolean;
+  getInitialWitness(): DraftFeasibilityWitness | null;
+  resolveBucketIndex(overall: number): number;
   checkHypotheticalPick(
     clubId: string,
     player: FeasibilityPlayerInput,
@@ -86,6 +124,11 @@ export interface DraftFeasibilityEvaluator {
     clubId: string,
     minReservePerSlot: number,
   ): number | null;
+  checkMultiClubOpeningBudgets(params: {
+    budgetsByClubId: ReadonlyMap<string, number>;
+    minReservePerSlot: number;
+    useOvrReferenceOpeningBid: boolean;
+  }): boolean;
   checkAuctionBudgetAfterWin(params: {
     clubId: string;
     player: FeasibilityPlayerInput;
@@ -214,6 +257,103 @@ export function areOverallRulesDisjoint(
     }
   }
   return true;
+}
+
+/**
+ * Verifica se existe duplicação de `rule.id` nas regras de OVR (T01-08).
+ */
+export function hasDuplicateOverallRuleIds(
+  rules: readonly FeasibilityOverallRule[],
+): boolean {
+  const seen = new Set<string>();
+  for (const rule of rules) {
+    const normalizedId = rule.id.trim();
+    if (!normalizedId || seen.has(normalizedId)) {
+      return true;
+    }
+    seen.add(normalizedId);
+  }
+  return false;
+}
+
+/**
+ * Regra: DRF-OVR-01, DRF-VAL-01 (A04-07, T01-08) — valida que todas as faixas de Overall
+ * estão dentro de 1..99, têm `quantity >= 1`, `id` único e são estritamente disjuntas entre si.
+ */
+export function validateOverallRulesStructure(
+  rules: readonly FeasibilityOverallRule[],
+): OverallRuleStructureValidationResult {
+  const errors: OverallRuleStructureViolation[] = [];
+  const seenIds = new Set<string>();
+  let hasDuplicateIds = false;
+
+  for (const rule of rules) {
+    const normalizedId = rule.id.trim();
+    if (!normalizedId || seenIds.has(normalizedId)) {
+      hasDuplicateIds = true;
+      errors.push({
+        code: "DUPLICATE_OVERALL_RULE_ID",
+        ruleId: rule.id,
+        min: rule.range.min,
+        max: rule.range.max,
+      });
+    } else {
+      seenIds.add(normalizedId);
+    }
+
+    if (
+      !Number.isInteger(rule.range.min) ||
+      !Number.isInteger(rule.range.max) ||
+      rule.range.min < MIN_OVR ||
+      rule.range.max > MAX_OVR ||
+      rule.range.min > rule.range.max
+    ) {
+      errors.push({
+        code: "INVALID_OVERALL_RULE_RANGE",
+        ruleId: rule.id,
+        min: rule.range.min,
+        max: rule.range.max,
+      });
+    }
+
+    if (!Number.isInteger(rule.quantity) || rule.quantity < 1) {
+      errors.push({
+        code: "INVALID_OVERALL_RULE_QUANTITY",
+        ruleId: rule.id,
+        min: rule.range.min,
+        max: rule.range.max,
+      });
+    }
+  }
+
+  const sorted = [...rules].sort((a, b) => {
+    if (a.range.min !== b.range.min) return a.range.min - b.range.min;
+    if (a.range.max !== b.range.max) return a.range.max - b.range.max;
+    return compareCodepoint(a.id, b.id);
+  });
+
+  let isDisjoint = true;
+  for (let i = 0; i < sorted.length - 1; i += 1) {
+    const current = sorted[i]!;
+    const next = sorted[i + 1]!;
+    if (current.range.max >= next.range.min) {
+      isDisjoint = false;
+      errors.push({
+        code: "OVERLAPPING_OVERALL_RULES",
+        ruleId: current.id,
+        conflictingRuleId: next.id,
+        min: Math.max(current.range.min, next.range.min),
+        max: Math.min(current.range.max, next.range.max),
+      });
+    }
+  }
+
+  return {
+    valid: errors.length === 0,
+    isDisjoint,
+    hasDuplicateIds,
+    errors,
+  };
 }
 
 function matchesRule(overall: number, rule: FeasibilityOverallRule): boolean {
@@ -1159,211 +1299,6 @@ function findDisjointMultiClubWitness(
 }
 
 /**
- * Solver genérico para faixas de Overall SOBREPOSTAS (onde um único atleta pode
- * satisfazer múltiplas regras simultaneamente). Usa branch-and-bound determinístico
- * com poda exata e limite de nós para garantir tempo sub-milissegundo.
- */
-function solveSingleOverlappingClub(
-  supply: readonly (readonly number[])[],
-  catDem: readonly number[],
-  ruleDem: readonly number[],
-  bucketMatchesRule: readonly (readonly boolean[])[],
-  maxNodes = 2500,
-): number[][] | null {
-  const C = 4;
-  const B = supply[0]?.length ?? 0;
-  const R = ruleDem.length;
-
-  let totalDem = 0;
-  for (let c = 0; c < C; c += 1) {
-    if (catDem[c]! < 0) return null;
-    totalDem += catDem[c]!;
-  }
-  for (let r = 0; r < R; r += 1) {
-    if (ruleDem[r]! < 0) return null;
-    if (ruleDem[r]! > totalDem) return null;
-  }
-
-  const workSupply = cloneMatrix(supply);
-  const workCat = [...catDem];
-  const workRule = [...ruleDem];
-  const alloc = Array.from({ length: C }, () => Array<number>(B).fill(0));
-  let nodesVisited = 0;
-
-  const fillRemainingAny = (): boolean => {
-    for (let c = 0; c < C; c += 1) {
-      let need = workCat[c]!;
-      if (need <= 0) continue;
-      // Prefere buckets com menos regras (ou maior folga) para preservar regras raras
-      const bucketsBySupply = Array.from({ length: B }, (_, b) => b).sort(
-        (b1, b2) => {
-          const r1 = bucketMatchesRule[b1]!.filter(Boolean).length;
-          const r2 = bucketMatchesRule[b2]!.filter(Boolean).length;
-          if (r1 !== r2) return r1 - r2;
-          return workSupply[c]![b2]! - workSupply[c]![b1]!;
-        },
-      );
-      for (const b of bucketsBySupply) {
-        if (need <= 0) break;
-        const take = Math.min(need, workSupply[c]![b]!);
-        if (take > 0) {
-          workSupply[c]![b]! -= take;
-          alloc[c]![b]! += take;
-          need -= take;
-        }
-      }
-      if (need > 0) return false;
-    }
-    return true;
-  };
-
-  const dfs = (remSlots: number): boolean => {
-    nodesVisited += 1;
-    if (nodesVisited > maxNodes) return false;
-
-    // Encontra a regra pendente mais restrita e faz poda imediata
-    let targetRule = -1;
-    let minAvailForRule = Number.POSITIVE_INFINITY;
-
-    for (let r = 0; r < R; r += 1) {
-      const need = workRule[r]!;
-      if (need <= 0) continue;
-      if (need > remSlots) return false;
-
-      let avail = 0;
-      for (let c = 0; c < C; c += 1) {
-        if (workCat[c]! <= 0) continue;
-        let inCat = 0;
-        for (let b = 0; b < B; b += 1) {
-          if (bucketMatchesRule[b]![r]) inCat += workSupply[c]![b]!;
-        }
-        avail += Math.min(workCat[c]!, inCat);
-      }
-      if (avail < need) return false;
-
-      if (avail - need < minAvailForRule) {
-        minAvailForRule = avail - need;
-        targetRule = r;
-      }
-    }
-
-    // Todas as regras satisfeitas! Checa rapidamente se as posições restantes fecham
-    if (targetRule === -1) {
-      const savedSupply = cloneMatrix(workSupply);
-      const savedAlloc = cloneMatrix(alloc);
-      if (fillRemainingAny()) {
-        return true;
-      }
-      for (let c = 0; c < C; c += 1) {
-        for (let b = 0; b < B; b += 1) {
-          workSupply[c]![b] = savedSupply[c]![b]!;
-          alloc[c]![b] = savedAlloc[c]![b]!;
-        }
-      }
-      return false;
-    }
-
-    // Coleta candidatos (c, b) que satisfazem `targetRule`
-    const candidates: Array<{ c: number; b: number; score: number }> = [];
-    for (let c = 0; c < C; c += 1) {
-      if (workCat[c]! <= 0) continue;
-      for (let b = 0; b < B; b += 1) {
-        if (workSupply[c]![b]! <= 0 || !bucketMatchesRule[b]![targetRule]) {
-          continue;
-        }
-        let coversCount = 0;
-        for (let r = 0; r < R; r += 1) {
-          if (workRule[r]! > 0 && bucketMatchesRule[b]![r]) coversCount += 1;
-        }
-        candidates.push({
-          c,
-          b,
-          score: coversCount * 1000 + workSupply[c]![b]!,
-        });
-      }
-    }
-
-    candidates.sort((a, b) => b.score - a.score);
-
-    for (const cand of candidates) {
-      workSupply[cand.c]![cand.b]! -= 1;
-      workCat[cand.c]! -= 1;
-      alloc[cand.c]![cand.b]! += 1;
-      const decrementedRules: number[] = [];
-      for (let r = 0; r < R; r += 1) {
-        if (workRule[r]! > 0 && bucketMatchesRule[cand.b]![r]) {
-          workRule[r]! -= 1;
-          decrementedRules.push(r);
-        }
-      }
-
-      if (dfs(remSlots - 1)) return true;
-
-      for (const r of decrementedRules) {
-        workRule[r]! += 1;
-      }
-      alloc[cand.c]![cand.b]! -= 1;
-      workCat[cand.c]! += 1;
-      workSupply[cand.c]![cand.b]! += 1;
-    }
-
-    return false;
-  };
-
-  return dfs(totalDem) ? alloc : null;
-}
-
-function findOverlappingMultiClubWitness(
-  supply: readonly (readonly number[])[],
-  clubs: readonly InternalClubDemand[],
-  bucketMatchesRule: readonly (readonly boolean[])[],
-): number[][][] | null {
-  const N = clubs.length;
-  const C = 4;
-  const B = supply[0]?.length ?? 0;
-
-  const activeIndices = clubs
-    .map((cl, idx) => ({ cl, idx }))
-    .filter((item) => item.cl.totalRem > 0)
-    .sort((a, b) => {
-      const aCats = a.cl.catDem.filter((v) => v > 0).length;
-      const bCats = b.cl.catDem.filter((v) => v > 0).length;
-      if (aCats !== bCats) return aCats - bCats;
-      const aRuleSum = a.cl.ruleDem.reduce((s, v) => s + v, 0);
-      const bRuleSum = b.cl.ruleDem.reduce((s, v) => s + v, 0);
-      if (bRuleSum !== aRuleSum) return bRuleSum - aRuleSum;
-      return compareCodepoint(a.cl.clubId, b.cl.clubId);
-    })
-    .map((item) => item.idx);
-
-  const remSupply = cloneMatrix(supply);
-  const allocations: number[][][] = Array.from({ length: N }, () =>
-    Array.from({ length: C }, () => Array<number>(B).fill(0)),
-  );
-
-  for (const ci of activeIndices) {
-    const cl = clubs[ci]!;
-    const alloc = solveSingleOverlappingClub(
-      remSupply,
-      cl.catDem,
-      cl.ruleDem,
-      bucketMatchesRule,
-    );
-    if (!alloc) return null;
-    allocations[ci] = alloc;
-    for (let c = 0; c < C; c += 1) {
-      for (let b = 0; b < B; b += 1) {
-        remSupply[c]![b]! -= alloc[c]![b]!;
-      }
-    }
-  }
-
-  return verifyWitness(supply, clubs, allocations, bucketMatchesRule)
-    ? allocations
-    : null;
-}
-
-/**
  * Cria um avaliador puro e cacheado para o estado atual do draft.
  * Pré-computa a matriz de oferta (4 categorias × buckets de faixas) e a testemunha
  * atual uma única vez, deduplicando consultas por `(clubId, category, bucketIdx)`.
@@ -1377,7 +1312,9 @@ export function createDraftFeasibilityEvaluator(params: {
   const { availablePool, clubs, overallRules, seededWitness = null } = params;
   const rules = [...overallRules];
   const R = rules.length;
-  const isDisjoint = areOverallRulesDisjoint(rules);
+  const ruleStructure = validateOverallRulesStructure(rules);
+  const isDisjoint = ruleStructure.isDisjoint;
+  const hasValidRulesStructure = ruleStructure.valid;
 
   // Mapeia jogadores para buckets de regras
   let B: number;
@@ -1464,41 +1401,44 @@ export function createDraftFeasibilityEvaluator(params: {
     };
   });
 
-  // Reaproveita testemunha propagada (se ainda válida para o estado atual) ou constrói do zero
+  // Reaproveita testemunha propagada (se ainda válida para o estado atual) ou constrói do zero.
+  // Regra: DRF-OVR-01 (A04-07, T01-08) — faixas sobrepostas ou IDs duplicados são estritamente rejeitados.
   let initialAllocations: number[][][] | null = null;
-  if (
-    seededWitness &&
-    seededWitness.allocationsByClubIndex.length === internalClubs.length &&
-    seededWitness.allocationsByClubIndex[0]?.[0]?.length === B
-  ) {
-    const idsMatch = internalClubs.every(
-      (cl, idx) => seededWitness.clubIndexById.get(cl.clubId) === idx,
-    );
+  if (hasValidRulesStructure) {
     if (
-      idsMatch &&
-      verifyWitness(
-        supply,
-        internalClubs,
-        seededWitness.allocationsByClubIndex,
-        bucketMatchesRule,
-      )
+      seededWitness &&
+      seededWitness.allocationsByClubIndex.length === internalClubs.length &&
+      seededWitness.allocationsByClubIndex[0]?.[0]?.length === B
     ) {
-      initialAllocations = cloneWitnessAllocations(
-        seededWitness.allocationsByClubIndex,
+      const idsMatch = internalClubs.every(
+        (cl, idx) => seededWitness.clubIndexById.get(cl.clubId) === idx,
       );
-    }
-  }
-
-  if (!initialAllocations) {
-    initialAllocations = isDisjoint
-      ? checkGlobalNecessaryDisjoint(supply, internalClubs, rules).ok
-        ? findDisjointMultiClubWitness(supply, internalClubs, bucketMatchesRule)
-        : null
-      : findOverlappingMultiClubWitness(
+      if (
+        idsMatch &&
+        verifyWitness(
           supply,
           internalClubs,
+          seededWitness.allocationsByClubIndex,
           bucketMatchesRule,
+        )
+      ) {
+        initialAllocations = cloneWitnessAllocations(
+          seededWitness.allocationsByClubIndex,
         );
+      }
+    }
+
+    if (!initialAllocations) {
+      initialAllocations = isDisjoint
+        ? checkGlobalNecessaryDisjoint(supply, internalClubs, rules).ok
+          ? findDisjointMultiClubWitness(
+              supply,
+              internalClubs,
+              bucketMatchesRule,
+            )
+          : null
+        : null;
+    }
   }
 
   const initialWitness: DraftFeasibilityWitness | null = initialAllocations
@@ -1517,19 +1457,12 @@ export function createDraftFeasibilityEvaluator(params: {
     nextSupply: readonly (readonly number[])[],
     nextClub: InternalClubDemand,
   ): boolean => {
-    if (isDisjoint) {
-      return (
-        solveSingleDisjointFlow(nextSupply, nextClub.catDem, nextClub.ruleDem) !==
-        null
-      );
+    if (!hasValidRulesStructure || !isDisjoint) {
+      return false;
     }
     return (
-      solveSingleOverlappingClub(
-        nextSupply,
-        nextClub.catDem,
-        nextClub.ruleDem,
-        bucketMatchesRule,
-      ) !== null
+      solveSingleDisjointFlow(nextSupply, nextClub.catDem, nextClub.ruleDem) !==
+      null
     );
   };
 
@@ -1537,6 +1470,18 @@ export function createDraftFeasibilityEvaluator(params: {
     clubId: string,
     player: FeasibilityPlayerInput,
   ): DraftFeasibilityCheckResult => {
+    if (!hasValidRulesStructure) {
+      return {
+        clubFeasible: false,
+        roomFeasible: false,
+        clubBlockingCategory: null,
+        clubBlockingRule: rules[0] ?? null,
+        roomBlockingCategory: null,
+        roomBlockingRule: rules[0] ?? null,
+        witness: null,
+      };
+    }
+
     const clubIdx = clubIndexById.get(clubId);
     if (clubIdx === undefined) {
       return {
@@ -1719,40 +1664,17 @@ export function createDraftFeasibilityEvaluator(params: {
       return res;
     }
 
-    // Regras sobrepostas
-    const nextAllocs = findOverlappingMultiClubWitness(
-      nextSupply,
-      nextClubs,
-      bucketMatchesRule,
-    );
-    const res: DraftFeasibilityCheckResult = nextAllocs
-      ? {
-          clubFeasible: true,
-          roomFeasible: true,
-          clubBlockingCategory: null,
-          clubBlockingRule: null,
-          roomBlockingCategory: null,
-          roomBlockingRule: null,
-          witness: {
-            allocationsByClubIndex: nextAllocs,
-            clubIndexById,
-          },
-        }
-      : {
-          clubFeasible: true,
-          roomFeasible: false,
-          clubBlockingCategory: null,
-          clubBlockingRule: null,
-          roomBlockingCategory: player.category,
-          roomBlockingRule:
-            rules.find((_, idx) =>
-              nextClubs.some((cl) => cl.ruleDem[idx]! > 0),
-            ) ?? null,
-          witness: null,
-        };
-
-    pickCheckCache.set(cacheKey, res);
-    return res;
+    const invalidRes: DraftFeasibilityCheckResult = {
+      clubFeasible: false,
+      roomFeasible: false,
+      clubBlockingCategory: null,
+      clubBlockingRule: rules[0] ?? null,
+      roomBlockingCategory: null,
+      roomBlockingRule: rules[0] ?? null,
+      witness: null,
+    };
+    pickCheckCache.set(cacheKey, invalidRes);
+    return invalidRes;
   };
 
   const buildEffectiveBidsMatrix = (
@@ -1785,36 +1707,16 @@ export function createDraftFeasibilityEvaluator(params: {
     bidsMatrix: readonly (readonly (readonly number[])[])[],
     catDem: readonly number[],
     ruleDem: readonly number[],
-    minReservePerSlot: number,
   ): number | null => {
     const totalRem = catDem.reduce((sum, v) => sum + v, 0);
     if (totalRem === 0) return 0;
 
-    if (isDisjoint) {
-      const res = solveSingleClubMinBudgetDisjoint(bidsMatrix, catDem, ruleDem);
-      return res ? res.cost : null;
+    if (!isDisjoint || !hasValidRulesStructure) {
+      return null;
     }
 
-    // Fallback conservador para regras sobrepostas: soma dos menores preços das
-    // categorias restantes usando alocação factível de sobreposição
-    const cellCounts = bidsMatrix.map((row) => row.map((list) => list.length));
-    const alloc = solveSingleOverlappingClub(
-      cellCounts,
-      catDem,
-      ruleDem,
-      bucketMatchesRule,
-    );
-    if (!alloc) return null;
-    let total = 0;
-    for (let c = 0; c < 4; c += 1) {
-      for (let b = 0; b < B; b += 1) {
-        const take = alloc[c]![b]!;
-        for (let i = 0; i < take; i += 1) {
-          total += bidsMatrix[c]![b]![i] ?? minReservePerSlot;
-        }
-      }
-    }
-    return total;
+    const res = solveSingleClubMinBudgetDisjoint(bidsMatrix, catDem, ruleDem);
+    return res ? res.cost : null;
   };
 
   const checkMultiClubBudgetFeasible = (
@@ -1834,7 +1736,6 @@ export function createDraftFeasibilityEvaluator(params: {
         bidsMatrix,
         cl.catDem,
         cl.ruleDem,
-        minReservePerSlot,
       );
       const budget = budgetsByClubId.get(cl.clubId) ?? 0;
       if (minCost === null || minCost > budget) {
@@ -1846,7 +1747,8 @@ export function createDraftFeasibilityEvaluator(params: {
     }
 
     if (totalMinCost > totalBudget) return false;
-    if (!isDisjoint) return true;
+    // Regra: DRF-OVR-01, DRF-FIN-01 (A04-07) — nunca desativar proteção financeira com regras sobrepostas/inválidas
+    if (!isDisjoint || !hasValidRulesStructure) return false;
 
     // 1. Checagem rápida de fluxo global de custo mínimo:
     // o custo agregado mínimo da sala inteira não pode exceder a soma dos orçamentos
@@ -2138,12 +2040,7 @@ export function createDraftFeasibilityEvaluator(params: {
     const club = internalClubs[clubIdx]!;
     if (club.totalRem === 0) return 0;
     const bidsMatrix = buildEffectiveBidsMatrix(minReservePerSlot);
-    return computeMinCostFromBids(
-      bidsMatrix,
-      club.catDem,
-      club.ruleDem,
-      minReservePerSlot,
-    );
+    return computeMinCostFromBids(bidsMatrix, club.catDem, club.ruleDem);
   };
 
   const computeClubMinReserveAfterPick = (
@@ -2183,12 +2080,7 @@ export function createDraftFeasibilityEvaluator(params: {
       bi,
       openingBid: player.openingBid ?? 0,
     });
-    return computeMinCostFromBids(
-      bidsMatrix,
-      nextCatDem,
-      nextRuleDem,
-      minReservePerSlot,
-    );
+    return computeMinCostFromBids(bidsMatrix, nextCatDem, nextRuleDem);
   };
 
   const computeClubMinReserveAfterOneBestSlot = (
@@ -2258,7 +2150,7 @@ export function createDraftFeasibilityEvaluator(params: {
     const clubIdx = clubIndexById.get(clubId);
     const currentBudget = budgetsByClubId.get(clubId) ?? 0;
 
-    if (clubIdx === undefined) {
+    if (!hasValidRulesStructure || clubIdx === undefined) {
       return {
         clubAffordable: false,
         roomAffordable: false,
@@ -2268,17 +2160,17 @@ export function createDraftFeasibilityEvaluator(params: {
     }
 
     const club = internalClubs[clubIdx]!;
-    const floorPerSlot = Math.max(minReservePerSlot, player.openingBid ?? 0);
-    const fallbackReserve = Math.max(0, club.totalRem - 1) * minReservePerSlot;
+    const safeMinReserve = Math.max(1, Math.trunc(minReservePerSlot));
+    const fallbackReserve = Math.max(0, club.totalRem - 1) * safeMinReserve;
 
     if (!useOvrReferenceOpeningBid) {
-      const effectiveFloorReserve = Math.max(0, club.totalRem - 1) * floorPerSlot;
-      const maxAllowed = Math.max(0, currentBudget - effectiveFloorReserve);
+      // Regra: DRF-FIN-01 — no modo fixo, vagas futuras reservam estritamente o piso por vaga (nunca o lance do atleta atual)
+      const maxAllowed = Math.max(0, currentBudget - fallbackReserve);
       const affordable = bidAmount <= maxAllowed;
       return {
         clubAffordable: affordable,
         roomAffordable: affordable,
-        minRequiredReserve: effectiveFloorReserve,
+        minRequiredReserve: fallbackReserve,
         maxAllowedBid: maxAllowed,
       };
     }
@@ -2387,13 +2279,48 @@ export function createDraftFeasibilityEvaluator(params: {
     return result;
   };
 
+  const checkMultiClubOpeningBudgets = (budgetParams: {
+    budgetsByClubId: ReadonlyMap<string, number>;
+    minReservePerSlot: number;
+    useOvrReferenceOpeningBid: boolean;
+  }): boolean => {
+    if (!hasValidRulesStructure || initialWitness === null) {
+      return false;
+    }
+    const { budgetsByClubId, minReservePerSlot, useOvrReferenceOpeningBid } =
+      budgetParams;
+    const safeMinReserve = Math.max(1, Math.trunc(minReservePerSlot));
+    if (!useOvrReferenceOpeningBid) {
+      for (const cl of internalClubs) {
+        const budget = budgetsByClubId.get(cl.clubId) ?? 0;
+        if (budget < cl.totalRem * safeMinReserve) {
+          return false;
+        }
+      }
+      return true;
+    }
+    const baseBids = getCachedBaseBids(safeMinReserve);
+    return checkMultiClubBudgetFeasible(
+      baseBids,
+      internalClubs,
+      budgetsByClubId,
+      safeMinReserve,
+    );
+  };
+
   return {
     isDisjointRules: isDisjoint,
-    isCurrentStateFeasible: () => initialWitness !== null,
+    hasValidRulesStructure,
+    ruleStructureErrors: ruleStructure.errors,
+    isCurrentStateFeasible: () =>
+      hasValidRulesStructure && initialWitness !== null,
+    getInitialWitness: () => initialWitness,
+    resolveBucketIndex,
     checkHypotheticalPick,
     computeClubMinReserveForRemaining,
     computeClubMinReserveAfterPick,
     computeClubMinReserveAfterOneBestSlot,
+    checkMultiClubOpeningBudgets,
     checkAuctionBudgetAfterWin,
   };
 }
@@ -2409,8 +2336,28 @@ export function checkInitialDraftSetupFeasibility(params: {
   overallRules: readonly FeasibilityOverallRule[];
 }): InitialSetupFeasibilityResult {
   const { availablePool, clubs, overallRules } = params;
+  const structure = validateOverallRulesStructure(overallRules);
+  if (!structure.valid) {
+    const firstErr = structure.errors[0]!;
+    const offendingRule =
+      overallRules.find((r) => r.id === firstErr.ruleId) ??
+      overallRules[0] ??
+      null;
+    return {
+      feasible: false,
+      blockingCategory: null,
+      blockingRule: offendingRule,
+      structureError: firstErr,
+    };
+  }
+
   if (clubs.length === 0) {
-    return { feasible: true, blockingCategory: null, blockingRule: null };
+    return {
+      feasible: true,
+      blockingCategory: null,
+      blockingRule: null,
+      structureError: null,
+    };
   }
 
   const evaluator = createDraftFeasibilityEvaluator({
@@ -2420,55 +2367,742 @@ export function checkInitialDraftSetupFeasibility(params: {
   });
 
   if (evaluator.isCurrentStateFeasible()) {
-    return { feasible: true, blockingCategory: null, blockingRule: null };
+    return {
+      feasible: true,
+      blockingCategory: null,
+      blockingRule: null,
+      structureError: null,
+    };
   }
 
   // Diagnostica o motivo principal da inviabilidade inicial para orientar o organizador
   const rules = [...overallRules];
-  const isDisjoint = areOverallRulesDisjoint(rules);
   const R = rules.length;
-  const B = isDisjoint ? R + 1 : 0;
+  const B = R + 1;
 
-  if (isDisjoint) {
-    const supply: number[][] = Array.from({ length: 4 }, () =>
-      Array<number>(B).fill(0),
-    );
-    for (const player of availablePool) {
-      const ci = CATEGORY_INDEX[player.category];
-      let bi = R;
-      for (let r = 0; r < R; r += 1) {
-        if (matchesRule(player.overall, rules[r]!)) {
-          bi = r;
-          break;
-        }
+  const supply: number[][] = Array.from({ length: 4 }, () =>
+    Array<number>(B).fill(0),
+  );
+  for (const player of availablePool) {
+    const ci = CATEGORY_INDEX[player.category];
+    let bi = R;
+    for (let r = 0; r < R; r += 1) {
+      if (matchesRule(player.overall, rules[r]!)) {
+        bi = r;
+        break;
       }
-      supply[ci]![bi]! += 1;
     }
+    supply[ci]![bi]! += 1;
+  }
 
-    const internalClubs: InternalClubDemand[] = clubs.map((cl) => ({
-      clubId: cl.clubId,
-      catDem: FEASIBILITY_POSITION_ORDER.map(
-        (cat) => Math.max(0, cl.remainingPositions[cat] ?? 0),
-      ),
-      ruleDem: rules.map((rule) =>
-        Math.max(0, cl.remainingOverallRules[rule.id] ?? 0),
-      ),
-      totalRem: Math.max(0, cl.remainingSlots),
-    }));
+  const internalClubs: InternalClubDemand[] = clubs.map((cl) => ({
+    clubId: cl.clubId,
+    catDem: FEASIBILITY_POSITION_ORDER.map((cat) =>
+      Math.max(0, cl.remainingPositions[cat] ?? 0),
+    ),
+    ruleDem: rules.map((rule) =>
+      Math.max(0, cl.remainingOverallRules[rule.id] ?? 0),
+    ),
+    totalRem: Math.max(0, cl.remainingSlots),
+  }));
 
-    const necessary = checkGlobalNecessaryDisjoint(supply, internalClubs, rules);
-    if (!necessary.ok) {
-      return {
-        feasible: false,
-        blockingCategory: necessary.blockingCategory,
-        blockingRule: necessary.blockingRule,
-      };
-    }
+  const necessary = checkGlobalNecessaryDisjoint(supply, internalClubs, rules);
+  if (!necessary.ok) {
+    return {
+      feasible: false,
+      blockingCategory: necessary.blockingCategory,
+      blockingRule: necessary.blockingRule,
+      structureError: null,
+    };
   }
 
   return {
     feasible: false,
     blockingCategory: null,
     blockingRule: rules[0] ?? null,
+    structureError: null,
+  };
+}
+
+// =============================================================================
+// Regra Unificada: Cota Mínima + Vagas Livres + Excedente Global + Guarda 2D
+// Regras: DRF-OVR-01, DRF-VIA-01, DRF-VIA-02 (A04-08)
+// =============================================================================
+
+export interface OverallRulePoolQuotaSnapshot {
+  ruleId: string;
+  min: number;
+  max: number;
+  requiredPerClub: number;
+  poolTotal: number;
+  allocatedInClub: number;
+  clubExcess: number;
+  allocatedAcrossClubsTotal: number;
+  globalCommittedSlots: number;
+  globalSurplusRemaining: number;
+  isQuotaMetInClub: boolean;
+}
+
+export interface ClubOverallFreeSlotsSnapshot {
+  totalSquadTarget: number;
+  totalRequiredOverallSlots: number;
+  freeOverallSlotsTotal: number;
+  clubExcessInRules: number;
+  clubOutsideRulesCount: number;
+  freeOverallSlotsUsed: number;
+  freeOverallSlotsRemaining: number;
+  rules: OverallRulePoolQuotaSnapshot[];
+}
+
+/**
+ * Calcula, para um clube específico e uma pool, as métricas unificadas de
+ * Cota Mínima + Vagas Livres de OVR + Excedente Global da pool (`DRF-OVR-01`, `A04-08`).
+ */
+export function computeClubOverallFreeSlotsSnapshot(params: {
+  clubId: string;
+  clubIds: readonly string[];
+  totalSquadTarget: number;
+  overallRules: readonly FeasibilityOverallRule[];
+  pool: readonly FeasibilityPlayerInput[];
+  allocationsByClub: ReadonlyMap<string, readonly FeasibilityPlayerInput[]>;
+}): ClubOverallFreeSlotsSnapshot {
+  const {
+    clubId,
+    clubIds,
+    totalSquadTarget,
+    overallRules,
+    pool,
+    allocationsByClub,
+  } = params;
+
+  const clubAllocated = allocationsByClub.get(clubId) ?? [];
+  const totalRequiredOverallSlots = overallRules.reduce(
+    (sum, r) => sum + Math.max(0, r.quantity),
+    0,
+  );
+  const freeOverallSlotsTotal = Math.max(
+    0,
+    totalSquadTarget - totalRequiredOverallSlots,
+  );
+
+  let clubExcessInRules = 0;
+  let clubMatchedCount = 0;
+
+  const rulesSnapshot: OverallRulePoolQuotaSnapshot[] = overallRules.map(
+    (rule) => {
+      const poolTotal = pool.filter((p) =>
+        matchesRule(p.overall, rule),
+      ).length;
+      const allocatedInClub = clubAllocated.filter((p) =>
+        matchesRule(p.overall, rule),
+      ).length;
+      const clubExcess = Math.max(0, allocatedInClub - rule.quantity);
+      clubExcessInRules += clubExcess;
+      clubMatchedCount += allocatedInClub;
+
+      let allocatedAcrossClubsTotal = 0;
+      let globalCommittedSlots = 0;
+      for (const cid of clubIds) {
+        const count = (allocationsByClub.get(cid) ?? []).filter((p) =>
+          matchesRule(p.overall, rule),
+        ).length;
+        allocatedAcrossClubsTotal += count;
+        globalCommittedSlots += Math.max(rule.quantity, count);
+      }
+
+      const globalSurplusRemaining = poolTotal - globalCommittedSlots;
+
+      return {
+        ruleId: rule.id,
+        min: rule.range.min,
+        max: rule.range.max,
+        requiredPerClub: rule.quantity,
+        poolTotal,
+        allocatedInClub,
+        clubExcess,
+        allocatedAcrossClubsTotal,
+        globalCommittedSlots,
+        globalSurplusRemaining,
+        isQuotaMetInClub: allocatedInClub >= rule.quantity,
+      };
+    },
+  );
+
+  const clubOutsideRulesCount = Math.max(
+    0,
+    clubAllocated.length - clubMatchedCount,
+  );
+  const freeOverallSlotsUsed = clubExcessInRules + clubOutsideRulesCount;
+  const freeOverallSlotsRemaining = freeOverallSlotsTotal - freeOverallSlotsUsed;
+
+  return {
+    totalSquadTarget,
+    totalRequiredOverallSlots,
+    freeOverallSlotsTotal,
+    clubExcessInRules,
+    clubOutsideRulesCount,
+    freeOverallSlotsUsed,
+    freeOverallSlotsRemaining,
+    rules: rulesSnapshot,
+  };
+}
+
+export type PreAllocationBlockReasonCode =
+  | "INVALID_OVERALL_RULES_STRUCTURE"
+  | "CLUB_NOT_FOUND"
+  | "PLAYER_NOT_IN_POOL"
+  | "PLAYER_ALREADY_ALLOCATED"
+  | "CLUB_SQUAD_FULL"
+  | "POSITION_QUOTA_FULL"
+  | "NO_FREE_OVERALL_SLOTS"
+  | "NO_GLOBAL_OVERALL_SURPLUS"
+  | "CLUB_2D_INFEASIBLE"
+  | "ROOM_2D_INFEASIBLE";
+
+export interface PreAllocationCandidateEvaluation {
+  allowed: boolean;
+  reasonCode: PreAllocationBlockReasonCode | null;
+  blockingCategory: PositionCategory | null;
+  blockingRule: FeasibilityOverallRule | null;
+  usesFreeSlot: boolean;
+  quotaSnapshot: ClubOverallFreeSlotsSnapshot | null;
+}
+
+/**
+ * Avalia um candidato para Pré-Alocação (Passo 01) ou vínculo antecipado com a
+ * regra unificada `DRF-OVR-01` + `DRF-VIA-01/02`:
+ * 1. Estrutura válida/disjunta de `overallRules`;
+ * 2. Cota posicional e tamanho do elenco;
+ * 3. Cota mínima + Vagas Livres (`freeOverallSlotsRemaining > 0`) + Excedente Global (`globalSurplusRemaining > 0`);
+ * 4. Guarda conjunta 2D (`Posição × OVR`) para o clube e para a sala global.
+ */
+export function evaluatePreAllocationCandidate(params: {
+  clubId: string;
+  candidate: FeasibilityPlayerInput;
+  positionTargets: Record<PositionCategory, number>;
+  overallRules: readonly FeasibilityOverallRule[];
+  pool: readonly FeasibilityPlayerInput[];
+  allocationsByClub: ReadonlyMap<string, readonly FeasibilityPlayerInput[]>;
+  clubIds: readonly string[];
+}): PreAllocationCandidateEvaluation {
+  const {
+    clubId,
+    candidate,
+    positionTargets,
+    overallRules,
+    pool,
+    allocationsByClub,
+    clubIds,
+  } = params;
+
+  const structure = validateOverallRulesStructure(overallRules);
+  if (!structure.valid) {
+    const firstErr = structure.errors[0]!;
+    return {
+      allowed: false,
+      reasonCode: "INVALID_OVERALL_RULES_STRUCTURE",
+      blockingCategory: null,
+      blockingRule:
+        overallRules.find((r) => r.id === firstErr.ruleId) ??
+        overallRules[0] ??
+        null,
+      usesFreeSlot: false,
+      quotaSnapshot: null,
+    };
+  }
+
+  if (!clubIds.includes(clubId)) {
+    return {
+      allowed: false,
+      reasonCode: "CLUB_NOT_FOUND",
+      blockingCategory: null,
+      blockingRule: null,
+      usesFreeSlot: false,
+      quotaSnapshot: null,
+    };
+  }
+
+  const totalSquadTarget =
+    positionTargets.GK +
+    positionTargets.DEF +
+    positionTargets.MID +
+    positionTargets.FWD;
+
+  const quotaSnapshot = computeClubOverallFreeSlotsSnapshot({
+    clubId,
+    clubIds,
+    totalSquadTarget,
+    overallRules,
+    pool,
+    allocationsByClub,
+  });
+
+  // Regra: DRF-OVR-01, A04-04 — candidato precisa existir na pool oficial selecionada
+  if (!pool.some((p) => p.id === candidate.id)) {
+    return {
+      allowed: false,
+      reasonCode: "PLAYER_NOT_IN_POOL",
+      blockingCategory: candidate.category,
+      blockingRule: null,
+      usesFreeSlot: false,
+      quotaSnapshot,
+    };
+  }
+
+  const allocatedPlayerIds = new Set<string>();
+  for (const list of allocationsByClub.values()) {
+    for (const p of list) {
+      allocatedPlayerIds.add(p.id);
+    }
+  }
+
+  if (allocatedPlayerIds.has(candidate.id)) {
+    return {
+      allowed: false,
+      reasonCode: "PLAYER_ALREADY_ALLOCATED",
+      blockingCategory: candidate.category,
+      blockingRule: null,
+      usesFreeSlot: false,
+      quotaSnapshot,
+    };
+  }
+
+  const clubAllocated = allocationsByClub.get(clubId) ?? [];
+  if (clubAllocated.length >= totalSquadTarget) {
+    return {
+      allowed: false,
+      reasonCode: "CLUB_SQUAD_FULL",
+      blockingCategory: candidate.category,
+      blockingRule: null,
+      usesFreeSlot: false,
+      quotaSnapshot,
+    };
+  }
+
+  const posCountInClub = clubAllocated.filter(
+    (p) => p.category === candidate.category,
+  ).length;
+  if (posCountInClub >= (positionTargets[candidate.category] ?? 0)) {
+    return {
+      allowed: false,
+      reasonCode: "POSITION_QUOTA_FULL",
+      blockingCategory: candidate.category,
+      blockingRule: null,
+      usesFreeSlot: false,
+      quotaSnapshot,
+    };
+  }
+
+  const matchingRule =
+    overallRules.find((r) => matchesRule(candidate.overall, r)) ?? null;
+  const matchingRuleSnap = matchingRule
+    ? quotaSnapshot.rules.find((r) => r.ruleId === matchingRule.id) ?? null
+    : null;
+
+  const usesFreeSlot =
+    matchingRuleSnap === null || matchingRuleSnap.isQuotaMetInClub;
+
+  if (usesFreeSlot) {
+    if (quotaSnapshot.freeOverallSlotsRemaining <= 0) {
+      return {
+        allowed: false,
+        reasonCode: "NO_FREE_OVERALL_SLOTS",
+        blockingCategory: null,
+        blockingRule: matchingRule,
+        usesFreeSlot: true,
+        quotaSnapshot,
+      };
+    }
+
+    if (matchingRuleSnap && matchingRuleSnap.globalSurplusRemaining <= 0) {
+      return {
+        allowed: false,
+        reasonCode: "NO_GLOBAL_OVERALL_SURPLUS",
+        blockingCategory: null,
+        blockingRule: matchingRule,
+        usesFreeSlot: true,
+        quotaSnapshot,
+      };
+    }
+  }
+
+  // Guarda conjunta 2D (Posição × Faixas de OVR)
+  const availablePool = pool.filter((p) => !allocatedPlayerIds.has(p.id));
+  const clubDemands: FeasibilityClubDemand[] = clubIds.map((cid) => {
+    const list = allocationsByClub.get(cid) ?? [];
+    const posCounts: Record<PositionCategory, number> = {
+      GK: 0,
+      DEF: 0,
+      MID: 0,
+      FWD: 0,
+    };
+    for (const p of list) {
+      posCounts[p.category] += 1;
+    }
+
+    const remainingPositions: Record<PositionCategory, number> = {
+      GK: Math.max(0, positionTargets.GK - posCounts.GK),
+      DEF: Math.max(0, positionTargets.DEF - posCounts.DEF),
+      MID: Math.max(0, positionTargets.MID - posCounts.MID),
+      FWD: Math.max(0, positionTargets.FWD - posCounts.FWD),
+    };
+
+    const remainingOverallRules: Record<string, number> = {};
+    for (const rule of overallRules) {
+      const actual = list.filter((p) => matchesRule(p.overall, rule)).length;
+      remainingOverallRules[rule.id] = Math.max(0, rule.quantity - actual);
+    }
+
+    return {
+      clubId: cid,
+      remainingPositions,
+      remainingOverallRules,
+      remainingSlots: Math.max(0, totalSquadTarget - list.length),
+    };
+  });
+
+  const evaluator = createDraftFeasibilityEvaluator({
+    availablePool,
+    clubs: clubDemands,
+    overallRules,
+  });
+
+  const check2d = evaluator.checkHypotheticalPick(clubId, candidate);
+  if (!check2d.clubFeasible) {
+    return {
+      allowed: false,
+      reasonCode: "CLUB_2D_INFEASIBLE",
+      blockingCategory: check2d.clubBlockingCategory,
+      blockingRule: check2d.clubBlockingRule,
+      usesFreeSlot,
+      quotaSnapshot,
+    };
+  }
+
+  if (!check2d.roomFeasible && evaluator.isCurrentStateFeasible()) {
+    return {
+      allowed: false,
+      reasonCode: "ROOM_2D_INFEASIBLE",
+      blockingCategory: check2d.roomBlockingCategory,
+      blockingRule: check2d.roomBlockingRule,
+      usesFreeSlot,
+      quotaSnapshot,
+    };
+  }
+
+  return {
+    allowed: true,
+    reasonCode: null,
+    blockingCategory: null,
+    blockingRule: null,
+    usesFreeSlot,
+    quotaSnapshot,
+  };
+}
+
+// =============================================================================
+// Precificação FIN-VAL-01 e Validador Financeiro Clube a Clube (DRF-FIN-01)
+// Regras: FIN-VAL-01, DRF-FIN-01, FIN-LED-03 (A08-03, A08-04, A11-02, A14-01)
+// =============================================================================
+
+/**
+ * Busca o valor de referência inteiro (> 0) na tabela OVR configurada na temporada.
+ * Nunca usa valores hardcoded ocultos.
+ */
+export function resolveOvrReferenceValueForOverall(
+  overall: number,
+  tiers: readonly OvrReferenceValueTier[],
+): number | null {
+  for (const tier of tiers) {
+    if (overall >= tier.minOverall && overall <= tier.maxOverall) {
+      if (Number.isSafeInteger(tier.referenceValue) && tier.referenceValue > 0) {
+        return tier.referenceValue;
+      }
+      return null;
+    }
+  }
+  return null;
+}
+
+/**
+ * Regra: FIN-VAL-01, DRF-FIN-01, FIN-LED-03 (A08-03, A14-01) — calcula o lance inicial
+ * do Leilão de Abertura sem nenhuma tabela hardcoded (1M..14M removida).
+ * - Se `openingBidMode === "ovr_reference_pct"` e `ovrReferenceValueEnabled === true` com faixas válidas:
+ *   aplica `openingBidOvrPercent` (10..100, default 50) em BigInt (`half_up`) com piso efetivo `>= 1`.
+ * - Caso contrário (`fixed` ou tabela OVR desativada): retorna `Math.max(1, Math.trunc(fixedOpeningBid))`.
+ */
+export function computeOpeningAuctionBid(
+  overall: number,
+  policy: OpeningAuctionPricingPolicy,
+): number {
+  const safeFixedFloor = Number.isFinite(policy.fixedOpeningBid)
+    ? Math.max(1, Math.trunc(policy.fixedOpeningBid))
+    : 1;
+
+  if (
+    policy.openingBidMode !== "ovr_reference_pct" ||
+    !policy.ovrReferenceValueEnabled ||
+    !policy.ovrReferenceValueTiers ||
+    policy.ovrReferenceValueTiers.length === 0
+  ) {
+    return safeFixedFloor;
+  }
+
+  const refValue = resolveOvrReferenceValueForOverall(
+    overall,
+    policy.ovrReferenceValueTiers,
+  );
+  if (refValue === null) {
+    return safeFixedFloor;
+  }
+
+  const rawPercent = policy.openingBidOvrPercent ?? DEFAULT_OPENING_BID_OVR_PERCENT;
+  const clampedPercent = Number.isInteger(rawPercent)
+    ? Math.min(
+        MAX_OPENING_BID_OVR_PERCENT,
+        Math.max(MIN_OPENING_BID_OVR_PERCENT, rawPercent),
+      )
+    : DEFAULT_OPENING_BID_OVR_PERCENT;
+
+  const computed = applyPercentHalfUpNumber(refValue, clampedPercent);
+  return Math.max(1, computed);
+}
+
+export interface OpeningAuctionClubDeficit {
+  clubId: string;
+  initialBudget: number;
+  minRequiredBudget: number;
+  deficit: number;
+  remainingSlots: number;
+}
+
+export type OpeningAuctionFinancialBlockingReason =
+  | "OVERLAPPING_OVERALL_RULES"
+  | "DUPLICATE_OVERALL_RULE_ID"
+  | "INVALID_OVERALL_RULES"
+  | "INVALID_PRICING_POLICY"
+  | "SETUP_INFEASIBLE"
+  | "INSUFFICIENT_CLUB_BUDGET"
+  | "ROOM_BUDGET_CONGESTION";
+
+export interface OpeningAuctionFinancialFeasibilityResult {
+  feasible: boolean;
+  roomFeasible: boolean;
+  effectiveFloorPerSlot: number;
+  blockingReason: OpeningAuctionFinancialBlockingReason | null;
+  clubDeficits: OpeningAuctionClubDeficit[];
+  minRequiredBudgetByClubId: Record<string, number>;
+}
+
+/**
+ * Regra: DRF-FIN-01, FIN-VAL-01, FIN-LED-03 (A08-04, A11-02, A14-01) — validador
+ * financeiro único clube a clube para o Leilão de Abertura (`opening_auction`),
+ * consumido por Passo 03, Passo 05, Passo 06, Deploy e Lobby da Sala de Draft.
+ */
+export function checkOpeningAuctionFinancialFeasibility(params: {
+  availablePool: readonly FeasibilityPlayerInput[];
+  clubs: readonly (FeasibilityClubDemand & { initialBudget: number })[];
+  overallRules: readonly FeasibilityOverallRule[];
+  pricingPolicy: OpeningAuctionPricingPolicy;
+}): OpeningAuctionFinancialFeasibilityResult {
+  const { availablePool, clubs, overallRules, pricingPolicy } = params;
+
+  const structure = validateOverallRulesStructure(overallRules);
+  if (!structure.valid) {
+    const firstCode = structure.errors[0]?.code;
+    const reason: OpeningAuctionFinancialBlockingReason =
+      firstCode === "OVERLAPPING_OVERALL_RULES"
+        ? "OVERLAPPING_OVERALL_RULES"
+        : firstCode === "DUPLICATE_OVERALL_RULE_ID"
+          ? "DUPLICATE_OVERALL_RULE_ID"
+          : "INVALID_OVERALL_RULES";
+    return {
+      feasible: false,
+      roomFeasible: false,
+      effectiveFloorPerSlot: 1,
+      blockingReason: reason,
+      clubDeficits: [],
+      minRequiredBudgetByClubId: {},
+    };
+  }
+
+  const useOvrPct = pricingPolicy.openingBidMode === "ovr_reference_pct";
+  if (useOvrPct) {
+    const pct =
+      pricingPolicy.openingBidOvrPercent ?? DEFAULT_OPENING_BID_OVR_PERCENT;
+    const tiers = pricingPolicy.ovrReferenceValueTiers;
+    if (
+      !pricingPolicy.ovrReferenceValueEnabled ||
+      !tiers ||
+      tiers.length === 0 ||
+      !Number.isInteger(pct) ||
+      pct < MIN_OPENING_BID_OVR_PERCENT ||
+      pct > MAX_OPENING_BID_OVR_PERCENT
+    ) {
+      return {
+        feasible: false,
+        roomFeasible: false,
+        effectiveFloorPerSlot: 1,
+        blockingReason: "INVALID_PRICING_POLICY",
+        clubDeficits: [],
+        minRequiredBudgetByClubId: {},
+      };
+    }
+
+    // Regra: FIN-VAL-01 — valida que as faixas da tabela OVR são disjuntas, em 1..99 e com referenceValue > 0
+    const sortedTiers = [...tiers].sort((a, b) => {
+      if (a.minOverall !== b.minOverall) return a.minOverall - b.minOverall;
+      return a.maxOverall - b.maxOverall;
+    });
+    for (let i = 0; i < sortedTiers.length; i += 1) {
+      const t = sortedTiers[i]!;
+      const invalidBounds =
+        !Number.isInteger(t.minOverall) ||
+        !Number.isInteger(t.maxOverall) ||
+        t.minOverall < MIN_OVR ||
+        t.maxOverall > MAX_OVR ||
+        t.minOverall > t.maxOverall ||
+        !Number.isSafeInteger(t.referenceValue) ||
+        t.referenceValue <= 0;
+      const overlapsNext =
+        i + 1 < sortedTiers.length &&
+        t.maxOverall >= sortedTiers[i + 1]!.minOverall;
+      if (invalidBounds || overlapsNext) {
+        return {
+          feasible: false,
+          roomFeasible: false,
+          effectiveFloorPerSlot: 1,
+          blockingReason: "INVALID_PRICING_POLICY",
+          clubDeficits: [],
+          minRequiredBudgetByClubId: {},
+        };
+      }
+    }
+
+    for (const player of availablePool) {
+      if (resolveOvrReferenceValueForOverall(player.overall, tiers) === null) {
+        return {
+          feasible: false,
+          roomFeasible: false,
+          effectiveFloorPerSlot: 1,
+          blockingReason: "INVALID_PRICING_POLICY",
+          clubDeficits: [],
+          minRequiredBudgetByClubId: {},
+        };
+      }
+    }
+  } else {
+    if (
+      !Number.isSafeInteger(pricingPolicy.fixedOpeningBid) ||
+      pricingPolicy.fixedOpeningBid < 1
+    ) {
+      return {
+        feasible: false,
+        roomFeasible: false,
+        effectiveFloorPerSlot: 1,
+        blockingReason: "INVALID_PRICING_POLICY",
+        clubDeficits: [],
+        minRequiredBudgetByClubId: {},
+      };
+    }
+  }
+
+  const effectiveFloorPerSlot = useOvrPct
+    ? 1
+    : Math.max(1, Math.trunc(pricingPolicy.fixedOpeningBid));
+
+  if (clubs.length === 0) {
+    return {
+      feasible: true,
+      roomFeasible: true,
+      effectiveFloorPerSlot,
+      blockingReason: null,
+      clubDeficits: [],
+      minRequiredBudgetByClubId: {},
+    };
+  }
+
+  const pricedPool: FeasibilityPlayerInput[] = availablePool.map((player) => ({
+    ...player,
+    openingBid: computeOpeningAuctionBid(player.overall, pricingPolicy),
+  }));
+
+  const evaluator = createDraftFeasibilityEvaluator({
+    availablePool: pricedPool,
+    clubs,
+    overallRules,
+  });
+
+  if (!evaluator.isCurrentStateFeasible()) {
+    return {
+      feasible: false,
+      roomFeasible: false,
+      effectiveFloorPerSlot,
+      blockingReason: "SETUP_INFEASIBLE",
+      clubDeficits: [],
+      minRequiredBudgetByClubId: {},
+    };
+  }
+
+  const clubDeficits: OpeningAuctionClubDeficit[] = [];
+  const minRequiredBudgetByClubId: Record<string, number> = {};
+  const budgetsByClubId = new Map<string, number>();
+
+  for (const club of clubs) {
+    const safeBudget = Number.isFinite(club.initialBudget)
+      ? Math.trunc(club.initialBudget)
+      : 0;
+    budgetsByClubId.set(club.clubId, safeBudget);
+
+    const remainingSlots = Math.max(
+      0,
+      (club.remainingPositions.GK ?? 0) +
+        (club.remainingPositions.DEF ?? 0) +
+        (club.remainingPositions.MID ?? 0) +
+        (club.remainingPositions.FWD ?? 0),
+    );
+
+    const minRequiredBudget = useOvrPct
+      ? (evaluator.computeClubMinReserveForRemaining(club.clubId, 1) ??
+        remainingSlots)
+      : remainingSlots * effectiveFloorPerSlot;
+
+    minRequiredBudgetByClubId[club.clubId] = minRequiredBudget;
+
+    if (safeBudget < minRequiredBudget) {
+      clubDeficits.push({
+        clubId: club.clubId,
+        initialBudget: safeBudget,
+        minRequiredBudget,
+        deficit: minRequiredBudget - safeBudget,
+        remainingSlots,
+      });
+    }
+  }
+
+  if (clubDeficits.length > 0) {
+    return {
+      feasible: false,
+      roomFeasible: false,
+      effectiveFloorPerSlot,
+      blockingReason: "INSUFFICIENT_CLUB_BUDGET",
+      clubDeficits,
+      minRequiredBudgetByClubId,
+    };
+  }
+
+  const roomFeasible = evaluator.checkMultiClubOpeningBudgets({
+    budgetsByClubId,
+    minReservePerSlot: effectiveFloorPerSlot,
+    useOvrReferenceOpeningBid: useOvrPct,
+  });
+
+  return {
+    feasible: roomFeasible,
+    roomFeasible,
+    effectiveFloorPerSlot,
+    blockingReason: roomFeasible ? null : "ROOM_BUDGET_CONGESTION",
+    clubDeficits: [],
+    minRequiredBudgetByClubId,
   };
 }

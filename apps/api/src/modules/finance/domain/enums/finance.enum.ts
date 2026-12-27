@@ -1,65 +1,23 @@
-export const LEDGER_DIRECTIONS = ['credit', 'debit'] as const;
-export type LedgerDirection = (typeof LEDGER_DIRECTIONS)[number];
+import {
+  LEDGER_CATEGORIES,
+  LEDGER_CATEGORY_GROUPS,
+  LEDGER_CATEGORY_GROUP_BY_CATEGORY,
+  LEDGER_DIRECTIONS,
+  type LedgerCategory,
+  type LedgerCategoryGroup,
+  type LedgerDirection,
+} from '@repo/contracts';
 
-export const LEDGER_ENTRY_CATEGORIES = [
-  'opening_balance',
-  'auction_win',
-  'transfer_in',
-  'transfer_out',
-  'salary_payroll',
-  'match_bonus',
-  'match_penalty',
-  'season_prize',
-  'cup_prize',
-  'fixed_revenue',
-  'market_tax',
-  'release_refund',
-  'escrow_hold',
-  'escrow_release',
-  'admin_adjustment',
-  'fine',
-  'reversal',
-  'season_rollover_injection',
-  'division_movement_adjustment',
-] as const;
-export type LedgerEntryCategory = (typeof LEDGER_ENTRY_CATEGORIES)[number];
-
-export const LEDGER_CATEGORY_GROUPS = [
-  'opening',
-  'transfers_auctions',
-  'salaries',
-  'matches',
-  'prizes_revenue',
-  'taxes_fines',
-  'escrow',
-  'adjustments_reversals',
-] as const;
-export type LedgerCategoryGroup = (typeof LEDGER_CATEGORY_GROUPS)[number];
-
-export const LEDGER_CATEGORY_GROUP_BY_CATEGORY: Record<
-  LedgerEntryCategory,
-  LedgerCategoryGroup
-> = {
-  opening_balance: 'opening',
-  season_rollover_injection: 'opening',
-  auction_win: 'transfers_auctions',
-  transfer_in: 'transfers_auctions',
-  transfer_out: 'transfers_auctions',
-  release_refund: 'transfers_auctions',
-  salary_payroll: 'salaries',
-  match_bonus: 'matches',
-  match_penalty: 'matches',
-  season_prize: 'prizes_revenue',
-  cup_prize: 'prizes_revenue',
-  fixed_revenue: 'prizes_revenue',
-  division_movement_adjustment: 'prizes_revenue',
-  market_tax: 'taxes_fines',
-  fine: 'taxes_fines',
-  escrow_hold: 'escrow',
-  escrow_release: 'escrow',
-  admin_adjustment: 'adjustments_reversals',
-  reversal: 'adjustments_reversals',
+export {
+  LEDGER_CATEGORY_GROUPS,
+  LEDGER_CATEGORY_GROUP_BY_CATEGORY,
+  LEDGER_DIRECTIONS,
 };
+export type { LedgerCategoryGroup, LedgerDirection };
+
+// Regra: fonte-unica-de-regras — re-exporta categorias canônicas de @repo/contracts (incl. balance_cap_adjustment)
+export const LEDGER_ENTRY_CATEGORIES = LEDGER_CATEGORIES;
+export type LedgerEntryCategory = LedgerCategory;
 
 export const ALLOWED_ADMIN_ADJUSTMENT_CATEGORIES = [
   'admin_adjustment',

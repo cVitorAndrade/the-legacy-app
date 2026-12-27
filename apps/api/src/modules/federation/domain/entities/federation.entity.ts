@@ -1,3 +1,4 @@
+import { CURRENCY_PRESETS, DEFAULT_FEDERATION_TIMEZONE } from '@repo/contracts';
 import { randomUUID } from 'crypto';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
 import { JsonObject } from 'src/shared/domain/types/json.type';
@@ -25,6 +26,23 @@ const VALID_VISIBILITIES = new Set<string>(FEDERATION_VISIBILITIES);
 const VALID_STATUSES = new Set<string>(FEDERATION_STATUSES);
 const VALID_PLAN_TIERS = new Set<string>(FEDERATION_PLAN_TIERS);
 const VALID_ASSIGNMENT_MODES = new Set<string>(CLUB_ASSIGNMENT_MODES);
+const VALID_CURRENCY_PRESETS = new Set<string>(CURRENCY_PRESETS);
+
+function isValidIanaTimezone(timezone: string): boolean {
+  if (
+    timezone.length < 1 ||
+    timezone.length > 64 ||
+    !/^[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)*$/.test(timezone)
+  ) {
+    return false;
+  }
+  try {
+    new Intl.DateTimeFormat('en-US', { timeZone: timezone });
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 export interface FederationProps {
   ownerId: string;
@@ -52,6 +70,7 @@ export interface FederationProps {
   baseOptContainerMeta: JsonObject | null;
   currencySymbol: string;
   currencyPreset: string;
+  timezone: string;
   manifestFingerprint: string | null;
   createdAt: Date;
   updatedAt: Date;
@@ -83,6 +102,7 @@ export class Federation {
         baseOptContainerMeta?: JsonObject | null;
         currencySymbol?: string;
         currencyPreset?: string;
+        timezone?: string;
         manifestFingerprint?: string | null;
         createdAt?: Date;
         updatedAt?: Date;
@@ -165,9 +185,9 @@ export class Federation {
 
     const currencySymbol =
       props.currencySymbol === undefined ? '€' : props.currencySymbol.trim();
-    if (!currencySymbol) {
+    if (currencySymbol.length < 1 || currencySymbol.length > 10) {
       throw new DomainError(
-        'O símbolo da moeda da federação não pode ser vazio.',
+        'O símbolo da moeda da federação deve ter entre 1 e 10 caracteres.',
         {
           code: 'INVALID_FEDERATION',
         },
@@ -176,12 +196,24 @@ export class Federation {
 
     const currencyPreset =
       props.currencyPreset === undefined ? 'EUR' : props.currencyPreset.trim();
-    if (!currencyPreset) {
+    if (!VALID_CURRENCY_PRESETS.has(currencyPreset)) {
       throw new DomainError(
-        'O código da moeda da federação não pode ser vazio.',
+        'O código da moeda (currencyPreset) da federação é inválido.',
         {
           code: 'INVALID_FEDERATION',
         },
+      );
+    }
+
+    // Regra: PLT-TIM-01 — fuso horário IANA real validado via Intl.DateTimeFormat
+    const timezone =
+      props.timezone === undefined
+        ? DEFAULT_FEDERATION_TIMEZONE
+        : props.timezone.trim();
+    if (!isValidIanaTimezone(timezone)) {
+      throw new DomainError(
+        'O fuso horário (timezone IANA) da federação é inválido.',
+        { code: 'INVALID_FEDERATION' },
       );
     }
 
@@ -213,6 +245,7 @@ export class Federation {
       baseOptContainerMeta: props.baseOptContainerMeta ?? null,
       currencySymbol,
       currencyPreset,
+      timezone,
       manifestFingerprint: props.manifestFingerprint?.trim() || null,
       createdAt: now,
       updatedAt: props.updatedAt ?? now,
@@ -296,6 +329,9 @@ export class Federation {
   }
   get currencyPreset(): string {
     return this.props.currencyPreset;
+  }
+  get timezone(): string {
+    return this.props.timezone;
   }
   get manifestFingerprint(): string | null {
     return this.props.manifestFingerprint;

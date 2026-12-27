@@ -119,8 +119,6 @@ export class PrismaCompetitionMapper {
       scheduleConfig: competition.scheduleConfig as Prisma.InputJsonValue,
       promotionSlots: competition.promotionSlots,
       relegationSlots: competition.relegationSlots,
-      promotionPlayoffSlots: competition.promotionPlayoffSlots,
-      relegationPlayoffSlots: competition.relegationPlayoffSlots,
       promotionDestinationId: competition.promotionDestinationId,
       relegationDestinationId: competition.relegationDestinationId,
       status: competition.status,
@@ -171,8 +169,6 @@ export class PrismaCompetitionMapper {
         scheduleConfig: parseJsonObject(raw.scheduleConfig, 'scheduleConfig'),
         promotionSlots: raw.promotionSlots,
         relegationSlots: raw.relegationSlots,
-        promotionPlayoffSlots: raw.promotionPlayoffSlots,
-        relegationPlayoffSlots: raw.relegationPlayoffSlots,
         promotionDestinationId: raw.promotionDestinationId,
         relegationDestinationId: raw.relegationDestinationId,
         status: raw.status as CompetitionStatus,
@@ -242,6 +238,7 @@ export class PrismaCompetitionMapper {
       slotsCount: rule.slotsCount,
       entryStage: rule.entryStage,
       targetStageOrder: rule.targetStageOrder,
+      priority: rule.priority,
       createdAt: rule.createdAt,
     };
   }
@@ -273,6 +270,7 @@ export class PrismaCompetitionMapper {
         slotsCount: raw.slotsCount,
         entryStage: raw.entryStage as QualificationEntryStage,
         targetStageOrder: raw.targetStageOrder,
+        priority: raw.priority,
         createdAt: raw.createdAt,
       },
       raw.id,

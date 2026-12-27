@@ -1,13 +1,10 @@
+import { CUP_CATEGORIES, type CupCategory } from '@repo/contracts';
+
 export const COMPETITION_KINDS = ['league', 'cup'] as const;
 export type CompetitionKind = (typeof COMPETITION_KINDS)[number];
 
-export const CUP_CATEGORIES = [
-  'main',
-  'secondary',
-  'supercup',
-  'special',
-] as const;
-export type CupCategory = (typeof CUP_CATEGORIES)[number];
+export { CUP_CATEGORIES };
+export type { CupCategory };
 
 export const COMPETITION_FORMATS = [
   'points',
@@ -25,7 +22,12 @@ export const COMPETITION_STAGE_TYPES = [
 ] as const;
 export type CompetitionStageType = (typeof COMPETITION_STAGE_TYPES)[number];
 
-export const COMPETITION_STATUSES = ['pending', 'active', 'finished'] as const;
+export const COMPETITION_STATUSES = [
+  'pending',
+  'active',
+  'finished',
+  'skipped',
+] as const;
 export type CompetitionStatus = (typeof COMPETITION_STATUSES)[number];
 
 export const QUALIFICATION_SOURCE_TYPES = [

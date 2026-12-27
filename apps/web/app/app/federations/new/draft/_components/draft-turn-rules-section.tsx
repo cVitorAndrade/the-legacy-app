@@ -1,13 +1,10 @@
 "use client";
 
 import {
-  ArrowLeftRight,
   Bot,
   Clock,
   Coins,
-  Moon,
   Shuffle,
-  SkipForward,
   Timer,
 } from "lucide-react";
 import { NumberStepper } from "../../_shared/number-stepper";
@@ -45,12 +42,6 @@ const TIMEOUT_OPTIONS: ReadonlyArray<{
     title: "Auto-pick Aleatório",
     description:
       "Sorteia um atleta válido dentre os elegíveis para manter o andamento da sala.",
-  },
-  {
-    value: "skip_turn",
-    title: "Pular Turno (com Auto-pick)",
-    description:
-      "Na sala ao vivo, aplica auto-pick de segurança para impedir que qualquer clube termine com posições vazias.",
   },
 ];
 
@@ -124,7 +115,7 @@ export function DraftTurnRulesSection({
         id="draft-timeout-policy-group"
         label="Ação ao Esgotar o Tempo"
         accent="secondary"
-        gridClassName="grid-cols-1 md:grid-cols-3 gap-3"
+        gridClassName="grid-cols-1 md:grid-cols-2 gap-3"
       >
         {TIMEOUT_OPTIONS.map((option) => (
           <SelectableOptionCard
@@ -138,30 +129,16 @@ export function DraftTurnRulesSection({
             icon={
               option.value === "auto_pick_best_fit" ? (
                 <Bot className="size-4" aria-hidden="true" />
-              ) : option.value === "auto_pick_random_fit" ? (
-                <Shuffle className="size-4" aria-hidden="true" />
               ) : (
-                <SkipForward className="size-4" aria-hidden="true" />
+                <Shuffle className="size-4" aria-hidden="true" />
               )
             }
           />
         ))}
       </SelectableOptionGroup>
 
-      <div className="space-y-3 pt-2 border-t border-border/40">
-        <ToggleSettingRow
-          id="draft-pause-outside-hours"
-          title="Pausar relógio durante a madrugada"
-          description="Congela a contagem entre 00h e 08h (BRT) para evitar auto-picks injustos em ligas assíncronas."
-          icon={<Moon className="size-4" />}
-          checked={config.pauseTimerOutsideHours}
-          onCheckedChange={(checked) =>
-            onUpdateConfig({ pauseTimerOutsideHours: checked })
-          }
-          accent="secondary"
-        />
-
-        {isAuctionMode ? (
+      {isAuctionMode ? (
+        <div className="space-y-3 pt-2 border-t border-border/40">
           <ToggleSettingRow
             id="draft-opening-bid-ovr"
             title="Lance inicial guiado pelo valor de referência por OVR"
@@ -173,20 +150,8 @@ export function DraftTurnRulesSection({
             }
             accent="secondary"
           />
-        ) : (
-          <ToggleSettingRow
-            id="draft-allow-pick-trading"
-            title="Permitir troca de posições de escolha (Pick Trading)"
-            description="Autoriza técnicos a negociarem a ordem dos picks entre rodadas antes do início da sala."
-            icon={<ArrowLeftRight className="size-4" />}
-            checked={config.allowPickTrading}
-            onCheckedChange={(checked) =>
-              onUpdateConfig({ allowPickTrading: checked })
-            }
-            accent="secondary"
-          />
-        )}
-      </div>
+        </div>
+      ) : null}
     </SectionCard>
   );
 }

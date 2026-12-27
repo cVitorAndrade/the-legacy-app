@@ -3,7 +3,6 @@
 import { useMemo } from "react";
 import {
   ArrowDownUp,
-  Ban,
   Dices,
   Gavel,
   GripVertical,
@@ -86,28 +85,20 @@ const SURPLUS_OPTIONS: ReadonlyArray<{
   footerBadge: string;
 }> = [
   {
-    value: "auction_pool",
-    title: "Pool de Leilão",
+    value: "free_agents",
+    title: "Agentes Livres",
     description:
-      "Jogadores não sorteados entram automaticamente como elegíveis para leilões de mercado.",
+      "Jogadores não sorteados ficam disponíveis como agentes livres para contratação direta conforme regras da janela.",
     footerLabel: "Mercado",
     footerBadge: "Recomendado",
   },
   {
-    value: "free_agents",
-    title: "Agentes Livres",
+    value: "admin_pool",
+    title: "Pool do Admin",
     description:
-      "Ficam disponíveis como agentes livres para contratação direta conforme regras da janela.",
+      "Excedentes ficam retidos na pool administrativa para o organizador liberar ou leiloar no mercado.",
     footerLabel: "Mercado",
-    footerBadge: "Sem leilão",
-  },
-  {
-    value: "excluded",
-    title: "Fora da Temporada",
-    description:
-      "Excedentes permanecem inativos neste ciclo e só voltam em temporadas futuras.",
-    footerLabel: "Mercado",
-    footerBadge: "Descartados",
+    footerBadge: "Curadoria",
   },
 ];
 
@@ -499,7 +490,7 @@ export function DraftOrderBalanceSection({
         <SelectableOptionGroup
           id="draft-surplus-policy-group"
           label={`Destino dos ${surplusCount} Atletas Excedentes`}
-          gridClassName="grid-cols-1 md:grid-cols-3 gap-3"
+          gridClassName="grid-cols-1 md:grid-cols-2 gap-3"
         >
           {SURPLUS_OPTIONS.map((option) => (
             <SelectableOptionCard
@@ -512,12 +503,10 @@ export function DraftOrderBalanceSection({
               footerBadge={option.footerBadge}
               compact
               icon={
-                option.value === "auction_pool" ? (
+                option.value === "admin_pool" ? (
                   <Gavel className="size-4" aria-hidden="true" />
-                ) : option.value === "free_agents" ? (
-                  <Handshake className="size-4" aria-hidden="true" />
                 ) : (
-                  <Ban className="size-4" aria-hidden="true" />
+                  <Handshake className="size-4" aria-hidden="true" />
                 )
               }
             />

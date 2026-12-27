@@ -21,6 +21,7 @@ export interface CompetitionQualificationRuleProps {
   slotsCount: number;
   entryStage: QualificationEntryStage;
   targetStageOrder: number;
+  priority: number;
   createdAt: Date;
 }
 
@@ -36,6 +37,7 @@ export class CompetitionQualificationRule {
         sourceSeriesId?: string | null;
         positionFrom?: number;
         targetStageOrder?: number;
+        priority?: number;
         createdAt?: Date;
       }
     >,
@@ -80,17 +82,73 @@ export class CompetitionQualificationRule {
       });
     }
 
+    // Regra: CMP-QLF-03 — ordem de precedência para desempate de vaga duplicada
+    const priority = props.priority ?? 0;
+    if (!Number.isInteger(priority) || priority < 0) {
+      throw new DomainError('priority deve ser inteiro >= 0.', {
+        code: 'INVALID_QUALIFICATION_RULE',
+      });
+    }
+
+    // Regra: CMP-QLF-01, CMP-QLF-02 (A06-02, A06-11) — espelha CHECKs SQL de consistência e anti-auto-referência
+    const targetCompetitionId = props.targetCompetitionId.trim();
+    const sourceCompetitionId = props.sourceCompetitionId?.trim() || null;
+
+    if (
+      sourceCompetitionId !== null &&
+      sourceCompetitionId === targetCompetitionId
+    ) {
+      throw new DomainError(
+        'Uma competição não pode se auto-referenciar em regra de classificação.',
+        { code: 'INVALID_QUALIFICATION_RULE' },
+      );
+    }
+
+    const requiresSourceCompetition =
+      props.sourceType === 'league_positions' ||
+      props.sourceType === 'league_all' ||
+      props.sourceType === 'cup_champion';
+
+    if (requiresSourceCompetition && sourceCompetitionId === null) {
+      throw new DomainError(
+        `A origem "${props.sourceType}" exige sourceCompetitionId preenchido.`,
+        { code: 'INVALID_QUALIFICATION_RULE' },
+      );
+    }
+
+    if (!requiresSourceCompetition && sourceCompetitionId !== null) {
+      throw new DomainError(
+        `A origem "${props.sourceType}" não pode definir sourceCompetitionId.`,
+        { code: 'INVALID_QUALIFICATION_RULE' },
+      );
+    }
+
+    if (props.sourceType !== 'league_positions' && positionFrom !== 1) {
+      throw new DomainError(
+        `positionFrom deve ser 1 para origem "${props.sourceType}".`,
+        { code: 'INVALID_QUALIFICATION_RULE' },
+      );
+    }
+
+    if (props.sourceType === 'cup_champion' && props.slotsCount > 2) {
+      throw new DomainError(
+        'A origem "cup_champion" aceita no máximo 2 vagas (campeão e vice).',
+        { code: 'INVALID_QUALIFICATION_RULE' },
+      );
+    }
+
     this._id = id ?? randomUUID();
     this.props = {
       federationId: props.federationId.trim(),
-      targetCompetitionId: props.targetCompetitionId.trim(),
-      sourceCompetitionId: props.sourceCompetitionId?.trim() || null,
+      targetCompetitionId,
+      sourceCompetitionId,
       sourceSeriesId: props.sourceSeriesId?.trim() || null,
       sourceType: props.sourceType,
       positionFrom,
       slotsCount: props.slotsCount,
       entryStage: props.entryStage,
       targetStageOrder,
+      priority,
       createdAt: props.createdAt ?? new Date(),
     };
   }
@@ -124,6 +182,9 @@ export class CompetitionQualificationRule {
   }
   get targetStageOrder(): number {
     return this.props.targetStageOrder;
+  }
+  get priority(): number {
+    return this.props.priority;
   }
   get createdAt(): Date {
     return this.props.createdAt;

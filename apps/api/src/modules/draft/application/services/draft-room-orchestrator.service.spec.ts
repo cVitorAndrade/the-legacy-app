@@ -103,6 +103,7 @@ describe('DraftRoomOrchestratorService (DRF-*, AUC-*, FED-MEM-08, FIN-ESC-01, SQ
       midfielders: number;
       forwards: number;
     };
+    ovrReferenceValueEnabled?: boolean;
   }) {
     const players = makePlayers();
     const positionCounts = options?.positionCounts ?? {
@@ -152,11 +153,43 @@ describe('DraftRoomOrchestratorService (DRF-*, AUC-*, FED-MEM-08, FIN-ESC-01, SQ
           auctionAntiSnipingExtensionSec: 15,
           minBidIncrement: 500_000,
           minReservePerRemainingSlot: 1_000_000,
-          openingBidByOvrReference: true,
+          fixedOpeningBid: 1_000_000,
+          openingBidOvrPercent: 50,
+          openingBidMode:
+            options?.ovrReferenceValueEnabled === false
+              ? 'fixed'
+              : 'ovr_reference_pct',
+          openingBidByOvrReference: options?.ovrReferenceValueEnabled !== false,
           allowPostDeployReroll: true,
           maxPostDeployRerolls: 2,
         },
-        financesConfig: { salariesEnabled: true },
+        financesConfig: {
+          salariesEnabled: true,
+          ovrReferenceValueEnabled: options?.ovrReferenceValueEnabled !== false,
+          ovrReferenceValueTiers:
+            options?.ovrReferenceValueEnabled === false
+              ? []
+              : [
+                  {
+                    id: 'tier-90',
+                    minOverall: 90,
+                    maxOverall: 99,
+                    referenceValue: 20_000_000,
+                  },
+                  {
+                    id: 'tier-80',
+                    minOverall: 80,
+                    maxOverall: 89,
+                    referenceValue: 10_000_000,
+                  },
+                  {
+                    id: 'tier-1',
+                    minOverall: 1,
+                    maxOverall: 79,
+                    referenceValue: 2_000_000,
+                  },
+                ],
+        },
         createdAt: new Date(nowMs),
         updatedAt: new Date(nowMs),
       },
@@ -690,6 +723,32 @@ describe('DraftRoomOrchestratorService (DRF-*, AUC-*, FED-MEM-08, FIN-ESC-01, SQ
     expect(settled.roomState.picks[0]?.pricePaid).toBe(11_000_000);
     expect(h.balances.get('club-2')).toBe(69_000_000n);
     expect(h.escrows.get('club-2')).toBe(0n);
+
+    // Regra: FIN-VAL-01 (A14-01) — com tabela OVR desligada, OVR 92 usa piso fixo (1M), nunca 10M hardcoded
+    const fixedH = createHarness({
+      draftMode: 'opening_auction',
+      ovrReferenceValueEnabled: false,
+    });
+    await fixedH.orchestrator.startDraftRoom({
+      federationId: 'fed-1',
+      actorUserId: 'owner-1',
+      actorName: 'Dono',
+      actorRole: FederationMemberRole.OWNER,
+      actorClubId: null,
+      allowVacantClubs: false,
+    });
+    const fixedNom = await fixedH.orchestrator.nominateAuctionPlayer({
+      federationId: 'fed-1',
+      actorUserId: 'user-1',
+      actorName: 'Técnico 1',
+      actorRole: FederationMemberRole.MEMBER,
+      actorClubId: 'club-1',
+      playerId: 'p-25',
+      idempotencyKey: 'nom-fixed-1',
+    });
+    expect(fixedNom.roomState.activeAuction?.openingBid).toBe(1_000_000);
+    expect(fixedH.balances.get('club-1')).toBe(79_000_000n);
+    expect(fixedH.escrows.get('club-1')).toBe(1_000_000n);
   });
 
   it('DRF-CFG-01 / SQD-TAC-01: balanced_auto permite re-sorteio dentro do limite e finalize cria ClubPlayers, SquadGamePlans 364B e ativa temporada', async () => {
