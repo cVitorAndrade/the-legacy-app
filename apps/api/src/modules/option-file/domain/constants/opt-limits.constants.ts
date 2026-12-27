@@ -1,1 +1,1 @@
-export const OPT_MAX_UPLOAD_BYTES = 5 * 1024 * 1024;
+export { OPT_MAX_UPLOAD_BYTES } from '@repo/contracts';

@@ -13,6 +13,10 @@ import { FederationMemberRepository } from 'src/modules/federation/domain/reposi
 import { SeasonSummaryDto } from 'src/modules/season/application/dtos/season-summary.dto';
 import { FindActiveSeasonsByFederationsUseCase } from 'src/modules/season/application/use-cases/find-active-seasons-by-federations/find-active-seasons-by-federations.use-case';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
+import { deriveIsLiveDraftPending } from 'src/shared/domain/federation/federation-visibility.policy';
+import { toSafeMonetaryNumber } from 'src/shared/domain/money/to-safe-monetary-number';
+
+export { deriveIsLiveDraftPending };
 
 export type MarketWindowStatus = 'open' | 'closing_soon' | 'closed';
 
@@ -66,37 +70,13 @@ export interface UserFederationMembershipItem {
   isDeployedFromWizard: boolean;
 }
 
-function toSafeMonetaryNumber(value: bigint): number {
-  const numeric = Number(value);
-  if (!Number.isSafeInteger(numeric)) {
-    throw new RangeError(
-      `Valor monetário ${value.toString()} excede Number.MAX_SAFE_INTEGER.`,
-    );
-  }
-  return numeric;
-}
-
 const STATUS_PRIORITY: Record<FederationMemberStatus, number> = {
   bound: 0,
   staff: 1,
-  pending_request: 2,
+  spectator: 2,
   waitlist: 3,
   unassigned: 4,
 };
-
-export function deriveIsLiveDraftPending(
-  season: Pick<SeasonSummaryDto, 'status' | 'draftConfig'> | null,
-): boolean {
-  if (!season || season.status === 'finished') {
-    return false;
-  }
-  const draftMode = season.draftConfig['draftMode'];
-  const executionTiming = season.draftConfig['executionTiming'];
-  return (
-    season.status === 'draft' &&
-    (executionTiming === 'post_deploy' || draftMode !== 'balanced_auto')
-  );
-}
 
 export function deriveMarketWindowStatus(
   season: Pick<SeasonSummaryDto, 'operationsConfig'> | null,

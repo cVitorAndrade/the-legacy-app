@@ -82,7 +82,7 @@ const SAMPLE_FEDERATIONS: Federation[] = [
     description: "Foco em Libertadores e Sul-Americana.",
     established: "2020",
     participants: { current: 45, max: 48 },
-    status: "pending",
+    status: "request",
     verified: true,
     format: "Continental",
     patch: "MLB Patch",

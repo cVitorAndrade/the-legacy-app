@@ -104,14 +104,7 @@ describe("getEffectiveFederationStatus", () => {
     );
   });
 
-  it("preserves pending and closed regardless of remaining slots", () => {
-    assert.equal(
-      getEffectiveFederationStatus({
-        status: "pending",
-        participants: { current: 16, max: 16 },
-      }),
-      "pending",
-    );
+  it("preserves closed regardless of remaining slots", () => {
     assert.equal(
       getEffectiveFederationStatus({
         status: "closed",

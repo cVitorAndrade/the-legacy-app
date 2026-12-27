@@ -13,6 +13,7 @@ describe('FederationDraftController (DRF-AUT-01, PLT-TEN-03, AUC-BID-05)', () =>
     memberId: 'm-1',
     userId: 'u-1',
     role: FederationMemberRole.OWNER,
+    memberStatus: 'bound',
     clubId: 'club-1',
   };
   const user: AuthenticatedUser = {

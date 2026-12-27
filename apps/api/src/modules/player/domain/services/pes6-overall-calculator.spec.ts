@@ -5,7 +5,7 @@ import {
   Pes6Attributes99,
   Pes6Position,
   normalizePes6Position,
-} from '../constants/pes6-player.constants';
+} from '@repo/contracts';
 import {
   PES6_OVR_WEIGHTS_BY_POSITION,
   calculateAttributes8Modifier,

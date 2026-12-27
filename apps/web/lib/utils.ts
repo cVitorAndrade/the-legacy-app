@@ -1,3 +1,4 @@
+import { resolvePes6PositionCategory } from "@repo/contracts";
 import type { PlayerRating, PositionCategory } from "../types/players";
 
 export const getRatingTextColor = (rating: number) => {
@@ -23,49 +24,41 @@ type PlayerPositionStyle = {
 export const getPlayerPositionStyle = (
   position: string,
 ): PlayerPositionStyle => {
-  const normalized = position.trim().toUpperCase();
-  const midfield = ["DM", "CM", "SM", "AM", "CMF", "DMF", "AMF", "LMF", "RMF"];
-  const forward = ["CF", "SS", "WF", "LWF", "RWF"];
-  const defender = ["SW", "CB", "SB", "WB", "LB", "RB", "LWB", "RWB", "SWB"];
-  const goalkeeper = ["GK"];
+  // Regra: T01-09 / ADR 0008 — resolve via mapa oficial de posições/aliases PES 6 (sem SWB)
+  const category = resolvePes6PositionCategory(position);
 
-  if (midfield.includes(normalized)) {
-    return {
-      bg: "bg-pos-midfielder/25",
-      border: "border-pos-midfielder",
-      text: "text-pos-midfielder",
-    };
+  switch (category) {
+    case "MID":
+      return {
+        bg: "bg-pos-midfielder/25",
+        border: "border-pos-midfielder",
+        text: "text-pos-midfielder",
+      };
+    case "FWD":
+      return {
+        bg: "bg-pos-forward/15",
+        border: "border-pos-forward",
+        text: "text-pos-forward",
+      };
+    case "DEF":
+      return {
+        bg: "bg-pos-defender/25",
+        border: "border-pos-defender",
+        text: "text-pos-defender",
+      };
+    case "GK":
+      return {
+        bg: "bg-pos-goalkeeper/25",
+        border: "border-pos-goalkeeper",
+        text: "text-pos-goalkeeper",
+      };
+    default:
+      return {
+        bg: "bg-muted",
+        text: "text-muted-foreground",
+        border: "",
+      };
   }
-
-  if (forward.includes(normalized)) {
-    return {
-      bg: "bg-pos-forward/15",
-      border: "border-pos-forward",
-      text: "text-pos-forward",
-    };
-  }
-
-  if (defender.includes(normalized)) {
-    return {
-      bg: "bg-pos-defender/25",
-      border: "border-pos-defender",
-      text: "text-pos-defender",
-    };
-  }
-
-  if (goalkeeper.includes(normalized)) {
-    return {
-      bg: "bg-pos-goalkeeper/25",
-      border: "border-pos-goalkeeper",
-      text: "text-pos-goalkeeper",
-    };
-  }
-
-  return {
-    bg: "bg-muted",
-    text: "text-muted-foreground",
-    border: "",
-  };
 };
 
 type RatingStyle = {
@@ -111,34 +104,6 @@ export const getRating = (overall: number): PlayerRating => {
   return "common";
 };
 
-const POSITION_MAP: Record<string, PositionCategory> = {
-  GK: "GK",
-  SW: "DEF",
-  CB: "DEF",
-  SB: "DEF",
-  WB: "DEF",
-  RB: "DEF",
-  LB: "DEF",
-  RWB: "DEF",
-  LWB: "DEF",
-  SWB: "DEF",
-  DM: "MID",
-  CM: "MID",
-  SM: "MID",
-  AM: "MID",
-  DMF: "MID",
-  CMF: "MID",
-  AMF: "MID",
-  RMF: "MID",
-  LMF: "MID",
-  WF: "FWD",
-  LWF: "FWD",
-  RWF: "FWD",
-  SS: "FWD",
-  CF: "FWD",
-};
-
 export const getPositionCategory = (label: string): PositionCategory => {
-  const normalized = label.trim().toUpperCase();
-  return POSITION_MAP[normalized] ?? "FWD";
+  return resolvePes6PositionCategory(label) ?? "FWD";
 };

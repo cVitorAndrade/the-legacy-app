@@ -1,36 +1,41 @@
 import {
+  CLUB_ASSIGNMENT_MODES,
+  FEDERATION_INVITE_KINDS,
+  FEDERATION_MEMBER_STATUSES,
+  FEDERATION_PLAN_TIERS,
+  FEDERATION_STATUSES,
+  FEDERATION_VISIBILITIES,
+  type ClubAssignmentMode,
+  type FederationInviteKind,
+  type FederationMemberStatus,
+  type FederationPlanTier,
+  type FederationStatus,
+  type FederationVisibility,
+} from '@repo/contracts';
+import {
   CLUB_BINDING_ORIGINS,
   ClubBindingOrigin,
 } from 'src/shared/domain/enums/club-binding-origin.enum';
 import { FederationLaunchMode } from 'src/shared/domain/enums/federation-launch-mode.enum';
 
-export { CLUB_BINDING_ORIGINS };
-export type { ClubBindingOrigin };
-
-export const FEDERATION_VISIBILITIES = [
-  'public',
-  'request',
-  'private',
-] as const;
-export type FederationVisibility = (typeof FEDERATION_VISIBILITIES)[number];
-
-export const FEDERATION_STATUSES = [
-  'open',
-  'request',
-  'pending',
-  'closed',
-] as const;
-export type FederationStatus = (typeof FEDERATION_STATUSES)[number];
-
-export const FEDERATION_PLAN_TIERS = ['free', 'pro', 'club'] as const;
-export type FederationPlanTier = (typeof FEDERATION_PLAN_TIERS)[number];
-
-export const CLUB_ASSIGNMENT_MODES = [
-  'self_pick',
-  'admin_assign',
-  'club_draw',
-] as const;
-export type ClubAssignmentMode = (typeof CLUB_ASSIGNMENT_MODES)[number];
+export {
+  CLUB_ASSIGNMENT_MODES,
+  CLUB_BINDING_ORIGINS,
+  FEDERATION_INVITE_KINDS,
+  FEDERATION_MEMBER_STATUSES,
+  FEDERATION_PLAN_TIERS,
+  FEDERATION_STATUSES,
+  FEDERATION_VISIBILITIES,
+};
+export type {
+  ClubAssignmentMode,
+  ClubBindingOrigin,
+  FederationInviteKind,
+  FederationMemberStatus,
+  FederationPlanTier,
+  FederationStatus,
+  FederationVisibility,
+};
 
 // Regra: FED-MEM-12 (sem restrição de divisão para novatos)
 export interface ClubAssignmentPolicy {
@@ -42,35 +47,17 @@ export interface ClubAssignmentPolicy {
   allowSpectatorOrAdminWithoutClub: boolean;
 }
 
-export const FEDERATION_MEMBER_STATUSES = [
-  'bound',
-  'staff',
-  'pending_request',
-  'waitlist',
-  'unassigned',
-] as const;
-export type FederationMemberStatus =
-  (typeof FEDERATION_MEMBER_STATUSES)[number];
-
-export const FEDERATION_INVITE_KINDS = [
-  'general',
-  'club_locked',
-  'staff',
-] as const;
-export type FederationInviteKind = (typeof FEDERATION_INVITE_KINDS)[number];
-
+// Regra: FED-CAD-01 / T05-09 — status canônicos: open | request | closed (sem 'pending' órfão)
 export function deriveFederationStatus(
   visibility: FederationVisibility,
-  launchMode: FederationLaunchMode,
+  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- parâmetro preservado até remoção de draft_only no Bloco 3B
+  _launchMode: FederationLaunchMode,
 ): FederationStatus {
   if (visibility === 'private') {
     return 'closed';
   }
   if (visibility === 'request') {
     return 'request';
-  }
-  if (launchMode === 'draft_only') {
-    return 'pending';
   }
   return 'open';
 }

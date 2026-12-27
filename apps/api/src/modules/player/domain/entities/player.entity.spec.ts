@@ -3,7 +3,7 @@ import {
   PES6_ATTRIBUTE_99_KEYS,
   Pes6Attributes8,
   Pes6Attributes99,
-} from '../constants/pes6-player.constants';
+} from '@repo/contracts';
 import { Player } from './player.entity';
 import { InvalidPlayerAttributeError } from '../errors/invalid-player-attribute.error';
 

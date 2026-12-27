@@ -84,7 +84,10 @@ describe('Federation Invites Use Cases (FED-INV-01..06)', () => {
     name: 'Temporada 01',
     status: 'active',
     launchMode: 'active_season',
-    draftConfig: {},
+    draftConfig: {
+      draftMode: 'balanced_auto',
+      executionTiming: 'pre_deploy',
+    },
     operationsConfig: {},
   };
 

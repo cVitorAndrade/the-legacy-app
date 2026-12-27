@@ -1,11 +1,11 @@
+import {
+  BASIS_POINTS_DENOMINATOR_BIGINT,
+  applyBasisPointsHalfUp,
+} from '@repo/contracts';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
+import { bigIntToSafeMonetaryNumber } from 'src/shared/domain/money/to-safe-monetary-number';
 
 export type MoneyRoundingMode = 'half_up' | 'floor';
-
-const MIN_SAFE_BIGINT = BigInt(Number.MIN_SAFE_INTEGER);
-const MAX_SAFE_BIGINT = BigInt(Number.MAX_SAFE_INTEGER);
-const BASIS_POINTS_DENOMINATOR = 10_000n;
-const HALF_BASIS_POINTS_DENOMINATOR = 5_000n;
 
 /**
  * Value Object imutável para valores monetários na menor unidade inteira da moeda.
@@ -88,27 +88,21 @@ export class Money {
       );
     }
 
+    if (rounding === 'half_up') {
+      return new Money(applyBasisPointsHalfUp(this.amount, bps));
+    }
+
     const product = this.amount * BigInt(bps);
     if (product === 0n) {
       return Money.zero();
     }
 
-    if (rounding === 'floor') {
-      if (product >= 0n) {
-        return new Money(product / BASIS_POINTS_DENOMINATOR);
-      }
-      return new Money(
-        (product - (BASIS_POINTS_DENOMINATOR - 1n)) / BASIS_POINTS_DENOMINATOR,
-      );
-    }
-
     if (product >= 0n) {
-      return new Money(
-        (product + HALF_BASIS_POINTS_DENOMINATOR) / BASIS_POINTS_DENOMINATOR,
-      );
+      return new Money(product / BASIS_POINTS_DENOMINATOR_BIGINT);
     }
     return new Money(
-      -((-product + HALF_BASIS_POINTS_DENOMINATOR) / BASIS_POINTS_DENOMINATOR),
+      (product - (BASIS_POINTS_DENOMINATOR_BIGINT - 1n)) /
+        BASIS_POINTS_DENOMINATOR_BIGINT,
     );
   }
 
@@ -148,13 +142,7 @@ export class Money {
    * Converte para número seguro apenas na borda HTTP/JSON.
    */
   toSafeNumber(): number {
-    if (this.amount < MIN_SAFE_BIGINT || this.amount > MAX_SAFE_BIGINT) {
-      throw new DomainError(
-        `Valor monetário ${this.amount.toString()} excede Number.MAX_SAFE_INTEGER.`,
-        { code: 'MONETARY_RANGE_OVERFLOW', kind: 'DOMAIN_RULE' },
-      );
-    }
-    return Number(this.amount);
+    return bigIntToSafeMonetaryNumber(this.amount);
   }
 
   toString(): string {
@@ -162,6 +150,4 @@ export class Money {
   }
 }
 
-export function bigIntToSafeMonetaryNumber(value: bigint): number {
-  return Money.fromBigInt(value).toSafeNumber();
-}
+export { bigIntToSafeMonetaryNumber };

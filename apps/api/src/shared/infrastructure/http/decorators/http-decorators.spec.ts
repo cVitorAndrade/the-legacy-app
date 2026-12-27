@@ -139,6 +139,7 @@ describe('HTTP Security Decorators', () => {
       memberId: 'mem-1',
       userId: 'user-1',
       role: FederationMemberRole.OWNER,
+      memberStatus: 'bound' as const,
       clubId: 'club-1',
     };
 

@@ -1,86 +1,53 @@
+import {
+  formatCompactCurrency,
+  formatExactCurrency,
+  type BalanceVisibility,
+  type BudgetMode,
+  type CompetitionMatchBonusOverride,
+  type CupPrizeConfig,
+  type CurrencyPresetId,
+  type DivisionPositionPrizeTier,
+  type LoanSalaryPayer,
+  type MatchBonusOverrideMode,
+  type MatchBonusValues,
+  type NegativeBalanceMode,
+  type OvrReferenceValueTier,
+  type OvrSalaryTier,
+  type PlayerReleaseRefundMode,
+  type PrizePayoutTiming,
+  type SalaryCapExceedAction,
+  type SeasonRolloverMode,
+} from "@repo/contracts";
 import type {
   CupCategory,
   CupFormat,
 } from "../../competitions/_components/types";
 
-export type BudgetMode =
-  | "platform_default"
-  | "single_value"
-  | "by_division"
-  | "by_club";
+export type {
+  BalanceVisibility,
+  BudgetMode,
+  CompetitionMatchBonusOverride,
+  CupPrizeConfig,
+  CurrencyPresetId,
+  DivisionPositionPrizeTier,
+  LoanSalaryPayer,
+  MatchBonusOverrideMode,
+  MatchBonusValues,
+  NegativeBalanceMode,
+  OvrReferenceValueTier,
+  OvrSalaryTier,
+  PlayerReleaseRefundMode,
+  PrizePayoutTiming,
+  SalaryCapExceedAction,
+  SeasonRolloverMode,
+};
 
-export type CurrencyPresetId = "EUR" | "BRL" | "USD" | "GBP" | "LC" | "CUSTOM";
-
-// Regra: FIN-ROL-01 (ADR 0006) — saldo entre temporadas é sempre contínuo/acumulativo.
-export type SeasonRolloverMode = "accumulate";
-
-export type NegativeBalanceMode = "block" | "allow_up_to_limit";
-
+// Transitório até remoção de `season_upfront`, `normal` e `dynamicMarketVolatility` no Bloco 3D-1
 export type SalaryBillingCycle = "per_closed_round" | "season_upfront";
-
-export type LoanSalaryPayer = "receiving_club" | "origin_club";
-
-export type SalaryCapExceedAction =
-  | "block_signings"
-  | "fine"
-  | "points_deduction";
-
-export type PrizePayoutTiming = "on_competition_end" | "on_season_close";
-
-export type BalanceVisibility = "public" | "club_and_admins";
 
 export type UnassignedClubBehavior = "frozen_economy" | "normal";
 
-export type PlayerReleaseRefundMode = "none" | "percentage";
-
 export type DynamicMarketVolatility = "conservative" | "moderate" | "aggressive";
-
-export type MatchBonusOverrideMode = "inherit" | "custom" | "disabled";
-
-export type MatchBonusValues = {
-  winBonusEnabled: boolean;
-  winBonusAmount: number;
-  drawBonusEnabled: boolean;
-  drawBonusAmount: number;
-  goalScoredBonusEnabled: boolean;
-  goalScoredBonusAmount: number;
-  cleanSheetBonusEnabled: boolean;
-  cleanSheetBonusAmount: number;
-  lossPenaltyEnabled: boolean;
-  lossPenaltyAmount: number;
-};
-
-export type CompetitionMatchBonusOverride = MatchBonusValues & {
-  mode: MatchBonusOverrideMode;
-};
-
-export type CupPrizeConfig = {
-  enabled: boolean;
-  championAmount: number;
-  runnerUpAmount: number | null;
-  semifinalistAmount: number | null;
-};
-
-export type OvrSalaryTier = {
-  id: string;
-  minOverall: number;
-  maxOverall: number;
-  salaryPerRound: number;
-};
-
-export type DivisionPositionPrizeTier = {
-  id: string;
-  positionFrom: number;
-  positionTo: number;
-  amount: number;
-};
-
-export type OvrReferenceValueTier = {
-  id: string;
-  minOverall: number;
-  maxOverall: number;
-  referenceValue: number;
-};
 
 export type MatchBonusCompetitions = {
   leagues: boolean;
@@ -500,40 +467,13 @@ export function createInitialFinancesConfig(
   };
 }
 
-const PT_BR_INTEGER_FORMATTER = new Intl.NumberFormat("pt-BR", {
-  maximumFractionDigits: 0,
-});
-
 export function formatCurrencyAmount(amount: number, symbol: string): string {
-  const cleanSymbol = symbol.trim() || "€";
-  const rounded = Math.trunc(amount);
-  const absFormatted = PT_BR_INTEGER_FORMATTER.format(Math.abs(rounded));
-  if (rounded < 0) {
-    return `-${cleanSymbol} ${absFormatted}`;
-  }
-  return `${cleanSymbol} ${absFormatted}`;
+  return formatExactCurrency(amount, symbol);
 }
 
 export function formatCompactCurrencyAmount(
   amount: number,
   symbol: string,
 ): string {
-  const cleanSymbol = symbol.trim() || "€";
-  const rounded = Math.trunc(amount);
-  const abs = Math.abs(rounded);
-  const sign = rounded < 0 ? "-" : "";
-
-  if (abs >= 1_000_000_000) {
-    const billions = (abs / 1_000_000_000).toFixed(1).replace(/\.0$/, "");
-    return `${sign}${cleanSymbol} ${billions}B`;
-  }
-  if (abs >= 1_000_000) {
-    const millions = (abs / 1_000_000).toFixed(1).replace(/\.0$/, "");
-    return `${sign}${cleanSymbol} ${millions}M`;
-  }
-  if (abs >= 1_000) {
-    const thousands = (abs / 1_000).toFixed(0);
-    return `${sign}${cleanSymbol} ${thousands}K`;
-  }
-  return `${sign}${cleanSymbol} ${PT_BR_INTEGER_FORMATTER.format(abs)}`;
+  return formatCompactCurrency(amount, symbol);
 }

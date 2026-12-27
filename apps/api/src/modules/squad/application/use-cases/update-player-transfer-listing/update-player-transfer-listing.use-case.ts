@@ -3,6 +3,7 @@ import { RecordAuditLogUseCase } from 'src/modules/audit/application/use-cases/r
 import { EnqueueOutboxEventUseCase } from 'src/modules/outbox/application/use-cases/enqueue-outbox-event/enqueue-outbox-event.use-case';
 import { TransactionManagerService } from 'src/shared/application/database/protocols/transaction-manager.protocol';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
+import { selectActiveOrDraftSeason } from 'src/shared/domain/federation/federation-visibility.policy';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
 import {
   SQUAD_TRANSFER_LISTINGS,
@@ -82,8 +83,7 @@ export class UpdatePlayerTransferListingUseCase {
     const seasons = await this.federationReadPort.listSeasonsByFederation(
       federation.id,
     );
-    const activeSeason =
-      seasons.find((s) => s.status !== 'finished') ?? seasons[0];
+    const activeSeason = selectActiveOrDraftSeason(seasons);
     if (!activeSeason) {
       throw new SquadSeasonNotFoundError();
     }

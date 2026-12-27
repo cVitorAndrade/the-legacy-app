@@ -20,6 +20,9 @@
     "lint": "tsc --noEmit",
     "test": "tsc -p tsconfig.build.json && tsc -p tsconfig.test.json && node --test .test-dist/draft-core.spec.js && rm -rf .test-dist"
   },
+  "dependencies": {
+    "@repo/contracts": "workspace:*"
+  },
   "devDependencies": {
     "@repo/typescript-config": "workspace:*",
     "@types/node": "^24.0.0",

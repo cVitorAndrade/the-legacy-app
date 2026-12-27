@@ -51,7 +51,7 @@ export interface FederationDashboardApiResponse {
     logo?: string;
     coverImage?: string;
     established: string;
-    status: "open" | "request" | "pending" | "closed";
+    status: "open" | "request" | "closed";
     verified: boolean;
     formatLabel: string;
     connectionType: string | null;
@@ -831,7 +831,7 @@ export interface FederationOnboardingApiResponse {
     patchLabel: string;
     organizerName: string;
     visibility: "public" | "request" | "private";
-    status: "open" | "request" | "pending" | "closed";
+    status: "open" | "request" | "closed";
     currencySymbol: string;
     policy: ClubAssignmentPolicy;
   };

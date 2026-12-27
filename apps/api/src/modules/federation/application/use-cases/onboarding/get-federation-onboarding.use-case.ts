@@ -21,11 +21,15 @@ import {
   ClubDrawPairRecord,
   DEFAULT_CLUB_DRAW_SEED,
 } from 'src/modules/federation/domain/services/club-draw.service';
-import { shouldMaskClubRoster } from 'src/modules/federation/domain/services/roster-visibility.service';
 import { FindActiveSeasonByFederationUseCase } from 'src/modules/season/application/use-cases/find-active-season-by-federation/find-active-season-by-federation.use-case';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
+import {
+  deriveIsLiveDraftPending,
+  deriveIsPreDrawnRoster,
+  shouldMaskClubRoster,
+} from 'src/shared/domain/federation/federation-visibility.policy';
+import { toSafeMonetaryNumber } from 'src/shared/domain/money/to-safe-monetary-number';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
-import { deriveIsLiveDraftPending } from '../list-user-federations/list-user-federations.use-case';
 
 export interface GetFederationOnboardingRequest {
   federationId: string;
@@ -186,16 +190,6 @@ export interface GetFederationOnboardingResponse {
   nowIso: string;
 }
 
-function toSafeMonetaryNumber(value: bigint): number {
-  const numeric = Number(value);
-  if (!Number.isSafeInteger(numeric)) {
-    throw new RangeError(
-      `Valor monetário ${value.toString()} excede Number.MAX_SAFE_INTEGER.`,
-    );
-  }
-  return numeric;
-}
-
 function mapOnboardingAuditAction(action: string): string {
   switch (action) {
     case 'CLUB_SELF_PICKED':
@@ -292,7 +286,7 @@ export class GetFederationOnboardingUseCase {
       federation.id,
     );
     const isLiveDraftPending = deriveIsLiveDraftPending(season);
-    const isPreDrawnRoster = !isLiveDraftPending;
+    const isPreDrawnRoster = deriveIsPreDrawnRoster(season);
 
     // Visitante autenticado em federação pública ou sob aprovação: retorno mínimo sem vazar membros/pedidos privados
     if (!currentMember) {
@@ -513,6 +507,7 @@ export class GetFederationOnboardingUseCase {
         viewerRole: currentMember.role,
         viewerClubId: currentMember.clubId,
         clubId: club.id,
+        isOccupied: manager !== null,
       });
 
       return {

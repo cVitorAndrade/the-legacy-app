@@ -17,6 +17,7 @@ import { FederationRepository } from 'src/modules/federation/domain/repositories
 import { normalizeInviteCode } from 'src/modules/federation/domain/services/invite-code.service';
 import { FindActiveSeasonByFederationUseCase } from 'src/modules/season/application/use-cases/find-active-season-by-federation/find-active-season-by-federation.use-case';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
+import { toSafeMonetaryNumber } from 'src/shared/domain/money/to-safe-monetary-number';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
 
 export interface PreviewFederationInviteRequest {
@@ -79,16 +80,6 @@ export interface PreviewFederationInviteResponse {
     alreadyRedeemed: boolean;
   };
   nowIso: string;
-}
-
-function toSafeMonetaryNumber(value: bigint): number {
-  const numeric = Number(value);
-  if (!Number.isSafeInteger(numeric)) {
-    throw new RangeError(
-      `Valor monetário ${value.toString()} excede Number.MAX_SAFE_INTEGER.`,
-    );
-  }
-  return numeric;
 }
 
 // Regra: FED-INV-05 — preview seguro sem vazar lista de membros ou elencos privados

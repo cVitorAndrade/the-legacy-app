@@ -27,6 +27,7 @@ import {
 import { bigIntToSafeMonetaryNumber } from 'src/modules/finance/domain/value-objects/money.vo';
 import { ListFederationSeasonsUseCase } from 'src/modules/season/application/use-cases/list-federation-seasons/list-federation-seasons.use-case';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
+import { selectActiveOrDraftSeason } from 'src/shared/domain/federation/federation-visibility.policy';
 import {
   ClubFinancialAccountDto,
   FinancialLedgerEntryDto,
@@ -132,10 +133,7 @@ export class GetClubFinanceLedgerUseCase {
       throw new FinanceAccountNotFoundError(request.clubId);
     }
 
-    const activeSeasonRaw =
-      seasons.find((season) => season.status !== 'finished') ??
-      seasons[0] ??
-      null;
+    const activeSeasonRaw = selectActiveOrDraftSeason(seasons);
     const targetSeasonRaw = request.seasonId
       ? (seasons.find((season) => season.id === request.seasonId) ?? null)
       : activeSeasonRaw;

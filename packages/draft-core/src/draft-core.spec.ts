@@ -6,9 +6,11 @@ import {
   checkInitialDraftSetupFeasibility,
   computeOpeningBidByOvr,
   createInitialDraftConfig,
+  formatDraftCurrency,
   formatDraftRuleViolation,
   nominateAuctionPlayer,
   placeOpeningAuctionBid,
+  resolveDraftPositionCategory,
   resolveDraftRoomActiveTab,
   resolveTurnTimeout,
   selectAutoPickCandidate,
@@ -356,5 +358,21 @@ describe("@repo/draft-core (DRF-*, AUC-*)", () => {
       nowMs,
     });
     assert.equal(check.valid, true);
+  });
+
+  it("SQD-PLY-01 / FIN-MOE-01: resolveDraftPositionCategory rejeita SWB, reconhece aliases PES 6 e formatDraftCurrency formata B/M/K sem 1000k", () => {
+    assert.equal(resolveDraftPositionCategory("SWB"), null);
+    assert.equal(resolveDraftPositionCategory("LM"), "MID");
+    assert.equal(resolveDraftPositionCategory("SMF"), "MID");
+    assert.equal(resolveDraftPositionCategory("LW"), "FWD");
+    assert.equal(resolveDraftPositionCategory("WG"), "FWD");
+    assert.equal(resolveDraftPositionCategory("ST"), "FWD");
+    assert.equal(resolveDraftPositionCategory("CBT"), "DEF");
+    assert.equal(resolveDraftPositionCategory("CWP"), "DEF");
+    assert.equal(resolveDraftPositionCategory("ASW"), "DEF");
+
+    assert.equal(formatDraftCurrency(999_600, "€"), "€ 1M");
+    assert.equal(formatDraftCurrency(1_500_000_000, "€"), "€ 1,5B");
+    assert.equal(formatDraftCurrency(50_000, "€"), "€ 50K");
   });
 });

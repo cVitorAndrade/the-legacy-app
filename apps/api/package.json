@@ -33,6 +33,7 @@
     "@nestjs/throttler": "^6.8.0",
     "@nestjs/websockets": "^11.2.12",
     "@prisma/adapter-pg": "^7.7.0",
+    "@repo/contracts": "workspace:*",
     "@repo/database": "workspace:*",
     "@repo/draft-core": "workspace:*",
     "@socket.io/redis-adapter": "^8.3.0",

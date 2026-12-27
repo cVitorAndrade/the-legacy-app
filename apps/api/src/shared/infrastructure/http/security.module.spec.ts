@@ -64,6 +64,7 @@ class CustomFederationAccessChecker implements FederationAccessChecker {
       memberId: 'mem-custom',
       userId,
       role: this.role,
+      memberStatus: 'staff',
       clubId: null,
     });
   }
@@ -110,6 +111,7 @@ describe('SecurityModule', () => {
       memberId: 'mem-custom',
       userId: 'user-1',
       role: FederationMemberRole.OWNER,
+      memberStatus: 'staff',
       clubId: null,
     });
 

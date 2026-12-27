@@ -1,3 +1,4 @@
+import { formatCompactCurrency } from "@repo/contracts";
 import {
   checkInitialDraftSetupFeasibility,
   createDraftFeasibilityEvaluator,
@@ -474,20 +475,7 @@ export function formatDraftCountdown(remainingMs: number): string {
 }
 
 export function formatDraftCurrency(amount: number, symbol = "€"): string {
-  const safe = Math.round(amount);
-  const abs = Math.abs(safe);
-  const sign = safe < 0 ? "-" : "";
-  if (abs >= 1_000_000) {
-    const millions = abs / 1_000_000;
-    const formatted = Number.isInteger(millions)
-      ? String(millions)
-      : millions.toFixed(1).replace(".", ",");
-    return `${sign}${symbol} ${formatted}M`;
-  }
-  if (abs >= 1_000) {
-    return `${sign}${symbol} ${Math.round(abs / 1_000)}k`;
-  }
-  return `${sign}${symbol} ${abs}`;
+  return formatCompactCurrency(amount, symbol);
 }
 
 function getCategoryLabelSafe(raw: string | number | undefined): string {

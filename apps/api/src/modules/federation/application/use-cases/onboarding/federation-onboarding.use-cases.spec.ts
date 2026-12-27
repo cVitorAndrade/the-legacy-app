@@ -98,7 +98,11 @@ describe('Federation Onboarding Use Cases (FED-MEM-01..12, PLT-TEN-01..02)', () 
     name: 'Temporada 01',
     status: 'active',
     launchMode: 'active_season',
-    draftConfig: { seed: 'CLUBS-2026-01', draftMode: 'balanced_auto' },
+    draftConfig: {
+      seed: 'CLUBS-2026-01',
+      draftMode: 'balanced_auto',
+      executionTiming: 'pre_deploy',
+    },
     operationsConfig: {},
   };
 

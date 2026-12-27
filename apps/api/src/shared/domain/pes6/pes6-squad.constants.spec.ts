@@ -16,7 +16,7 @@ describe('pes6-squad.constants', () => {
     expect(estimatePlayerReferenceValue(90)).toBe(25_000_000n);
   });
 
-  it('bigIntToSafeMonetaryNumber converte valores seguros e rejeita overflow além de MAX/MIN_SAFE_INTEGER', () => {
+  it('FIN-LED-03: bigIntToSafeMonetaryNumber converte valores seguros e lança MONETARY_RANGE_OVERFLOW além de MAX/MIN_SAFE_INTEGER', () => {
     expect(bigIntToSafeMonetaryNumber(0n)).toBe(0);
     expect(bigIntToSafeMonetaryNumber(100_000_000n)).toBe(100_000_000);
     expect(bigIntToSafeMonetaryNumber(-50_000n)).toBe(-50_000);
@@ -27,11 +27,21 @@ describe('pes6-squad.constants', () => {
       Number.MIN_SAFE_INTEGER,
     );
 
-    expect(() =>
-      bigIntToSafeMonetaryNumber(BigInt(Number.MAX_SAFE_INTEGER) + 1n),
-    ).toThrow(DomainError);
-    expect(() =>
-      bigIntToSafeMonetaryNumber(BigInt(Number.MIN_SAFE_INTEGER) - 1n),
-    ).toThrow(DomainError);
+    for (const outOfRange of [
+      BigInt(Number.MAX_SAFE_INTEGER) + 1n,
+      BigInt(Number.MIN_SAFE_INTEGER) - 1n,
+    ]) {
+      let caught: unknown;
+      try {
+        bigIntToSafeMonetaryNumber(outOfRange);
+      } catch (error: unknown) {
+        caught = error;
+      }
+      expect(caught).toBeInstanceOf(DomainError);
+      expect(caught).toMatchObject({
+        code: 'MONETARY_RANGE_OVERFLOW',
+        kind: 'DOMAIN_RULE',
+      });
+    }
   });
 });

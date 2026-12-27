@@ -1,13 +1,12 @@
 import {
+  OPT_MAX_UPLOAD_BYTES,
+  OPT_PAYLOAD_LENGTH,
   Pes6Attribute99Key,
   Pes6Position,
   Pes6SpecialSkill,
-} from 'src/shared/domain/pes6/pes6-player.constants';
-import { OPT_MAX_UPLOAD_BYTES } from 'src/modules/option-file/domain/constants/opt-limits.constants';
+} from '@repo/contracts';
 
-export { OPT_MAX_UPLOAD_BYTES };
-
-export const OPT_PAYLOAD_LENGTH = 1_191_936; // 0x123000
+export { OPT_MAX_UPLOAD_BYTES, OPT_PAYLOAD_LENGTH };
 
 /** Primeiros 4 bytes de um arquivo PC cifrado (4844 LE XOR OF_KEY_PC[0..3]). */
 export const OPT_PC_HEADER_MAGIC = [0x9f, 0x72, 0xe1, 0xc6] as const;

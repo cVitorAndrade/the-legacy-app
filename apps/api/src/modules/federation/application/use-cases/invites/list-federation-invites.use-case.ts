@@ -10,11 +10,14 @@ import { ClubAssignmentPolicy } from 'src/modules/federation/domain/enums/federa
 import { FederationInviteRepository } from 'src/modules/federation/domain/repositories/federation-invite.repository';
 import { FederationMemberRepository } from 'src/modules/federation/domain/repositories/federation-member.repository';
 import { FederationRepository } from 'src/modules/federation/domain/repositories/federation.repository';
-import { shouldMaskClubRoster } from 'src/modules/federation/domain/services/roster-visibility.service';
 import { FindActiveSeasonByFederationUseCase } from 'src/modules/season/application/use-cases/find-active-season-by-federation/find-active-season-by-federation.use-case';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
+import {
+  deriveIsPreDrawnRoster,
+  shouldMaskClubRoster,
+} from 'src/shared/domain/federation/federation-visibility.policy';
+import { toSafeMonetaryNumber } from 'src/shared/domain/money/to-safe-monetary-number';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
-import { deriveIsLiveDraftPending } from '../list-user-federations/list-user-federations.use-case';
 import {
   FederationInviteResponseDto,
   InviteAuditEntryResponseDto,
@@ -70,16 +73,6 @@ export interface ListFederationInvitesResponse {
   invites: FederationInviteResponseDto[];
   auditLog: InviteAuditEntryResponseDto[];
   nowIso: string;
-}
-
-function toSafeMonetaryNumber(value: bigint): number {
-  const numeric = Number(value);
-  if (!Number.isSafeInteger(numeric)) {
-    throw new RangeError(
-      `Valor monetário ${value.toString()} excede Number.MAX_SAFE_INTEGER.`,
-    );
-  }
-  return numeric;
 }
 
 @Injectable()
@@ -150,7 +143,7 @@ export class ListFederationInvitesUseCase {
       members.map((item) => [item.member.userId, item.userName]),
     );
 
-    const isPreDrawnRoster = !deriveIsLiveDraftPending(season);
+    const isPreDrawnRoster = deriveIsPreDrawnRoster(season);
 
     const clubLookup = new Map<string, InviteClubLookupItem>();
     const clubs: ListFederationInvitesClubDto[] = seasonClubs.map((club) => {
@@ -167,6 +160,7 @@ export class ListFederationInvitesUseCase {
         viewerRole: request.actorRole ?? null,
         viewerClubId: request.actorClubId ?? null,
         clubId: club.id,
+        isOccupied: manager !== null,
       });
 
       clubLookup.set(club.id, {

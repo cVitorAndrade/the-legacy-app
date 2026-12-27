@@ -45,7 +45,7 @@ describe('Federation, FederationMember & FederationInvite Entities', () => {
     });
     expect(priv.isPublic).toBe(false);
     expect(priv.status).toBe('closed');
-    expect(deriveFederationStatus('public', 'draft_only')).toBe('pending');
+    expect(deriveFederationStatus('public', 'draft_only')).toBe('open');
     expect(deriveFederationStatus('request', 'active_season')).toBe('request');
 
     expect(

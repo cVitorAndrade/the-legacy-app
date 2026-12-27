@@ -89,6 +89,7 @@ describe('FederationInvitesController, InvitesController & FederationOnboardingC
       memberId: 'mem-1',
       userId: 'usr-1',
       role: FederationMemberRole.OWNER,
+      memberStatus: 'staff' as const,
       clubId: null,
     };
     const user = {

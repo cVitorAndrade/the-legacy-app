@@ -11,7 +11,10 @@ import {
 import { SquadGamePlanSnapshotData } from 'src/modules/squad/domain/types/squad-game-plan.types';
 import { TransactionManagerService } from 'src/shared/application/database/protocols/transaction-manager.protocol';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
-import { deriveIsLiveDraftPending } from 'src/shared/domain/federation/federation-visibility.policy';
+import {
+  deriveIsLiveDraftPending,
+  selectActiveOrDraftSeason,
+} from 'src/shared/domain/federation/federation-visibility.policy';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
 import { Random } from 'src/shared/domain/protocols/random.protocol';
 import {
@@ -81,8 +84,7 @@ export class UpdateClubTacticsUseCase {
     const seasons = await this.federationReadPort.listSeasonsByFederation(
       federation.id,
     );
-    const activeSeason =
-      seasons.find((s) => s.status !== 'finished') ?? seasons[0];
+    const activeSeason = selectActiveOrDraftSeason(seasons);
     if (!activeSeason) {
       throw new SquadSeasonNotFoundError();
     }

@@ -17,19 +17,26 @@ function makeP2002(): Prisma.PrismaClientKnownRequestError {
 }
 
 describe('PrismaDraftFederationContextAdapter (SQD-ELE-01, SQD-ELE-02, CMP-TEM-01)', () => {
-  it('AUC-RT-01 / PLT-TEN-01: resolveActiveSeasonId usa consulta leve escopada por federationId', async () => {
+  it('AUC-RT-01 / PLT-TEN-01 / CMP-TEM-01: resolveActiveSeasonId usa consulta leve escopada por federationId priorizando active antes de draft', async () => {
     const findFirst = jest
       .fn()
       .mockResolvedValueOnce({ id: 'season-explicit' })
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: 'season-2' })
-      .mockResolvedValueOnce(null)
-      .mockResolvedValueOnce({ id: 'season-1' })
-      .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(null);
+    const findMany = jest
+      .fn()
+      .mockResolvedValueOnce([
+        { id: 'season-2-draft', status: 'draft' },
+        { id: 'season-1-active', status: 'active' },
+      ])
+      .mockResolvedValueOnce([
+        { id: 'season-2-draft', status: 'draft' },
+        { id: 'season-1-finished', status: 'finished' },
+      ])
+      .mockResolvedValueOnce([{ id: 'season-1-finished', status: 'finished' }])
+      .mockResolvedValueOnce([]);
 
     const prismaStub = {
-      season: { findFirst },
+      season: { findFirst, findMany },
     } as unknown as PrismaService;
 
     const adapter = new PrismaDraftFederationContextAdapter(prismaStub);
@@ -53,20 +60,25 @@ describe('PrismaDraftFederationContextAdapter (SQD-ELE-01, SQD-ELE-02, CMP-TEM-0
       }),
     ).resolves.toBeNull();
 
-    // Sem seasonId explícito: prioriza temporada não-finished mais recente
+    // CMP-TEM-01: com T2 draft e T1 active, seleciona T1 active (alinhado com loadFederationDraftContext)
     await expect(
       adapter.resolveActiveSeasonId({ federationId: 'fed-1' }),
-    ).resolves.toBe('season-2');
-    expect(findFirst).toHaveBeenNthCalledWith(3, {
-      where: { federationId: 'fed-1', status: { not: 'finished' } },
+    ).resolves.toBe('season-1-active');
+    expect(findMany).toHaveBeenNthCalledWith(1, {
+      where: { federationId: 'fed-1' },
       orderBy: { number: 'desc' },
-      select: { id: true },
+      select: { id: true, status: true },
     });
+
+    // Sem active, seleciona draft antes de finished
+    await expect(
+      adapter.resolveActiveSeasonId({ federationId: 'fed-1' }),
+    ).resolves.toBe('season-2-draft');
 
     // Se todas estiverem finished, faz fallback para a mais recente
     await expect(
       adapter.resolveActiveSeasonId({ federationId: 'fed-1' }),
-    ).resolves.toBe('season-1');
+    ).resolves.toBe('season-1-finished');
 
     // Sem nenhuma temporada -> null
     await expect(

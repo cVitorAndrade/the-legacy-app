@@ -4,7 +4,7 @@ import {
   PES6_ATTRIBUTE_99_KEYS,
   Pes6Attributes8,
   Pes6Attributes99,
-} from 'src/modules/player/domain/constants/pes6-player.constants';
+} from '@repo/contracts';
 import { Player } from 'src/modules/player/domain/entities/player.entity';
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
 import { PrismaPlayerRepository } from './prisma-player.repository';
