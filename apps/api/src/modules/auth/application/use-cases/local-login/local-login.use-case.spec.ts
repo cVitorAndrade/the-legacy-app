@@ -238,5 +238,54 @@ describe('LocalLoginUseCase', () => {
       },
     });
     expect('password' in result.user).toBe(false);
+    expect('passwordHash' in result.user).toBe(false);
+    expect(compareMock).toHaveBeenCalledWith(
+      'valid-password',
+      'secret-argon2-hash',
+    );
+  });
+
+  it('IDN-AUT-02: prioriza identity.passwordHash pós-M1 quando providerId já contém o e-mail normalizado', async () => {
+    const user = new User(
+      {
+        name: 'Castolo',
+        email: 'castolo@thelegacy.gg',
+        username: 'castolo',
+        password: 'legacy-users-password',
+        role: UserRole.USER,
+        status: UserStatus.ACTIVE,
+      },
+      'user-1',
+    );
+    const identity = new Identity({
+      provider: AuthProvider.LOCAL,
+      providerId: 'castolo@thelegacy.gg',
+      passwordHash: '$argon2id$v=19$post-m1-hash',
+      userId: 'user-1',
+    });
+
+    findUserByEmailExecuteMock.mockResolvedValue(user);
+    findIdentityExecuteMock.mockResolvedValue(identity);
+    compareMock.mockResolvedValue(true);
+    createSessionExecuteMock.mockResolvedValue({
+      rawToken: 'refresh-raw-m1',
+      sessionId: 'sess-m1',
+      expiresAt: new Date('2026-12-20T00:00:00.000Z'),
+    });
+    createAccessTokenMock.mockReturnValue('access-jwt-m1');
+
+    const result = await useCase.execute({
+      email: 'castolo@thelegacy.gg',
+      password: 'valid-password',
+      device: 'Chrome',
+      ipAddress: '127.0.0.1',
+    });
+
+    expect(compareMock).toHaveBeenCalledWith(
+      'valid-password',
+      '$argon2id$v=19$post-m1-hash',
+    );
+    expect(result.accessToken).toBe('access-jwt-m1');
+    expect('passwordHash' in result.user).toBe(false);
   });
 });

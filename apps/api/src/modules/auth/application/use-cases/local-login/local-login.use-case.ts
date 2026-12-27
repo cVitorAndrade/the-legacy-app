@@ -38,9 +38,11 @@ export class LocalLoginUseCase {
 
     if (!identity) throw new InvalidCredentialsError();
 
+    // Regra: IDN-AUT-02 — leitura dual temporária durante a janela expand (M1) -> cutover (1B)
+    const storedPasswordHash = identity.passwordHash ?? identity.providerId;
     const isPasswordValid = await this.hashProvider.compare(
       loginLocalRequest.password,
-      identity.providerId,
+      storedPasswordHash,
     );
 
     const isActiveUser = user.status === UserStatus.ACTIVE;

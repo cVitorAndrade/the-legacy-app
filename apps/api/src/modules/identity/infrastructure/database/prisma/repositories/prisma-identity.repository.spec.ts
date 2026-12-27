@@ -24,7 +24,8 @@ describe('PrismaIdentityRepository', () => {
     id: 'identity-1',
     userId: 'user-1',
     provider: 'LOCAL',
-    providerId: 'argon2-hash',
+    providerId: 'castolo@thelegacy.gg',
+    passwordHash: '$argon2id$hash-local',
     createdAt,
     updatedAt,
   };
@@ -38,7 +39,8 @@ describe('PrismaIdentityRepository', () => {
       {
         userId: 'user-1',
         provider: AuthProvider.LOCAL,
-        providerId: 'argon2-hash',
+        providerId: 'castolo@thelegacy.gg',
+        passwordHash: '$argon2id$hash-local',
         createdAt,
         updatedAt,
       },
@@ -57,19 +59,20 @@ describe('PrismaIdentityRepository', () => {
     findUniqueMock.mockResolvedValueOnce(rawIdentity);
     const found = await repository.findByProviderAndProviderId(
       AuthProvider.LOCAL,
-      'argon2-hash',
+      'castolo@thelegacy.gg',
     );
 
     expect(findUniqueMock).toHaveBeenCalledWith({
       where: {
         provider_providerId: {
           provider: AuthProvider.LOCAL,
-          providerId: 'argon2-hash',
+          providerId: 'castolo@thelegacy.gg',
         },
       },
     });
     expect(found).toBeInstanceOf(Identity);
     expect(found?.id).toBe('identity-1');
+    expect(found?.passwordHash).toBe('$argon2id$hash-local');
 
     findUniqueMock.mockResolvedValueOnce(null);
     const notFound = await repository.findByProviderAndProviderId(
@@ -96,6 +99,7 @@ describe('PrismaIdentityRepository', () => {
     });
     expect(found).toBeInstanceOf(Identity);
     expect(found?.userId).toBe('user-1');
+    expect(found?.passwordHash).toBe('$argon2id$hash-local');
 
     findUniqueMock.mockResolvedValueOnce(null);
     const notFound = await repository.findByProviderAndUserId(
