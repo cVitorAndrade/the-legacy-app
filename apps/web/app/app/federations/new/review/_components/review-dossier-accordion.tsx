@@ -22,10 +22,7 @@ import {
 import { cn } from "@repo/ui/lib/utils";
 import { SectionCard } from "../../_shared/section-card";
 import { WIZARD_ROUTES } from "../../_shared/wizard-steps";
-import {
-  AVAILABLE_CLUBS,
-  type FederationClub,
-} from "../../setup/_components/draft-setup-types";
+import type { FederationClub } from "../../setup/_components/draft-setup-types";
 import {
   CUP_CATEGORY_LABELS,
   CUP_FORMAT_LABELS,
@@ -164,7 +161,7 @@ export function ReviewDossierAccordion({
   snapshot,
   audit,
   simulation,
-  catalogClubs = AVAILABLE_CLUBS,
+  catalogClubs = [],
 }: ReviewDossierAccordionProps) {
   const clubLookup = new Map(catalogClubs.map((club) => [club.id, club]));
   const selectedClubEntries = snapshot.step1.selectedClubIds

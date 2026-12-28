@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { MAX_OVR, MIN_OVR } from "@repo/contracts";
 import z from "zod";
 import {
   EMPTY_OPT_CATALOG,
@@ -12,6 +11,7 @@ import {
   WIZARD_ROUTES,
   WIZARD_STORAGE_KEYS,
 } from "../../_shared/wizard-steps";
+import { parseStep1SetupStorage } from "../../_shared/wizard-storage-schemas";
 import {
   selectDefaultCatalogClubIds,
   selectDefaultCatalogPlayerIds,
@@ -21,8 +21,6 @@ import { INITIAL_LEAGUES } from "../../competitions/_components/types";
 import {
   INITIAL_OVERALL_RULES,
   INITIAL_POSITION_COUNTS,
-  MAX_PLAYERS_PER_CLUB,
-  MIN_PLAYERS_PER_CLUB,
 } from "../../setup/_components/draft-setup-types";
 import {
   computeDraftSnapshotFingerprint,
@@ -51,60 +49,6 @@ import {
   type DraftSimulationResult,
 } from "./draft-types";
 import { validateDraftConfig } from "./draft-validation";
-
-const step1StorageSchema = z.object({
-  optFileName: z.string().nullable().optional(),
-  positionCounts: z
-    .object({
-      goalkeepers: z.number().int().min(1).max(MAX_PLAYERS_PER_CLUB),
-      defenders: z.number().int().min(1).max(MAX_PLAYERS_PER_CLUB),
-      midfielders: z.number().int().min(1).max(MAX_PLAYERS_PER_CLUB),
-      forwards: z.number().int().min(1).max(MAX_PLAYERS_PER_CLUB),
-    })
-    .refine(
-      (counts) => {
-        const total =
-          counts.goalkeepers +
-          counts.defenders +
-          counts.midfielders +
-          counts.forwards;
-        return total >= MIN_PLAYERS_PER_CLUB && total <= MAX_PLAYERS_PER_CLUB;
-      },
-      { message: "Total de atletas por clube fora da faixa do PES 6" },
-    )
-    .optional(),
-  selectedClubIds: z.array(z.string()).optional(),
-  selectedPlayerIds: z.array(z.string()).optional(),
-  overallRules: z
-    .array(
-      z
-        .object({
-          id: z.string().min(1),
-          range: z.object({
-            min: z.number().int().min(MIN_OVR).max(MAX_OVR),
-            max: z.number().int().min(MIN_OVR).max(MAX_OVR),
-          }),
-          quantity: z.number().int().min(1).max(MAX_PLAYERS_PER_CLUB),
-        })
-        .refine((rule) => rule.range.min <= rule.range.max, {
-          message: "Intervalo de Overall invertido",
-        }),
-    )
-    .optional(),
-  preAllocatedPlayers: z
-    .array(
-      z.object({
-        id: z.string().min(1),
-        playerId: z.string().min(1),
-        name: z.string().min(1),
-        positions: z.array(z.string()),
-        allocatedClubId: z.string().min(1),
-        allocatedAt: z.string().min(1),
-        overall: z.number().int().min(1).max(99),
-      }),
-    )
-    .optional(),
-});
 
 const step2StorageSchema = z.object({
   leagues: z
@@ -693,9 +637,8 @@ export function useDraftWizard(initialCatalog?: OptionFileCatalogResponse) {
         WIZARD_STORAGE_KEYS.step1Setup,
       );
       if (rawStep1) {
-        const parsed = step1StorageSchema.safeParse(JSON.parse(rawStep1));
-        if (parsed.success) {
-          const data = parsed.data;
+        const data = parseStep1SetupStorage(JSON.parse(rawStep1));
+        if (data) {
           if (data.optFileName !== undefined) {
             setup.optFileName = data.optFileName;
           }

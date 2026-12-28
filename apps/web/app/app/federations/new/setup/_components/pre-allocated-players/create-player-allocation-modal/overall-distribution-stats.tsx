@@ -7,12 +7,16 @@ export type OverallAllocationStatRow = {
   tier: PlayerRating;
   base: number;
   added: number;
-  max: number;
+  minRequired: number;
+  globalSurplusRemaining?: number;
 };
 
 interface OverallDistributionStatsProps {
   rows: OverallAllocationStatRow[];
   hasCustomRules?: boolean;
+  freeOverallSlotsTotal?: number;
+  freeOverallSlotsRemaining?: number;
+  hasInvalidRules?: boolean;
 }
 
 const TIER_STYLES: Record<
@@ -41,36 +45,95 @@ const TIER_STYLES: Record<
   },
 };
 
+/**
+ * Painel de progresso das Faixas de Overall no Modal de Alocação Direta (`DRF-OVR-01`, `A04-08`).
+ * Exibe cota mínima garantida (`COTA OK 2/2`), consumo legítimo de vagas livres (`3/2 (+1 livre)`)
+ * e o saldo de `Vagas livres de OVR: X/Y`, sinalizando erro apenas em violação real.
+ */
 export function OverallDistributionStats({
   rows,
   hasCustomRules = true,
+  freeOverallSlotsTotal = 0,
+  freeOverallSlotsRemaining = 0,
+  hasInvalidRules = false,
 }: OverallDistributionStatsProps) {
+  const isFreeSlotsOverflow = hasCustomRules && freeOverallSlotsRemaining < 0;
+  const isFreeSlotsExhausted = hasCustomRules && freeOverallSlotsRemaining === 0;
+
   return (
     <div className="space-y-2.5">
-      <div className="flex items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <h4 className="font-heading font-bold text-xs text-muted-foreground uppercase tracking-wider">
           Faixas de Overall
         </h4>
-        <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">
-          {hasCustomRules ? "Regras ativas" : "Sem limite por OVR"}
-        </span>
+
+        {hasCustomRules ? (
+          <span
+            className={cn(
+              "font-mono text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-sm border tabular-nums",
+              isFreeSlotsOverflow
+                ? "bg-destructive/15 border-destructive/40 text-destructive"
+                : isFreeSlotsExhausted
+                  ? "bg-quaternary/15 border-quaternary/40 text-quaternary"
+                  : "bg-secondary/10 border-secondary/30 text-secondary",
+            )}
+          >
+            Vagas livres de OVR: {Math.max(0, freeOverallSlotsRemaining)}/
+            {freeOverallSlotsTotal}
+          </span>
+        ) : (
+          <span className="font-mono text-[10px] text-muted-foreground uppercase tracking-wider">
+            Sem cotas por OVR
+          </span>
+        )}
       </div>
+
+      {hasCustomRules && isFreeSlotsExhausted && !hasInvalidRules && (
+        <p className="font-mono text-[10px] text-quaternary bg-quaternary/5 border border-quaternary/30 rounded-md px-2.5 py-1.5">
+          Vagas livres esgotadas — selecione atletas das faixas de OVR ainda
+          pendentes.
+        </p>
+      )}
+
+      {hasCustomRules && isFreeSlotsOverflow && (
+        <p
+          role="alert"
+          className="font-mono text-[10px] text-destructive bg-destructive/10 border border-destructive/40 rounded-md px-2.5 py-1.5"
+        >
+          Excede em {Math.abs(freeOverallSlotsRemaining)} vaga(s) o limite de
+          vagas livres de OVR deste clube.
+        </p>
+      )}
 
       <div className="bg-bento-card p-3.5 rounded-lg border border-border/70 space-y-3">
         {rows.map((row) => {
           const style = TIER_STYLES[row.tier];
           const total = row.base + row.added;
-          const max = Math.max(1, row.max);
-          const remaining = Math.max(0, max - total);
-          const isOverflow = total > max;
-          const displaySegments = Math.min(max, 12);
+          const minRequired = Math.max(1, row.minRequired);
+          const pendingForQuota = Math.max(0, minRequired - total);
+          const freeUsedInRule = hasCustomRules
+            ? Math.max(0, total - minRequired)
+            : 0;
+          const isQuotaMet = hasCustomRules && total >= minRequired;
+          const hasGlobalViolation =
+            row.globalSurplusRemaining !== undefined &&
+            row.globalSurplusRemaining < 0;
+          const isRealError =
+            hasInvalidRules ||
+            hasGlobalViolation ||
+            (freeUsedInRule > 0 && isFreeSlotsOverflow);
+
+          const displaySegments = Math.min(minRequired, 12);
           const scaledBase =
             row.base > 0
               ? Math.max(
                   1,
                   Math.min(
                     displaySegments,
-                    Math.round((row.base / max) * displaySegments),
+                    Math.round(
+                      (Math.min(row.base, minRequired) / minRequired) *
+                        displaySegments,
+                    ),
                   ),
                 )
               : 0;
@@ -80,10 +143,34 @@ export function OverallDistributionStats({
                   displaySegments,
                   Math.max(
                     scaledBase + (row.added > 0 ? 1 : 0),
-                    Math.round((total / max) * displaySegments),
+                    Math.round(
+                      (Math.min(total, minRequired) / minRequired) *
+                        displaySegments,
+                    ),
                   ),
                 )
               : 0;
+
+          let statusText: string | null = null;
+          let statusToneClass = "text-muted-foreground";
+          if (hasCustomRules) {
+            if (isRealError) {
+              statusText = hasInvalidRules
+                ? "Regra inválida"
+                : hasGlobalViolation
+                  ? "Sem sobra global"
+                  : "Excede vagas livres";
+              statusToneClass = "text-destructive";
+            } else if (freeUsedInRule > 0) {
+              statusText = null;
+            } else if (isQuotaMet) {
+              statusText = "COTA OK";
+              statusToneClass = "text-primary";
+            } else {
+              statusText = `Falta ${pendingForQuota}`;
+              statusToneClass = "text-muted-foreground";
+            }
+          }
 
           return (
             <div key={row.id} className="space-y-1.5">
@@ -104,7 +191,7 @@ export function OverallDistributionStats({
                     <span
                       className={cn(
                         "font-mono text-[9px] font-bold px-1.5 py-0.5 rounded-sm leading-none tabular-nums shrink-0",
-                        isOverflow
+                        isRealError
                           ? "bg-destructive/15 text-destructive"
                           : style.deltaClass,
                       )}
@@ -115,34 +202,38 @@ export function OverallDistributionStats({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0 tabular-nums">
-                  {hasCustomRules && (
+                  {statusText && (
                     <span
                       className={cn(
                         "font-mono text-[9px] font-bold uppercase tracking-wider",
-                        isOverflow
-                          ? "text-destructive"
-                          : remaining === 0
-                            ? "text-quaternary"
-                            : "text-muted-foreground",
+                        statusToneClass,
                       )}
                     >
-                      {isOverflow
-                        ? "Excede"
-                        : remaining === 0
-                          ? "Lotada"
-                          : `${remaining} ${remaining === 1 ? "livre" : "livres"}`}
+                      {statusText}
                     </span>
                   )}
                   <span
                     className={cn(
                       "font-heading text-xs font-black",
-                      isOverflow ? "text-destructive" : style.textClass,
+                      isRealError
+                        ? "text-destructive"
+                        : freeUsedInRule > 0
+                          ? "text-secondary"
+                          : isQuotaMet
+                            ? "text-primary"
+                            : style.textClass,
                     )}
                   >
                     {total}
                     <span className="text-muted-foreground font-bold text-[10px]">
-                      /{max}
+                      /{minRequired}
                     </span>
+                    {hasCustomRules && freeUsedInRule > 0 && !isRealError && (
+                      <span className="text-[10px] font-mono text-secondary ml-1">
+                        (+{freeUsedInRule}{" "}
+                        {freeUsedInRule === 1 ? "livre" : "livres"})
+                      </span>
+                    )}
                   </span>
                 </div>
               </div>
@@ -159,7 +250,7 @@ export function OverallDistributionStats({
                       className={cn(
                         "flex-1 rounded-sm transition-all motion-reduce:transition-none duration-300",
                         isActive
-                          ? isOverflow
+                          ? isRealError
                             ? "bg-destructive"
                             : isNewlySelected
                               ? cn(

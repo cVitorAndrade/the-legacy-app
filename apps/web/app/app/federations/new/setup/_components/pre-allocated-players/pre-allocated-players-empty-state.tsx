@@ -10,33 +10,15 @@ import {
 } from "@repo/ui/components/ui/empty";
 import { Link, PlusCircle } from "lucide-react";
 import { Button } from "@repo/ui/components/ui/button";
-import type {
-  FederationClub,
-  OverallDistributionRule,
-  PositionCounts,
-  PreAllocatedPlayer,
-} from "../draft-setup-types";
-import type { Player as TablePlayer } from "../player-selection-table/columns";
-import { CreatePlayerAllocationModal } from "./create-player-allocation-modal";
 
 interface PreAllocatedPlayersEmptyStateProps {
-  selectedClubs: FederationClub[];
-  selectedPlayers: TablePlayer[];
-  existingAllocations: PreAllocatedPlayer[];
-  positionCounts: PositionCounts;
-  overallRules: OverallDistributionRule[];
-  onCreateAllocations: (
-    allocations: Array<Omit<PreAllocatedPlayer, "id">>,
-  ) => void;
+  disabled?: boolean;
+  onOpenCreateModal: () => void;
 }
 
 export function PreAllocatedPlayersEmptyState({
-  selectedClubs,
-  selectedPlayers,
-  existingAllocations,
-  positionCounts,
-  overallRules,
-  onCreateAllocations,
+  disabled = false,
+  onOpenCreateModal,
 }: PreAllocatedPlayersEmptyStateProps) {
   return (
     <div className="flex items-center col-span-full justify-center">
@@ -58,23 +40,15 @@ export function PreAllocatedPlayersEmptyState({
         </EmptyHeader>
 
         <EmptyContent>
-          <CreatePlayerAllocationModal
-            selectedClubs={selectedClubs}
-            selectedPlayers={selectedPlayers}
-            existingAllocations={existingAllocations}
-            positionCounts={positionCounts}
-            overallRules={overallRules}
-            onCreateAllocations={onCreateAllocations}
+          <Button
+            type="button"
+            disabled={disabled}
+            onClick={onOpenCreateModal}
+            className="font-semibold font-heading cursor-pointer"
           >
-            <Button
-              type="button"
-              disabled={selectedClubs.length === 0 || selectedPlayers.length === 0}
-              className="font-semibold font-heading"
-            >
-              <PlusCircle className="mr-2 h-4 w-4" aria-hidden="true" />
-              Vincular jogador
-            </Button>
-          </CreatePlayerAllocationModal>
+            <PlusCircle className="mr-2 h-4 w-4" aria-hidden="true" />
+            Vincular jogador
+          </Button>
         </EmptyContent>
       </Empty>
     </div>

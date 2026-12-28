@@ -380,4 +380,38 @@ describe("FederationOptUpload (A03-08, A03-09, A03-16, A03-18)", () => {
       postMock.mock.restore();
     }
   });
+
+  it("A04-10: pede confirmação explícita antes de importar novo OPT ou voltar ao padrão quando há customizações", async () => {
+    let resetCalls = 0;
+    const view = render(
+      <FederationOptUpload
+        persistedStatus="completed"
+        persistedFileName="patch-custom.opt"
+        catalogClubsCount={16}
+        catalogPlayersCount={360}
+        hasDefaultTemplate={true}
+        hasUserCustomizations={true}
+        onResetToDefault={() => {
+          resetCalls += 1;
+        }}
+      />,
+    );
+
+    fireEvent.click(view.getByRole("button", { name: /Usar Padrão/i }));
+
+    // Ainda não executou reset antes de confirmar no diálogo
+    assert.equal(resetCalls, 0);
+    assert.ok(view.getByText(/Voltar ao catálogo padrão\?/i));
+
+    // Cancelar preserva estado
+    fireEvent.click(view.getByRole("button", { name: /Cancelar/i }));
+    assert.equal(resetCalls, 0);
+
+    // Confirmar executa reset
+    fireEvent.click(view.getByRole("button", { name: /Usar Padrão/i }));
+    fireEvent.click(
+      view.getByRole("button", { name: /Confirmar e usar padrão/i }),
+    );
+    assert.equal(resetCalls, 1);
+  });
 });

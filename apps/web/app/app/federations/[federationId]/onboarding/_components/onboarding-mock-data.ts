@@ -16,7 +16,30 @@ import {
   type Federation,
   type FederationEffectiveStatus,
 } from "../../../_components/federation-types";
-import { AVAILABLE_CLUBS } from "../../../new/setup/_components/draft-setup-types";
+import type { FederationClub } from "../../../new/setup/_components/draft-setup-types";
+
+/**
+ * Fixture local temporária usada exclusivamente pelos protótipos legados de onboarding/standings/matches
+ * (será removida nas Ondas 4C e 7C; mantida isolada fora do bundle do Wizard — A04-13).
+ */
+const AVAILABLE_CLUBS: FederationClub[] = [
+  { id: "pal", name: "Palmeiras", abbreviation: "PAL" },
+  { id: "rma", name: "Real Madrid", abbreviation: "RMA" },
+  { id: "bar", name: "Barcelona", abbreviation: "BAR" },
+  { id: "atm", name: "Atlético de Madrid", abbreviation: "ATM" },
+  { id: "mci", name: "Manchester City", abbreviation: "MCI" },
+  { id: "mun", name: "Manchester United", abbreviation: "MUN" },
+  { id: "liv", name: "Liverpool", abbreviation: "LIV" },
+  { id: "che", name: "Chelsea", abbreviation: "CHE" },
+  { id: "ars", name: "Arsenal", abbreviation: "ARS" },
+  { id: "tot", name: "Tottenham", abbreviation: "TOT" },
+  { id: "bay", name: "Bayern Munich", abbreviation: "BAY" },
+  { id: "bvb", name: "Borussia Dortmund", abbreviation: "BVB" },
+  { id: "juv", name: "Juventus", abbreviation: "JUV" },
+  { id: "int", name: "Inter Milan", abbreviation: "INT" },
+  { id: "mil", name: "AC Milan", abbreviation: "MIL" },
+  { id: "psg", name: "Paris Saint-Germain", abbreviation: "PSG" },
+];
 import type {
   CupCategory,
   CupFormat,

@@ -7,12 +7,14 @@ import { ClubSelectionDataTable } from "./data-table";
 interface ClubSelectionTableProps {
   clubs: FederationClub[];
   selectedClubIds: string[];
+  isLoading?: boolean;
   onSelectedClubIdsChange: (clubIds: string[]) => void;
 }
 
 export function ClubSelectionTable({
   clubs,
   selectedClubIds,
+  isLoading = false,
   onSelectedClubIdsChange,
 }: ClubSelectionTableProps) {
   return (
@@ -20,6 +22,7 @@ export function ClubSelectionTable({
       columns={columns}
       data={clubs}
       selectedRowIds={selectedClubIds}
+      isLoading={isLoading}
       onSelectedRowIdsChange={onSelectedClubIdsChange}
       getRowId={(row) => row.id}
     />

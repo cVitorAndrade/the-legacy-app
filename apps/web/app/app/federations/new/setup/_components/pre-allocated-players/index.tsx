@@ -32,9 +32,11 @@ import {
   Pencil,
   Plus,
   PlusCircle,
+  RotateCcw,
   Search,
   Shield,
   Trash2,
+  UserPlus,
   X,
 } from "lucide-react";
 import {
@@ -54,6 +56,8 @@ import { CreatePlayerAllocationModal } from "./create-player-allocation-modal";
 
 interface PreAllocatedPlayersProps {
   allocations: PreAllocatedPlayer[];
+  allCatalogClubs: FederationClub[];
+  allCatalogPlayers: TablePlayer[];
   selectedClubs: FederationClub[];
   selectedPlayers: TablePlayer[];
   positionCounts: PositionCounts;
@@ -64,6 +68,8 @@ interface PreAllocatedPlayersProps {
     allocation: Omit<PreAllocatedPlayer, "id">,
   ) => void;
   onRemoveAllocation: (allocationId: string) => void;
+  onReactivateClub?: (clubId: string) => void;
+  onReincludePlayerInPool?: (playerId: string) => void;
 }
 
 type ViewMode = "cards" | "grouped";
@@ -76,11 +82,14 @@ type ClubAllocationGroup = {
   clubLogoUrl?: string;
   clubAbbreviation?: string;
   isInactive: boolean;
+  canReactivateClub: boolean;
   items: PreAllocatedPlayer[];
 };
 
 export function PreAllocatedPlayers({
   allocations,
+  allCatalogClubs,
+  allCatalogPlayers,
   selectedClubs,
   selectedPlayers,
   positionCounts,
@@ -88,6 +97,8 @@ export function PreAllocatedPlayers({
   onAddAllocations,
   onUpdateAllocation,
   onRemoveAllocation,
+  onReactivateClub,
+  onReincludePlayerInPool,
 }: PreAllocatedPlayersProps) {
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingAllocation, setEditingAllocation] =
@@ -108,6 +119,39 @@ export function PreAllocatedPlayers({
     }
     return map;
   }, [selectedClubs]);
+
+  const catalogClubIds = useMemo(
+    () => new Set(allCatalogClubs.map((club) => club.id)),
+    [allCatalogClubs],
+  );
+
+  const selectedPlayersMap = useMemo(() => {
+    const map = new Map<string, TablePlayer>();
+    for (const player of selectedPlayers) {
+      map.set(player.id, player);
+    }
+    return map;
+  }, [selectedPlayers]);
+
+  const catalogPlayersMap = useMemo(() => {
+    const map = new Map<string, TablePlayer>();
+    for (const player of allCatalogPlayers) {
+      map.set(player.id, player);
+    }
+    return map;
+  }, [allCatalogPlayers]);
+
+  const duplicatePlayerIds = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const item of allocations) {
+      counts.set(item.playerId, (counts.get(item.playerId) ?? 0) + 1);
+    }
+    const dups = new Set<string>();
+    for (const [playerId, count] of counts.entries()) {
+      if (count > 1) dups.add(playerId);
+    }
+    return dups;
+  }, [allocations]);
 
   const clubFilterOptions = useMemo(() => {
     const counts = new Map<string, { id: string; name: string; count: number }>();
@@ -166,6 +210,7 @@ export function PreAllocatedPlayers({
           clubLogoUrl: club?.logoUrl,
           clubAbbreviation: club?.abbreviation,
           isInactive: !club,
+          canReactivateClub: !club && catalogClubIds.has(item.allocatedClubId),
           items: [item],
         });
       }
@@ -180,7 +225,7 @@ export function PreAllocatedPlayers({
         if (a.isInactive !== b.isInactive) return a.isInactive ? -1 : 1;
         return a.clubName.localeCompare(b.clubName);
       });
-  }, [filteredAllocations, selectedClubsMap]);
+  }, [filteredAllocations, selectedClubsMap, catalogClubIds]);
 
   const hasActiveFilter =
     searchTerm.trim().length > 0 || effectiveClubFilter !== "ALL";
@@ -213,6 +258,9 @@ export function PreAllocatedPlayers({
     setClubFilter("ALL");
   };
 
+  const canCreateAllocation =
+    selectedClubs.length > 0 && selectedPlayers.length > 0;
+
   return (
     <Card>
       <CardHeader className="p-4 flex flex-col sm:flex-row gap-4 sm:justify-between sm:items-start">
@@ -231,18 +279,16 @@ export function PreAllocatedPlayers({
             )}
           </div>
           <CardDescription className="font-medium">
-            Pule o sorteio geral para jogadores específicos. Clique em qualquer
-            vínculo para editar o clube ou o atleta, ou alterne para a visão por
-            clube quando houver muitos atletas vinculados.
+            Pule o sorteio geral para jogadores específicos. Vínculos com clubes
+            inativos ou atletas fora da base bloqueiam o avanço e podem ser
+            corrigidos em um clique abaixo.
           </CardDescription>
         </div>
 
         <div className="shrink-0">
           <Button
             type="button"
-            disabled={
-              selectedClubs.length === 0 || selectedPlayers.length === 0
-            }
+            disabled={!canCreateAllocation}
             onClick={() => handleOpenCreateModal(null)}
             className="font-semibold font-heading cursor-pointer"
           >
@@ -254,12 +300,8 @@ export function PreAllocatedPlayers({
       <CardContent className="px-4 pb-4 space-y-4">
         {allocations.length === 0 ? (
           <PreAllocatedPlayersEmptyState
-            selectedClubs={selectedClubs}
-            selectedPlayers={selectedPlayers}
-            existingAllocations={allocations}
-            positionCounts={positionCounts}
-            overallRules={overallRules}
-            onCreateAllocations={onAddAllocations}
+            disabled={!canCreateAllocation}
+            onOpenCreateModal={() => handleOpenCreateModal(null)}
           />
         ) : (
           <>
@@ -391,12 +433,38 @@ export function PreAllocatedPlayers({
                     const isClubInactive = !selectedClubsMap.has(
                       allocation.allocatedClubId,
                     );
+                    const isOutsidePool = !selectedPlayersMap.has(
+                      allocation.playerId,
+                    );
+                    const isDuplicate = duplicatePlayerIds.has(
+                      allocation.playerId,
+                    );
+                    const hasBlocker =
+                      isClubInactive || isOutsidePool || isDuplicate;
+                    const catalogPlayer = catalogPlayersMap.get(
+                      allocation.playerId,
+                    );
+                    const canReincludePlayer =
+                      isOutsidePool &&
+                      Boolean(catalogPlayer) &&
+                      Boolean(onReincludePlayerInPool);
+                    const canReactivateClub =
+                      isClubInactive &&
+                      catalogClubIds.has(allocation.allocatedClubId) &&
+                      Boolean(onReactivateClub);
+                    const displayOverall =
+                      catalogPlayer?.overall ?? allocation.overall;
+                    const displayPositions = catalogPlayer
+                      ? [catalogPlayer.position]
+                      : allocation.positions.filter(Boolean);
 
                     return (
                       <AllocatedPlayerCard.Root
                         key={allocation.id}
                         className={
-                          isClubInactive ? "border-l-quaternary" : undefined
+                          hasBlocker
+                            ? "border-destructive/45 border-l-destructive"
+                            : undefined
                         }
                       >
                         <AllocatedPlayerCard.EditTrigger
@@ -408,9 +476,9 @@ export function PreAllocatedPlayers({
                           <AllocatedPlayerCard.Info>
                             <AllocatedPlayerCard.Status
                               icon={
-                                isClubInactive ? (
+                                hasBlocker ? (
                                   <AlertTriangle
-                                    className="w-3 h-3 text-quaternary"
+                                    className="w-3 h-3 text-destructive"
                                     aria-hidden="true"
                                   />
                                 ) : (
@@ -422,7 +490,7 @@ export function PreAllocatedPlayers({
                               }
                               targetName={allocation.allocatedAt}
                               className={
-                                isClubInactive ? "text-quaternary" : undefined
+                                hasBlocker ? "text-destructive" : undefined
                               }
                             >
                               {isClubInactive
@@ -435,14 +503,97 @@ export function PreAllocatedPlayers({
                             </AllocatedPlayerCard.Name>
                           </AllocatedPlayerCard.Info>
 
-                          <AllocatedPlayerCard.Overall
-                            value={allocation.overall}
-                          />
+                          <AllocatedPlayerCard.Overall value={displayOverall} />
                         </AllocatedPlayerCard.Header>
+
+                        {/* Badges de erro bloqueante + Quick-Fixes (A04-04) */}
+                        {hasBlocker && (
+                          <div className="relative z-20 flex flex-wrap items-center gap-1.5 pt-1">
+                            {isClubInactive && (
+                              <span className="inline-flex items-center gap-1 rounded-sm border border-destructive/40 bg-destructive/15 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-destructive">
+                                <AlertTriangle
+                                  className="w-2.5 h-2.5"
+                                  aria-hidden="true"
+                                />
+                                Clube inativo
+                              </span>
+                            )}
+                            {isOutsidePool && (
+                              <span className="inline-flex items-center gap-1 rounded-sm border border-destructive/40 bg-destructive/15 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-destructive">
+                                <AlertTriangle
+                                  className="w-2.5 h-2.5"
+                                  aria-hidden="true"
+                                />
+                                Fora da base
+                              </span>
+                            )}
+                            {isDuplicate && (
+                              <span className="inline-flex items-center gap-1 rounded-sm border border-destructive/40 bg-destructive/15 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-destructive">
+                                Duplicado
+                              </span>
+                            )}
+
+                            <div className="flex flex-wrap items-center gap-1.5 w-full mt-1">
+                              {canReactivateClub && (
+                                <button
+                                  type="button"
+                                  aria-label={`Reativar clube ${allocation.allocatedAt}`}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    onReactivateClub?.(
+                                      allocation.allocatedClubId,
+                                    );
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider text-primary hover:bg-primary/20 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                >
+                                  <RotateCcw
+                                    className="w-2.5 h-2.5"
+                                    aria-hidden="true"
+                                  />
+                                  Reativar clube
+                                </button>
+                              )}
+                              {canReincludePlayer && (
+                                <button
+                                  type="button"
+                                  aria-label={`Re-incluir ${allocation.name} na base de jogadores`}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    onReincludePlayerInPool?.(
+                                      allocation.playerId,
+                                    );
+                                  }}
+                                  className="inline-flex items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider text-primary hover:bg-primary/20 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                >
+                                  <UserPlus
+                                    className="w-2.5 h-2.5"
+                                    aria-hidden="true"
+                                  />
+                                  Re-incluir na base
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                aria-label={`Remover vínculo de ${allocation.name} com ${allocation.allocatedAt}`}
+                                onClick={(event) => {
+                                  event.stopPropagation();
+                                  onRemoveAllocation(allocation.id);
+                                }}
+                                className="inline-flex items-center gap-1 rounded-sm border border-destructive/35 bg-destructive/10 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider text-destructive hover:bg-destructive/20 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                              >
+                                <Trash2
+                                  className="w-2.5 h-2.5"
+                                  aria-hidden="true"
+                                />
+                                Remover vínculo
+                              </button>
+                            </div>
+                          </div>
+                        )}
 
                         <AllocatedPlayerCard.Footer>
                           <AllocatedPlayerCard.Positions>
-                            {allocation.positions.map((pos) => (
+                            {displayPositions.map((pos) => (
                               <AllocatedPlayerCard.PositionBadge
                                 key={pos}
                                 position={pos}
@@ -520,7 +671,7 @@ export function PreAllocatedPlayers({
                   )}
               </div>
             ) : (
-              /* Visão agrupada por clube (compacta e escalável para dezenas de vínculos) */
+              /* Visão agrupada por clube */
               <div
                 className={cn(
                   "grid grid-cols-1 lg:grid-cols-2 gap-3",
@@ -535,7 +686,7 @@ export function PreAllocatedPlayers({
                     className={cn(
                       "rounded-lg border bg-bento-card overflow-hidden flex flex-col",
                       group.isInactive
-                        ? "border-quaternary/45"
+                        ? "border-destructive/50"
                         : "border-border",
                     )}
                   >
@@ -563,12 +714,12 @@ export function PreAllocatedPlayers({
                               {group.clubName}
                             </span>
                             {group.isInactive && (
-                              <span className="inline-flex items-center gap-1 font-mono text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-sm bg-quaternary/15 text-quaternary shrink-0">
+                              <span className="inline-flex items-center gap-1 font-mono text-[9px] font-bold uppercase px-1.5 py-0.5 rounded-sm bg-destructive/15 text-destructive shrink-0">
                                 <AlertTriangle
                                   className="w-2.5 h-2.5"
                                   aria-hidden="true"
                                 />
-                                Inativo
+                                Clube inativo
                               </span>
                             )}
                           </div>
@@ -581,24 +732,53 @@ export function PreAllocatedPlayers({
                         </div>
                       </div>
 
-                      {!group.isInactive && selectedPlayers.length > 0 && (
+                      {group.canReactivateClub && onReactivateClub ? (
                         <button
                           type="button"
-                          onClick={() => handleOpenCreateModal(group.clubId)}
-                          aria-label={`Adicionar vínculo para ${group.clubName}`}
-                          title={`Vincular atleta ao ${group.clubName}`}
-                          className="inline-flex items-center gap-1 px-2 py-1 rounded-sm border border-border bg-card/60 hover:border-primary/50 hover:text-primary font-heading text-[10px] font-bold uppercase tracking-wider text-muted-foreground transition-colors motion-reduce:transition-none cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          aria-label={`Reativar clube ${group.clubName}`}
+                          onClick={() => onReactivateClub(group.clubId)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-sm border border-primary/40 bg-primary/10 hover:bg-primary/20 font-heading text-[10px] font-bold uppercase tracking-wider text-primary transition-colors cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                         >
-                          <Plus className="w-3 h-3" aria-hidden="true" />
-                          Vincular
+                          <RotateCcw className="w-3 h-3" aria-hidden="true" />
+                          Reativar clube
                         </button>
+                      ) : (
+                        !group.isInactive &&
+                        selectedPlayers.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => handleOpenCreateModal(group.clubId)}
+                            aria-label={`Adicionar vínculo para ${group.clubName}`}
+                            title={`Vincular atleta ao ${group.clubName}`}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-sm border border-border bg-card/60 hover:border-primary/50 hover:text-primary font-heading text-[10px] font-bold uppercase tracking-wider text-muted-foreground transition-colors motion-reduce:transition-none cursor-pointer shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                          >
+                            <Plus className="w-3 h-3" aria-hidden="true" />
+                            Vincular
+                          </button>
+                        )
                       )}
                     </div>
 
                     <ul className="divide-y divide-border/40 max-h-64 overflow-y-auto scrollbar-thin">
                       {group.items.map((allocation) => {
-                        const primaryPos = allocation.positions[0] ?? "CF";
+                        const catalogPlayer = catalogPlayersMap.get(
+                          allocation.playerId,
+                        );
+                        const isOutsidePool = !selectedPlayersMap.has(
+                          allocation.playerId,
+                        );
+                        const canReincludePlayer =
+                          isOutsidePool &&
+                          Boolean(catalogPlayer) &&
+                          Boolean(onReincludePlayerInPool);
+                        // Regra: A04-15, T01-09 — sem fallback silencioso "CF"
+                        const primaryPos =
+                          catalogPlayer?.position ??
+                          allocation.positions[0] ??
+                          "—";
                         const posStyle = getPlayerPositionStyle(primaryPos);
+                        const displayOverall =
+                          catalogPlayer?.overall ?? allocation.overall;
 
                         return (
                           <li
@@ -628,16 +808,36 @@ export function PreAllocatedPlayers({
                               <span className="font-heading font-bold text-xs uppercase text-foreground truncate">
                                 {allocation.name}
                               </span>
+                              {isOutsidePool && (
+                                <span className="inline-flex items-center gap-0.5 rounded-sm bg-destructive/15 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-destructive shrink-0">
+                                  Fora da base
+                                </span>
+                              )}
                             </div>
 
                             <div className="flex items-center gap-2 shrink-0 relative z-20 pointer-events-none">
+                              {canReincludePlayer && (
+                                <button
+                                  type="button"
+                                  aria-label={`Re-incluir ${allocation.name} na base de jogadores`}
+                                  onClick={(event) => {
+                                    event.stopPropagation();
+                                    onReincludePlayerInPool?.(
+                                      allocation.playerId,
+                                    );
+                                  }}
+                                  className="pointer-events-auto inline-flex items-center gap-1 rounded-sm border border-primary/40 bg-primary/10 px-1.5 py-0.5 font-heading text-[9px] font-bold uppercase text-primary hover:bg-primary/20 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                                >
+                                  Re-incluir
+                                </button>
+                              )}
                               <span
                                 className={cn(
                                   "font-heading font-black text-sm tabular-nums",
-                                  getRatingTextColor(allocation.overall),
+                                  getRatingTextColor(displayOverall),
                                 )}
                               >
-                                {allocation.overall}
+                                {displayOverall}
                               </span>
                               <span
                                 aria-hidden="true"

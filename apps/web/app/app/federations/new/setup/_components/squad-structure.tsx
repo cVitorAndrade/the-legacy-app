@@ -1,6 +1,5 @@
 "use client";
 
-import { Button } from "@repo/ui/components/ui/button";
 import {
   Card,
   CardContent,
@@ -10,9 +9,11 @@ import {
   CardTitle,
 } from "@repo/ui/components/ui/card";
 import { cn } from "@repo/ui/lib/utils";
-import { Info, Minus, Plus } from "lucide-react";
+import { Info } from "lucide-react";
+import { NumberStepper } from "../../_shared/number-stepper";
 import {
   MAX_PLAYERS_PER_CLUB,
+  MIN_CLUBS_REQUIRED,
   MIN_PLAYERS_PER_CLUB,
   SQUAD_PRESETS,
   type PositionCounts,
@@ -25,9 +26,11 @@ interface SquadStructureProps {
   clubsCount: number;
   onIncrement: (position: keyof PositionCounts) => void;
   onDecrement: (position: keyof PositionCounts) => void;
+  onSetPositionCount?: (position: keyof PositionCounts, value: number) => void;
   onApplyPreset: (counts: PositionCounts) => void;
 }
 
+// Regra: A04-13 / T01-09 — exclusivamente as 12 posições canônicas binárias do PES 6
 const POSITION_CARDS: ReadonlyArray<{
   key: keyof PositionCounts;
   badge: string;
@@ -36,60 +39,42 @@ const POSITION_CARDS: ReadonlyArray<{
   borderClass: string;
   badgeBorderClass: string;
   textClass: string;
-  buttonClass: string;
-  glowClass: string;
 }> = [
   {
     key: "goalkeepers",
     badge: "GK",
     title: "Goleiros",
-    subtitle: "Mín. 2 recomendado",
+    subtitle: "GK • Mín. 2 recomendado",
     borderClass: "border-pos-goalkeeper/40",
     badgeBorderClass: "border-pos-goalkeeper/25",
     textClass: "text-pos-goalkeeper",
-    buttonClass:
-      "bg-pos-goalkeeper/20 border-pos-goalkeeper text-pos-goalkeeper hover:bg-pos-goalkeeper/40",
-    glowClass:
-      "drop-shadow-[0_0_8px_color-mix(in_srgb,var(--pos-goalkeeper)_55%,transparent)]",
   },
   {
     key: "defenders",
     badge: "DEF",
     title: "Defensores",
-    subtitle: "SW, CB, SB, WB, LB, RB",
+    subtitle: "SW, CB, SB, WB",
     borderClass: "border-pos-defender/40",
     badgeBorderClass: "border-pos-defender/25",
     textClass: "text-pos-defender",
-    buttonClass:
-      "bg-pos-defender/20 border-pos-defender text-pos-defender hover:bg-pos-defender/40",
-    glowClass:
-      "drop-shadow-[0_0_8px_color-mix(in_srgb,var(--pos-defender)_55%,transparent)]",
   },
   {
     key: "midfielders",
     badge: "MID",
     title: "Meio-campistas",
-    subtitle: "DM, CM, SM, AM, DMF, CMF, AMF",
+    subtitle: "DM, CM, SM, AM",
     borderClass: "border-pos-midfielder/40",
     badgeBorderClass: "border-pos-midfielder/25",
     textClass: "text-pos-midfielder",
-    buttonClass:
-      "bg-pos-midfielder/20 border-pos-midfielder text-pos-midfielder hover:bg-pos-midfielder/40",
-    glowClass:
-      "drop-shadow-[0_0_8px_color-mix(in_srgb,var(--pos-midfielder)_55%,transparent)]",
   },
   {
     key: "forwards",
     badge: "FWD",
     title: "Atacantes",
-    subtitle: "WF, LWF, RWF, SS, CF",
+    subtitle: "WF, SS, CF",
     borderClass: "border-pos-forward/40",
     badgeBorderClass: "border-pos-forward/25",
     textClass: "text-pos-forward",
-    buttonClass:
-      "bg-pos-forward/20 border-pos-forward text-pos-forward hover:bg-pos-forward/40",
-    glowClass:
-      "drop-shadow-[0_0_8px_color-mix(in_srgb,var(--pos-forward)_55%,transparent)]",
   },
 ];
 
@@ -98,6 +83,7 @@ export function SquadStructure({
   clubsCount,
   onIncrement,
   onDecrement,
+  onSetPositionCount,
   onApplyPreset,
 }: SquadStructureProps) {
   const totalPlayersPerClub =
@@ -106,9 +92,8 @@ export function SquadStructure({
     positionCounts.midfielders +
     positionCounts.forwards;
 
+  const hasMinClubs = clubsCount >= MIN_CLUBS_REQUIRED;
   const totalRequiredPlayers = totalPlayersPerClub * clubsCount;
-  const hasReachedMinCapacity = totalPlayersPerClub <= MIN_PLAYERS_PER_CLUB;
-  const isAtMaxCapacity = totalPlayersPerClub >= MAX_PLAYERS_PER_CLUB;
 
   return (
     <Card>
@@ -129,7 +114,8 @@ export function SquadStructure({
           <div className="text-xl font-heading font-bold text-primary flex items-baseline gap-1.5">
             {totalPlayersPerClub}
             <span className="text-xs font-medium text-muted-foreground">
-              / {MAX_PLAYERS_PER_CLUB} máx. ({totalRequiredPlayers} total)
+              / {MAX_PLAYERS_PER_CLUB} máx.
+              {hasMinClubs ? ` (${totalRequiredPlayers} total)` : ""}
             </span>
           </div>
         </div>
@@ -170,8 +156,13 @@ export function SquadStructure({
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {POSITION_CARDS.map((card) => {
             const value = positionCounts[card.key];
+            const othersTotal = totalPlayersPerClub - value;
+            const minForSector = Math.max(1, MIN_PLAYERS_PER_CLUB - othersTotal);
+            const maxForSector = Math.max(
+              minForSector,
+              MAX_PLAYERS_PER_CLUB - othersTotal,
+            );
             const totalForPosition = value * clubsCount;
-            const canDecrement = !hasReachedMinCapacity && value > 1;
 
             return (
               <div
@@ -202,49 +193,35 @@ export function SquadStructure({
                       {card.subtitle}
                     </p>
                     <p className="font-mono text-[10px] text-muted-foreground tabular-nums mt-0.5">
-                      Exige {totalForPosition} na pool ({clubsCount} clubes)
+                      {hasMinClubs
+                        ? `Exige ${totalForPosition} na pool (${clubsCount} clubes)`
+                        : "Selecione ao menos 2 clubes para calcular a pool"}
                     </p>
                   </div>
                 </div>
 
-                <div className="flex items-center gap-2.5 shrink-0">
-                  <Button
-                    type="button"
-                    aria-label={`Diminuir ${card.title.toLowerCase()}`}
+                <div className="shrink-0">
+                  <NumberStepper
+                    value={value}
+                    min={minForSector}
+                    max={maxForSector}
+                    tone="neutral"
+                    label={card.title.toLowerCase()}
+                    onChange={(nextValue) => {
+                      if (onSetPositionCount) {
+                        onSetPositionCount(card.key, nextValue);
+                      } else if (nextValue > value) {
+                        onIncrement(card.key);
+                      } else if (nextValue < value) {
+                        onDecrement(card.key);
+                      }
+                    }}
                     className={cn(
-                      "border size-7 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed",
-                      card.buttonClass,
-                    )}
-                    size="icon"
-                    disabled={!canDecrement}
-                    onClick={() => onDecrement(card.key)}
-                  >
-                    <Minus className="size-3.5" aria-hidden="true" />
-                  </Button>
-
-                  <span
-                    className={cn(
-                      "text-2xl font-heading font-black tabular-nums w-7 text-center",
+                      "w-28 h-9 bg-background/70",
+                      card.borderClass,
                       card.textClass,
-                      card.glowClass,
                     )}
-                  >
-                    {value}
-                  </span>
-
-                  <Button
-                    type="button"
-                    aria-label={`Aumentar ${card.title.toLowerCase()}`}
-                    className={cn(
-                      "border size-7 cursor-pointer transition-colors disabled:opacity-40 disabled:cursor-not-allowed",
-                      card.buttonClass,
-                    )}
-                    size="icon"
-                    disabled={isAtMaxCapacity}
-                    onClick={() => onIncrement(card.key)}
-                  >
-                    <Plus className="size-3.5" aria-hidden="true" />
-                  </Button>
+                  />
                 </div>
               </div>
             );

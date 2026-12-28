@@ -6,7 +6,7 @@ import { useDraftSetupWizard } from "./use-draft-setup-wizard";
 import { FederationOptUpload } from "./federation-opt-upload";
 import { SquadStructure } from "./squad-structure";
 import { FederationClubSelector } from "./federation-club-selector";
-import { OverallDistributionManager } from "./overal-ditribution-manager";
+import { OverallDistributionManager } from "./overall-distribution-manager";
 import { PreAllocatedPlayers } from "./pre-allocated-players";
 import { FederationPlayerSelector } from "./federation-player-selector";
 import { RealTimeValidation } from "./real-time-validation";
@@ -23,6 +23,7 @@ export function DraftSetupWizard({ initialCatalog }: DraftSetupWizardProps) {
     snapshotLoadError,
     snapshotFallbackNotice,
     retryCatalog,
+    hasUserCustomizations,
     state,
     validation,
     filterResetNonce,
@@ -31,12 +32,16 @@ export function DraftSetupWizard({ initialCatalog }: DraftSetupWizardProps) {
     resetToDefaultCatalog,
     incrementPosition,
     decrementPosition,
+    setPositionCount,
     applySquadPreset,
     setSelectedClubIds,
+    reactivateClub,
     setSelectedPlayerIds,
+    reincludePlayerInPool,
     addOverallRule,
     updateOverallRule,
     removeOverallRule,
+    removeIncompatibleOverallRules,
     addPreAllocations,
     updatePreAllocation,
     removePreAllocation,
@@ -44,6 +49,7 @@ export function DraftSetupWizard({ initialCatalog }: DraftSetupWizardProps) {
     setOverallRangeFilter,
     jumpToPlayersWithPosition,
     jumpToPlayersWithOverallRange,
+    jumpToPlayersWithFilters,
     continueToNextStep,
   } = useDraftSetupWizard(initialCatalog);
 
@@ -75,6 +81,7 @@ export function DraftSetupWizard({ initialCatalog }: DraftSetupWizardProps) {
             isLoadingCatalog={isLoadingSnapshot}
             catalogLoadError={snapshotLoadError}
             catalogFallbackNotice={snapshotFallbackNotice}
+            hasUserCustomizations={hasUserCustomizations}
             onRetryCatalog={retryCatalog}
             onStatusChange={setOptStatus}
             onCatalogLoaded={applyParsedCatalog}
@@ -88,6 +95,7 @@ export function DraftSetupWizard({ initialCatalog }: DraftSetupWizardProps) {
             clubsCount={validation.clubsCount}
             onIncrement={incrementPosition}
             onDecrement={decrementPosition}
+            onSetPositionCount={setPositionCount}
             onApplyPreset={applySquadPreset}
           />
         </div>
@@ -96,6 +104,7 @@ export function DraftSetupWizard({ initialCatalog }: DraftSetupWizardProps) {
           <FederationClubSelector
             clubs={catalog.clubs}
             selectedClubIds={state.selectedClubIds}
+            isLoading={isLoadingSnapshot}
             onSelectedClubIdsChange={setSelectedClubIds}
           />
         </div>
@@ -106,16 +115,21 @@ export function DraftSetupWizard({ initialCatalog }: DraftSetupWizardProps) {
             clubsCount={validation.clubsCount}
             totalPlayersPerClub={validation.totalPlayersPerClub}
             totalOverallSlotsPerClub={validation.totalOverallSlotsPerClub}
+            catalogOvrBounds={validation.catalogOvrBounds}
+            incompatibleOverallRuleIds={validation.incompatibleOverallRuleIds}
             selectedPlayers={selectedPlayers}
             onAddRule={addOverallRule}
             onUpdateRule={updateOverallRule}
             onRemoveRule={removeOverallRule}
+            onRemoveIncompatibleRules={removeIncompatibleOverallRules}
           />
         </div>
 
         <div id="step1-pre-allocations" className="scroll-mt-4">
           <PreAllocatedPlayers
             allocations={state.preAllocatedPlayers}
+            allCatalogClubs={catalog.clubs}
+            allCatalogPlayers={catalog.players}
             selectedClubs={selectedClubs}
             selectedPlayers={selectedPlayers}
             positionCounts={state.positionCounts}
@@ -123,6 +137,8 @@ export function DraftSetupWizard({ initialCatalog }: DraftSetupWizardProps) {
             onAddAllocations={addPreAllocations}
             onUpdateAllocation={updatePreAllocation}
             onRemoveAllocation={removePreAllocation}
+            onReactivateClub={reactivateClub}
+            onReincludePlayerInPool={reincludePlayerInPool}
           />
         </div>
 
@@ -130,7 +146,9 @@ export function DraftSetupWizard({ initialCatalog }: DraftSetupWizardProps) {
           <FederationPlayerSelector
             players={catalog.players}
             selectedPlayerIds={state.selectedPlayerIds}
+            clubsCount={validation.clubsCount}
             requiredTotalForDraft={validation.requiredTotalForDraft}
+            isLoading={isLoadingSnapshot}
             positionCategoryFilter={state.playerPositionCategoryFilter}
             overallRangeFilter={state.playerOverallFilter}
             filterResetNonce={filterResetNonce}
@@ -144,10 +162,13 @@ export function DraftSetupWizard({ initialCatalog }: DraftSetupWizardProps) {
       <div className="min-w-0">
         <RealTimeValidation
           validation={validation}
+          isLoadingSnapshot={isLoadingSnapshot}
+          snapshotLoadError={snapshotLoadError}
           activePositionFilter={state.playerPositionCategoryFilter}
           activeOverallRangeFilter={state.playerOverallFilter}
           onFilterByPosition={jumpToPlayersWithPosition}
           onFilterByOverallRange={jumpToPlayersWithOverallRange}
+          onFilterByCombined={jumpToPlayersWithFilters}
           onContinue={continueToNextStep}
         />
       </div>

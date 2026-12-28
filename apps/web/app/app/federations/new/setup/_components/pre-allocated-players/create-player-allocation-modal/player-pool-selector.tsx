@@ -1,5 +1,6 @@
 "use client";
 
+import { resolveDraftPositionCategory } from "@repo/draft-core";
 import { Input } from "@repo/ui/components/ui/input";
 import { cn } from "@repo/ui/lib/utils";
 import {
@@ -12,10 +13,9 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   getPlayerPositionStyle,
-  getPositionCategory,
   getRatingTextColor,
 } from "../../../../../../../../lib/utils";
 import type { PositionFilterCategory } from "../../draft-setup-types";
@@ -32,6 +32,13 @@ interface PlayerPoolSelectorProps {
 }
 
 type SortMode = "overall" | "name";
+
+const VIRTUAL_ROW_HEIGHT = 86;
+const VIRTUAL_ROW_GAP = 6;
+const VIRTUAL_ROW_STRIDE = VIRTUAL_ROW_HEIGHT + VIRTUAL_ROW_GAP;
+const VIRTUAL_OVERSCAN = 6;
+const DEFAULT_VIEWPORT_HEIGHT = 400;
+const SEARCH_DEBOUNCE_MS = 150;
 
 const SECTOR_PILLS: ReadonlyArray<{
   value: PositionFilterCategory;
@@ -75,6 +82,13 @@ function getPlayerInitials(name: string): string {
   return name.slice(0, 2).toUpperCase();
 }
 
+function resolveClubDisplayName(player: TablePlayer): string {
+  const fromWire = player.originalClubName?.trim();
+  if (fromWire) return fromWire;
+  const fromLegacy = player.originalClub?.trim();
+  return fromLegacy || "Sem Clube";
+}
+
 export function PlayerPoolSelector({
   players,
   selectedPlayerIds,
@@ -84,11 +98,52 @@ export function PlayerPoolSelector({
   getPlayerBlockReason,
   onTogglePlayer,
 }: PlayerPoolSelectorProps) {
-  const [searchTerm, setSearchTerm] = useState("");
+  const [searchInput, setSearchInput] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
   const [sectorFilter, setSectorFilter] =
     useState<PositionFilterCategory>("ALL");
   const [sortBy, setSortBy] = useState<SortMode>("overall");
   const [onlyCompatible, setOnlyCompatible] = useState(false);
+
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const [scrollTop, setScrollTop] = useState(0);
+  const [viewportHeight, setViewportHeight] = useState(DEFAULT_VIEWPORT_HEIGHT);
+
+  // Regra: A04-11 — debounce na busca para manter responsividade com ~5.183 atletas
+  useEffect(() => {
+    if (searchInput === "") {
+      setDebouncedSearch("");
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedSearch(searchInput);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [searchInput]);
+
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!container) return;
+
+    const updateHeight = () => {
+      const nextHeight = container.clientHeight;
+      if (nextHeight > 0) {
+        setViewportHeight(nextHeight);
+      }
+    };
+
+    updateHeight();
+
+    if (typeof ResizeObserver === "undefined") {
+      return;
+    }
+
+    const observer = new ResizeObserver(() => {
+      updateHeight();
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, []);
 
   const selectedSet = useMemo(
     () => new Set(selectedPlayerIds),
@@ -96,21 +151,23 @@ export function PlayerPoolSelector({
   );
 
   const filteredPlayers = useMemo(() => {
-    const trimmed = searchTerm.trim().toLowerCase();
+    const trimmed = debouncedSearch.trim().toLowerCase();
 
     const matched = players.filter((player) => {
+      // Regra: A04-08 — usa resolveDraftPositionCategory de @repo/draft-core (sem fallback FWD)
       if (
         sectorFilter !== "ALL" &&
-        getPositionCategory(player.position) !== sectorFilter
+        resolveDraftPositionCategory(player.position) !== sectorFilter
       ) {
         return false;
       }
 
       if (trimmed) {
+        const clubLabel = resolveClubDisplayName(player).toLowerCase();
         const matchesQuery =
           player.name.toLowerCase().includes(trimmed) ||
           player.nationality.toLowerCase().includes(trimmed) ||
-          player.originalClub.toLowerCase().includes(trimmed) ||
+          clubLabel.includes(trimmed) ||
           player.position.toLowerCase().includes(trimmed);
         if (!matchesQuery) return false;
       }
@@ -144,7 +201,7 @@ export function PlayerPoolSelector({
   }, [
     players,
     sectorFilter,
-    searchTerm,
+    debouncedSearch,
     onlyCompatible,
     hasTargetClub,
     selectedSet,
@@ -153,11 +210,32 @@ export function PlayerPoolSelector({
     sortBy,
   ]);
 
+  useEffect(() => {
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+    setScrollTop(0);
+  }, [debouncedSearch, sectorFilter, sortBy, onlyCompatible]);
+
+  // Regra: A04-11 — virtualização por janela visível mantendo DOM constante mesmo com 5.183 atletas
+  const totalCount = filteredPlayers.length;
+  const totalHeight =
+    totalCount > 0 ? totalCount * VIRTUAL_ROW_STRIDE - VIRTUAL_ROW_GAP : 0;
+  const startIndex = Math.max(
+    0,
+    Math.floor(scrollTop / VIRTUAL_ROW_STRIDE) - VIRTUAL_OVERSCAN,
+  );
+  const visibleCount =
+    Math.ceil(viewportHeight / VIRTUAL_ROW_STRIDE) + VIRTUAL_OVERSCAN * 2;
+  const endIndex = Math.min(totalCount, startIndex + visibleCount);
+  const visiblePlayers = filteredPlayers.slice(startIndex, endIndex);
+
   const hasActiveLocalFilter =
-    searchTerm.trim().length > 0 || sectorFilter !== "ALL" || onlyCompatible;
+    searchInput.trim().length > 0 || sectorFilter !== "ALL" || onlyCompatible;
 
   const handleResetFilters = () => {
-    setSearchTerm("");
+    setSearchInput("");
+    setDebouncedSearch("");
     setSectorFilter("ALL");
     setOnlyCompatible(false);
   };
@@ -198,14 +276,17 @@ export function PlayerPoolSelector({
             type="text"
             aria-label="Buscar jogador por nome, país, clube ou posição"
             placeholder="Buscar por nome, país, clube ou posição..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
+            value={searchInput}
+            onChange={(e) => setSearchInput(e.target.value)}
             className="w-full h-9 bg-bento-card border-border/60 pl-9 pr-8 text-sm font-sans text-foreground placeholder:text-muted-foreground"
           />
-          {searchTerm && (
+          {searchInput && (
             <button
               type="button"
-              onClick={() => setSearchTerm("")}
+              onClick={() => {
+                setSearchInput("");
+                setDebouncedSearch("");
+              }}
               aria-label="Limpar busca"
               className="absolute right-2 top-1/2 -translate-y-1/2 p-1 rounded text-muted-foreground hover:text-foreground cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
@@ -283,9 +364,13 @@ export function PlayerPoolSelector({
         </div>
       </div>
 
-      {/* Lista rolável */}
-      <div className="md:flex-1 overflow-y-auto h-64 md:h-auto md:min-h-0 p-2.5 scrollbar-thin">
-        {filteredPlayers.length === 0 ? (
+      {/* Lista rolável virtualizada */}
+      <div
+        ref={scrollContainerRef}
+        onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+        className="md:flex-1 overflow-y-auto h-64 md:h-auto md:min-h-0 p-2.5 scrollbar-thin"
+      >
+        {totalCount === 0 ? (
           <div className="flex flex-col items-center justify-center h-full text-muted-foreground space-y-2.5 py-8 px-4 text-center">
             <Search className="w-7 h-7" aria-hidden="true" />
             <p className="text-sm font-sans font-medium">
@@ -304,8 +389,13 @@ export function PlayerPoolSelector({
             )}
           </div>
         ) : (
-          <div className="space-y-1.5">
-            {filteredPlayers.map((player) => {
+          <div
+            className="relative w-full"
+            style={{ height: `${totalHeight}px` }}
+          >
+            {visiblePlayers.map((player, offset) => {
+              const absoluteIndex = startIndex + offset;
+              const top = absoluteIndex * VIRTUAL_ROW_STRIDE;
               const isSelected = selectedSet.has(player.id);
               const isOriginal = originalEditingPlayerId === player.id;
               const blockReason =
@@ -314,6 +404,7 @@ export function PlayerPoolSelector({
                   : null;
               const isBlocked = Boolean(blockReason);
               const positionStyle = getPlayerPositionStyle(player.position);
+              const clubLabel = resolveClubDisplayName(player);
 
               return (
                 <button
@@ -322,8 +413,15 @@ export function PlayerPoolSelector({
                   aria-pressed={isSelected}
                   title={blockReason ?? undefined}
                   onClick={() => onTogglePlayer(player.id)}
+                  style={{
+                    position: "absolute",
+                    top: `${top}px`,
+                    left: 0,
+                    right: 0,
+                    height: `${VIRTUAL_ROW_HEIGHT}px`,
+                  }}
                   className={cn(
-                    "w-full group flex items-center gap-3 py-2 px-2.5 bg-bento-card border rounded-md transition-all motion-reduce:transition-none duration-200 text-left relative overflow-hidden cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    "w-full group flex items-center gap-3 py-2 px-2.5 bg-bento-card border rounded-md transition-colors motion-reduce:transition-none duration-200 text-left overflow-hidden cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     isSelected
                       ? "border-primary/70 bg-primary/10 shadow-[inset_3px_0_0_var(--primary)]"
                       : isBlocked
@@ -331,7 +429,6 @@ export function PlayerPoolSelector({
                         : "border-border/70 hover:bg-card hover:border-border",
                   )}
                 >
-                  {/* Indicador de seleção / bloqueio à esquerda (sem sobrepor OVR) */}
                   <span
                     aria-hidden="true"
                     className={cn(
@@ -395,15 +492,15 @@ export function PlayerPoolSelector({
                             positionStyle.text,
                           )}
                         >
-                          {player.position}
+                          {player.position || "—"}
                         </span>
                         <span className="text-[11px] font-sans text-muted-foreground truncate">
-                          {player.originalClub} • {player.nationality}
+                          {clubLabel} • {player.nationality}
                         </span>
                       </span>
 
                       {blockReason && (
-                        <span className="text-[10px] font-mono font-bold text-destructive mt-1 truncate">
+                        <span className="text-[10px] font-mono font-bold text-destructive mt-0.5 truncate">
                           {blockReason}
                         </span>
                       )}

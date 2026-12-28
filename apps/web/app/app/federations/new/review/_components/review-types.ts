@@ -8,11 +8,8 @@ import {
   selectDefaultCatalogPlayerIds,
 } from "../../_shared/default-player-pool";
 import {
-  AVAILABLE_CLUBS,
   INITIAL_OVERALL_RULES,
   INITIAL_POSITION_COUNTS,
-  INITIAL_PRE_ALLOCATED_PLAYERS,
-  INITIAL_SELECTED_CLUB_IDS,
   type FederationClub,
   type OverallDistributionRule,
   type OptFileStatus,
@@ -299,47 +296,28 @@ export function createInitialReviewIdentity(
 
 export function createDefaultStep1Snapshot(
   allPlayers: readonly TablePlayer[],
-  catalogClubs?: readonly FederationClub[],
+  catalogClubs: readonly FederationClub[] = [],
   optSnapshotId?: string | null,
 ): Step1ReviewSnapshot {
-  if (catalogClubs) {
-    return {
-      optSnapshotId: optSnapshotId ?? null,
-      optStatus: "idle",
-      optFileName: null,
-      positionCounts: { ...INITIAL_POSITION_COUNTS },
-      selectedClubIds: selectDefaultCatalogClubIds(catalogClubs),
-      selectedPlayerIds: selectDefaultCatalogPlayerIds(allPlayers),
-      overallRules: INITIAL_OVERALL_RULES.map((rule) => ({
-        ...rule,
-        range: { ...rule.range },
-      })),
-      preAllocatedPlayers: [],
-    };
-  }
-
   return {
-    optSnapshotId: null,
+    optSnapshotId: optSnapshotId ?? null,
     optStatus: "idle",
     optFileName: null,
     positionCounts: { ...INITIAL_POSITION_COUNTS },
-    selectedClubIds: [...INITIAL_SELECTED_CLUB_IDS],
+    selectedClubIds: selectDefaultCatalogClubIds(catalogClubs),
     selectedPlayerIds: selectDefaultCatalogPlayerIds(allPlayers),
     overallRules: INITIAL_OVERALL_RULES.map((rule) => ({
       ...rule,
       range: { ...rule.range },
     })),
-    preAllocatedPlayers: INITIAL_PRE_ALLOCATED_PLAYERS.map((item) => ({
-      ...item,
-      positions: [...item.positions],
-    })),
+    preAllocatedPlayers: [],
   };
 }
 
 export function buildFinancesContexts(
   step1: Step1ReviewSnapshot,
   step2: Step2ReviewSnapshot,
-  catalogClubs: readonly FederationClub[] = AVAILABLE_CLUBS,
+  catalogClubs: readonly FederationClub[] = [],
 ): {
   divisions: WizardDivisionContext[];
   cups: WizardCupContext[];
@@ -438,7 +416,7 @@ export function buildOperationsContexts(
 export function buildDraftSetupContext(
   snapshot: Pick<ReviewHydratedSnapshot, "step1" | "step2" | "step3" | "step4">,
   allPlayers: readonly TablePlayer[],
-  catalogClubs: readonly FederationClub[] = AVAILABLE_CLUBS,
+  catalogClubs: readonly FederationClub[] = [],
 ): DraftSetupContext {
   const clubSet = new Set(snapshot.step1.selectedClubIds);
   const playerSet = new Set(snapshot.step1.selectedPlayerIds);

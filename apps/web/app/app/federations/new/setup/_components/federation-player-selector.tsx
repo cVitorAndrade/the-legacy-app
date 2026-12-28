@@ -8,14 +8,19 @@ import {
   CardTitle,
 } from "@repo/ui/components/ui/card";
 import { cn } from "@repo/ui/lib/utils";
-import type { PositionFilterCategory } from "./draft-setup-types";
+import {
+  MIN_CLUBS_REQUIRED,
+  type PositionFilterCategory,
+} from "./draft-setup-types";
 import type { Player } from "./player-selection-table/columns";
 import { PlayerSelectionTable } from "./player-selection-table/player-selection-table";
 
 interface FederationPlayerSelectorProps {
   players: Player[];
   selectedPlayerIds: string[];
+  clubsCount: number;
   requiredTotalForDraft: number;
+  isLoading?: boolean;
   positionCategoryFilter: PositionFilterCategory;
   overallRangeFilter: [number | undefined, number | undefined] | null;
   filterResetNonce: number;
@@ -29,7 +34,9 @@ interface FederationPlayerSelectorProps {
 export function FederationPlayerSelector({
   players,
   selectedPlayerIds,
+  clubsCount,
   requiredTotalForDraft,
+  isLoading = false,
   positionCategoryFilter,
   overallRangeFilter,
   filterResetNonce,
@@ -37,7 +44,10 @@ export function FederationPlayerSelector({
   onPositionCategoryFilterChange,
   onOverallRangeFilterChange,
 }: FederationPlayerSelectorProps) {
-  const isReady = selectedPlayerIds.length >= requiredTotalForDraft;
+  // Regra: A04-09 — estado neutro quando < 2 clubes ou durante carregamento (sem falso positivo/negativo)
+  const hasMinClubs = clubsCount >= MIN_CLUBS_REQUIRED;
+  const isReady =
+    hasMinClubs && selectedPlayerIds.length >= requiredTotalForDraft;
 
   return (
     <Card className="border-border">
@@ -55,7 +65,11 @@ export function FederationPlayerSelector({
         <div
           className={cn(
             "bg-card w-fit px-5 py-2.5 border-l-2 shrink-0 tabular-nums",
-            isReady ? "border-primary" : "border-destructive",
+            isLoading || !hasMinClubs
+              ? "border-border"
+              : isReady
+                ? "border-primary"
+                : "border-destructive",
           )}
         >
           <div className="text-[10px] font-heading font-semibold uppercase tracking-widest text-muted-foreground">
@@ -64,13 +78,32 @@ export function FederationPlayerSelector({
           <div
             className={cn(
               "text-xl font-heading font-bold flex items-baseline gap-1",
-              isReady ? "text-primary" : "text-destructive",
+              isLoading
+                ? "text-muted-foreground"
+                : !hasMinClubs
+                  ? "text-foreground"
+                  : isReady
+                    ? "text-primary"
+                    : "text-destructive",
             )}
           >
-            {selectedPlayerIds.length}{" "}
-            <span className="text-sm font-medium text-muted-foreground">
-              / mín. {requiredTotalForDraft}
-            </span>
+            {isLoading ? (
+              <>
+                —{" "}
+                <span className="text-sm font-medium text-muted-foreground">
+                  • carregando base...
+                </span>
+              </>
+            ) : (
+              <>
+                {selectedPlayerIds.length}{" "}
+                <span className="text-sm font-medium text-muted-foreground">
+                  {hasMinClubs
+                    ? `/ mín. ${requiredTotalForDraft}`
+                    : "• aguardando clubes"}
+                </span>
+              </>
+            )}
           </div>
         </div>
       </CardHeader>
@@ -78,6 +111,7 @@ export function FederationPlayerSelector({
         <PlayerSelectionTable
           players={players}
           selectedPlayerIds={selectedPlayerIds}
+          isLoading={isLoading}
           positionCategoryFilter={positionCategoryFilter}
           overallRangeFilter={overallRangeFilter}
           filterResetNonce={filterResetNonce}

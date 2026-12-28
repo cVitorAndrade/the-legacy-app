@@ -239,12 +239,13 @@ FooterLabel.displayName = "OverallDistributionRuleCard.FooterLabel";
 
 interface FooterBadgeProps extends React.HTMLAttributes<HTMLDivElement> {
   icon: React.ReactNode;
-  variant?: "default" | "error";
+  variant?: "default" | "error" | "neutral";
 }
 const FooterBadge = React.forwardRef<HTMLDivElement, FooterBadgeProps>(
   ({ className, children, icon, variant = "default", ...props }, ref) => {
     const styles = useCardContext();
     const isError = variant === "error";
+    const isNeutral = variant === "neutral";
 
     return (
       <div
@@ -253,7 +254,9 @@ const FooterBadge = React.forwardRef<HTMLDivElement, FooterBadgeProps>(
           "flex items-center gap-1 px-2 py-0.5 rounded-sm",
           isError
             ? "bg-destructive text-background"
-            : cn(styles.bg, "text-background"),
+            : isNeutral
+              ? "bg-muted text-muted-foreground border border-border"
+              : cn(styles.bg, "text-background"),
           className,
         )}
         {...props}
