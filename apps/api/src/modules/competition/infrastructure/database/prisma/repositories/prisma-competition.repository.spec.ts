@@ -147,6 +147,11 @@ describe('PrismaCompetitionRepository', () => {
           federationId: { in: ['fed-1'] },
           seasonId: { in: ['season-1'] },
         },
+        include: {
+          stages: {
+            orderBy: { order: 'asc' },
+          },
+        },
       }),
     );
   });

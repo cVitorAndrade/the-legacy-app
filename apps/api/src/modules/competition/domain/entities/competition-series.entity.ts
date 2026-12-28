@@ -1,4 +1,11 @@
-import { MAX_DIVISIONS } from '@repo/contracts';
+import {
+  COMPETITION_ACRONYM_MAX_LENGTH,
+  COMPETITION_ACRONYM_MIN_LENGTH,
+  COMPETITION_NAME_MAX_LENGTH,
+  COMPETITION_NAME_MIN_LENGTH,
+  HEX_COLOR_PATTERN,
+  MAX_DIVISIONS,
+} from '@repo/contracts';
 import { randomUUID } from 'crypto';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
 import { Replace } from 'src/utils/replace';
@@ -11,7 +18,6 @@ import {
 
 const VALID_KINDS = new Set<string>(COMPETITION_KINDS);
 const VALID_CATEGORIES = new Set<string>(CUP_CATEGORIES);
-const HEX_COLOR_PATTERN = /^#[0-9A-Fa-f]{6}$/;
 
 export interface CompetitionSeriesProps {
   federationId: string;
@@ -63,9 +69,21 @@ export class CompetitionSeries {
 
     const name = props.name.trim();
     const acronym = props.acronym.trim().toUpperCase();
-    if (name.length < 2 || acronym.length < 2) {
+    if (
+      name.length < COMPETITION_NAME_MIN_LENGTH ||
+      name.length > COMPETITION_NAME_MAX_LENGTH
+    ) {
       throw new DomainError(
-        'Nome e sigla da série de competição devem ter ao menos 2 caracteres.',
+        `O nome da série de competição deve ter entre ${COMPETITION_NAME_MIN_LENGTH} e ${COMPETITION_NAME_MAX_LENGTH} caracteres.`,
+        { code: 'INVALID_COMPETITION_SERIES' },
+      );
+    }
+    if (
+      acronym.length < COMPETITION_ACRONYM_MIN_LENGTH ||
+      acronym.length > COMPETITION_ACRONYM_MAX_LENGTH
+    ) {
+      throw new DomainError(
+        `A sigla da série de competição deve ter entre ${COMPETITION_ACRONYM_MIN_LENGTH} e ${COMPETITION_ACRONYM_MAX_LENGTH} caracteres.`,
         { code: 'INVALID_COMPETITION_SERIES' },
       );
     }
@@ -117,7 +135,7 @@ export class CompetitionSeries {
       }
     }
 
-    const color = props.color.trim() || '#9cff93';
+    const color = props.color.trim();
     if (!HEX_COLOR_PATTERN.test(color)) {
       throw new DomainError(
         'Cor da série deve ser um hexadecimal válido (#RRGGBB).',

@@ -21,7 +21,9 @@ export class ListSeasonsCompetitionsUseCase {
     for (const [seasonId, list] of bySeason.entries()) {
       result.set(
         seasonId,
-        list.map((competition) => toCompetitionSummaryDto(competition)),
+        list.map((item) =>
+          toCompetitionSummaryDto(item.competition, item.stages),
+        ),
       );
     }
     return result;

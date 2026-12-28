@@ -116,6 +116,13 @@ describe('ListUserFederationsUseCase', () => {
       divisionLevel: 1,
       clubsCount: 16,
       format: 'points',
+      matchFormat: 'round_trip',
+      totalRounds: 30,
+      promotionSlots: 0,
+      relegationSlots: 0,
+      promotionDestinationId: null,
+      relegationDestinationId: null,
+      scheduleConfig: {},
       status: 'pending',
     };
 

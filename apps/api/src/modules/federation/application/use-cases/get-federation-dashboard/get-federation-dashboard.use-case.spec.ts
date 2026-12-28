@@ -137,6 +137,13 @@ describe('GetFederationDashboardUseCase', () => {
       divisionLevel: 1,
       clubsCount: 2,
       format: 'points',
+      matchFormat: 'round_trip',
+      totalRounds: 2,
+      promotionSlots: 0,
+      relegationSlots: 0,
+      promotionDestinationId: null,
+      relegationDestinationId: null,
+      scheduleConfig: {},
       status: 'pending',
     };
     const club: ClubSummaryDto = {

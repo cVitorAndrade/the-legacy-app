@@ -17,6 +17,8 @@ export class ListSeasonCompetitionsUseCase {
       federationId,
       seasonId,
     );
-    return items.map((item) => toCompetitionSummaryDto(item.competition));
+    return items.map((item) =>
+      toCompetitionSummaryDto(item.competition, item.stages),
+    );
   }
 }

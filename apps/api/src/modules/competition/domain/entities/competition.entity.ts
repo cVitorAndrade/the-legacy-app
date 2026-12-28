@@ -1,4 +1,9 @@
 import {
+  COMPETITION_ACRONYM_MAX_LENGTH,
+  COMPETITION_ACRONYM_MIN_LENGTH,
+  COMPETITION_NAME_MAX_LENGTH,
+  COMPETITION_NAME_MIN_LENGTH,
+  HEX_COLOR_PATTERN,
   MAX_CLUBS,
   MAX_CLUBS_PER_LEAGUE,
   MAX_DIVISIONS,
@@ -23,7 +28,6 @@ const VALID_KINDS = new Set<string>(COMPETITION_KINDS);
 const VALID_CATEGORIES = new Set<string>(CUP_CATEGORIES);
 const VALID_FORMATS = new Set<string>(COMPETITION_FORMATS);
 const VALID_STATUSES = new Set<string>(COMPETITION_STATUSES);
-const HEX_COLOR_PATTERN = /^#[0-9A-Fa-f]{6}$/;
 
 export interface CompetitionProps {
   federationId: string;
@@ -90,9 +94,21 @@ export class Competition {
 
     const name = props.name.trim();
     const acronym = props.acronym.trim().toUpperCase();
-    if (name.length < 2 || acronym.length < 2) {
+    if (
+      name.length < COMPETITION_NAME_MIN_LENGTH ||
+      name.length > COMPETITION_NAME_MAX_LENGTH
+    ) {
       throw new DomainError(
-        'Nome e sigla da competição devem ter ao menos 2 caracteres.',
+        `O nome da competição deve ter entre ${COMPETITION_NAME_MIN_LENGTH} e ${COMPETITION_NAME_MAX_LENGTH} caracteres.`,
+        { code: 'INVALID_COMPETITION' },
+      );
+    }
+    if (
+      acronym.length < COMPETITION_ACRONYM_MIN_LENGTH ||
+      acronym.length > COMPETITION_ACRONYM_MAX_LENGTH
+    ) {
+      throw new DomainError(
+        `A sigla da competição deve ter entre ${COMPETITION_ACRONYM_MIN_LENGTH} e ${COMPETITION_ACRONYM_MAX_LENGTH} caracteres.`,
         { code: 'INVALID_COMPETITION' },
       );
     }
@@ -181,7 +197,7 @@ export class Competition {
       }
     }
 
-    const color = props.color.trim() || '#9cff93';
+    const color = props.color.trim();
     if (!HEX_COLOR_PATTERN.test(color)) {
       throw new DomainError(
         'A cor da competição deve ser um hexadecimal válido (#RRGGBB).',
@@ -192,8 +208,9 @@ export class Competition {
     // Regra: CMP-ZON-01 — zero playoffs de acesso/permanência (somente movimentação direta)
     const promotionSlots = props.promotionSlots ?? 0;
     const relegationSlots = props.relegationSlots ?? 0;
-    const promotionDestinationId = props.promotionDestinationId ?? null;
-    const relegationDestinationId = props.relegationDestinationId ?? null;
+    const promotionDestinationId = props.promotionDestinationId?.trim() || null;
+    const relegationDestinationId =
+      props.relegationDestinationId?.trim() || null;
 
     if (
       !Number.isInteger(promotionSlots) ||
@@ -203,6 +220,17 @@ export class Competition {
     ) {
       throw new DomainError(
         'Vagas de acesso e rebaixamento devem ser inteiros maiores ou iguais a zero.',
+        { code: 'INVALID_COMPETITION' },
+      );
+    }
+
+    const resolvedId = id ?? randomUUID();
+    if (
+      promotionDestinationId === resolvedId ||
+      relegationDestinationId === resolvedId
+    ) {
+      throw new DomainError(
+        'Uma competição não pode apontar para si mesma como destino de acesso ou rebaixamento.',
         { code: 'INVALID_COMPETITION' },
       );
     }
@@ -245,7 +273,7 @@ export class Competition {
     }
 
     const now = props.createdAt ?? new Date();
-    this._id = id ?? randomUUID();
+    this._id = resolvedId;
     this.props = {
       federationId: props.federationId.trim(),
       seasonId: props.seasonId.trim(),

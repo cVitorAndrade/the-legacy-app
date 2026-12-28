@@ -45,6 +45,7 @@ import {
   applyPercentHalfUp,
   applyPercentHalfUpNumber,
   calculateAverageOverall,
+  calculateCupStage1TotalRounds,
   calculateLeagueMatchesPerClub,
   calculateLeagueTotalRounds,
   calculateStartingElevenAverageOverall,
@@ -71,7 +72,9 @@ import {
   getPositionTrainingBaseCycles,
   hasCupSemifinals,
   isCenterBackRoleCode,
+  isStrictUtcIsoDateTime,
   isValidBasisPoints,
+  isValidIanaTimezone,
   isValidOptPlayerId,
   moveClubBetweenDivisions,
   normalizePes6Position,
@@ -84,7 +87,11 @@ import {
   resolvePes6PositionCategory,
   roundOverallDecimal,
   syncPyramidWithSelectedClubs,
+  validateCompetitionsDag,
+  validateContinuousOverallTiers,
   validateDivisionPyramid,
+  validatePointsScoring,
+  validateTiebreakers,
 } from "./index";
 
 describe("@repo/contracts — Constantes e Enums Canônicos (ADR 0008)", () => {
@@ -806,6 +813,195 @@ describe("@repo/contracts — Competições e Pirâmide de Divisões", () => {
       validateDivisionPyramid([["c1", "c2"]], ["c1", "c2", "c3"]).violations.includes(
         "ORPHAN_OR_UNKNOWN_CLUB",
       ),
+    );
+  });
+
+  it("PLT-TIM-01: valida fuso horário IANA e timestamp ISO-8601 UTC estrito com verificação de calendário", () => {
+    assert.equal(isValidIanaTimezone("America/Sao_Paulo"), true);
+    assert.equal(isValidIanaTimezone("UTC"), true);
+    assert.equal(isValidIanaTimezone("Europe/Lisbon"), true);
+    assert.equal(isValidIanaTimezone(" America/Sao_Paulo"), false);
+    assert.equal(isValidIanaTimezone("Mars/Olympus"), false);
+    assert.equal(isValidIanaTimezone(""), false);
+    assert.equal(isValidIanaTimezone("A".repeat(65)), false);
+
+    assert.equal(isStrictUtcIsoDateTime("2026-12-27T20:00Z"), true);
+    assert.equal(isStrictUtcIsoDateTime("2026-12-27T20:00:00Z"), true);
+    assert.equal(isStrictUtcIsoDateTime("2026-12-27T20:00:00.123Z"), true);
+    assert.equal(isStrictUtcIsoDateTime("2026-12-27T20:00"), false);
+    assert.equal(isStrictUtcIsoDateTime("2026-12-27T20:00:00-03:00"), false);
+    assert.equal(isStrictUtcIsoDateTime("2026-02-30T10:00:00Z"), false);
+    assert.equal(isStrictUtcIsoDateTime("2026-13-01T10:00:00Z"), false);
+    assert.equal(isStrictUtcIsoDateTime("not-a-date"), false);
+  });
+
+  it("CMP-FMT-01 / CMP-CAL-02: calcula total de rodadas da Stage 1 em copas e retorna null em knockout direto", () => {
+    assert.equal(
+      calculateCupStage1TotalRounds({
+        cupFormat: "knockout",
+        initialStageSlots: 16,
+      }),
+      null,
+    );
+    assert.equal(
+      calculateCupStage1TotalRounds({
+        cupFormat: "groups_knockout",
+        initialStageSlots: 16,
+        groupsCount: 4,
+        groupStageMatchFormat: "round_trip",
+      }),
+      6,
+    );
+    assert.equal(
+      calculateCupStage1TotalRounds({
+        cupFormat: "groups_knockout",
+        initialStageSlots: 14,
+        groupsCount: 4,
+        groupStageMatchFormat: "single",
+      }),
+      3,
+    );
+    assert.equal(
+      calculateCupStage1TotalRounds({
+        cupFormat: "league_knockout",
+        initialStageSlots: 8,
+        groupStageMatchFormat: "single",
+      }),
+      7,
+    );
+    assert.equal(
+      calculateCupStage1TotalRounds({
+        cupFormat: "league_knockout",
+        initialStageSlots: 3,
+      }),
+      null,
+    );
+  });
+
+  it("CMP-PTS-01: valida pontuação 0..10 (win > draw >= loss, win >= 1) e critérios canônicos com draw último", () => {
+    assert.deepEqual(validatePointsScoring(3, 1, 0), { valid: true });
+    assert.deepEqual(validatePointsScoring(1, 0, 0), { valid: true });
+    assert.deepEqual(validatePointsScoring(10, 5, 5), { valid: true });
+    assert.deepEqual(validatePointsScoring(0, 0, 0), {
+      valid: false,
+      reason: "WIN_MUST_BE_POSITIVE",
+    });
+    assert.deepEqual(validatePointsScoring(3, 3, 0), {
+      valid: false,
+      reason: "INVALID_ORDER",
+    });
+    assert.deepEqual(validatePointsScoring(3, 1, 2), {
+      valid: false,
+      reason: "INVALID_ORDER",
+    });
+    assert.deepEqual(validatePointsScoring(-1, 0, 0), {
+      valid: false,
+      reason: "OUT_OF_RANGE",
+    });
+    assert.deepEqual(validatePointsScoring(11, 1, 0), {
+      valid: false,
+      reason: "OUT_OF_RANGE",
+    });
+
+    assert.equal(validateTiebreakers(["wins", "goal_diff", "goals_for", "draw"]).valid, true);
+    assert.deepEqual(validateTiebreakers(["draw"]), {
+      valid: false,
+      reason: "TOO_FEW",
+    });
+    assert.deepEqual(validateTiebreakers(["wins", "goals_pro", "draw"]), {
+      valid: false,
+      reason: "INVALID_ID",
+    });
+    assert.deepEqual(validateTiebreakers(["wins", "wins", "draw"]), {
+      valid: false,
+      reason: "DUPLICATE_ID",
+    });
+    assert.deepEqual(validateTiebreakers(["draw", "wins"]), {
+      valid: false,
+      reason: "DRAW_MUST_BE_LAST",
+    });
+    assert.deepEqual(validateTiebreakers(["wins", "goal_diff"]), {
+      valid: false,
+      reason: "DRAW_MUST_BE_LAST",
+    });
+  });
+
+  it("CMP-QLF-02: valida grafo DAG de competições bloqueando auto-referência e ciclos de tamanho 2 e 3", () => {
+    assert.deepEqual(
+      validateCompetitionsDag([
+        { id: "liga-a", dependencies: [] },
+        { id: "copa", dependencies: ["liga-a"] },
+        { id: "supercopa", dependencies: ["liga-a", "copa"] },
+      ]),
+      { valid: true, cycle: null },
+    );
+
+    const selfCycle = validateCompetitionsDag([
+      { id: "copa", dependencies: ["copa"] },
+    ]);
+    assert.equal(selfCycle.valid, false);
+    assert.deepEqual(selfCycle.cycle, ["copa", "copa"]);
+
+    const pairCycle = validateCompetitionsDag([
+      { id: "copa-a", dependencies: ["copa-b"] },
+      { id: "copa-b", dependencies: ["copa-a"] },
+    ]);
+    assert.equal(pairCycle.valid, false);
+    assert.deepEqual(pairCycle.cycle, ["copa-a", "copa-b", "copa-a"]);
+
+    const triCycle = validateCompetitionsDag([
+      { id: "a", dependencies: ["b"] },
+      { id: "b", dependencies: ["c"] },
+      { id: "c", dependencies: ["a"] },
+    ]);
+    assert.equal(triCycle.valid, false);
+    assert.deepEqual(triCycle.cycle, ["a", "b", "c", "a"]);
+  });
+
+  it("FIN-SAL-01 / SQD-OVR-01: valida faixas contínuas de OVR sobre 1..99 rejeitando buracos, sobreposição e limites fora da faixa", () => {
+    assert.deepEqual(
+      validateContinuousOverallTiers([
+        { minOverall: 90, maxOverall: 99 },
+        { minOverall: 75, maxOverall: 89 },
+        { minOverall: 1, maxOverall: 74 },
+      ]),
+      { valid: true },
+    );
+    assert.deepEqual(validateContinuousOverallTiers([]), {
+      valid: false,
+      reason: "EMPTY",
+    });
+    assert.deepEqual(
+      validateContinuousOverallTiers([
+        { minOverall: 60, maxOverall: 99 },
+      ]),
+      { valid: false, reason: "GAP" },
+    );
+    assert.deepEqual(
+      validateContinuousOverallTiers([
+        { minOverall: 1, maxOverall: 80 },
+        { minOverall: 80, maxOverall: 99 },
+      ]),
+      { valid: false, reason: "OVERLAP" },
+    );
+    assert.deepEqual(
+      validateContinuousOverallTiers([
+        { minOverall: 1, maxOverall: 79 },
+        { minOverall: 81, maxOverall: 99 },
+      ]),
+      { valid: false, reason: "GAP" },
+    );
+    assert.deepEqual(
+      validateContinuousOverallTiers([
+        { minOverall: 0, maxOverall: 99 },
+      ]),
+      { valid: false, reason: "INVALID_BOUNDS" },
+    );
+    assert.deepEqual(
+      validateContinuousOverallTiers([
+        { minOverall: 90, maxOverall: 80 },
+      ]),
+      { valid: false, reason: "INVALID_BOUNDS" },
     );
   });
 });
