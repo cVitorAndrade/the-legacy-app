@@ -6,6 +6,7 @@ import { CreateSeasonUseCase } from './application/use-cases/create-season/creat
 import { FindActiveSeasonByFederationUseCase } from './application/use-cases/find-active-season-by-federation/find-active-season-by-federation.use-case';
 import { FindActiveSeasonsByFederationsUseCase } from './application/use-cases/find-active-seasons-by-federations/find-active-seasons-by-federations.use-case';
 import { ListFederationSeasonsUseCase } from './application/use-cases/list-federation-seasons/list-federation-seasons.use-case';
+import { UpdateSeasonConfigsUseCase } from './application/use-cases/update-season-configs/update-season-configs.use-case';
 
 @Module({
   imports: [DatabaseModule],
@@ -15,6 +16,7 @@ import { ListFederationSeasonsUseCase } from './application/use-cases/list-feder
       useClass: PrismaSeasonRepository,
     },
     CreateSeasonUseCase,
+    UpdateSeasonConfigsUseCase,
     FindActiveSeasonByFederationUseCase,
     FindActiveSeasonsByFederationsUseCase,
     ListFederationSeasonsUseCase,
@@ -22,6 +24,7 @@ import { ListFederationSeasonsUseCase } from './application/use-cases/list-feder
   exports: [
     SeasonRepository,
     CreateSeasonUseCase,
+    UpdateSeasonConfigsUseCase,
     FindActiveSeasonByFederationUseCase,
     FindActiveSeasonsByFederationsUseCase,
     ListFederationSeasonsUseCase,

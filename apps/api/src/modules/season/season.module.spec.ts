@@ -2,6 +2,7 @@ import { Global, Module } from '@nestjs/common';
 import { Test } from '@nestjs/testing';
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
 import { EnvConfig } from 'src/shared/infrastructure/env/protocols/env-config.protocol';
+import { UpdateSeasonConfigsUseCase } from './application/use-cases/update-season-configs/update-season-configs.use-case';
 import { SeasonModule } from './season.module';
 import { SeasonRepository } from './domain/repositories/season.repository';
 import { PrismaSeasonRepository } from './infrastructure/database/prisma/repositories/prisma-season.repository';
@@ -43,6 +44,9 @@ describe('SeasonModule', () => {
 
     expect(moduleRef.get(SeasonRepository)).toBeInstanceOf(
       PrismaSeasonRepository,
+    );
+    expect(moduleRef.get(UpdateSeasonConfigsUseCase)).toBeInstanceOf(
+      UpdateSeasonConfigsUseCase,
     );
     await moduleRef.close();
   });

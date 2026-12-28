@@ -21,7 +21,31 @@ const FORBIDDEN_OBJECT_KEYS = new Set([
 ]);
 
 export function isSafeRecordKey(key: string): boolean {
-  return key.trim().length > 0 && !FORBIDDEN_OBJECT_KEYS.has(key);
+  const trimmed = key.trim();
+  return (
+    trimmed.length > 0 &&
+    !FORBIDDEN_OBJECT_KEYS.has(key) &&
+    !FORBIDDEN_OBJECT_KEYS.has(trimmed)
+  );
+}
+
+export function IsSafeIdentifier(validationOptions?: ValidationOptions) {
+  return function (object: object, propertyName: string) {
+    registerDecorator({
+      name: 'isSafeIdentifier',
+      target: object.constructor,
+      propertyName,
+      options: validationOptions,
+      validator: {
+        validate(value: unknown): boolean {
+          return typeof value === 'string' && isSafeRecordKey(value);
+        },
+        defaultMessage(args?: ValidationArguments): string {
+          return `${args?.property ?? 'Identificador'} não pode ser vazio nem usar chaves reservadas (__proto__, constructor, prototype).`;
+        },
+      },
+    });
+  };
 }
 
 /**

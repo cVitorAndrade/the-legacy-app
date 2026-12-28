@@ -56,13 +56,31 @@ describe('FederationController & MeFederationsController', () => {
       manifestFingerprint: 'HASH',
     } as unknown as DeployFederationRequestDto;
 
-    const deployed = await fedController.deploy(deployBody, user, '127.0.0.1');
+    const deployed = await fedController.deploy(
+      deployBody,
+      user,
+      '127.0.0.1',
+      'deploy-idem-key-01',
+    );
     expect(deployed).toEqual({ receipt: { federationId: 'fed-1' } });
     expect(deployExecute).toHaveBeenCalledWith(
       expect.objectContaining({
         ownerUserId: 'user-1',
         ipAddress: '127.0.0.1',
+        idempotencyKey: 'deploy-idem-key-01',
       }),
+    );
+
+    // A11-06: POST /federations/deploy protegido com @Throttle dedicado (limit 5 / 60s)
+    const deployHandler = Object.getOwnPropertyDescriptor(
+      FederationController.prototype,
+      'deploy',
+    )?.value as (...args: unknown[]) => unknown;
+    expect(Reflect.getMetadata('THROTTLER:LIMITdefault', deployHandler)).toBe(
+      5,
+    );
+    expect(Reflect.getMetadata('THROTTLER:TTLdefault', deployHandler)).toBe(
+      60_000,
     );
 
     getDashboardExecute.mockResolvedValueOnce({ federation: { id: 'fed-1' } });

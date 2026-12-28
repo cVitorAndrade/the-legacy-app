@@ -21,6 +21,12 @@ describe('pes6-salary.policy (FIN-SAL-01)', () => {
           maxOverall: 99,
           salaryPerRound: '300000',
         },
+        {
+          id: 'custom-2',
+          minOverall: 1,
+          maxOverall: 84,
+          salaryPerRound: 15_000,
+        },
       ],
     });
     expect(custom).toEqual([
@@ -30,10 +36,16 @@ describe('pes6-salary.policy (FIN-SAL-01)', () => {
         maxOverall: 99,
         salaryPerRound: 300_000n,
       },
+      {
+        id: 'custom-2',
+        minOverall: 1,
+        maxOverall: 84,
+        salaryPerRound: 15_000n,
+      },
     ]);
   });
 
-  it('FIN-SAL-01: resolve salário por rodada respeitando limites exatos de OVR e fallback', () => {
+  it('FIN-SAL-01 / SQD-OVR-01: resolve salário por rodada na escala completa 1..99 sem piso fixo 40/60', () => {
     expect(
       resolveSharedSalaryPerRoundByOverall(90, DEFAULT_SHARED_OVR_SALARY_TIERS)
         .salaryPerRound,
@@ -47,7 +59,13 @@ describe('pes6-salary.policy (FIN-SAL-01)', () => {
         .salaryPerRound,
     ).toBe(90_000n);
     expect(
-      resolveSharedSalaryPerRoundByOverall(55, DEFAULT_SHARED_OVR_SALARY_TIERS)
+      resolveSharedSalaryPerRoundByOverall(55, DEFAULT_SHARED_OVR_SALARY_TIERS),
+    ).toEqual({
+      salaryPerRound: 20_000n,
+      tierLabel: 'OVR 1–74',
+    });
+    expect(
+      resolveSharedSalaryPerRoundByOverall(15, DEFAULT_SHARED_OVR_SALARY_TIERS)
         .salaryPerRound,
     ).toBe(20_000n);
     expect(resolveSharedSalaryPerRoundByOverall(75, []).salaryPerRound).toBe(

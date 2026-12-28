@@ -120,9 +120,9 @@ async function runSeed(): Promise<void> {
         slug: 'copa-elitaria-x1',
         seasonName: 'Split 01 — 2026',
         description:
-          'Circuito competitivo com times originais do PES 6 Vanilla, playoffs eliminatórios e moderação dedicada.',
+          'Circuito competitivo com times originais do PES 6 Vanilla, Mata-Mata Final e comissão dedicada.',
         visibility: 'public' as const,
-        launchMode: 'active_season' as const,
+        launchMode: 'open_registrations' as const,
         clubAssignmentMode: 'admin_assign' as const,
         clubsSlice: clubPool.slice(0, 6),
         budget: 50_000_000,

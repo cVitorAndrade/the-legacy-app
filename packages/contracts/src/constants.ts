@@ -43,11 +43,13 @@ export const MAX_TIMEZONE_LENGTH = 64;
 export const CURRENCY_SYMBOL_MIN_LENGTH = 1;
 export const CURRENCY_SYMBOL_MAX_LENGTH = 10;
 
-// Regra: PLT-TEN-01 / limites de borda HTTP no Deploy (A11-05)
+// Regra: PLT-TEN-01 / limites de borda HTTP no Deploy (A11-05, A11-06)
 export const MAX_DEPLOY_SELECTED_PLAYERS = 5_000;
 export const MAX_DEPLOY_OVERALL_RULES = 20;
 export const MAX_QUALIFICATION_RULES_PER_CUP = 20;
 export const MAX_TRANSFER_WINDOWS = 20;
+export const MIN_IDEMPOTENCY_KEY_LENGTH = 4;
+export const MAX_IDEMPOTENCY_KEY_LENGTH = 160;
 
 // Regra: MAT-RPT-01, MAT-PRZ-01, MAT-WO-01, MAT-DIS-01
 export const MIN_AUTO_APPROVAL_HOURS = 1;

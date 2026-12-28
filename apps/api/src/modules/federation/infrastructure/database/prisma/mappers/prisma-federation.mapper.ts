@@ -12,9 +12,11 @@ import { Federation } from 'src/modules/federation/domain/entities/federation.en
 import {
   CLUB_ASSIGNMENT_MODES,
   CLUB_BINDING_ORIGINS,
+  CLUB_DRAW_MODES,
   ClubAssignmentMode,
   ClubAssignmentPolicy,
   ClubBindingOrigin,
+  ClubDrawMode,
   FEDERATION_INVITE_KINDS,
   FEDERATION_MEMBER_STATUSES,
   FEDERATION_PLAN_TIERS,
@@ -34,6 +36,7 @@ const VALID_VISIBILITIES = new Set<string>(FEDERATION_VISIBILITIES);
 const VALID_STATUSES = new Set<string>(FEDERATION_STATUSES);
 const VALID_PLANS = new Set<string>(FEDERATION_PLAN_TIERS);
 const VALID_MODES = new Set<string>(CLUB_ASSIGNMENT_MODES);
+const VALID_DRAW_MODES = new Set<string>(CLUB_DRAW_MODES);
 const VALID_ROLES = new Set<string>(Object.values(FederationMemberRole));
 const VALID_MEMBER_STATUSES = new Set<string>(FEDERATION_MEMBER_STATUSES);
 const VALID_ORIGINS = new Set<string>(CLUB_BINDING_ORIGINS);
@@ -80,6 +83,11 @@ function parseClubAssignmentPolicy(
       ? (obj.mode as ClubAssignmentMode)
       : fallbackMode;
 
+  const drawMode =
+    typeof obj.drawMode === 'string' && VALID_DRAW_MODES.has(obj.drawMode)
+      ? (obj.drawMode as ClubDrawMode)
+      : undefined;
+
   return {
     mode,
     allowPreferenceList: Boolean(obj.allowPreferenceList),
@@ -89,6 +97,7 @@ function parseClubAssignmentPolicy(
     allowSpectatorOrAdminWithoutClub: Boolean(
       obj.allowSpectatorOrAdminWithoutClub,
     ),
+    ...(drawMode !== undefined ? { drawMode } : {}),
   };
 }
 

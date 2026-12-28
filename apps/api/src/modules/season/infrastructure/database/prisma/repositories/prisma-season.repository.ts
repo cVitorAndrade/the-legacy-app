@@ -1,7 +1,12 @@
 import { Injectable } from '@nestjs/common';
+import { Prisma } from '@repo/database';
 import { SeasonConflictError } from 'src/modules/season/application/errors/season-conflict.error';
 import { Season } from 'src/modules/season/domain/entities/season.entity';
-import { SeasonRepository } from 'src/modules/season/domain/repositories/season.repository';
+import {
+  SeasonRepository,
+  UpdateSeasonConfigsInput,
+} from 'src/modules/season/domain/repositories/season.repository';
+import { DomainError } from 'src/shared/domain/errors/domain.error';
 import { selectActiveOrDraftSeason } from 'src/shared/domain/federation/federation-visibility.policy';
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
 import { PrismaSeasonMapper } from '../mappers/prisma-season.mapper';
@@ -28,6 +33,35 @@ export class PrismaSeasonRepository implements SeasonRepository {
         throw new SeasonConflictError();
       }
       throw error;
+    }
+  }
+
+  // Regra: PLT-TEN-01, A11-05 — atualização atômica dos JSONBs canônicos da temporada escopada por federationId
+  async updateConfigs(input: UpdateSeasonConfigsInput): Promise<void> {
+    const result = await this.prismaService.season.updateMany({
+      where: {
+        id: input.id,
+        federationId: input.federationId,
+      },
+      data: {
+        setupConfig: input.setupConfig as Prisma.InputJsonValue,
+        financesConfig: input.financesConfig as Prisma.InputJsonValue,
+        operationsConfig: input.operationsConfig as Prisma.InputJsonValue,
+        draftConfig: input.draftConfig as Prisma.InputJsonValue,
+        manifestSnapshot:
+          input.manifestSnapshot === null
+            ? Prisma.DbNull
+            : (input.manifestSnapshot as Prisma.InputJsonValue),
+        manifestFingerprint: input.manifestFingerprint,
+        updatedAt: input.updatedAt,
+      },
+    });
+
+    if (result.count !== 1) {
+      throw new DomainError(
+        'Temporada não encontrada nesta federação para atualização de configurações.',
+        { code: 'INVALID_SEASON' },
+      );
     }
   }
 

@@ -123,6 +123,7 @@ import {
   IsCanonicalTiebreakers,
   IsIanaTimezone,
   IsOptionalNonNull,
+  IsSafeIdentifier,
   IsTrimmedNotEmpty,
   IsUniqueStringArray,
   SatisfiesConstraint,
@@ -454,7 +455,7 @@ export class DeployScheduleConfigDto {
  * Zero playoffs de acesso/descenso, clubIds explícito, Mata-Mata Final tipado.
  */
 export class DeployLeagueDto {
-  @IsTrimmedNotEmpty()
+  @IsSafeIdentifier()
   @MaxLength(64)
   id!: string;
 
@@ -633,7 +634,7 @@ export class DeployCupQualificationRuleDto {
  * Regra: CMP-FMT-01, CMP-QLF-01/02/03, CMP-PTS-01 (A06)
  */
 export class DeployCupDto {
-  @IsTrimmedNotEmpty()
+  @IsSafeIdentifier()
   @MaxLength(64)
   id!: string;
 
@@ -1018,9 +1019,11 @@ export class DeployFederationRequestDto {
   )
   draft!: DeployDraftDto;
 
-  @IsTrimmedNotEmpty()
+  // Regra: A11-06 — opcional no cliente; o servidor sempre calcula SHA-256 canônico e manifestSnapshot autoritativo
+  @IsOptional()
+  @IsString()
   @MaxLength(64)
-  manifestFingerprint!: string;
+  manifestFingerprint?: string | null;
 
   @IsOptional()
   @IsObject()

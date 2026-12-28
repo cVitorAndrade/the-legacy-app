@@ -1277,6 +1277,12 @@ describe('Federation HTTP DTOs (com ValidationPipe global real)', () => {
     expect(isSafeRecordKey('constructor')).toBe(false);
     expect(isSafeRecordKey('prototype')).toBe(false);
     expect(isSafeRecordKey('   ')).toBe(false);
+    expect(isSafeRecordKey('__proto__')).toBe(false);
+    expect(isSafeRecordKey(' __proto__ ')).toBe(false);
+    expect(isSafeRecordKey('constructor')).toBe(false);
+    expect(isSafeRecordKey(' constructor ')).toBe(false);
+    expect(isSafeRecordKey('prototype')).toBe(false);
+    expect(isSafeRecordKey(' prototype ')).toBe(false);
     expect(isSafeRecordKey('league-serie-a')).toBe(true);
     // 2) Validador @IsMonetaryIntRecord quando acionado diretamente sem o strip do ValidationPipe
     const directFinances = Object.assign(
@@ -1318,5 +1324,29 @@ describe('Federation HTTP DTOs (com ValidationPipe global real)', () => {
     expect(errBody.message).toContain(
       'matchBonusOverridesByCompetition["cup-nacional"].winBonusAmount',
     );
+  });
+
+  it('A11-06: aceita payload válido omitindo manifestFingerprint (servidor é autoridade do SHA-256) e rejeita string > 64 chars', async () => {
+    const withoutFingerprint = buildValidDeployPayload() as Record<
+      string,
+      unknown
+    >;
+    delete withoutFingerprint['manifestFingerprint'];
+    const parsed: unknown = await validationPipe.transform(withoutFingerprint, {
+      type: 'body',
+      metatype: DeployFederationRequestDto,
+    });
+    expect(parsed).toBeInstanceOf(DeployFederationRequestDto);
+
+    const tooLong = {
+      ...buildValidDeployPayload(),
+      manifestFingerprint: 'a'.repeat(65),
+    };
+    await expect(
+      validationPipe.transform(tooLong, {
+        type: 'body',
+        metatype: DeployFederationRequestDto,
+      }),
+    ).rejects.toBeInstanceOf(BadRequestException);
   });
 });

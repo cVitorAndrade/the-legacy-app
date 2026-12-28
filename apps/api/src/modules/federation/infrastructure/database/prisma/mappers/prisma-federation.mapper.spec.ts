@@ -57,6 +57,36 @@ describe('PrismaFederationMapper', () => {
     expect(fedDomain.timezone).toBe('America/Manaus');
     expect(fedDomain.baseOptPlatform).toBe('pc_raw');
 
+    // FED-MEM-05 / A11-10: preserva drawMode no round-trip de clubAssignmentPolicy
+    const clubDrawPolicy = {
+      mode: 'club_draw' as const,
+      allowPreferenceList: false,
+      hidePreDrawnRoster: false,
+      respectDivisionsOnDraw: true,
+      allowWaitlistWhenFull: true,
+      allowSpectatorOrAdminWithoutClub: true,
+      drawMode: 'division_pots' as const,
+    };
+    const drawFed = new Federation(
+      {
+        ownerId: 'user-1',
+        name: 'Liga Sorteio',
+        slug: 'liga-sorteio',
+        visibility: 'public',
+        status: 'open',
+        clubAssignmentMode: 'club_draw',
+        clubAssignmentPolicy: clubDrawPolicy,
+        createdAt: now,
+        updatedAt: now,
+      },
+      'fed-draw-1',
+    );
+    const drawFedDomain = PrismaFederationMapper.toFederationDomain({
+      ...PrismaFederationMapper.toFederationPersistence(drawFed),
+      baseOptContainerMeta: null,
+    } as unknown as PrismaFederation);
+    expect(drawFedDomain.clubAssignmentPolicy).toEqual(clubDrawPolicy);
+
     const member = new FederationMember(
       {
         federationId: 'fed-1',

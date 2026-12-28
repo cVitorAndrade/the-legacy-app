@@ -1,3 +1,4 @@
+import { MAX_OVR, MIN_OVR } from '@repo/contracts';
 import { JsonObject } from 'src/shared/domain/types/json.type';
 
 export interface SharedOvrSalaryTier {
@@ -7,6 +8,7 @@ export interface SharedOvrSalaryTier {
   salaryPerRound: bigint;
 }
 
+// Regra: FIN-SAL-01, SQD-OVR-01 (Premissa #10, T01-11) — cobertura contínua 1..99 sem piso fixo 40/60
 export const DEFAULT_SHARED_OVR_SALARY_TIERS: readonly SharedOvrSalaryTier[] = [
   {
     id: 'ovr-tier-1',
@@ -22,7 +24,7 @@ export const DEFAULT_SHARED_OVR_SALARY_TIERS: readonly SharedOvrSalaryTier[] = [
   },
   { id: 'ovr-tier-3', minOverall: 80, maxOverall: 84, salaryPerRound: 90_000n },
   { id: 'ovr-tier-4', minOverall: 75, maxOverall: 79, salaryPerRound: 45_000n },
-  { id: 'ovr-tier-5', minOverall: 60, maxOverall: 74, salaryPerRound: 20_000n },
+  { id: 'ovr-tier-5', minOverall: 1, maxOverall: 74, salaryPerRound: 20_000n },
 ];
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -78,8 +80,20 @@ export function parseSharedOvrSalaryTiers(
   for (let index = 0; index < rawTiers.length; index += 1) {
     const item = rawTiers[index];
     if (!isRecord(item)) continue;
-    const minOverall = readSafeInt(item, 'minOverall', 60, 40, 99);
-    const maxOverall = readSafeInt(item, 'maxOverall', 99, minOverall, 99);
+    const minOverall = readSafeInt(
+      item,
+      'minOverall',
+      MIN_OVR,
+      MIN_OVR,
+      MAX_OVR,
+    );
+    const maxOverall = readSafeInt(
+      item,
+      'maxOverall',
+      MAX_OVR,
+      minOverall,
+      MAX_OVR,
+    );
     const salaryPerRound = readNonNegativeBigInt(
       item,
       'salaryPerRound',

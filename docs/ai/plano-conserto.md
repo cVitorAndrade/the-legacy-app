@@ -86,7 +86,7 @@ _\* `7D` é um checkpoint puramente operacional (zero código novo — apenas pr
 | #06  | **`2B`**   |  O2  | Migração M4 + Option File (`.opt` em `worker_threads`, IDOR, `growthType`, fidelidade) & `Player`       |    M4    | **`SIM`**  | `concluido` |
 | #07  | **`3A`**   |  O3  | Migração M5 (Federação/Competições/Zero Playoffs/`balance_cap_adjustment`) & `@repo/draft-core`         |    M5    | **`SIM`**  | `concluido` |
 | #08  | **`3B-1`** |  O3  | Backend DTOs estritos, `CompetitionStageCompiler` & `ProvisionSeasonCompetitionsUseCase` (DAG/UTC)      |    —     | **`SIM`**  | `concluido` |
-| #09  | **`3B-2`** |  O3  | Backend `DeployFederationUseCase` (UUIDs, `DRF-FIN-01`/`VIA-02`, IDOR OPT, `Idempotency-Key`, SHA256)   |    —     | **`SIM`**  | `pendente`  |
+| #09  | **`3B-2`** |  O3  | Backend `DeployFederationUseCase` (UUIDs, `DRF-FIN-01`/`VIA-02`, IDOR OPT, `Idempotency-Key`, SHA256)   |    —     | **`SIM`**  | `concluido` |
 | #10  | **`3C-1`** |  O3  | Frontend Wizard: `wizard-storage-schemas.ts` unificado, `WizardStepHeader` & Passo 01 (`setup`)         |    —     | **`SIM`**  | `pendente`  |
 | #11  | **`3C-2`** |  O3  | Frontend Wizard: Passo 02 (`competitions` — Ligas `CMP-DIV-01`, Copas `2..140`/DAG, Calendário/TZ)      |    —     |   `NÃO`    | `pendente`  |
 | #12  | **`3D-1`** |  O3  | Frontend Wizard: Passo 03 (`finances` — OVR `1..99`, Tabela OVR opcional, `DRF-FIN-01`, Prêmios)        |    —     | **`SIM`**  | `pendente`  |
