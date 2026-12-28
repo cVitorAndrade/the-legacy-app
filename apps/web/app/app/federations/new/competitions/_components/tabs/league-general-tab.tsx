@@ -1,16 +1,27 @@
 "use client";
 
+import Link from "next/link";
 import {
   ArrowLeftRight,
   ArrowRight,
-  CalendarDays,
-  Cpu,
+  Flag,
+  Info,
   ListOrdered,
+  Medal,
   Scale,
   SlidersHorizontal,
   Swords,
   ToggleLeft,
 } from "lucide-react";
+import {
+  COMPETITION_ACRONYM_MAX_LENGTH,
+  COMPETITION_ACRONYM_MIN_LENGTH,
+  COMPETITION_NAME_MAX_LENGTH,
+  COMPETITION_NAME_MIN_LENGTH,
+  POINTS_KNOCKOUT_MIN_CLUBS,
+  POINTS_KNOCKOUT_QUALIFIER_OPTIONS,
+  type EditableDivisionClubBounds,
+} from "@repo/contracts";
 import { Input } from "@repo/ui/components/ui/input";
 import { Label } from "@repo/ui/components/ui/label";
 import {
@@ -21,8 +32,9 @@ import {
   SelectValue,
 } from "@repo/ui/components/ui/select";
 import { cn } from "@repo/ui/lib/utils";
+import { WIZARD_ROUTES } from "../../../_shared/wizard-steps";
 import { calculateTotalRounds } from "../competition-validation";
-import type { KnockoutLegs, LeagueConfig } from "../types";
+import type { KnockoutLegs, KnockoutTiebreak, LeagueConfig } from "../types";
 import { CompetitionColorPicker } from "../shared/competition-color-picker";
 import { NumberStepper } from "../../../_shared/number-stepper";
 import { PointsScoringFields } from "../shared/points-scoring-fields";
@@ -36,16 +48,24 @@ import { ToggleSettingRow } from "../../../_shared/toggle-setting-row";
 
 interface LeagueGeneralTabProps {
   league: LeagueConfig;
+  totalDivisions: number;
+  editableClubBounds: EditableDivisionClubBounds;
   canRemove: boolean;
+  impactedByRemoval: readonly string[];
   onUpdate: (patch: Partial<LeagueConfig>) => void;
   onRemove: () => void;
 }
 
-const PLAYOFF_QUALIFIER_OPTIONS = [2, 4, 8, 16] as const;
+function formatRoundsLabel(rounds: number): string {
+  return rounds === 1 ? "1 rodada" : `${rounds} rodadas`;
+}
 
 export function LeagueGeneralTab({
   league,
+  totalDivisions,
+  editableClubBounds,
   canRemove,
+  impactedByRemoval,
   onUpdate,
   onRemove,
 }: LeagueGeneralTabProps) {
@@ -57,9 +77,25 @@ export function LeagueGeneralTab({
 
   const trimmedNameLength = league.name.trim().length;
   const trimmedAcronymLength = league.acronym.trim().length;
-  const isNameInvalid = trimmedNameLength < 2 || trimmedNameLength > 60;
+  const isNameInvalid =
+    trimmedNameLength < COMPETITION_NAME_MIN_LENGTH ||
+    trimmedNameLength > COMPETITION_NAME_MAX_LENGTH;
   const isAcronymInvalid =
-    trimmedAcronymLength < 2 || trimmedAcronymLength > 10;
+    trimmedAcronymLength < COMPETITION_ACRONYM_MIN_LENGTH ||
+    trimmedAcronymLength > COMPETITION_ACRONYM_MAX_LENGTH;
+
+  const isSingleDivision = totalDivisions <= 1;
+  const canUsePointsKnockout = league.clubsCount >= POINTS_KNOCKOUT_MIN_CLUBS;
+  const availableKnockoutQualifiers = POINTS_KNOCKOUT_QUALIFIER_OPTIONS.filter(
+    (count) => count <= league.clubsCount,
+  );
+  // Regra: CMP-FMT-01 (A05-06) — quando há 2 classificados (Final Direta), apenas knockoutFinalLegs define ida/volta
+  const hasTwoLeggedKnockout =
+    league.knockoutQualifiers === 2
+      ? league.knockoutFinalLegs === "two_legs"
+      : league.knockoutLegs === "two_legs" ||
+        league.knockoutFinalLegs === "two_legs";
+  const hasKnockoutSemifinals = league.knockoutQualifiers >= 4;
 
   return (
     <div className="flex flex-col gap-5 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 duration-200">
@@ -79,7 +115,7 @@ export function LeagueGeneralTab({
             <Input
               id={`${league.id}-name`}
               value={league.name}
-              maxLength={60}
+              maxLength={COMPETITION_NAME_MAX_LENGTH}
               onChange={(e) => onUpdate({ name: e.target.value })}
               placeholder="Ex.: Série A Elite"
               aria-invalid={isNameInvalid}
@@ -98,7 +134,8 @@ export function LeagueGeneralTab({
                 role="alert"
                 className="text-[11px] font-medium text-destructive"
               >
-                Informe de 2 a 60 caracteres para o nome da liga.
+                Informe de {COMPETITION_NAME_MIN_LENGTH} a{" "}
+                {COMPETITION_NAME_MAX_LENGTH} caracteres para o nome da liga.
               </p>
             )}
           </div>
@@ -113,7 +150,7 @@ export function LeagueGeneralTab({
             <Input
               id={`${league.id}-acronym`}
               value={league.acronym}
-              maxLength={10}
+              maxLength={COMPETITION_ACRONYM_MAX_LENGTH}
               onChange={(e) =>
                 onUpdate({ acronym: e.target.value.toUpperCase() })
               }
@@ -134,7 +171,8 @@ export function LeagueGeneralTab({
                 role="alert"
                 className="text-[11px] font-medium text-destructive"
               >
-                Informe uma sigla com 2 a 10 caracteres.
+                Informe uma sigla com {COMPETITION_ACRONYM_MIN_LENGTH} a{" "}
+                {COMPETITION_ACRONYM_MAX_LENGTH} caracteres.
               </p>
             )}
           </div>
@@ -142,21 +180,47 @@ export function LeagueGeneralTab({
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-end">
           <div className="flex flex-col gap-2">
-            <Label
-              htmlFor={`${league.id}-clubs-count`}
-              className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
-            >
-              Quantidade de Clubes Participantes
-            </Label>
-            <NumberStepper
-              id={`${league.id}-clubs-count`}
-              label="Quantidade de clubes"
-              value={league.clubsCount}
-              onChange={(clubsCount) => onUpdate({ clubsCount })}
-              min={4}
-              max={32}
-              tone="primary"
-            />
+            {isSingleDivision || !editableClubBounds.editable ? (
+              <>
+                <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">
+                  Quantidade de Clubes Participantes
+                </span>
+                <div className="flex items-center justify-between gap-3 h-10 px-3.5 rounded-md border border-border/60 bg-card/60">
+                  <span className="font-heading text-sm font-black text-primary tabular-nums">
+                    {league.clubsCount} clubes (espelho do Passo 01)
+                  </span>
+                  <Link
+                    href={WIZARD_ROUTES.setup}
+                    className="text-[10px] font-heading font-bold uppercase tracking-wider text-muted-foreground hover:text-primary underline underline-offset-2 shrink-0"
+                  >
+                    Alterar no Passo 01
+                  </Link>
+                </div>
+              </>
+            ) : (
+              <>
+                <Label
+                  htmlFor={`${league.id}-clubs-count`}
+                  className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
+                >
+                  Quantidade de Clubes Participantes
+                </Label>
+                <NumberStepper
+                  id={`${league.id}-clubs-count`}
+                  label="Quantidade de clubes da divisão"
+                  value={league.clubsCount}
+                  onChange={(clubsCount) => onUpdate({ clubsCount })}
+                  min={editableClubBounds.min}
+                  max={editableClubBounds.max}
+                  tone="primary"
+                />
+                <p className="text-[11px] text-muted-foreground tabular-nums">
+                  Limites desta divisão: {editableClubBounds.min} a{" "}
+                  {editableClubBounds.max} clubes (rebalanceia a fila contínua
+                  automaticamente).
+                </p>
+              </>
+            )}
           </div>
 
           <div className="flex items-center justify-between gap-3 h-10 px-3.5 rounded-md border border-border/50 bg-card/50">
@@ -165,8 +229,9 @@ export function LeagueGeneralTab({
             </span>
             <div className="flex items-center gap-2">
               <span className="font-heading text-xs font-bold text-foreground tabular-nums">
-                {activeRounds} rodadas
-                {league.leagueFormat === "points_knockout" && " + mata-mata"}
+                {formatRoundsLabel(activeRounds)}
+                {league.leagueFormat === "points_knockout" &&
+                  " + Mata-Mata Final"}
               </span>
               {isOddClubs && (
                 <span className="text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-sm bg-quaternary/15 text-quaternary border border-quaternary/30">
@@ -187,7 +252,7 @@ export function LeagueGeneralTab({
 
       <SectionCard
         title="Formato de Disputa"
-        description="Escolha o sistema competitivo da liga, turnos, pontuação e geração do calendário."
+        description="Escolha o sistema competitivo da liga, turnos, pontuação e regras do Mata-Mata Final."
         icon={<Scale className="w-4 h-4" />}
       >
         <SelectableOptionGroup
@@ -206,96 +271,175 @@ export function LeagueGeneralTab({
 
           <SelectableOptionCard
             selected={league.leagueFormat === "points_knockout"}
+            disabled={!canUsePointsKnockout}
+            lockedHint={
+              !canUsePointsKnockout
+                ? `Exige ao menos ${POINTS_KNOCKOUT_MIN_CLUBS} clubes na divisão.`
+                : undefined
+            }
             onSelect={() => onUpdate({ leagueFormat: "points_knockout" })}
             icon={<Swords className="w-5 h-5" />}
-            title="Pontos Corridos + Mata-mata"
-            description="Fase classificatória em pontos corridos seguida por mata-mata eliminatório entre os melhores colocados."
+            title="Pontos Corridos + Mata-Mata Final"
+            description="1ª fase em pontos corridos seguida por Mata-Mata Final com chaveamento fixo por campanha (1º × Nº)."
             footerLabel="Decisão"
-            footerBadge={`Top ${league.playoffQualifiers} no Mata-mata`}
+            footerBadge={`Top ${league.knockoutQualifiers} no Mata-Mata`}
           />
         </SelectableOptionGroup>
 
         {league.leagueFormat === "points_knockout" && (
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pl-4 border-l-2 border-primary/30 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-1 duration-150">
-            <div className="flex flex-col gap-2">
-              <Label
-                htmlFor={`${league.id}-playoff-qualifiers`}
-                className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
-              >
-                Classificados ao Mata-mata
-              </Label>
-              <Select
-                value={String(league.playoffQualifiers)}
-                onValueChange={(val) =>
-                  onUpdate({ playoffQualifiers: Number.parseInt(val, 10) })
-                }
-              >
-                <SelectTrigger
-                  id={`${league.id}-playoff-qualifiers`}
-                  className="h-10 bg-background border-primary/40 text-foreground"
+          <div className="space-y-4 pl-4 border-l-2 border-primary/30 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-1 duration-150">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[10px] font-bold text-primary uppercase tracking-widest">
+                Regras da 2ª Fase (Mata-Mata Final)
+              </span>
+              <span className="text-[11px] text-muted-foreground">
+                Chaveamento fixo por campanha (1º × {league.knockoutQualifiers}º
+                — melhor campanha decide em casa)
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+              <div className="flex flex-col gap-2">
+                <Label
+                  htmlFor={`${league.id}-knockout-qualifiers`}
+                  className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
                 >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  {PLAYOFF_QUALIFIER_OPTIONS.map((count) => (
-                    <SelectItem key={count} value={String(count)}>
-                      Top {count} clubes
+                  Classificados ao Mata-Mata
+                </Label>
+                <Select
+                  value={String(league.knockoutQualifiers)}
+                  onValueChange={(val) =>
+                    onUpdate({ knockoutQualifiers: Number.parseInt(val, 10) })
+                  }
+                >
+                  <SelectTrigger
+                    id={`${league.id}-knockout-qualifiers`}
+                    className="h-10 bg-background border-primary/40 text-foreground"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {availableKnockoutQualifiers.map((count) => (
+                      <SelectItem key={count} value={String(count)}>
+                        Top {count} clubes
+                        {count === league.clubsCount ? " (todos)" : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              {league.knockoutQualifiers > 2 && (
+                <div className="flex flex-col gap-2">
+                  <Label
+                    htmlFor={`${league.id}-knockout-legs`}
+                    className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
+                  >
+                    Fases Eliminatórias
+                  </Label>
+                  <Select
+                    value={league.knockoutLegs}
+                    onValueChange={(val) =>
+                      onUpdate({ knockoutLegs: val as KnockoutLegs })
+                    }
+                  >
+                    <SelectTrigger
+                      id={`${league.id}-knockout-legs`}
+                      className="h-10 bg-background border-border text-foreground"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="two_legs">Ida e Volta</SelectItem>
+                      <SelectItem value="single_leg">Jogo Único</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+              )}
+
+              <div className="flex flex-col gap-2">
+                <Label
+                  htmlFor={`${league.id}-knockout-final-legs`}
+                  className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
+                >
+                  Grande Final
+                </Label>
+                <Select
+                  value={league.knockoutFinalLegs}
+                  onValueChange={(val) =>
+                    onUpdate({ knockoutFinalLegs: val as KnockoutLegs })
+                  }
+                >
+                  <SelectTrigger
+                    id={`${league.id}-knockout-final-legs`}
+                    className="h-10 bg-background border-border text-foreground"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="single_leg">Final Única</SelectItem>
+                    <SelectItem value="two_legs">Ida e Volta</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <Label
+                  htmlFor={`${league.id}-knockout-tiebreak`}
+                  className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
+                >
+                  Desempate no Mata-Mata
+                </Label>
+                <Select
+                  value={league.knockoutTiebreak}
+                  onValueChange={(val) =>
+                    onUpdate({ knockoutTiebreak: val as KnockoutTiebreak })
+                  }
+                >
+                  <SelectTrigger
+                    id={`${league.id}-knockout-tiebreak`}
+                    className="h-10 bg-background border-border text-foreground"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="extra_time_penalties">
+                      Prorrogação + Pênaltis
                     </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                    <SelectItem value="penalties_direct">
+                      Pênaltis Direto
+                    </SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
             </div>
 
-            <div className="flex flex-col gap-2">
-              <Label
-                htmlFor={`${league.id}-playoff-legs`}
-                className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
-              >
-                Fases Eliminatórias
-              </Label>
-              <Select
-                value={league.playoffLegs}
-                onValueChange={(val) =>
-                  onUpdate({ playoffLegs: val as KnockoutLegs })
-                }
-              >
-                <SelectTrigger
-                  id={`${league.id}-playoff-legs`}
-                  className="h-10 bg-background border-border text-foreground"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="two_legs">Ida e Volta</SelectItem>
-                  <SelectItem value="single_leg">Jogo Único</SelectItem>
-                </SelectContent>
-              </Select>
-            </div>
+            <div className="flex flex-col gap-3">
+              {hasTwoLeggedKnockout && (
+                <ToggleSettingRow
+                  id={`${league.id}-knockout-away-goals`}
+                  title="Regra de Gol Fora (Away Goals)"
+                  description="Gols marcados como visitante desempatam confrontos de ida e volta no Mata-Mata Final."
+                  icon={<Flag className="size-5" />}
+                  checked={league.knockoutAwayGoalsRule}
+                  onCheckedChange={(knockoutAwayGoalsRule) =>
+                    onUpdate({ knockoutAwayGoalsRule })
+                  }
+                />
+              )}
 
-            <div className="flex flex-col gap-2">
-              <Label
-                htmlFor={`${league.id}-playoff-final-legs`}
-                className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
-              >
-                Grande Final
-              </Label>
-              <Select
-                value={league.playoffFinalLegs}
-                onValueChange={(val) =>
-                  onUpdate({ playoffFinalLegs: val as KnockoutLegs })
-                }
-              >
-                <SelectTrigger
-                  id={`${league.id}-playoff-final-legs`}
-                  className="h-10 bg-background border-border text-foreground"
-                >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="single_leg">Final Única</SelectItem>
-                  <SelectItem value="two_legs">Ida e Volta</SelectItem>
-                </SelectContent>
-              </Select>
+              {hasKnockoutSemifinals && (
+                <ToggleSettingRow
+                  id={`${league.id}-knockout-third-place`}
+                  title="Disputa de 3º Lugar"
+                  description="Os perdedores das semifinais disputam a 3ª colocação do Mata-Mata Final."
+                  icon={<Medal className="size-5" />}
+                  checked={league.knockoutThirdPlaceMatch}
+                  onCheckedChange={(knockoutThirdPlaceMatch) =>
+                    onUpdate({ knockoutThirdPlaceMatch })
+                  }
+                />
+              )}
             </div>
           </div>
         )}
@@ -312,7 +456,7 @@ export function LeagueGeneralTab({
             title="Turno Único (Ida)"
             description="As equipes se enfrentam apenas uma vez no campeonato. Cada clube faz metade dos jogos em casa e metade fora."
             footerLabel="Volume de Jogos"
-            footerBadge={`1x • ${singleRounds} rodadas`}
+            footerBadge={`1x • ${formatRoundsLabel(singleRounds)}`}
           />
 
           <SelectableOptionCard
@@ -322,7 +466,7 @@ export function LeagueGeneralTab({
             title="Turno e Returno (Ida e Volta)"
             description="Formato clássico. As equipes se enfrentam duas vezes na temporada, com um jogo como mandante e outro visitante."
             footerLabel="Volume de Jogos"
-            footerBadge={`2x • ${roundTripRounds} rodadas`}
+            footerBadge={`2x • ${formatRoundsLabel(roundTripRounds)}`}
           />
         </SelectableOptionGroup>
 
@@ -334,45 +478,31 @@ export function LeagueGeneralTab({
           onChange={(patch) => onUpdate(patch)}
         />
 
+        {/* Regra: CMP-CAL-01 (A05-11) — grade automática no Deploy, sem modo manual de confrontos */}
         <div className="flex flex-col gap-3 pt-2 border-t border-border/40">
-          <SelectableOptionGroup
-            id={`${league.id}-calendar-mode-label`}
-            label="Geração do Calendário"
-          >
-            <SelectableOptionCard
-              selected={league.calendarMode === "auto"}
-              onSelect={() => onUpdate({ calendarMode: "auto" })}
-              icon={<Cpu className="w-5 h-5" />}
-              title="Automático"
-              description="O sistema sorteia e distribui todos os confrontos entre as rodadas automaticamente."
-            />
+          <ToggleSettingRow
+            id={`${league.id}-alternate-home`}
+            title="Alternar Mando de Campo"
+            description="Evita que um mesmo clube jogue rodadas consecutivas como mandante sempre que possível na grade gerada."
+            icon={<ToggleLeft className="size-5" />}
+            checked={league.alternateHomeAway}
+            onCheckedChange={(alternateHomeAway) =>
+              onUpdate({ alternateHomeAway })
+            }
+          />
 
-            <SelectableOptionCard
-              selected={league.calendarMode === "manual"}
-              onSelect={() => onUpdate({ calendarMode: "manual" })}
-              icon={<CalendarDays className="w-5 h-5" />}
-              title="Manual"
-              description="O organizador monta cada rodada manualmente, definindo confronto a confronto."
+          <div className="flex items-start gap-2.5 rounded-md border border-border/50 bg-card/30 px-3 py-2.5 text-xs text-muted-foreground">
+            <Info
+              aria-hidden="true"
+              className="w-4 h-4 text-primary shrink-0 mt-0.5"
             />
-          </SelectableOptionGroup>
-
-          {league.calendarMode === "auto" && (
-            <div className="flex flex-col gap-3 mt-1 pl-3 border-l-2 border-primary/30 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-1 duration-150">
-              <span className="text-[10px] font-bold text-primary uppercase tracking-widest">
-                Opções do calendário automático
-              </span>
-              <ToggleSettingRow
-                id={`${league.id}-alternate-home`}
-                title="Alternar Mando de Campo"
-                description="Evita que um mesmo clube jogue rodadas consecutivas como mandante sempre que possível."
-                icon={<ToggleLeft className="size-5" />}
-                checked={league.alternateHomeAway}
-                onCheckedChange={(alternateHomeAway) =>
-                  onUpdate({ alternateHomeAway })
-                }
-              />
-            </div>
-          )}
+            <span>
+              A tabela completa de confrontos, rodadas e mandos de campo é
+              gerada automaticamente no Deploy para preservar integridade da
+              competição. O controle de datas e abertura de rodadas fica na aba{" "}
+              <strong className="text-foreground">Calendário</strong>.
+            </span>
+          </div>
         </div>
       </SectionCard>
 
@@ -380,7 +510,8 @@ export function LeagueGeneralTab({
         <RemoveCompetitionDialog
           triggerLabel="Remover esta liga"
           title={`Remover ${league.name.trim() || `${league.divisionLevel}ª Divisão`}?`}
-          description="Todas as configurações de formato, desempate, zonas e prazos desta divisão serão descartadas e as divisões restantes serão reorganizadas."
+          description="Os clubes desta divisão serão absorvidos automaticamente pelas divisões restantes (conservando todos os clubes do Passo 01) e os destinos adjacentes serão religados."
+          impactedItems={impactedByRemoval}
           onConfirm={onRemove}
         />
       )}

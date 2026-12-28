@@ -77,96 +77,8 @@ import {
   type ReviewIdentityConfig,
   type ReviewSectionId,
 } from "./review-types";
+import { parseStep2CompetitionsStorage } from "../../_shared/wizard-storage-schemas";
 import { validateReviewAudit } from "./review-validation";
-
-const tiebreakerCriterionSchema = z.object({
-  id: z.string().min(1),
-  title: z.string(),
-  description: z.string(),
-});
-
-const scheduleSettingsSchema = z.object({
-  startTrigger: z.enum(["date", "after_round", "after_competition", "manual"]),
-  startDateTime: z.string(),
-  startReferenceCompetitionId: z.string(),
-  startAfterRound: z.number().int(),
-  roundDateModel: z.enum(["manual", "fixed", "recurrent", "none"]),
-  roundDurationDays: z.number().int().min(1),
-  roundOpeningWeekday: z.string(),
-  autoOpenNextRound: z.boolean(),
-});
-
-const leagueConfigSchema = scheduleSettingsSchema.extend({
-  id: z.string().min(1),
-  name: z.string(),
-  acronym: z.string(),
-  divisionLevel: z.number().int().min(1),
-  clubsCount: z.number().int().min(2),
-  color: z.string(),
-  leagueFormat: z.enum(["points", "points_knockout"]),
-  format: z.enum(["single", "round_trip"]),
-  playoffQualifiers: z.number().int().min(0),
-  playoffLegs: z.enum(["single_leg", "two_legs"]),
-  playoffFinalLegs: z.enum(["single_leg", "two_legs"]),
-  pointsWin: z.number().int(),
-  pointsDraw: z.number().int(),
-  pointsLoss: z.number().int(),
-  calendarMode: z.enum(["auto", "manual"]),
-  alternateHomeAway: z.boolean(),
-  tiebreakers: z.array(tiebreakerCriterionSchema),
-  promotionSlots: z.number().int().min(0),
-  promotionDestinationId: z.string(),
-  relegationSlots: z.number().int().min(0),
-  relegationDestinationId: z.string(),
-  promotionPlayoffSlots: z.number().int().min(0),
-  promotionPlayoffTarget: z.string(),
-  relegationPlayoffSlots: z.number().int().min(0),
-});
-
-const cupQualificationRuleSchema = z.object({
-  id: z.string().min(1),
-  sourceType: z.enum([
-    "league_positions",
-    "league_all",
-    "cup_champion",
-    "all_federation",
-    "manual_invite",
-  ]),
-  sourceCompetitionId: z.string(),
-  positionFrom: z.number().int().min(1),
-  slotsCount: z.number().int().min(1),
-  entryStage: z.enum(["initial", "knockout_bye"]),
-});
-
-const cupConfigSchema = scheduleSettingsSchema.extend({
-  id: z.string().min(1),
-  name: z.string(),
-  acronym: z.string(),
-  category: z.enum(["main", "secondary", "supercup", "special"]),
-  color: z.string(),
-  totalSlots: z.number().int().min(2),
-  cupFormat: z.enum(["knockout", "groups_knockout", "league_knockout"]),
-  groupsCount: z.number().int().min(1),
-  advancePerGroup: z.number().int().min(1),
-  groupStageMatchFormat: z.enum(["single", "round_trip"]),
-  leagueStageQualifiers: z.number().int().min(0),
-  pointsWin: z.number().int(),
-  pointsDraw: z.number().int(),
-  pointsLoss: z.number().int(),
-  knockoutLegs: z.enum(["single_leg", "two_legs"]),
-  finalLegs: z.enum(["single_leg", "two_legs"]),
-  knockoutTiebreak: z.enum(["extra_time_penalties", "penalties_direct"]),
-  awayGoalsRule: z.boolean(),
-  seedingMode: z.enum(["random", "seeded_ranking", "fixed_bracket"]),
-  thirdPlaceMatch: z.boolean(),
-  tiebreakers: z.array(tiebreakerCriterionSchema),
-  qualificationRules: z.array(cupQualificationRuleSchema),
-});
-
-const step2StorageSchema = z.object({
-  leagues: z.array(leagueConfigSchema).min(1),
-  cups: z.array(cupConfigSchema),
-});
 
 const matchBonusOverrideSchema = z.object({
   mode: z.enum(["inherit", "custom", "disabled"]),
@@ -1003,12 +915,13 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
         WIZARD_STORAGE_KEYS.step2Competitions,
       );
       if (rawStep2) {
-        const parsed = step2StorageSchema.safeParse(JSON.parse(rawStep2));
-        if (parsed.success) {
+        const parsed = parseStep2CompetitionsStorage(JSON.parse(rawStep2));
+        if (parsed) {
           snapshot.persistedSteps.step2 = true;
           snapshot.step2 = {
-            leagues: parsed.data.leagues,
-            cups: parsed.data.cups,
+            timezone: parsed.timezone,
+            leagues: parsed.leagues,
+            cups: parsed.cups,
           };
         }
       }

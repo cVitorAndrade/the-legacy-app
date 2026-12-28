@@ -1,7 +1,8 @@
 "use client";
 
 import { motion, useReducedMotion } from "motion/react";
-import { ArrowRightLeft, Trophy, Users } from "lucide-react";
+import { ArrowRightLeft, CalendarClock, Trophy, Users } from "lucide-react";
+import { getEffectiveCupKnockoutSlots } from "@repo/contracts";
 import {
   AccordionContent,
   AccordionItem,
@@ -16,8 +17,14 @@ import {
 import { cn } from "@repo/ui/lib/utils";
 import {
   computeCupQualificationSummary,
+  getCompetitionImpactedByRemoval,
   getCupCriticalIssues,
+  type CompetitionTabKey,
 } from "./competition-validation";
+import {
+  estimateCupTotalCycles,
+  summarizeScheduleCompact,
+} from "./schedule-utils";
 import {
   CUP_CATEGORY_LABELS,
   CUP_FORMAT_LABELS,
@@ -37,6 +44,9 @@ interface CupAccordionItemProps {
   allLeagues: LeagueConfig[];
   allCups: CupConfig[];
   otherCompetitions: CompetitionReference[];
+  timezone: string;
+  totalFederationClubs: number;
+  tabErrorCounts: Record<CompetitionTabKey, number>;
   activeTab: CupTabValue;
   onTabChange: (tab: CupTabValue) => void;
   onUpdate: (patch: Partial<CupConfig>) => void;
@@ -58,11 +68,21 @@ const CUP_TAB_ITEMS = [
 
 export type CupTabValue = (typeof CUP_TAB_ITEMS)[number]["value"];
 
+function parseCupTabValue(value: string): CupTabValue {
+  if (value === "qualification" || value === "schedule") {
+    return value;
+  }
+  return "general";
+}
+
 export function CupAccordionItem({
   cup,
   allLeagues,
   allCups,
   otherCompetitions,
+  timezone,
+  totalFederationClubs,
+  tabErrorCounts,
   activeTab,
   onTabChange,
   onUpdate,
@@ -75,40 +95,97 @@ export function CupAccordionItem({
   const shouldReduceMotion = useReducedMotion();
 
   const summary = computeCupQualificationSummary(cup, allLeagues, allCups);
-  const criticalIssues = getCupCriticalIssues(
-    cup,
-    allLeagues,
-    allCups,
-    summary,
-  );
+  const allRefs = [
+    ...otherCompetitions,
+    {
+      id: cup.id,
+      name: cup.name.trim() || "Copa sem nome",
+      kind: "cup" as const,
+      color: cup.color,
+      clubsCount: cup.totalSlots,
+      badgeLabel: "Copa",
+      roundsCount: null,
+    },
+  ];
+  const criticalIssues = getCupCriticalIssues(cup, allLeagues, allCups, summary, {
+    allReferences: allRefs,
+    totalFederationClubs,
+  });
+
   const displayName = cup.name.trim() || "Copa sem nome";
   const formatLabel = CUP_FORMAT_LABELS[cup.cupFormat];
+
+  const effectiveKoSlots = getEffectiveCupKnockoutSlots({
+    cupFormat: cup.cupFormat,
+    totalSlots: cup.totalSlots,
+    groupsCount: cup.groupsCount,
+    advancePerGroup: cup.advancePerGroup,
+    leagueStageQualifiers: cup.leagueStageQualifiers,
+    byeSlots: summary.byeStageSlots,
+  });
+  const isFinalOnly = effectiveKoSlots <= 2;
+  const activeLegs = isFinalOnly ? cup.finalLegs : cup.knockoutLegs;
   const legsLabel =
-    cup.knockoutLegs === "two_legs" ? "Ida e Volta" : "Jogo Único";
+    activeLegs === "two_legs"
+      ? isFinalOnly
+        ? "Final Ida e Volta"
+        : "Ida e Volta"
+      : isFinalOnly
+        ? "Final Única"
+        : "Jogo Único";
+
+  const scheduleSummary = summarizeScheduleCompact(cup);
+  const totalCycles = estimateCupTotalCycles(
+    cup,
+    summary.initialStageSlots > 0
+      ? summary.initialStageSlots
+      : Math.max(0, cup.totalSlots - summary.byeStageSlots),
+    summary.byeStageSlots,
+  );
+  const impactedByRemoval = getCompetitionImpactedByRemoval(
+    cup.id,
+    allLeagues,
+    allCups,
+  );
+
+  const cupOriginIds = Array.from(
+    new Set(
+      cup.qualificationRules
+        .filter(
+          (r) =>
+            (r.sourceType === "league_positions" ||
+              r.sourceType === "league_all" ||
+              r.sourceType === "cup_champion") &&
+            r.sourceCompetitionId &&
+            r.sourceCompetitionId !== "none" &&
+            r.sourceCompetitionId !== cup.id,
+        )
+        .map((r) => r.sourceCompetitionId),
+    ),
+  );
+
+  const totalTabErrors =
+    tabErrorCounts.general +
+    tabErrorCounts.qualification +
+    tabErrorCounts.schedule;
+  const effectiveErrorCount = Math.max(criticalIssues.length, totalTabErrors);
 
   const statusBadge =
-    criticalIssues.length > 0
+    effectiveErrorCount > 0
       ? {
           label:
             summary.overflowSlots > 0
               ? `${summary.allocatedSlots}/${cup.totalSlots} Excesso`
-              : `${criticalIssues.length} Pendência(s)`,
+              : `${effectiveErrorCount} Pendência${effectiveErrorCount > 1 ? "s" : ""}`,
           className:
             "bg-destructive/10 text-destructive border-destructive/30",
           dotClass: "bg-destructive",
         }
-      : summary.isExactMatch
-        ? {
-            label: "Configurada",
-            className: "bg-secondary/10 text-secondary border-secondary/20",
-            dotClass: "bg-secondary",
-          }
-        : {
-            label: `${summary.allocatedSlots}/${cup.totalSlots} Vagas`,
-            className:
-              "bg-quaternary/10 text-quaternary border-quaternary/30",
-            dotClass: "bg-quaternary",
-          };
+      : {
+          label: "Configurada",
+          className: "bg-secondary/10 text-secondary border-secondary/20",
+          dotClass: "bg-secondary",
+        };
 
   return (
     <AccordionItem
@@ -129,11 +206,11 @@ export function CupAccordionItem({
         <div className="flex-1 min-w-0">
           <AccordionTrigger
             data-competition-trigger="true"
-            className="hover:bg-card/50 px-5 sm:px-6 py-4 transition-colors hover:no-underline w-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+            className="hover:bg-card/50 px-4 sm:px-5 py-4 transition-colors hover:no-underline w-full cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
-            <span className="flex items-center justify-between gap-4 w-full pr-2 sm:pr-4 min-w-0">
-              <span className="flex items-center gap-3 sm:gap-4 text-left min-w-0">
-                <span className="flex items-center gap-2.5 min-w-0">
+            <span className="flex items-center justify-between gap-3 w-full pr-2 min-w-0">
+              <span className="flex flex-col md:flex-row md:items-center gap-1.5 md:gap-3 text-left min-w-0">
+                <span className="flex items-center gap-2 min-w-0">
                   <span className="bg-muted text-foreground/80 text-[10px] font-bold px-2 py-1 uppercase tracking-wider shrink-0">
                     COPA
                   </span>
@@ -147,30 +224,40 @@ export function CupAccordionItem({
 
                 <span
                   aria-hidden="true"
-                  className="w-px h-4 bg-border/60 hidden xl:block shrink-0"
+                  className="w-px h-4 bg-border/60 hidden md:block shrink-0"
                 />
 
-                <span className="hidden xl:flex items-center gap-3 text-[13px] font-medium text-muted-foreground shrink-0 tabular-nums">
-                  <span className="flex items-center gap-1.5">
+                <span className="flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs font-medium text-muted-foreground tabular-nums">
+                  <span className="flex items-center gap-1">
                     <Users className="w-3.5 h-3.5" aria-hidden="true" />
                     {cup.totalSlots} Times
                   </span>
                   <span aria-hidden="true" className="text-muted-foreground/50">
                     •
                   </span>
-                  <span className="flex items-center gap-1.5">
+                  <span className="flex items-center gap-1">
                     <Trophy className="w-3.5 h-3.5" aria-hidden="true" />
                     {formatLabel}
                   </span>
                   <span aria-hidden="true" className="text-muted-foreground/50">
                     •
                   </span>
-                  <span className="flex items-center gap-1.5">
+                  <span className="flex items-center gap-1">
                     <ArrowRightLeft
                       className="w-3.5 h-3.5"
                       aria-hidden="true"
                     />
                     {legsLabel}
+                  </span>
+                  <span
+                    aria-hidden="true"
+                    className="hidden lg:inline text-muted-foreground/50"
+                  >
+                    •
+                  </span>
+                  <span className="hidden lg:inline-flex items-center gap-1 text-[11px] text-muted-foreground">
+                    <CalendarClock className="w-3 h-3" aria-hidden="true" />
+                    {scheduleSummary}
                   </span>
                 </span>
               </span>
@@ -196,6 +283,7 @@ export function CupAccordionItem({
             cup={cup}
             allLeagues={allLeagues}
             allCups={allCups}
+            totalFederationClubs={totalFederationClubs}
           />
         </div>
       </div>
@@ -203,21 +291,30 @@ export function CupAccordionItem({
       <AccordionContent className="pt-0 pb-0">
         <Tabs
           value={activeTab}
-          onValueChange={(value) => onTabChange(value as CupTabValue)}
+          onValueChange={(value) => onTabChange(parseCupTabValue(value))}
           className="flex flex-col w-full"
         >
           <div className="border-b border-border bg-bento-card/20 relative">
             <TabsList className="relative flex justify-start h-auto p-0 px-4 sm:px-5 overflow-x-auto bg-transparent border-none rounded-none [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
               {CUP_TAB_ITEMS.map((tab) => {
                 const isActive = activeTab === tab.value;
+                const tabErrors = tabErrorCounts[tab.value];
 
                 return (
                   <TabsTrigger
                     key={tab.value}
                     value={tab.value}
-                    className="relative z-10 px-4 py-4 text-xs font-bold uppercase tracking-wider transition-colors border-0 rounded-none whitespace-nowrap text-muted-foreground hover:text-foreground bg-transparent data-[state=active]:bg-transparent data-[state=active]:text-secondary data-[state=active]:shadow-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    className="relative z-10 px-4 py-4 text-xs font-bold uppercase tracking-wider transition-colors border-0 rounded-none whitespace-nowrap text-muted-foreground hover:text-foreground bg-transparent data-[state=active]:bg-transparent data-[state=active]:text-secondary data-[state=active]:shadow-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring flex items-center gap-2"
                   >
-                    {tab.label}
+                    <span>{tab.label}</span>
+                    {tabErrors > 0 && (
+                      <span
+                        aria-label={`${tabErrors} erro(s) na aba ${tab.label}`}
+                        className="font-mono text-[9px] font-bold px-1.5 py-0.5 rounded-sm bg-destructive/15 text-destructive border border-destructive/30 tabular-nums leading-none"
+                      >
+                        {tabErrors}
+                      </span>
+                    )}
                     {isActive && (
                       <motion.div
                         layoutId={`cup-tab-underline-${cup.id}`}
@@ -242,6 +339,10 @@ export function CupAccordionItem({
             >
               <CupGeneralTab
                 cup={cup}
+                allLeagues={allLeagues}
+                allCups={allCups}
+                totalFederationClubs={totalFederationClubs}
+                impactedByRemoval={impactedByRemoval}
                 onUpdate={onUpdate}
                 onRemove={onRemove}
               />
@@ -255,6 +356,7 @@ export function CupAccordionItem({
                 cup={cup}
                 allLeagues={allLeagues}
                 allCups={allCups}
+                totalFederationClubs={totalFederationClubs}
                 onUpdateCup={onUpdate}
                 onAddRule={onAddRule}
                 onUpdateRule={onUpdateRule}
@@ -270,7 +372,10 @@ export function CupAccordionItem({
               <CompetitionScheduleTab
                 competitionId={cup.id}
                 settings={cup}
+                timezone={timezone}
+                estimatedCycles={totalCycles}
                 otherCompetitions={otherCompetitions}
+                cupQualificationOriginIds={cupOriginIds}
                 accent="secondary"
                 unitLabel="fase"
                 onUpdate={onUpdate}

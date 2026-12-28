@@ -6,8 +6,10 @@ import {
   WIZARD_STEP_STATUS_EVENT,
   WIZARD_STORAGE_SCHEMA_VERSION,
   parseStep1SetupStorage,
+  parseStep2CompetitionsStorage,
   publishWizardStepStatus,
   readStep1SetupStorage,
+  readStep2CompetitionsStorage,
   readWizardStepStatuses,
   sanitizeStep1SetupForStorage,
   step1SetupStorageSchema,
@@ -17,6 +19,7 @@ import {
   step5DraftStorageSchema,
   step6ReviewStorageSchema,
   writeStep1SetupStorage,
+  writeStep2CompetitionsStorage,
 } from "./wizard-storage-schemas";
 
 let installedDom: ReturnType<typeof installTestDom> | null = null;
@@ -220,5 +223,168 @@ describe("wizard-storage-schemas (T05-06, A04-01, A04-03, T04-07)", () => {
     } finally {
       window.removeEventListener(WIZARD_STEP_STATUS_EVENT, listener);
     }
+  });
+
+  it("T05-06 / CMP-CAL-02 / A05-05: parseStep2CompetitionsStorage migra campos legados (goals_pro, roundOpeningWeekday pt-BR, playoffQualifiers) e sanitiza autoOpenNextRound", () => {
+    const recovered = parseStep2CompetitionsStorage({
+      timezone: "Invalid/Tz",
+      leagues: [
+        {
+          id: "l-legacy",
+          name: "Série A",
+          acronym: "SAE",
+          divisionLevel: 1,
+          clubsCount: 4,
+          clubIds: ["c1", "c2", "c3", "c4", "c1"],
+          playoffQualifiers: 4,
+          playoffLegs: "single_leg",
+          playoffFinalLegs: "single_leg",
+          playoffAwayGoalsRule: true,
+          promotionPlayoffSlots: 2,
+          relegationPlayoffSlots: 2,
+          calendarMode: "manual",
+          roundDateModel: "manual",
+          roundOpeningWeekday: "Quinta-feira",
+          autoOpenNextRound: true,
+          tiebreakers: [
+            { id: "draw" },
+            { id: "goals_pro" },
+            { id: "wins" },
+          ],
+        },
+      ],
+      cups: [
+        {
+          id: "c-legacy",
+          name: "Supercopa",
+          acronym: "SUP",
+          totalSlots: 2,
+          cupFormat: "knockout",
+          knockoutLegs: "two_legs",
+          finalLegs: "single_leg",
+          awayGoalsRule: true,
+          thirdPlaceMatch: true,
+          startTrigger: "after_competition",
+          startReferenceCompetitionId: "l-legacy",
+          qualificationRules: [
+            {
+              id: "r1",
+              sourceType: "manual_invite",
+              positionFrom: 5,
+              slotsCount: 2,
+              entryStage: "knockout_bye",
+            },
+          ],
+        },
+      ],
+    });
+
+    assert.ok(recovered);
+    assert.equal(recovered.timezone, "America/Sao_Paulo");
+
+    const league = recovered.leagues[0]!;
+    assert.deepEqual(league.clubIds, ["c1", "c2", "c3", "c4"]);
+    assert.equal(league.knockoutQualifiers, 4);
+    assert.equal(league.knockoutAwayGoalsRule, false);
+    assert.equal(league.autoOpenNextRound, false);
+    assert.deepEqual(league.roundOpeningWeekdays, ["thu"]);
+    assert.equal(league.tiebreakers[0]?.id, "goals_for");
+    assert.equal(
+      league.tiebreakers[league.tiebreakers.length - 1]?.id,
+      "draw",
+    );
+
+    const cup = recovered.cups[0]!;
+    assert.equal(cup.awayGoalsRule, false);
+    assert.equal(cup.thirdPlaceMatch, false);
+    assert.deepEqual(cup.startReferenceCompetitionIds, ["l-legacy"]);
+    assert.equal(cup.qualificationRules[0]?.positionFrom, 1);
+    assert.equal(cup.qualificationRules[0]?.entryStage, "initial");
+
+    writeStep2CompetitionsStorage({
+      timezone: "America/Manaus",
+      hasManualDivisionsCustomization: true,
+      hasManualInitialCupCustomization: false,
+      leagues: recovered.leagues,
+      cups: recovered.cups,
+    });
+    const roundTrip = readStep2CompetitionsStorage();
+    assert.equal(roundTrip?.timezone, "America/Manaus");
+    assert.equal(roundTrip?.hasManualDivisionsCustomization, true);
+  });
+
+  it("PLT-TIM-01 / CMP-FMT-01 / T05-06: migra startDateTime naive no fuso da federação, aceita campos null legados e sanitiza final única em 2 fases", () => {
+    const recovered = parseStep2CompetitionsStorage({
+      timezone: "Europe/Lisbon",
+      leagues: [
+        {
+          id: "l1",
+          name: "Liga 1",
+          acronym: "LG1",
+          divisionLevel: 1,
+          clubsCount: 4,
+          clubIds: ["c1", "c2", "c3", "c4"],
+          leagueFormat: "points_knockout",
+          knockoutQualifiers: 2,
+          knockoutLegs: "two_legs",
+          knockoutFinalLegs: "single_leg",
+          knockoutAwayGoalsRule: true,
+          promotionSlots: 0,
+          promotionDestinationId: "stale-dest",
+          relegationSlots: 0,
+          relegationDestinationId: null,
+          startTrigger: "date",
+          startDateTime: "2027-01-10T20:00",
+          startReferenceCompetitionId: null,
+          roundDurationDays: 45,
+        },
+      ],
+      cups: [
+        {
+          id: "c-2stage-final",
+          name: "Copa Final Direta",
+          acronym: "CFD",
+          totalSlots: 4,
+          cupFormat: "league_knockout",
+          leagueStageQualifiers: 2,
+          knockoutLegs: "two_legs",
+          finalLegs: "single_leg",
+          awayGoalsRule: true,
+          thirdPlaceMatch: true,
+          startTrigger: "date",
+          startDateTime: "2027-01-15T18:30",
+          qualificationRules: [
+            {
+              id: "r1",
+              sourceType: "league_all",
+              sourceCompetitionId: "l1",
+              positionFrom: null,
+              slotsCount: 4,
+              entryStage: null,
+            },
+          ],
+        },
+      ],
+    });
+
+    assert.ok(recovered);
+    assert.equal(recovered.timezone, "Europe/Lisbon");
+    // 20:00 em Europe/Lisbon no inverno (WET = UTC+0) -> 2027-01-10T20:00:00.000Z
+    assert.equal(
+      recovered.leagues[0]?.startDateTime,
+      "2027-01-10T20:00:00.000Z",
+    );
+    assert.equal(recovered.leagues[0]?.roundDurationDays, 30);
+    assert.equal(recovered.leagues[0]?.knockoutAwayGoalsRule, false);
+    assert.equal(recovered.leagues[0]?.promotionDestinationId, "none");
+    assert.equal(recovered.leagues[0]?.relegationDestinationId, "none");
+
+    // Copa 2 fases com 2 classificados ao mata-mata (final direta jogo único): sem gol fora nem 3º lugar
+    assert.equal(
+      recovered.cups[0]?.startDateTime,
+      "2027-01-15T18:30:00.000Z",
+    );
+    assert.equal(recovered.cups[0]?.awayGoalsRule, false);
+    assert.equal(recovered.cups[0]?.thirdPlaceMatch, false);
   });
 });

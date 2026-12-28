@@ -6,7 +6,6 @@ import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
-  CheckCircle2,
   Layers,
   Lock,
   ShieldCheck,
@@ -24,12 +23,16 @@ import { cn } from "@repo/ui/lib/utils";
 import { ValidationAlertCard } from "../../../../../../components/validation-alert-card";
 import { WIZARD_ROUTES } from "../../_shared/wizard-steps";
 import {
+  buildCompetitionReferences,
   calculateTotalRounds,
   computeCupQualificationSummary,
+  getCompetitionTabErrorCounts,
+  getCupCriticalIssues,
   getDerivedLeagueCupQualifications,
   type CompetitionsValidationSummary,
   type CompetitionTabKey,
 } from "./competition-validation";
+import { summarizeScheduleCompact } from "./schedule-utils";
 import {
   CUP_FORMAT_LABELS,
   getDivisionStyle,
@@ -40,8 +43,10 @@ import {
 interface CompetitionsSummarySidebarProps {
   leagues: LeagueConfig[];
   cups: CupConfig[];
+  totalFederationClubs: number;
   validation: CompetitionsValidationSummary;
-  draftSaved: boolean;
+  isLoadingSnapshot?: boolean;
+  snapshotLoadError?: string | null;
   submitError: string | null;
   onSelectCompetition: (
     competitionId: string,
@@ -53,28 +58,53 @@ interface CompetitionsSummarySidebarProps {
 export function CompetitionsSummarySidebar({
   leagues,
   cups,
+  totalFederationClubs,
   validation,
-  draftSaved,
+  isLoadingSnapshot = false,
+  snapshotLoadError = null,
   submitError,
   onSelectCompetition,
   onContinue,
 }: CompetitionsSummarySidebarProps) {
+  const allReferences = buildCompetitionReferences(leagues, cups);
+  const isCatalogBlocked = isLoadingSnapshot || Boolean(snapshotLoadError);
+  const canProceed = validation.isValid && !isCatalogBlocked;
+
   return (
+    // Regra: A05-14 — desconta altura do AppHeaderHud no sticky desktop (padrão RealTimeValidation)
     <aside
       aria-label="Resumo e validação das competições"
-      className="w-full lg:h-screen flex flex-col shrink-0 lg:sticky lg:top-0"
+      className="w-full xl:h-[calc(100dvh-5rem)] flex flex-col shrink-0 xl:sticky xl:top-16"
     >
-      <Card className="w-full h-full flex flex-col shrink-0 overflow-hidden bg-bento-card border-l border-border shadow-2xl rounded-none">
+      <Card className="w-full h-full flex flex-col shrink-0 overflow-hidden bg-bento-card border border-border shadow-2xl rounded-xl">
         <CardHeader className="border-b border-border/50 bg-card/30 p-4 flex flex-col gap-5 shrink-0">
           <div className="flex justify-between items-center gap-2">
-            <h2 className="font-heading font-black text-xl tracking-tight uppercase text-foreground leading-none">
-              Validação das Competições
-            </h2>
+            <div>
+              <h2 className="font-heading font-black text-xl tracking-tight uppercase text-foreground leading-none">
+                Validação das Competições
+              </h2>
+              <p
+                aria-live="polite"
+                className="mt-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground tabular-nums"
+              >
+                {isLoadingSnapshot
+                  ? "Sincronizando catálogo OPT..."
+                  : snapshotLoadError
+                    ? "Catálogo OPT indisponível"
+                    : validation.isValid
+                      ? "Estrutura pronta para avançar"
+                      : `${validation.errorCount} ${validation.errorCount === 1 ? "pendência crítica" : "pendências críticas"}`}
+              </p>
+            </div>
             <ShieldCheck
               aria-hidden="true"
               className={cn(
                 "w-6 h-6 transition-colors shrink-0",
-                validation.isValid ? "text-primary" : "text-destructive",
+                canProceed
+                  ? "text-primary"
+                  : isLoadingSnapshot
+                    ? "text-muted-foreground motion-safe:animate-pulse"
+                    : "text-destructive",
               )}
             />
           </div>
@@ -100,10 +130,11 @@ export function CompetitionsSummarySidebar({
               </div>
             </div>
 
+            {/* Regra: A05-14 — KPI Clubes reflete especificamente o casamento com o Passo 01 */}
             <div
               className={cn(
                 "px-2 py-2 flex flex-col items-center justify-center border-b-2 transition-colors",
-                validation.isValid
+                validation.clubsMatchStep1
                   ? "border-primary bg-primary/5"
                   : "border-destructive bg-destructive/5",
               )}
@@ -115,10 +146,15 @@ export function CompetitionsSummarySidebar({
               <div
                 className={cn(
                   "text-lg font-heading font-bold transition-colors",
-                  validation.isValid ? "text-primary" : "text-destructive",
+                  validation.clubsMatchStep1
+                    ? "text-primary"
+                    : "text-destructive",
                 )}
               >
-                {validation.totalClubs}
+                {validation.step1ClubsCount !== null &&
+                !validation.clubsMatchStep1
+                  ? `${validation.totalClubs}/${validation.step1ClubsCount}`
+                  : validation.totalClubs}
               </div>
             </div>
           </div>
@@ -156,6 +192,8 @@ export function CompetitionsSummarySidebar({
                   }
                 }
                 const cupQualifiersCount = uniqueCupPositions.size;
+                const isBottomDivision =
+                  league.divisionLevel === leagues.length;
 
                 return (
                   <button
@@ -182,10 +220,14 @@ export function CompetitionsSummarySidebar({
                             </span>
                           )}
                         </span>
-                        <span className="flex items-center gap-2 mt-1 text-[11px] text-muted-foreground tabular-nums">
+                        <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-[11px] text-muted-foreground tabular-nums">
                           <span>{league.clubsCount} clubes</span>
                           <span aria-hidden="true">•</span>
                           <span>{rounds} rod.</span>
+                          <span aria-hidden="true">•</span>
+                          <span className="truncate">
+                            {summarizeScheduleCompact(league)}
+                          </span>
                         </span>
                       </span>
 
@@ -221,7 +263,7 @@ export function CompetitionsSummarySidebar({
                               <span className="sr-only"> vagas para copa</span>
                             </span>
                           )}
-                          {league.relegationSlots > 0 && (
+                          {!isBottomDivision && league.relegationSlots > 0 && (
                             <span className="text-destructive flex items-center gap-0.5">
                               <ArrowDown
                                 className="w-3 h-3"
@@ -262,13 +304,31 @@ export function CompetitionsSummarySidebar({
                     leagues,
                     cups,
                   );
+                  const cupCriticalIssues = getCupCriticalIssues(
+                    cup,
+                    leagues,
+                    cups,
+                    summary,
+                    {
+                      allReferences,
+                      totalFederationClubs,
+                    },
+                  );
+                  const cupTabErrors = getCompetitionTabErrorCounts(
+                    validation,
+                    cup.id,
+                  );
+                  const cupCrossErrors =
+                    cupTabErrors.general +
+                    cupTabErrors.qualification +
+                    cupTabErrors.schedule;
+                  const hasCupBlockingError =
+                    cupCriticalIssues.length > 0 || cupCrossErrors > 0;
 
-                  const quotaColor =
-                    summary.overflowSlots > 0
-                      ? "text-destructive border-destructive/30 bg-destructive/10"
-                      : summary.isExactMatch
-                        ? "text-secondary border-secondary/30 bg-secondary/10"
-                        : "text-quaternary border-quaternary/30 bg-quaternary/10";
+                  // Regra: A06-13 — badge da sidebar alinhado com getCupCriticalIssues
+                  const quotaColor = hasCupBlockingError
+                    ? "text-destructive border-destructive/30 bg-destructive/10"
+                    : "text-secondary border-secondary/30 bg-secondary/10";
 
                   return (
                     <button
@@ -295,8 +355,14 @@ export function CompetitionsSummarySidebar({
                               </span>
                             )}
                           </span>
-                          <span className="block mt-1 text-[11px] text-muted-foreground truncate">
-                            {CUP_FORMAT_LABELS[cup.cupFormat]}
+                          <span className="flex flex-wrap items-center gap-x-2 gap-y-0.5 mt-1 text-[11px] text-muted-foreground">
+                            <span className="truncate">
+                              {CUP_FORMAT_LABELS[cup.cupFormat]}
+                            </span>
+                            <span aria-hidden="true">•</span>
+                            <span className="truncate">
+                              {summarizeScheduleCompact(cup)}
+                            </span>
                           </span>
                         </span>
 
@@ -307,7 +373,11 @@ export function CompetitionsSummarySidebar({
                           )}
                         >
                           {summary.allocatedSlots}/{cup.totalSlots}
-                          <span className="sr-only"> vagas preenchidas</span>
+                          <span className="sr-only">
+                            {hasCupBlockingError
+                              ? " vagas (copa com pendências)"
+                              : " vagas preenchidas"}
+                          </span>
                         </span>
                       </span>
                     </button>
@@ -353,28 +423,33 @@ export function CompetitionsSummarySidebar({
         </CardContent>
 
         <div className="bg-card/50 border-t border-border mt-auto shrink-0">
-          <CardFooter className="p-6 flex-col gap-3 bg-transparent z-10 border-none">
+          <CardFooter className="p-5 flex-col gap-2.5 bg-transparent z-10 border-none">
+            {/* Regra: A05-05 — CTA sempre claro ("Avançar para Finanças"), auto-save contínuo e bloqueio em loading/erro OPT */}
             <Button
               type="button"
-              disabled={!validation.isValid}
+              disabled={!canProceed}
               onClick={onContinue}
               className={cn(
-                "w-full h-12 font-heading font-bold text-sm uppercase tracking-widest flex items-center justify-center gap-2 transition-all duration-300 cursor-pointer",
-                validation.isValid
-                  ? "bg-primary text-primary-foreground hover:bg-primary/90 hover:scale-[1.02] shadow-[0_0_15px_var(--primary)]"
-                  : "bg-muted text-muted-foreground opacity-60",
+                "w-full h-12 font-heading font-bold text-sm uppercase tracking-widest flex items-center justify-center gap-2 transition-all motion-reduce:transition-none duration-300",
+                canProceed
+                  ? "bg-primary text-primary-foreground hover:bg-primary/90 shadow-[0_0_15px_color-mix(in_srgb,var(--primary)_45%,transparent)] cursor-pointer"
+                  : "bg-muted text-muted-foreground opacity-60 cursor-not-allowed",
               )}
             >
-              {validation.isValid ? (
+              {isLoadingSnapshot ? (
                 <>
-                  {draftSaved
-                    ? "Competições Salvas"
-                    : "Avançar para Finanças"}
-                  {draftSaved ? (
-                    <CheckCircle2 className="w-5 h-5" aria-hidden="true" />
-                  ) : (
-                    <ArrowRight className="w-5 h-5" aria-hidden="true" />
-                  )}
+                  <Lock className="w-5 h-5" aria-hidden="true" />
+                  Carregando Catálogo...
+                </>
+              ) : snapshotLoadError ? (
+                <>
+                  <Lock className="w-5 h-5" aria-hidden="true" />
+                  Catálogo Indisponível
+                </>
+              ) : validation.isValid ? (
+                <>
+                  Avançar para Finanças
+                  <ArrowRight className="w-5 h-5" aria-hidden="true" />
                 </>
               ) : (
                 <>
@@ -400,20 +475,20 @@ export function CompetitionsSummarySidebar({
               aria-live="polite"
               className={cn(
                 "text-center font-sans font-bold text-[10px] uppercase tracking-widest",
-                submitError
+                submitError || snapshotLoadError
                   ? "text-destructive"
-                  : draftSaved
-                    ? "text-primary"
-                    : "text-muted-foreground",
+                  : "text-muted-foreground",
               )}
             >
               {submitError
                 ? submitError
-                : draftSaved
-                  ? "Rascunho das competições salvo com sucesso"
-                  : validation.isValid
-                    ? "Passo 02 validado • Próximo: Orçamento & Premiações"
-                    : "Resolva as pendências vermelhas para habilitar"}
+                : isLoadingSnapshot
+                  ? "Aguarde a sincronização do catálogo OPT..."
+                  : snapshotLoadError
+                    ? "Tente recarregar o catálogo OPT no banner superior para continuar."
+                    : validation.isValid
+                      ? "Rascunho salvo automaticamente • Próximo: Orçamento & Premiações"
+                  : "Resolva as pendências vermelhas para habilitar"}
             </p>
           </CardFooter>
         </div>

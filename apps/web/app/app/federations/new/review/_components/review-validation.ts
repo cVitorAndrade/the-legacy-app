@@ -109,6 +109,10 @@ export function validateReviewAudit(params: {
   const step2Validation = validateCompetitions(
     snapshot.step2.leagues,
     snapshot.step2.cups,
+    {
+      timezone: snapshot.step2.timezone,
+      step1ClubIds: snapshot.step1.selectedClubIds,
+    },
   );
 
   const { divisions, cups, clubs } = buildFinancesContexts(

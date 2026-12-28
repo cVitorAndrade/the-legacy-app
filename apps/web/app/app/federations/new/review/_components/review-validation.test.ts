@@ -255,6 +255,7 @@ describe("validateReviewAudit", () => {
       {
         ...snapshot.step2.leagues[0]!,
         clubsCount: 6,
+        clubIds: [...snapshot.step1.selectedClubIds],
         relegationSlots: 0,
         relegationDestinationId: "none",
       },
@@ -262,9 +263,17 @@ describe("validateReviewAudit", () => {
     snapshot.step2.cups[0]!.totalSlots = 4;
     snapshot.step2.cups[0]!.qualificationRules = [
       {
-        ...snapshot.step2.cups[0]!.qualificationRules[0]!,
+        id: "qual-1",
+        sourceType: "league_positions",
+        sourceCompetitionId: snapshot.step2.leagues[0]!.id,
+        positionFrom: 1,
         slotsCount: 4,
+        entryStage: "initial",
       },
+    ];
+    snapshot.step2.cups[0]!.startTrigger = "after_competition";
+    snapshot.step2.cups[0]!.startReferenceCompetitionIds = [
+      snapshot.step2.leagues[0]!.id,
     ];
     snapshot.step3.positionPrizesByDivision = {
       [snapshot.step2.leagues[0]!.id]: [

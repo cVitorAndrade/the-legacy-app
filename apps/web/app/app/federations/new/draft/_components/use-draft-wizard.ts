@@ -48,22 +48,8 @@ import {
   type DraftSetupContext,
   type DraftSimulationResult,
 } from "./draft-types";
+import { parseStep2CompetitionsStorage } from "../../_shared/wizard-storage-schemas";
 import { validateDraftConfig } from "./draft-validation";
-
-const step2StorageSchema = z.object({
-  leagues: z
-    .array(
-      z.object({
-        id: z.string().min(1),
-        name: z.string(),
-        acronym: z.string().default(""),
-        divisionLevel: z.number().int().min(1).default(1),
-        clubsCount: z.number().int().min(2).default(16),
-        color: z.string().default("var(--primary)"),
-      }),
-    )
-    .optional(),
-});
 
 const step3StorageSchema = z.object({
   config: z
@@ -689,13 +675,9 @@ export function useDraftWizard(initialCatalog?: OptionFileCatalogResponse) {
         WIZARD_STORAGE_KEYS.step2Competitions,
       );
       if (rawStep2) {
-        const parsed = step2StorageSchema.safeParse(JSON.parse(rawStep2));
-        if (
-          parsed.success &&
-          parsed.data.leagues &&
-          parsed.data.leagues.length > 0
-        ) {
-          setup.divisions = parsed.data.leagues.map((league) => ({
+        const parsed = parseStep2CompetitionsStorage(JSON.parse(rawStep2));
+        if (parsed && parsed.leagues.length > 0) {
+          setup.divisions = parsed.leagues.map((league) => ({
             id: league.id,
             name: league.name.trim() || `${league.divisionLevel}ª Divisão`,
             acronym: league.acronym,

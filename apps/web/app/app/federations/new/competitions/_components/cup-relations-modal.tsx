@@ -31,7 +31,9 @@ import {
 } from "@repo/ui/components/ui/tooltip";
 import { cn } from "@repo/ui/lib/utils";
 import {
+  buildCompetitionReferences,
   buildCupRelationFlow,
+  getCupCriticalIssues,
   getKnockoutStageName,
   type CupFlowStageNode,
 } from "./competition-validation";
@@ -47,6 +49,7 @@ interface CupRelationsModalProps {
   cup: CupConfig;
   allLeagues: LeagueConfig[];
   allCups: CupConfig[];
+  totalFederationClubs?: number;
   trigger?: ReactNode;
 }
 
@@ -69,10 +72,12 @@ function CupRelationsModalBody({
   cup,
   allLeagues,
   allCups,
+  totalFederationClubs,
 }: {
   cup: CupConfig;
   allLeagues: LeagueConfig[];
   allCups: CupConfig[];
+  totalFederationClubs?: number;
 }) {
   const [hoveredEdgeId, setHoveredEdgeId] = useState<string | null>(null);
   const [canvasEl, setCanvasEl] = useState<HTMLDivElement | null>(null);
@@ -80,6 +85,15 @@ function CupRelationsModalBody({
   const { sourceNodes, stageNodes, edges, summary } = useMemo(
     () => buildCupRelationFlow(cup, allLeagues, allCups),
     [cup, allLeagues, allCups],
+  );
+
+  const criticalIssues = useMemo(
+    () =>
+      getCupCriticalIssues(cup, allLeagues, allCups, summary, {
+        allReferences: buildCompetitionReferences(allLeagues, allCups),
+        totalFederationClubs,
+      }),
+    [cup, allLeagues, allCups, summary, totalFederationClubs],
   );
 
   const { canvasSize, measuredEdges } = useCupFlowMeasurements(canvasEl, edges);
@@ -96,11 +110,7 @@ function CupRelationsModalBody({
         ? cup.leagueStageQualifiers
         : 0;
 
-  const hasIssues =
-    summary.overflowSlots > 0 ||
-    summary.hasMissingSource ||
-    summary.hasPositionOverflow ||
-    summary.hasDuplicateLeaguePositions;
+  const hasIssues = criticalIssues.length > 0;
 
   const quotaTone = hasIssues
     ? "text-destructive border-destructive/30 bg-destructive/10"
@@ -207,7 +217,6 @@ function CupRelationsModalBody({
                 ref={setCanvasEl}
                 className="relative grid grid-cols-[minmax(210px,255px)_minmax(220px,1fr)_minmax(240px,290px)] items-center gap-0 min-h-[260px]"
               >
-                {/* Camada SVG das linhas de conexão */}
                 {canvasSize.width > 0 && canvasSize.height > 0 && (
                   <svg
                     aria-hidden="true"
@@ -261,7 +270,6 @@ function CupRelationsModalBody({
                   </svg>
                 )}
 
-                {/* Pílulas interativas no meio de cada curva */}
                 <div className="pointer-events-none absolute inset-0 z-20">
                   {measuredEdges.map((item) => {
                     const isDimmed =
@@ -399,11 +407,15 @@ function CupRelationsModalBody({
                           {hasMultipleEdges && (
                             <div className="mt-2.5 pt-2 border-t border-border/40 flex flex-col gap-1.5">
                               {node.edges.map((edge) => (
-                                <div
+                                <button
                                   key={edge.id}
+                                  type="button"
                                   onMouseEnter={() => setHoveredEdgeId(edge.id)}
                                   onMouseLeave={() => setHoveredEdgeId(null)}
-                                  className="relative flex items-center justify-between gap-2 text-[11px] py-1 pr-2 rounded-sm hover:bg-muted/30"
+                                  onFocus={() => setHoveredEdgeId(edge.id)}
+                                  onBlur={() => setHoveredEdgeId(null)}
+                                  aria-label={`Destacar conexão ${edge.sourceName} (${edge.positionsLabel}): ${edge.slotsCount} ${edge.slotsCount === 1 ? "time" : "times"}`}
+                                  className="relative w-full text-left flex items-center justify-between gap-2 text-[11px] py-1 px-1.5 pr-2 rounded-sm hover:bg-muted/30 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                                 >
                                   <span className="font-mono font-bold text-foreground/90 tabular-nums">
                                     {edge.compactPositionsLabel}
@@ -423,7 +435,7 @@ function CupRelationsModalBody({
                                         : node.color,
                                     }}
                                   />
-                                </div>
+                                </button>
                               ))}
                             </div>
                           )}
@@ -551,13 +563,11 @@ function CupRelationsModalBody({
                             </span>
                           </div>
                           <p className="text-[11px] text-muted-foreground mt-1">
-                            {cup.knockoutLegs === "two_legs"
-                              ? "Eliminatórias em ida e volta"
-                              : "Eliminatórias em jogo único"}{" "}
-                            •{" "}
-                            {cup.finalLegs === "single_leg"
-                              ? "Final única"
-                              : "Final ida e volta"}
+                            {advancingFromInitial <= 2
+                              ? cup.finalLegs === "single_leg"
+                                ? "Final única"
+                                : "Final ida e volta"
+                              : `${cup.knockoutLegs === "two_legs" ? "Eliminatórias em ida e volta" : "Eliminatórias em jogo único"} • ${cup.finalLegs === "single_leg" ? "Final única" : "Final ida e volta"}`}
                           </p>
                         </div>
                       )}
@@ -567,7 +577,7 @@ function CupRelationsModalBody({
               </div>
             </div>
 
-            {/* Mobile e Tablet (< lg): Fluxo vertical compacto com erros e fases */}
+            {/* Mobile e Tablet (< lg): Fluxo vertical compacto com erros, byes e fases (`A06-13`) */}
             <div className="lg:hidden p-4 space-y-4">
               <div className="space-y-3">
                 {edges.map((edge) => {
@@ -648,20 +658,33 @@ function CupRelationsModalBody({
                 <span className="text-[10px] font-heading font-bold uppercase tracking-widest text-secondary block">
                   Estrutura da {cupName}
                 </span>
-                {stageNodes.map((stage) => (
-                  <div
-                    key={stage.id}
-                    className="flex items-center justify-between gap-2 text-xs bg-card/70 border border-border/50 rounded-md px-3 py-2"
-                  >
-                    <span className="font-heading font-bold text-foreground">
-                      {stage.title}
-                    </span>
-                    <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                      {stage.incomingSlots}{" "}
-                      {stage.incomingSlots === 1 ? "time" : "times"}
-                    </span>
-                  </div>
-                ))}
+                {stageNodes.map((stage) => {
+                  const isByeWithDownstream =
+                    stage.id === "knockout_bye" && hasSecondaryKnockoutFlow;
+                  return (
+                    <div
+                      key={stage.id}
+                      className="flex flex-col gap-1 text-xs bg-card/70 border border-border/50 rounded-md px-3 py-2"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-heading font-bold text-foreground">
+                          {stage.title}
+                        </span>
+                        <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                          {isByeWithDownstream
+                            ? `+${stage.incomingSlots} diretos`
+                            : `${stage.incomingSlots} ${stage.incomingSlots === 1 ? "time" : "times"}`}
+                        </span>
+                      </div>
+                      {isByeWithDownstream && (
+                        <span className="text-[11px] text-secondary font-mono tabular-nums">
+                          Total no mata-mata:{" "}
+                          {stage.incomingSlots + advancingFromInitial} clubes
+                        </span>
+                      )}
+                    </div>
+                  );
+                })}
                 {hasSecondaryKnockoutFlow && !hasByeStage && (
                   <div className="flex items-center justify-between gap-2 text-xs bg-primary/5 border border-primary/25 rounded-md px-3 py-2">
                     <span className="font-heading font-bold text-primary">
@@ -680,34 +703,17 @@ function CupRelationsModalBody({
 
       <DialogFooter className="bg-bento-card border-t border-border/60 px-6 py-3.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 shrink-0">
         <div className="text-xs text-muted-foreground">
-          {summary.hasMissingSource ? (
+          {criticalIssues.length > 0 ? (
             <span className="text-destructive font-medium">
-              Atenção: há regra(s) sem competição de origem selecionada.
-            </span>
-          ) : summary.hasPositionOverflow ? (
-            <span className="text-destructive font-medium">
-              Atenção: há regra(s) com posições maiores que o total de clubes da
-              liga de origem.
-            </span>
-          ) : summary.totalDuplicateSlots > 0 ? (
-            <span className="text-destructive font-medium">
-              Atenção: {summary.totalDuplicateSlots} vaga(s) sobreposta(s) entre
-              regras foram desconsideradas na contagem única.
-            </span>
-          ) : summary.overflowSlots > 0 ? (
-            <span className="text-destructive font-medium">
-              As origens ultrapassam o limite da copa em +{summary.overflowSlots}{" "}
-              clube(s).
-            </span>
-          ) : summary.remainingSlots > 0 ? (
-            <span className="text-quaternary font-medium">
-              Ainda restam {summary.remainingSlots} vaga(s) em aberto para
-              preencher os {cup.totalSlots} participantes.
+              {criticalIssues[0]?.title}: {criticalIssues[0]?.description}
+              {criticalIssues.length > 1
+                ? ` (+${criticalIssues.length - 1} pendência(s))`
+                : ""}
             </span>
           ) : (
             <span className="text-primary font-medium">
-              Todas as {cup.totalSlots} vagas da copa estão conectadas e
-              equilibradas.
+              Todas as {cup.totalSlots} vagas e regras da copa estão válidas e
+              conectadas.
             </span>
           )}
         </div>
@@ -731,6 +737,7 @@ export function CupRelationsModal({
   cup,
   allLeagues,
   allCups,
+  totalFederationClubs,
   trigger,
 }: CupRelationsModalProps) {
   const [open, setOpen] = useState(false);
@@ -760,6 +767,7 @@ export function CupRelationsModal({
             cup={cup}
             allLeagues={allLeagues}
             allCups={allCups}
+            totalFederationClubs={totalFederationClubs}
           />
         )}
       </DialogContent>
