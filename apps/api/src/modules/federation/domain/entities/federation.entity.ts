@@ -1,4 +1,10 @@
-import { CURRENCY_PRESETS, DEFAULT_FEDERATION_TIMEZONE } from '@repo/contracts';
+import {
+  CURRENCY_PRESETS,
+  CURRENCY_SYMBOL_MAX_LENGTH,
+  CURRENCY_SYMBOL_MIN_LENGTH,
+  DEFAULT_FEDERATION_TIMEZONE,
+  isValidIanaTimezone,
+} from '@repo/contracts';
 import { randomUUID } from 'crypto';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
 import { JsonObject } from 'src/shared/domain/types/json.type';
@@ -27,22 +33,6 @@ const VALID_STATUSES = new Set<string>(FEDERATION_STATUSES);
 const VALID_PLAN_TIERS = new Set<string>(FEDERATION_PLAN_TIERS);
 const VALID_ASSIGNMENT_MODES = new Set<string>(CLUB_ASSIGNMENT_MODES);
 const VALID_CURRENCY_PRESETS = new Set<string>(CURRENCY_PRESETS);
-
-function isValidIanaTimezone(timezone: string): boolean {
-  if (
-    timezone.length < 1 ||
-    timezone.length > 64 ||
-    !/^[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)*$/.test(timezone)
-  ) {
-    return false;
-  }
-  try {
-    new Intl.DateTimeFormat('en-US', { timeZone: timezone });
-    return true;
-  } catch {
-    return false;
-  }
-}
 
 export interface FederationProps {
   ownerId: string;
@@ -185,9 +175,12 @@ export class Federation {
 
     const currencySymbol =
       props.currencySymbol === undefined ? '€' : props.currencySymbol.trim();
-    if (currencySymbol.length < 1 || currencySymbol.length > 10) {
+    if (
+      currencySymbol.length < CURRENCY_SYMBOL_MIN_LENGTH ||
+      currencySymbol.length > CURRENCY_SYMBOL_MAX_LENGTH
+    ) {
       throw new DomainError(
-        'O símbolo da moeda da federação deve ter entre 1 e 10 caracteres.',
+        `O símbolo da moeda da federação deve ter entre ${CURRENCY_SYMBOL_MIN_LENGTH} e ${CURRENCY_SYMBOL_MAX_LENGTH} caracteres.`,
         {
           code: 'INVALID_FEDERATION',
         },

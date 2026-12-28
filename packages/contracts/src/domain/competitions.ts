@@ -6,10 +6,20 @@ import {
   MAX_CLUBS,
   MAX_CLUBS_PER_LEAGUE,
   MAX_DIVISIONS,
+  MAX_OVR,
+  MAX_POINTS_VALUE,
+  MAX_TIMEZONE_LENGTH,
   MIN_CLUBS,
   MIN_CLUBS_PER_LEAGUE,
+  MIN_OVR,
+  MIN_POINTS_VALUE,
 } from "../constants";
-import type { CupFormat, LeagueMatchFormat } from "../enums";
+import {
+  TIEBREAKER_IDS,
+  type CupFormat,
+  type LeagueMatchFormat,
+  type TiebreakerId,
+} from "../enums";
 
 /**
  * Regra: CMP-FMT-01 — Calcula o total de rodadas do calendário de uma liga.
@@ -622,4 +632,337 @@ export function validateDivisionPyramid(
     valid: violations.size === 0,
     violations: Array.from(violations),
   };
+}
+
+// ============================================================================
+// Validadores Puros Compartilhados (PLT-TIM-01, CMP-PTS-01, CMP-QLF-02, FIN-SAL-01)
+// ============================================================================
+
+const IANA_TIMEZONE_PATTERN = /^[A-Za-z0-9_+-]+(?:\/[A-Za-z0-9_+-]+)*$/;
+const STRICT_UTC_ISO_PATTERN =
+  /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2})(?:\.(\d{1,3}))?)?Z$/;
+const VALID_TIEBREAKER_SET = new Set<string>(TIEBREAKER_IDS);
+
+/**
+ * Regra: PLT-TIM-01 — Valida fuso horário IANA real (ex.: "America/Sao_Paulo", "UTC").
+ */
+export function isValidIanaTimezone(timezone: string): boolean {
+  if (typeof timezone !== "string") {
+    return false;
+  }
+  const trimmed = timezone.trim();
+  if (
+    trimmed.length < 1 ||
+    trimmed.length > MAX_TIMEZONE_LENGTH ||
+    trimmed !== timezone ||
+    !IANA_TIMEZONE_PATTERN.test(trimmed)
+  ) {
+    return false;
+  }
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: trimmed });
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Regra: PLT-TIM-01 — Valida data/hora ISO-8601 estritamente em UTC com sufixo `Z`
+ * e verifica existência real no calendário (rejeita ex. `2026-02-30T10:00:00Z`).
+ */
+export function isStrictUtcIsoDateTime(value: string): boolean {
+  if (typeof value !== "string") {
+    return false;
+  }
+  const match = STRICT_UTC_ISO_PATTERN.exec(value);
+  if (!match) {
+    return false;
+  }
+  const year = Number.parseInt(match[1]!, 10);
+  const month = Number.parseInt(match[2]!, 10);
+  const day = Number.parseInt(match[3]!, 10);
+  const hour = Number.parseInt(match[4]!, 10);
+  const minute = Number.parseInt(match[5]!, 10);
+  const second = match[6] ? Number.parseInt(match[6], 10) : 0;
+
+  if (
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    hour > 23 ||
+    minute > 59 ||
+    second > 59
+  ) {
+    return false;
+  }
+
+  const parsed = new Date(value);
+  if (Number.isNaN(parsed.getTime())) {
+    return false;
+  }
+
+  return (
+    parsed.getUTCFullYear() === year &&
+    parsed.getUTCMonth() + 1 === month &&
+    parsed.getUTCDate() === day &&
+    parsed.getUTCHours() === hour &&
+    parsed.getUTCMinutes() === minute &&
+    parsed.getUTCSeconds() === second
+  );
+}
+
+export interface CupStage1RoundsInput {
+  readonly cupFormat: CupFormat;
+  readonly initialStageSlots: number;
+  readonly groupsCount?: number;
+  readonly groupStageMatchFormat?: LeagueMatchFormat;
+}
+
+/**
+ * Regra: CMP-FMT-01, CMP-CAL-02, T02-01 — Calcula o total de rodadas da 1ª fase de uma copa.
+ * Copas `knockout` direto não possuem fase por rodadas (`null`).
+ */
+export function calculateCupStage1TotalRounds(
+  input: CupStage1RoundsInput,
+): number | null {
+  if (input.cupFormat === "knockout") {
+    return null;
+  }
+
+  const matchFormat = input.groupStageMatchFormat ?? "round_trip";
+
+  if (input.cupFormat === "groups_knockout") {
+    const groupsCount = input.groupsCount ?? 0;
+    if (
+      !Number.isInteger(groupsCount) ||
+      groupsCount < 2 ||
+      !Number.isInteger(input.initialStageSlots) ||
+      input.initialStageSlots < groupsCount * 2
+    ) {
+      return null;
+    }
+    const maxClubsPerGroup = Math.ceil(input.initialStageSlots / groupsCount);
+    return calculateLeagueTotalRounds(maxClubsPerGroup, matchFormat);
+  }
+
+  if (
+    !Number.isInteger(input.initialStageSlots) ||
+    input.initialStageSlots < 4
+  ) {
+    return null;
+  }
+  return calculateLeagueTotalRounds(input.initialStageSlots, matchFormat);
+}
+
+export type PointsScoringViolationReason =
+  | "OUT_OF_RANGE"
+  | "WIN_MUST_BE_POSITIVE"
+  | "INVALID_ORDER";
+
+export type PointsScoringValidationResult =
+  | { readonly valid: true }
+  | { readonly valid: false; readonly reason: PointsScoringViolationReason };
+
+/**
+ * Regra: CMP-PTS-01 — Pontuação de ligas e fases de pontos corridos:
+ * inteiros em `0..10`, `pointsWin >= 1` e `pointsWin > pointsDraw >= pointsLoss`.
+ */
+export function validatePointsScoring(
+  pointsWin: number,
+  pointsDraw: number,
+  pointsLoss: number,
+): PointsScoringValidationResult {
+  const inRange = (value: number) =>
+    Number.isInteger(value) &&
+    value >= MIN_POINTS_VALUE &&
+    value <= MAX_POINTS_VALUE;
+
+  if (!inRange(pointsWin) || !inRange(pointsDraw) || !inRange(pointsLoss)) {
+    return { valid: false, reason: "OUT_OF_RANGE" };
+  }
+  if (pointsWin < 1) {
+    return { valid: false, reason: "WIN_MUST_BE_POSITIVE" };
+  }
+  if (!(pointsWin > pointsDraw && pointsDraw >= pointsLoss)) {
+    return { valid: false, reason: "INVALID_ORDER" };
+  }
+  return { valid: true };
+}
+
+export type TiebreakersViolationReason =
+  | "TOO_FEW"
+  | "INVALID_ID"
+  | "DUPLICATE_ID"
+  | "DRAW_MUST_BE_LAST";
+
+export type TiebreakersValidationResult =
+  | { readonly valid: true; readonly tiebreakers: readonly TiebreakerId[] }
+  | { readonly valid: false; readonly reason: TiebreakersViolationReason };
+
+/**
+ * Regra: CMP-PTS-01 — Critérios de desempate canônicos (`goals_for`, sem duplicatas),
+ * exigindo ao menos 1 critério esportivo ativo + `"draw"` obrigatoriamente na última posição.
+ */
+export function validateTiebreakers(
+  tiebreakers: readonly string[],
+): TiebreakersValidationResult {
+  if (!Array.isArray(tiebreakers) || tiebreakers.length < 2) {
+    return { valid: false, reason: "TOO_FEW" };
+  }
+
+  const seen = new Set<string>();
+  for (const id of tiebreakers) {
+    if (!VALID_TIEBREAKER_SET.has(id)) {
+      return { valid: false, reason: "INVALID_ID" };
+    }
+    if (seen.has(id)) {
+      return { valid: false, reason: "DUPLICATE_ID" };
+    }
+    seen.add(id);
+  }
+
+  if (tiebreakers[tiebreakers.length - 1] !== "draw") {
+    return { valid: false, reason: "DRAW_MUST_BE_LAST" };
+  }
+
+  return {
+    valid: true,
+    tiebreakers: tiebreakers as readonly TiebreakerId[],
+  };
+}
+
+export interface CompetitionDependencyNode {
+  readonly id: string;
+  /** IDs das competições das quais `id` depende (via `qualificationRules` ou `startTrigger`). */
+  readonly dependencies: readonly string[];
+}
+
+export interface CompetitionsDagValidationResult {
+  readonly valid: boolean;
+  readonly cycle: readonly string[] | null;
+}
+
+/**
+ * Regra: CMP-QLF-02 (A06-02) — Valida que o grafo direcionado de dependências entre competições
+ * (`qualificationRules` + `startTrigger` `after_round`/`after_competition`) é acíclico (DAG).
+ */
+export function validateCompetitionsDag(
+  nodes: readonly CompetitionDependencyNode[],
+): CompetitionsDagValidationResult {
+  const depsById = new Map<string, readonly string[]>();
+  for (const node of nodes) {
+    depsById.set(node.id, node.dependencies);
+  }
+
+  const state = new Map<string, "visiting" | "visited">();
+  const stack: string[] = [];
+
+  const dfs = (currentId: string): readonly string[] | null => {
+    state.set(currentId, "visiting");
+    stack.push(currentId);
+
+    const deps = depsById.get(currentId) ?? [];
+    for (const depId of deps) {
+      if (depId === currentId) {
+        return [currentId, currentId];
+      }
+      if (!depsById.has(depId)) {
+        continue;
+      }
+      const depState = state.get(depId);
+      if (depState === "visiting") {
+        const cycleStart = stack.indexOf(depId);
+        return [...stack.slice(cycleStart), depId];
+      }
+      if (!depState) {
+        const found = dfs(depId);
+        if (found) {
+          return found;
+        }
+      }
+    }
+
+    stack.pop();
+    state.set(currentId, "visited");
+    return null;
+  };
+
+  for (const node of nodes) {
+    if (!state.has(node.id)) {
+      const cycle = dfs(node.id);
+      if (cycle) {
+        return { valid: false, cycle };
+      }
+    }
+  }
+
+  return { valid: true, cycle: null };
+}
+
+export type OverallTiersViolationReason =
+  | "EMPTY"
+  | "INVALID_BOUNDS"
+  | "OVERLAP"
+  | "GAP";
+
+export type OverallTiersValidationResult =
+  | { readonly valid: true }
+  | { readonly valid: false; readonly reason: OverallTiersViolationReason };
+
+/**
+ * Regra: FIN-SAL-01, FIN-VAL-01, SQD-OVR-01 (A08-02) — Valida cobertura contínua e disjunta
+ * de faixas de Overall sobre `1..99` (zero buracos, zero sobreposição).
+ */
+export function validateContinuousOverallTiers(
+  tiers: ReadonlyArray<{
+    readonly minOverall: number;
+    readonly maxOverall: number;
+  }>,
+  minOvr = MIN_OVR,
+  maxOvr = MAX_OVR,
+): OverallTiersValidationResult {
+  if (tiers.length === 0) {
+    return { valid: false, reason: "EMPTY" };
+  }
+
+  for (const tier of tiers) {
+    if (
+      !Number.isInteger(tier.minOverall) ||
+      !Number.isInteger(tier.maxOverall) ||
+      tier.minOverall < minOvr ||
+      tier.maxOverall > maxOvr ||
+      tier.minOverall > tier.maxOverall
+    ) {
+      return { valid: false, reason: "INVALID_BOUNDS" };
+    }
+  }
+
+  const sorted = [...tiers].sort((a, b) =>
+    a.minOverall !== b.minOverall
+      ? a.minOverall - b.minOverall
+      : a.maxOverall - b.maxOverall,
+  );
+
+  if (sorted[0]!.minOverall !== minOvr) {
+    return { valid: false, reason: "GAP" };
+  }
+
+  for (let i = 1; i < sorted.length; i += 1) {
+    const prev = sorted[i - 1]!;
+    const curr = sorted[i]!;
+    if (curr.minOverall <= prev.maxOverall) {
+      return { valid: false, reason: "OVERLAP" };
+    }
+    if (curr.minOverall > prev.maxOverall + 1) {
+      return { valid: false, reason: "GAP" };
+    }
+  }
+
+  if (sorted[sorted.length - 1]!.maxOverall !== maxOvr) {
+    return { valid: false, reason: "GAP" };
+  }
+
+  return { valid: true };
 }

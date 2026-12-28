@@ -51,7 +51,7 @@ describe('FederationController & MeFederationsController', () => {
       setup: { selectedClubIds: ['0', '1'] },
       competitions: { leagues: [], cups: [] },
       finances: { budgetMode: 'platform_default' },
-      operations: { rawConfig: {} },
+      operations: { windowRegime: 'always_open' },
       draft: { draftMode: 'balanced_auto' },
       manifestFingerprint: 'HASH',
     } as unknown as DeployFederationRequestDto;

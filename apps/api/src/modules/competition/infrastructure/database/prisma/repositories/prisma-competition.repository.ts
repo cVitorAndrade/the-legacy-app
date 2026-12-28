@@ -5,6 +5,7 @@ import { CompetitionStage } from 'src/modules/competition/domain/entities/compet
 import { Competition } from 'src/modules/competition/domain/entities/competition.entity';
 import {
   CompetitionRepository,
+  CompetitionWithStageList,
   CompetitionWithStages,
 } from 'src/modules/competition/domain/repositories/competition.repository';
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
@@ -119,8 +120,8 @@ export class PrismaCompetitionRepository implements CompetitionRepository {
   async findManyBySeasonIds(
     federationIds: string[],
     seasonIds: string[],
-  ): Promise<Map<string, Competition[]>> {
-    const map = new Map<string, Competition[]>();
+  ): Promise<Map<string, CompetitionWithStageList[]>> {
+    const map = new Map<string, CompetitionWithStageList[]>();
     if (federationIds.length === 0 || seasonIds.length === 0) return map;
 
     const rows = await this.prismaService.competition.findMany({
@@ -128,13 +129,21 @@ export class PrismaCompetitionRepository implements CompetitionRepository {
         federationId: { in: federationIds },
         seasonId: { in: seasonIds },
       },
+      include: {
+        stages: {
+          orderBy: { order: 'asc' },
+        },
+      },
       orderBy: [{ kind: 'desc' }, { divisionLevel: 'asc' }, { name: 'asc' }],
     });
 
     for (const row of rows) {
       const comp = PrismaCompetitionMapper.toCompetitionDomain(row);
+      const stages = (row.stages ?? []).map((stage) =>
+        PrismaCompetitionMapper.toStageDomain(stage),
+      );
       const list = map.get(comp.seasonId) ?? [];
-      list.push(comp);
+      list.push({ competition: comp, stages });
       map.set(comp.seasonId, list);
     }
 

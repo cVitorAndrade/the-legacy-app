@@ -206,7 +206,7 @@ describe('CompetitionSeries, Competition, CompetitionStage & CompetitionQualific
         }),
     ).toThrow(DomainError);
 
-    // Cor não-hex rejeitada (CMP-DIV-01)
+    // Cor não-hex ou vazia rejeitada sem fallback silencioso (CMP-DIV-01, A05-16)
     expect(
       () =>
         new Competition({
@@ -221,6 +221,116 @@ describe('CompetitionSeries, Competition, CompetitionStage & CompetitionQualific
           clubsCount: 16,
           format: 'points',
           scheduleConfig: {},
+        }),
+    ).toThrow(DomainError);
+
+    expect(
+      () =>
+        new Competition({
+          federationId: 'fed-1',
+          seasonId: 'season-1',
+          seriesId: 'series-1',
+          kind: 'league',
+          name: 'Série A',
+          acronym: 'SA',
+          color: '   ',
+          divisionLevel: 1,
+          clubsCount: 16,
+          format: 'points',
+          scheduleConfig: {},
+        }),
+    ).toThrow(DomainError);
+
+    // Tetos de name (> 60) e acronym (> 10) e auto-referência em destinos (A05-16)
+    expect(
+      () =>
+        new Competition({
+          federationId: 'fed-1',
+          seasonId: 'season-1',
+          seriesId: 'series-1',
+          kind: 'league',
+          name: 'A'.repeat(61),
+          acronym: 'SA',
+          color: '#9cff93',
+          divisionLevel: 1,
+          clubsCount: 16,
+          format: 'points',
+          scheduleConfig: {},
+        }),
+    ).toThrow(DomainError);
+
+    expect(
+      () =>
+        new Competition({
+          federationId: 'fed-1',
+          seasonId: 'season-1',
+          seriesId: 'series-1',
+          kind: 'league',
+          name: 'Série A',
+          acronym: 'A'.repeat(11),
+          color: '#9cff93',
+          divisionLevel: 1,
+          clubsCount: 16,
+          format: 'points',
+          scheduleConfig: {},
+        }),
+    ).toThrow(DomainError);
+
+    expect(
+      () =>
+        new Competition(
+          {
+            federationId: 'fed-1',
+            seasonId: 'season-1',
+            seriesId: 'series-1',
+            kind: 'league',
+            name: 'Série B',
+            acronym: 'SB',
+            color: '#9cff93',
+            divisionLevel: 2,
+            clubsCount: 16,
+            format: 'points',
+            relegationSlots: 2,
+            relegationDestinationId: 'comp-self',
+            scheduleConfig: {},
+          },
+          'comp-self',
+        ),
+    ).toThrow(DomainError);
+
+    expect(
+      () =>
+        new CompetitionSeries({
+          federationId: 'fed-1',
+          kind: 'league',
+          name: 'S'.repeat(61),
+          acronym: 'SA',
+          color: '#9cff93',
+          divisionLevel: 1,
+        }),
+    ).toThrow(DomainError);
+
+    expect(
+      () =>
+        new CompetitionSeries({
+          federationId: 'fed-1',
+          kind: 'league',
+          name: 'Série A',
+          acronym: 'S'.repeat(11),
+          color: '#9cff93',
+          divisionLevel: 1,
+        }),
+    ).toThrow(DomainError);
+
+    expect(
+      () =>
+        new CompetitionSeries({
+          federationId: 'fed-1',
+          kind: 'league',
+          name: 'Série A',
+          acronym: 'SA',
+          color: '',
+          divisionLevel: 1,
         }),
     ).toThrow(DomainError);
 

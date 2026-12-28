@@ -114,6 +114,29 @@ export const TIEBREAKER_IDS = [
 ] as const;
 export type TiebreakerId = (typeof TIEBREAKER_IDS)[number];
 
+export const DEFAULT_CLASSIFICATION_TIEBREAKERS: readonly TiebreakerId[] = [
+  "wins",
+  "goal_diff",
+  "goals_for",
+  "head_to_head",
+  "draw",
+];
+
+// Regra: CMP-QLF-01
+export const QUALIFICATION_SOURCE_TYPES = [
+  "league_positions",
+  "league_all",
+  "cup_champion",
+  "all_federation",
+  "manual_invite",
+] as const;
+export type QualificationSourceType =
+  (typeof QUALIFICATION_SOURCE_TYPES)[number];
+
+export const QUALIFICATION_ENTRY_STAGES = ["initial", "knockout_bye"] as const;
+export type QualificationEntryStage =
+  (typeof QUALIFICATION_ENTRY_STAGES)[number];
+
 // Regra: CMP-CAL-02
 export const WEEKDAYS = [
   "mon",
@@ -126,7 +149,10 @@ export const WEEKDAYS = [
 ] as const;
 export type Weekday = (typeof WEEKDAYS)[number];
 
-// Regra: CMP-FMT-01
+// Regra: CMP-FMT-01, CMP-CAL-02, CMP-QLF-02
+export const LEAGUE_FORMATS = ["points", "points_knockout"] as const;
+export type LeagueFormat = (typeof LEAGUE_FORMATS)[number];
+
 export const LEAGUE_MATCH_FORMATS = ["single", "round_trip"] as const;
 export type LeagueMatchFormat = (typeof LEAGUE_MATCH_FORMATS)[number];
 
@@ -144,6 +170,197 @@ export const CUP_CATEGORIES = [
   "special",
 ] as const;
 export type CupCategory = (typeof CUP_CATEGORIES)[number];
+
+export const KNOCKOUT_LEGS_FORMATS = ["single_leg", "two_legs"] as const;
+export type KnockoutLegsFormat = (typeof KNOCKOUT_LEGS_FORMATS)[number];
+
+export const KNOCKOUT_TIEBREAK_MODES = [
+  "extra_time_penalties",
+  "penalties_direct",
+] as const;
+export type KnockoutTiebreakMode = (typeof KNOCKOUT_TIEBREAK_MODES)[number];
+
+export const CUP_SEEDING_MODES = [
+  "random",
+  "seeded_ranking",
+  "fixed_bracket",
+] as const;
+export type CupSeedingMode = (typeof CUP_SEEDING_MODES)[number];
+
+export const START_TRIGGERS = [
+  "manual",
+  "date",
+  "after_round",
+  "after_competition",
+] as const;
+export type StartTrigger = (typeof START_TRIGGERS)[number];
+
+export const ROUND_DATE_MODELS = [
+  "fixed",
+  "recurrent",
+  "manual",
+  "none",
+] as const;
+export type RoundDateModel = (typeof ROUND_DATE_MODELS)[number];
+
+export const MISSING_ORIGIN_CONTINGENCIES = [
+  "SKIP",
+  "MANUAL",
+  "RANDOM",
+] as const;
+export type MissingOriginContingency =
+  (typeof MISSING_ORIGIN_CONTINGENCIES)[number];
+
+// Regra: MAT-RPT-01, MAT-PRZ-01, MAT-DIS-01, MAT-AUT-01
+export const RESULT_REGISTER_MODES = ["any", "winner", "admin"] as const;
+export type ResultRegisterMode = (typeof RESULT_REGISTER_MODES)[number];
+
+export const CONFLICT_RESOLVER_ROLES = [
+  "admin",
+  "admin_or_commissioner",
+] as const;
+export type ConflictResolverRole = (typeof CONFLICT_RESOLVER_ROLES)[number];
+
+export const DEADLINE_EXPIRE_ACTIONS = [
+  "notify_admin",
+  "auto_wo",
+  "extend_once",
+  "mark_not_played",
+] as const;
+export type DeadlineExpireAction = (typeof DEADLINE_EXPIRE_ACTIONS)[number];
+
+export const CARD_COUNT_SCOPES = [
+  "per_competition",
+  "federation_wide",
+] as const;
+export type CardCountScope = (typeof CARD_COUNT_SCOPES)[number];
+
+export const YELLOW_CARD_RESET_MODES = [
+  "never",
+  "each_knockout_phase",
+  "every_x_rounds",
+] as const;
+export type YellowCardResetMode = (typeof YELLOW_CARD_RESET_MODES)[number];
+
+// Regra: TRN-EVO-01
+export const TRAINING_PROGRESS_MODES = ["closed_round"] as const;
+export type TrainingProgressMode = (typeof TRAINING_PROGRESS_MODES)[number];
+
+export const TRAINING_DURATION_MULTIPLIERS = ["0.5", "1", "2"] as const;
+export type TrainingDurationMultiplier =
+  (typeof TRAINING_DURATION_MULTIPLIERS)[number];
+
+// Regra: MKT-TRF-02, MKT-AUT-01, AUC-BID-02
+export const AUCTION_OPENER_ROLES = [
+  "admin_only",
+  "members_with_approval",
+  "members_without_approval",
+] as const;
+export type AuctionOpenerRole = (typeof AUCTION_OPENER_ROLES)[number];
+
+export const DIRECT_PROPOSAL_APPROVAL_MODES = [
+  "admin_after_accept",
+  "auto_on_accept",
+] as const;
+export type DirectProposalApprovalMode =
+  (typeof DIRECT_PROPOSAL_APPROVAL_MODES)[number];
+
+export const MIN_TRANSFER_PRICE_MODES = [
+  "none",
+  "fixed_amount",
+  "ovr_reference_pct",
+] as const;
+export type MinTransferPriceMode = (typeof MIN_TRANSFER_PRICE_MODES)[number];
+
+export const TRANSFER_WINDOW_REGIMES = [
+  "always_open",
+  "fixed_windows",
+  "closed",
+] as const;
+export type TransferWindowRegime = (typeof TRANSFER_WINDOW_REGIMES)[number];
+
+export const WINDOW_BOUNDARY_TYPES = [
+  "date",
+  "competition_round",
+  "manual",
+] as const;
+export type WindowBoundaryType = (typeof WINDOW_BOUNDARY_TYPES)[number];
+
+export const BID_INCREMENT_MODES = ["fixed_amount", "percentage"] as const;
+export type BidIncrementMode = (typeof BID_INCREMENT_MODES)[number];
+
+// Regra: DRF-CFG-01, DRF-TMO-01
+export const CONTRACT_DRAFT_MODES = [
+  "balanced_auto",
+  "snake",
+  "position_snake",
+  "opening_auction",
+] as const;
+export type ContractDraftMode = (typeof CONTRACT_DRAFT_MODES)[number];
+
+export const CONTRACT_DRAFT_EXECUTION_TIMINGS = [
+  "pre_deploy",
+  "post_deploy",
+] as const;
+export type ContractDraftExecutionTiming =
+  (typeof CONTRACT_DRAFT_EXECUTION_TIMINGS)[number];
+
+export const CONTRACT_DRAFT_CLUB_ORDER_MODES = [
+  "random_seed",
+  "manual",
+  "by_division",
+] as const;
+export type ContractDraftClubOrderMode =
+  (typeof CONTRACT_DRAFT_CLUB_ORDER_MODES)[number];
+
+export const CONTRACT_DRAFT_DIVISION_PRIORITIES = [
+  "lower_first",
+  "top_first",
+] as const;
+export type ContractDraftDivisionPriority =
+  (typeof CONTRACT_DRAFT_DIVISION_PRIORITIES)[number];
+
+export const CONTRACT_DRAFT_TIMEOUT_POLICIES = [
+  "auto_pick_best_fit",
+  "auto_pick_random_fit",
+] as const;
+export type ContractDraftTimeoutPolicy =
+  (typeof CONTRACT_DRAFT_TIMEOUT_POLICIES)[number];
+
+export const CONTRACT_OPENING_BID_MODES = [
+  "fixed",
+  "ovr_reference_pct",
+] as const;
+export type ContractOpeningBidMode =
+  (typeof CONTRACT_OPENING_BID_MODES)[number];
+
+export const INDIVIDUAL_PRIZE_OVERRIDE_MODES = [
+  "inherit",
+  "custom",
+  "disabled",
+] as const;
+export type IndividualPrizeOverrideMode =
+  (typeof INDIVIDUAL_PRIZE_OVERRIDE_MODES)[number];
+
+export interface IndividualPrizeValues {
+  topScorerPrizeEnabled: boolean;
+  topScorerPrizeAmount: number;
+  bestGoalkeeperPrizeEnabled: boolean;
+  bestGoalkeeperPrizeAmount: number;
+  fairPlayPrizeEnabled: boolean;
+  fairPlayPrizeAmount: number;
+  topAssisterPrizeEnabled: boolean;
+  topAssisterPrizeAmount: number;
+  mostMotmsPrizeEnabled: boolean;
+  mostMotmsPrizeAmount: number;
+  highestAvgRatingPrizeEnabled: boolean;
+  highestAvgRatingPrizeAmount: number;
+}
+
+export interface CompetitionIndividualPrizeOverride
+  extends IndividualPrizeValues {
+  mode: IndividualPrizeOverrideMode;
+}
 
 // Regra: FIN-LED-01, FIN-LED-02, FIN-ROL-01
 export const LEDGER_DIRECTIONS = ["credit", "debit"] as const;

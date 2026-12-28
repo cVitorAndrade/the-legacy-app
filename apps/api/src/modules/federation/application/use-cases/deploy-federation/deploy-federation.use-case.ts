@@ -1,16 +1,57 @@
 import { Injectable } from '@nestjs/common';
+import type {
+  AuctionOpenerRole,
+  BalanceVisibility,
+  BidIncrementMode,
+  BudgetMode,
+  CanonicalSalaryBillingCycle,
+  CardCountScope,
+  CompetitionIndividualPrizeOverride,
+  CompetitionMatchBonusOverride,
+  ConflictResolverRole,
+  ContractDraftClubOrderMode,
+  ContractDraftDivisionPriority,
+  ContractDraftExecutionTiming,
+  ContractDraftMode,
+  ContractDraftTimeoutPolicy,
+  ContractOpeningBidMode,
+  CurrencyPresetId,
+  DeadlineExpireAction,
+  DirectProposalApprovalMode,
+  DivisionPositionPrizeTier,
+  LoanSalaryPayer,
+  MinTransferPriceMode,
+  NegativeBalanceMode,
+  OvrReferenceValueTier,
+  OvrSalaryTier,
+  PlayerRatingsMode,
+  PlayerReleaseRefundMode,
+  PrizePayoutTiming,
+  ResultApprovalMode,
+  ResultDetailLevel,
+  ResultRegisterMode,
+  SalaryCapExceedAction,
+  SeasonRolloverMode,
+  SurplusPolicy,
+  TrainingDurationMultiplier,
+  TrainingProgressMode,
+  TransferWindowRegime,
+  WindowBoundaryType,
+  YellowCardResetMode,
+} from '@repo/contracts';
 import { RecordAuditLogUseCase } from 'src/modules/audit/application/use-cases/record-audit-log/record-audit-log.use-case';
 import {
   ProvisionClubInput,
   ProvisionClubPlayerInput,
   ProvisionSeasonClubsUseCase,
 } from 'src/modules/club/application/use-cases/provision-season-clubs/provision-season-clubs.use-case';
-import { ProvisionSeasonCompetitionsUseCase } from 'src/modules/competition/application/use-cases/provision-season-competitions/provision-season-competitions.use-case';
 import {
-  CupCategory,
-  QualificationEntryStage,
-  QualificationSourceType,
-} from 'src/modules/competition/domain/enums/competition.enum';
+  ProvisionCupInput,
+  ProvisionCupQualificationInput,
+  ProvisionLeagueInput,
+  ProvisionScheduleConfigInput,
+  ProvisionSeasonCompetitionsUseCase,
+} from 'src/modules/competition/application/use-cases/provision-season-competitions/provision-season-competitions.use-case';
 import { FederationSlugAlreadyExistsError } from 'src/modules/federation/application/errors/federation-slug-already-exists.error';
 import { InvalidDeployManifestError } from 'src/modules/federation/application/errors/invalid-deploy-manifest.error';
 import { FederationInvite } from 'src/modules/federation/domain/entities/federation-invite.entity';
@@ -52,69 +93,175 @@ import {
 } from 'src/shared/domain/pes6/pes6-player.constants';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
 import { Random } from 'src/shared/domain/protocols/random.protocol';
-import { JsonObject } from 'src/shared/domain/types/json.type';
+import { JsonObject, JsonValue } from 'src/shared/domain/types/json.type';
 
 const DEFAULT_PLATFORM_BUDGET = 100_000_000;
 const PES6_MAX_CLUB_SQUAD_SIZE = 32;
 const INVITE_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-export interface DeployLeagueInput {
-  id: string;
-  name: string;
-  acronym: string;
-  divisionLevel: number;
-  clubsCount: number;
-  color: string;
-  leagueFormat: 'points' | 'points_knockout';
-  format: 'single' | 'round_trip';
-  playoffQualifiers?: number;
-  playoffLegs?: 'single_leg' | 'two_legs';
-  playoffFinalLegs?: 'single_leg' | 'two_legs';
-  pointsWin: number;
-  pointsDraw: number;
-  pointsLoss: number;
-  tiebreakers: string[];
-  promotionSlots: number;
-  promotionDestinationId?: string;
-  relegationSlots: number;
-  relegationDestinationId?: string;
-  promotionPlayoffSlots?: number;
-  relegationPlayoffSlots?: number;
-  scheduleConfig?: JsonObject;
+export type DeployScheduleConfigInput = ProvisionScheduleConfigInput;
+export type DeployLeagueInput = ProvisionLeagueInput;
+export type DeployCupQualificationRuleInput = ProvisionCupQualificationInput;
+export type DeployCupInput = ProvisionCupInput;
+
+export interface DeployCupPrizeConfigInput {
+  enabled: boolean;
+  championAmount: number;
+  runnerUpAmount?: number | null;
+  semifinalistAmount?: number | null;
 }
 
-export interface DeployCupQualificationRuleInput {
-  sourceType: QualificationSourceType;
-  sourceCompetitionId?: string;
-  positionFrom: number;
-  slotsCount: number;
-  entryStage: QualificationEntryStage;
+export interface DeployFinancesInput {
+  budgetMode: BudgetMode;
+  singleBudget?: number;
+  divisionBudgets?: Record<string, number>;
+  clubBudgets?: Record<string, number>;
+  currencyPreset: CurrencyPresetId;
+  currencySymbol: string;
+  seasonRolloverMode: SeasonRolloverMode;
+  seasonInjection?: number | null;
+  balanceCap?: number | null;
+  divisionMovementAdjustmentEnabled: boolean;
+  promotionBonus: number;
+  relegationPenalty: number;
+  reserveBalanceOnBid: boolean;
+  negativeBalanceMode: NegativeBalanceMode;
+  negativeBalanceLimit: number;
+  salariesEnabled: boolean;
+  ovrSalaryTiers: OvrSalaryTier[];
+  salaryBillingCycle: CanonicalSalaryBillingCycle;
+  loanSalaryPayer: LoanSalaryPayer;
+  salaryCapEnabled: boolean;
+  salaryCapAmount: number;
+  salaryCapExceedAction: SalaryCapExceedAction;
+  salaryCapFineAmount: number;
+  salaryCapPointsDeduction: number;
+  winBonusEnabled: boolean;
+  winBonusAmount: number;
+  drawBonusEnabled: boolean;
+  drawBonusAmount: number;
+  goalScoredBonusEnabled: boolean;
+  goalScoredBonusAmount: number;
+  cleanSheetBonusEnabled: boolean;
+  cleanSheetBonusAmount: number;
+  lossPenaltyEnabled: boolean;
+  lossPenaltyAmount: number;
+  matchBonusAppliesTo: {
+    leagues: boolean;
+    cups: boolean;
+  };
+  matchBonusOverridesByCompetition?: Record<
+    string,
+    CompetitionMatchBonusOverride
+  >;
+  positionPrizesEnabled: boolean;
+  positionPrizesByDivision?: Record<string, DivisionPositionPrizeTier[]>;
+  cupPrizesEnabled: boolean;
+  cupPrizesByCup?: Record<string, DeployCupPrizeConfigInput>;
+  topScorerPrizeEnabled: boolean;
+  topScorerPrizeAmount: number;
+  bestGoalkeeperPrizeEnabled: boolean;
+  bestGoalkeeperPrizeAmount: number;
+  fairPlayPrizeEnabled: boolean;
+  fairPlayPrizeAmount: number;
+  topAssisterPrizeEnabled: boolean;
+  topAssisterPrizeAmount: number;
+  mostMotmsPrizeEnabled: boolean;
+  mostMotmsPrizeAmount: number;
+  highestAvgRatingPrizeEnabled: boolean;
+  highestAvgRatingPrizeAmount: number;
+  individualPrizeOverridesByCompetition?: Record<
+    string,
+    CompetitionIndividualPrizeOverride
+  >;
+  prizePayoutTiming: PrizePayoutTiming;
+  balanceVisibility: BalanceVisibility;
+  manualAdminAdjustmentEnabled: boolean;
+  marketPurchaseTaxEnabled: boolean;
+  marketPurchaseTaxPercent: number;
+  playerReleaseRefundMode: PlayerReleaseRefundMode;
+  playerReleaseRefundPercent: number;
+  ovrReferenceValueEnabled: boolean;
+  ovrReferenceValueTiers: OvrReferenceValueTier[];
+  fixedRoundRevenueEnabled: boolean;
+  fixedRoundRevenueAmount: number;
+  negativeBalanceRoundFineEnabled: boolean;
+  negativeBalanceRoundFineAmount: number;
 }
 
-export interface DeployCupInput {
+export interface DeployTransferWindowInput {
   id: string;
   name: string;
-  acronym: string;
-  category: CupCategory;
-  color: string;
-  totalSlots: number;
-  cupFormat: 'knockout' | 'groups_knockout' | 'league_knockout';
-  groupsCount?: number;
-  advancePerGroup?: number;
-  groupStageMatchFormat?: 'single' | 'round_trip';
-  leagueStageQualifiers?: number;
-  pointsWin?: number;
-  pointsDraw?: number;
-  pointsLoss?: number;
-  knockoutLegs: 'single_leg' | 'two_legs';
-  finalLegs: 'single_leg' | 'two_legs';
-  knockoutTiebreak: 'extra_time_penalties' | 'penalties_direct';
-  awayGoalsRule: boolean;
-  seedingMode: 'random' | 'seeded_ranking' | 'fixed_bracket';
-  thirdPlaceMatch: boolean;
-  tiebreakers?: string[];
-  qualificationRules: DeployCupQualificationRuleInput[];
-  scheduleConfig?: JsonObject;
+  openType: WindowBoundaryType;
+  openDateTime?: string | null;
+  openCompetitionId?: string | null;
+  openRound?: number | null;
+  closeType: WindowBoundaryType;
+  closeDateTime?: string | null;
+  closeCompetitionId?: string | null;
+  closeRound?: number | null;
+}
+
+export interface DeployOperationsInput {
+  registerMode: ResultRegisterMode;
+  autoConfirmMatchingScore: boolean;
+  resultDetailLevel: ResultDetailLevel;
+  playerRatingsMode: PlayerRatingsMode;
+  technicalStatsEnabled: boolean;
+  requireScoreScreenshot: boolean;
+  approvalMode: ResultApprovalMode;
+  autoApprovalHours: number;
+  conflictResolver: ConflictResolverRole;
+  postRoundGraceHours: number;
+  expireAction: DeadlineExpireAction;
+  expireExtendHours: number;
+  earlyWarningEnabled: boolean;
+  earlyWarningHours: number;
+  woDefaultWinnerGoals: number;
+  woFineEnabled: boolean;
+  woFineAmount: number;
+  woSeasonLimitEnabled: boolean;
+  woSeasonLimitCount: number;
+  cardCountScope: CardCountScope;
+  yellowCardSuspensionEnabled: boolean;
+  yellowCardsThreshold: number;
+  yellowCardResetMode: YellowCardResetMode;
+  yellowCardResetRounds: number;
+  redCardSuspensionEnabled: boolean;
+  redCardSuspensionMatches: number;
+  trainingEnabled: boolean;
+  trainingProgressBy: TrainingProgressMode;
+  trainingAllowStats: boolean;
+  trainingAllowSpecialSkills: boolean;
+  trainingAllowPositions: boolean;
+  trainingDurationMultiplier: TrainingDurationMultiplier;
+  trainingClubSlotLimit: number;
+  maxAttributeCap: number;
+  auctionOpenerRole: AuctionOpenerRole;
+  directProposalsEnabled: boolean;
+  directProposalApprovalMode: DirectProposalApprovalMode;
+  directProposalResponseHours: number;
+  allowCounterProposals: boolean;
+  allowPlayerSwaps: boolean;
+  minTransferPriceMode: MinTransferPriceMode;
+  minTransferPriceFixedAmount: number;
+  minTransferPriceOvrPercent: number;
+  windowRegime: TransferWindowRegime;
+  transferWindows: DeployTransferWindowInput[];
+  windowTransferLimitsEnabled: boolean;
+  maxIncomingPerWindow: number;
+  maxOutgoingPerWindow: number;
+  auctionDefaultDurationHours: number;
+  auctionMinIncrementMode: BidIncrementMode;
+  auctionMinIncrementFixedAmount: number;
+  auctionMinIncrementPercent: number;
+  auctionHiddenReserveEnabled: boolean;
+  auctionAntiSnipingEnabled: boolean;
+  auctionAntiSnipingWindowMinutes: number;
+  auctionAntiSnipingExtensionMinutes: number;
+  loansEnabled: boolean;
+  loanMaxDurationRounds: number;
+  loanOriginCanRecall: boolean;
 }
 
 export interface DeployOverallRuleInput {
@@ -136,6 +283,35 @@ export interface DeployRosterSnapshotClubInput {
   playerIds: string[];
 }
 
+export interface DeployDraftInput {
+  engineVersion: string;
+  configVersion?: number;
+  draftMode: ContractDraftMode;
+  executionTiming: ContractDraftExecutionTiming;
+  seed: string;
+  isDrawLocked: boolean;
+  allowPostDeployReroll: boolean;
+  maxPostDeployRerolls: number;
+  balanceOvrEnabled: boolean;
+  maxOvrSpreadTenths: number;
+  clubOrderMode: ContractDraftClubOrderMode;
+  divisionPriority: ContractDraftDivisionPriority;
+  manualClubOrder: string[];
+  surplusPolicy: SurplusPolicy;
+  pickTimerSeconds: number;
+  timeoutPolicy: ContractDraftTimeoutPolicy;
+  openingBidMode?: ContractOpeningBidMode;
+  fixedOpeningBid?: number;
+  openingBidOvrPercent?: number;
+  minBidIncrement?: number;
+  auctionLotTimerSeconds?: number;
+  auctionAntiSnipingWindowSec?: number;
+  auctionAntiSnipingExtensionSec?: number;
+  rosterSnapshot?: {
+    clubs: DeployRosterSnapshotClubInput[];
+  } | null;
+}
+
 export interface DeployFederationRequest {
   ownerUserId: string;
   ipAddress?: string | null;
@@ -147,6 +323,8 @@ export interface DeployFederationRequest {
     description?: string;
     visibility: FederationVisibility;
     launchMode: FederationLaunchMode;
+    timezone?: string;
+    connectionType?: string | null;
   };
   clubAssignment: ClubAssignmentPolicy;
   setup: {
@@ -166,31 +344,57 @@ export interface DeployFederationRequest {
     leagues: DeployLeagueInput[];
     cups: DeployCupInput[];
   };
-  finances: {
-    budgetMode: 'platform_default' | 'single_value' | 'by_division' | 'by_club';
-    singleBudget?: number;
-    divisionBudgets?: Record<string, number>;
-    clubBudgets?: Record<string, number>;
-    currencyPreset: string;
-    currencySymbol: string;
-    rawConfig: JsonObject;
-  };
-  operations: {
-    rawConfig: JsonObject;
-  };
-  draft: {
-    engineVersion: string;
-    draftMode: 'balanced_auto' | 'snake' | 'position_snake' | 'opening_auction';
-    executionTiming: 'pre_deploy' | 'post_deploy';
-    seed: string;
-    isDrawLocked: boolean;
-    rosterSnapshot?: {
-      clubs: DeployRosterSnapshotClubInput[];
-    } | null;
-    rawConfig: JsonObject;
-  };
+  finances: DeployFinancesInput;
+  operations: DeployOperationsInput;
+  draft: DeployDraftInput;
   manifestFingerprint: string;
   manifestSnapshot?: JsonObject | null;
+}
+
+const FORBIDDEN_JSON_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function toJsonValue(value: unknown): JsonValue | undefined {
+  if (
+    value === null ||
+    typeof value === 'string' ||
+    typeof value === 'number' ||
+    typeof value === 'boolean'
+  ) {
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const items: JsonValue[] = [];
+    for (const entry of value) {
+      const serialized = toJsonValue(entry);
+      if (serialized !== undefined) {
+        items.push(serialized);
+      }
+    }
+    return items;
+  }
+  if (typeof value === 'object') {
+    const out: JsonObject = {};
+    for (const [key, entry] of Object.entries(value)) {
+      if (FORBIDDEN_JSON_KEYS.has(key)) {
+        continue;
+      }
+      const serialized = toJsonValue(entry);
+      if (serialized !== undefined) {
+        out[key] = serialized;
+      }
+    }
+    return out;
+  }
+  return undefined;
+}
+
+function toJsonObject(value: object): JsonObject {
+  const serialized = toJsonValue(value);
+  return serialized &&
+    typeof serialized === 'object' &&
+    !Array.isArray(serialized)
+    ? serialized
+    : {};
 }
 
 export interface DeployedFederationReceipt {
@@ -705,10 +909,17 @@ export class DeployFederationUseCase {
       request.identity.launchMode,
     );
 
-    const economyModel =
-      request.finances.rawConfig['salariesEnabled'] === true
-        ? 'Ledger + Salários'
-        : 'Ledger Isolado';
+    const financesConfigJson = toJsonObject(request.finances);
+    const operationsConfigJson = toJsonObject(request.operations);
+    const { rosterSnapshot: _rosterSnapshot, ...draftConfigWithoutSnapshot } =
+      request.draft;
+    void _rosterSnapshot;
+    const draftConfigJson = toJsonObject(draftConfigWithoutSnapshot);
+
+    const salariesEnabled = request.finances.salariesEnabled === true;
+    const economyModel = salariesEnabled
+      ? 'Ledger + Salários'
+      : 'Ledger Isolado';
     const formatLabel =
       request.competitions.leagues.length > 1
         ? `Master Liga (${request.competitions.leagues.length} Div.)`
@@ -723,12 +934,12 @@ export class DeployFederationUseCase {
         visibility: request.identity.visibility,
         status,
         formatLabel,
-        connectionType: 'PES6J / Online',
+        connectionType: request.identity.connectionType ?? null,
         economyModel,
         scheduleCadence: 'Semanal',
         clubAssignmentMode: request.clubAssignment.mode,
         clubAssignmentPolicy: request.clubAssignment,
-        // Regra: FED-OPT-01, FIN-MOE-01
+        // Regra: FED-OPT-01, FIN-MOE-01, PLT-TIM-01
         patchUsed: request.identity.patchLabel || snapshot.name,
         optSnapshotId: snapshot.id,
         baseOptPlatform: snapshot.platform,
@@ -739,6 +950,7 @@ export class DeployFederationUseCase {
           : null,
         currencySymbol: request.finances.currencySymbol,
         currencyPreset: request.finances.currencyPreset,
+        timezone: request.identity.timezone ?? undefined,
         manifestFingerprint: request.manifestFingerprint,
         createdAt: now,
         updatedAt: now,
@@ -802,16 +1014,9 @@ export class DeployFederationUseCase {
             }),
           ),
         },
-        financesConfig: request.finances.rawConfig,
-        operationsConfig: request.operations.rawConfig,
-        draftConfig: {
-          ...request.draft.rawConfig,
-          engineVersion: request.draft.engineVersion,
-          draftMode: request.draft.draftMode,
-          executionTiming: request.draft.executionTiming,
-          seed: request.draft.seed,
-          isDrawLocked: request.draft.isDrawLocked,
-        },
+        financesConfig: financesConfigJson,
+        operationsConfig: operationsConfigJson,
+        draftConfig: draftConfigJson,
         manifestSnapshot: request.manifestSnapshot ?? null,
         manifestFingerprint: request.manifestFingerprint,
         createdAt: now,
@@ -874,9 +1079,7 @@ export class DeployFederationUseCase {
         },
       );
 
-      const ovrSalaryTiers = parseOvrSalaryTiers(request.finances.rawConfig);
-      const salariesEnabled =
-        request.finances.rawConfig['salariesEnabled'] !== false;
+      const ovrSalaryTiers = parseOvrSalaryTiers(financesConfigJson);
       const clubPlayersInput: ProvisionClubPlayerInput[] = [];
       for (const { sourceClubId, optClub } of selectedOptClubs) {
         const assignedSourcePlayers =

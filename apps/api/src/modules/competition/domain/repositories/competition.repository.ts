@@ -3,9 +3,12 @@ import { CompetitionSeries } from '../entities/competition-series.entity';
 import { CompetitionStage } from '../entities/competition-stage.entity';
 import { Competition } from '../entities/competition.entity';
 
-export interface CompetitionWithStages {
+export interface CompetitionWithStageList {
   competition: Competition;
   stages: CompetitionStage[];
+}
+
+export interface CompetitionWithStages extends CompetitionWithStageList {
   qualificationRules: CompetitionQualificationRule[];
 }
 
@@ -26,5 +29,5 @@ export abstract class CompetitionRepository {
   abstract findManyBySeasonIds(
     federationIds: string[],
     seasonIds: string[],
-  ): Promise<Map<string, Competition[]>>;
+  ): Promise<Map<string, CompetitionWithStageList[]>>;
 }
