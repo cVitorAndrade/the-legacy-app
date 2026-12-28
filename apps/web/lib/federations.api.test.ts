@@ -273,6 +273,135 @@ describe("federations.api mappers", () => {
     assert.equal("sourceCompetitionId" in rules[0]!, false);
     assert.equal("sourceCompetitionId" in rules[1]!, false);
     assert.equal(rules[2]!.sourceCompetitionId, "league-serie-a");
+    assert.equal(rules[0]!.priority, 0);
+    assert.equal(rules[1]!.priority, 1);
+    assert.equal(rules[2]!.priority, 2);
+  });
+
+  it("PLT-TIM-01 / CMP-FMT-01 / CMP-QLF-01 / CMP-CAL-02: envia identity.timezone, clubIds, priority, slotsCount dinâmico e omite campos inativos em copas knockout", () => {
+    const samplePlayers = Array.from({ length: 30 }, (_, idx) => ({
+      id: String(idx + 1),
+      name: `Player ${idx + 1}`,
+      nationality: "Brazil",
+      originalClub: "Arsenal",
+      overall: 80,
+      position: idx < 4 ? "GK" : "CF",
+    }));
+    const snapshot = createDefaultReviewSnapshot(samplePlayers);
+    snapshot.step2.timezone = "Europe/Lisbon";
+    snapshot.step2.leagues[0] = {
+      ...snapshot.step2.leagues[0]!,
+      clubsCount: 8,
+      clubIds: ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"],
+      leagueFormat: "points_knockout",
+      knockoutQualifiers: 4,
+      knockoutLegs: "two_legs",
+      knockoutFinalLegs: "single_leg",
+      knockoutTiebreak: "penalties_direct",
+      knockoutAwayGoalsRule: true,
+      knockoutThirdPlaceMatch: true,
+      startTrigger: "after_competition",
+      startReferenceCompetitionIds: ["", "none", "cup-nacional", "cup-nacional"],
+    };
+    snapshot.step2.cups[0] = {
+      ...snapshot.step2.cups[0]!,
+      totalSlots: 8,
+      cupFormat: "knockout",
+      groupsCount: 1, // valor inativo que quebraria DeployCupDto se enviado
+      leagueStageQualifiers: 0, // valor inativo que quebraria DeployCupDto se enviado
+      missingOriginContingency: "SKIP",
+      startTrigger: "after_competition",
+      startReferenceCompetitionIds: ["none", "league-serie-a", ""],
+      qualificationRules: [
+        {
+          id: "r-all-stale",
+          sourceType: "all_federation",
+          sourceCompetitionId: "all",
+          positionFrom: 3,
+          slotsCount: 99, // defasado -> deve resolver dinamicamente para 8
+          entryStage: "knockout_bye", // em knockout direto -> deve virar initial
+        },
+      ],
+    };
+
+    const identity = createInitialReviewIdentity("KONAMI-WIN32PES6OPT");
+    const manifest = buildDeployManifest({
+      snapshot,
+      identity,
+      simulation: null,
+    });
+    const payload = buildDeployFederationApiPayload({
+      snapshot,
+      identity,
+      manifest,
+      optSnapshotId: "snap-tz",
+    });
+
+    assert.equal(payload.identity.timezone, "Europe/Lisbon");
+    const leaguePayload = payload.competitions.leagues[0]!;
+    assert.deepEqual(leaguePayload.clubIds, [
+      "c1",
+      "c2",
+      "c3",
+      "c4",
+      "c5",
+      "c6",
+      "c7",
+      "c8",
+    ]);
+    assert.equal(leaguePayload.knockoutQualifiers, 4);
+    assert.equal(leaguePayload.knockoutTiebreak, "penalties_direct");
+    assert.deepEqual(leaguePayload.scheduleConfig.startReferenceCompetitionIds, [
+      "cup-nacional",
+    ]);
+
+    const cupPayload = payload.competitions.cups[0]!;
+    assert.equal("groupsCount" in cupPayload, false);
+    assert.equal("advancePerGroup" in cupPayload, false);
+    assert.equal("groupStageMatchFormat" in cupPayload, false);
+    assert.equal("leagueStageQualifiers" in cupPayload, false);
+    assert.equal("pointsWin" in cupPayload, false);
+    assert.equal("tiebreakers" in cupPayload, false);
+    assert.equal(cupPayload.missingOriginContingency, "SKIP");
+    assert.deepEqual(cupPayload.scheduleConfig.startReferenceCompetitionIds, [
+      "league-serie-a",
+    ]);
+    assert.deepEqual(cupPayload.qualificationRules, [
+      {
+        sourceType: "all_federation",
+        positionFrom: 1,
+        slotsCount: 8,
+        entryStage: "initial",
+        priority: 0,
+      },
+    ]);
+
+    // Copa league_knockout envia groupStageMatchFormat ("single"), leagueStageQualifiers e pontuação, omitindo groupsCount/advancePerGroup
+    snapshot.step2.cups.push({
+      ...snapshot.step2.cups[0]!,
+      id: "cup-league-ko",
+      name: "Copa Liga",
+      acronym: "CPL",
+      cupFormat: "league_knockout",
+      groupStageMatchFormat: "single",
+      leagueStageQualifiers: 4,
+      pointsWin: 3,
+      pointsDraw: 1,
+      pointsLoss: 0,
+    });
+    const payloadWithLeagueCup = buildDeployFederationApiPayload({
+      snapshot,
+      identity,
+      manifest,
+      optSnapshotId: "snap-tz",
+    });
+    const leagueCupPayload = payloadWithLeagueCup.competitions.cups[1]!;
+    assert.equal(leagueCupPayload.groupStageMatchFormat, "single");
+    assert.equal(leagueCupPayload.leagueStageQualifiers, 4);
+    assert.equal(leagueCupPayload.pointsWin, 3);
+    assert.ok(Array.isArray(leagueCupPayload.tiebreakers));
+    assert.equal("groupsCount" in leagueCupPayload, false);
+    assert.equal("advancePerGroup" in leagueCupPayload, false);
   });
 
   it("maps known onboarding/invite API error codes in pt-BR and falls back for unknown codes", () => {

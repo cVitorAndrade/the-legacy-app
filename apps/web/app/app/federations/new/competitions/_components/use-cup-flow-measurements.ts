@@ -39,6 +39,10 @@ function evaluateCubicBezier(
   return { x, y };
 }
 
+/**
+ * Regra: A06-15 — Medição orientada a layout (`ResizeObserver` + `requestAnimationFrame`
+ * + `animationend`/`transitionend`), sem `setTimeout` fixo mágico.
+ */
 export function useCupFlowMeasurements(
   canvasEl: HTMLDivElement | null,
   edges: CupFlowEdge[],
@@ -54,7 +58,8 @@ export function useCupFlowMeasurements(
     if (layoutWidth === 0 || layoutHeight === 0) return;
 
     const containerRect = canvasEl.getBoundingClientRect();
-    const scaleX = containerRect.width > 0 ? containerRect.width / layoutWidth : 1;
+    const scaleX =
+      containerRect.width > 0 ? containerRect.width / layoutWidth : 1;
     const scaleY =
       containerRect.height > 0 ? containerRect.height / layoutHeight : 1;
 
@@ -147,12 +152,13 @@ export function useCupFlowMeasurements(
   useEffect(() => {
     if (!canvasEl) return;
 
-    const rafId = window.requestAnimationFrame(() => {
+    let rafId2 = 0;
+    const rafId1 = window.requestAnimationFrame(() => {
       measureConnections();
+      rafId2 = window.requestAnimationFrame(() => {
+        measureConnections();
+      });
     });
-    const timerId = window.setTimeout(() => {
-      measureConnections();
-    }, 650);
 
     const observer = new ResizeObserver(() => {
       measureConnections();
@@ -160,9 +166,10 @@ export function useCupFlowMeasurements(
     observer.observe(canvasEl);
 
     const dialogContent = canvasEl.closest<HTMLElement>('[role="dialog"]');
-    const handleAnimationEnd = () => measureConnections();
-    dialogContent?.addEventListener("animationend", handleAnimationEnd);
-    window.addEventListener("resize", measureConnections);
+    const handleLayoutSettled = () => measureConnections();
+    dialogContent?.addEventListener("animationend", handleLayoutSettled);
+    dialogContent?.addEventListener("transitionend", handleLayoutSettled);
+    window.addEventListener("resize", handleLayoutSettled);
 
     let cancelled = false;
     void document.fonts?.ready.then(() => {
@@ -171,11 +178,12 @@ export function useCupFlowMeasurements(
 
     return () => {
       cancelled = true;
-      window.cancelAnimationFrame(rafId);
-      window.clearTimeout(timerId);
+      window.cancelAnimationFrame(rafId1);
+      if (rafId2) window.cancelAnimationFrame(rafId2);
       observer.disconnect();
-      dialogContent?.removeEventListener("animationend", handleAnimationEnd);
-      window.removeEventListener("resize", measureConnections);
+      dialogContent?.removeEventListener("animationend", handleLayoutSettled);
+      dialogContent?.removeEventListener("transitionend", handleLayoutSettled);
+      window.removeEventListener("resize", handleLayoutSettled);
     };
   }, [canvasEl, measureConnections]);
 

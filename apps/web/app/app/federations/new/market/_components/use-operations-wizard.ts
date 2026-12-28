@@ -7,7 +7,10 @@ import {
   WIZARD_ROUTES,
   WIZARD_STORAGE_KEYS,
 } from "../../_shared/wizard-steps";
-import { calculateTotalRounds } from "../../competitions/_components/competition-validation";
+import {
+  calculateTotalRounds,
+  getCupStage1RoundsCount,
+} from "../../competitions/_components/competition-validation";
 import {
   INITIAL_CUPS,
   INITIAL_LEAGUES,
@@ -22,51 +25,8 @@ import {
   type OperationsConfig,
   type TransferWindowItem,
 } from "./operations-types";
+import { parseStep2CompetitionsStorage } from "../../_shared/wizard-storage-schemas";
 import { validateOperationsConfig } from "./operations-validation";
-
-const tiebreakerItemSchema = z.object({
-  id: z.string(),
-});
-
-const step2StorageSchema = z.object({
-  leagues: z
-    .array(
-      z.object({
-        id: z.string().min(1),
-        name: z.string(),
-        divisionLevel: z.number().int().min(1).default(1),
-        clubsCount: z.number().int().min(2).default(20),
-        color: z.string().default("var(--primary)"),
-        leagueFormat: z
-          .enum(["points", "points_knockout"])
-          .default("points"),
-        format: z.enum(["single", "round_trip"]).default("round_trip"),
-        roundDateModel: z
-          .enum(["manual", "fixed", "recurrent", "none"])
-          .default("recurrent"),
-        roundDurationDays: z.number().int().min(1).default(7),
-        tiebreakers: z.array(tiebreakerItemSchema).default([]),
-      }),
-    )
-    .optional(),
-  cups: z
-    .array(
-      z.object({
-        id: z.string().min(1),
-        name: z.string(),
-        color: z.string().default("var(--secondary)"),
-        cupFormat: z
-          .enum(["knockout", "groups_knockout", "league_knockout"])
-          .default("knockout"),
-        roundDateModel: z
-          .enum(["manual", "fixed", "recurrent", "none"])
-          .default("recurrent"),
-        roundDurationDays: z.number().int().min(1).default(7),
-        tiebreakers: z.array(tiebreakerItemSchema).default([]),
-      }),
-    )
-    .optional(),
-});
 
 const step3StorageSchema = z.object({
   config: z
@@ -213,10 +173,10 @@ function getDefaultCompetitions(): OperationCompetitionContext[] {
       roundDurationDays: league.roundDurationDays,
       roundsCount: calculateTotalRounds(league.clubsCount, league.format),
       hasYellowCardTiebreaker: league.tiebreakers.some(
-        (item) => item.id === "yellow_cards",
+        (item) => item.id === "yellow_cards" && item.enabled,
       ),
       hasRedCardTiebreaker: league.tiebreakers.some(
-        (item) => item.id === "red_cards",
+        (item) => item.id === "red_cards" && item.enabled,
       ),
     }),
   );
@@ -231,13 +191,17 @@ function getDefaultCompetitions(): OperationCompetitionContext[] {
       hasKnockout: true,
       roundDateModel: cup.roundDateModel,
       roundDurationDays: cup.roundDurationDays,
-      roundsCount: null,
+      roundsCount: getCupStage1RoundsCount(cup, INITIAL_LEAGUES, INITIAL_CUPS),
       hasYellowCardTiebreaker:
         hasPointsStage &&
-        cup.tiebreakers.some((item) => item.id === "yellow_cards"),
+        cup.tiebreakers.some(
+          (item) => item.id === "yellow_cards" && item.enabled,
+        ),
       hasRedCardTiebreaker:
         hasPointsStage &&
-        cup.tiebreakers.some((item) => item.id === "red_cards"),
+        cup.tiebreakers.some(
+          (item) => item.id === "red_cards" && item.enabled,
+        ),
     };
   });
 
@@ -645,48 +609,58 @@ export function useOperationsWizard() {
         WIZARD_STORAGE_KEYS.step2Competitions,
       );
       if (rawStep2) {
-        const parsed = step2StorageSchema.safeParse(JSON.parse(rawStep2));
-        if (parsed.success) {
-          const parsedLeagues: OperationCompetitionContext[] = (
-            parsed.data.leagues ?? []
-          ).map((league) => ({
-            id: league.id,
-            name: league.name.trim() || `${league.divisionLevel}ª Divisão`,
-            kind: "league",
-            color: league.color,
-            hasKnockout: league.leagueFormat === "points_knockout",
-            roundDateModel: league.roundDateModel,
-            roundDurationDays: league.roundDurationDays,
-            roundsCount: calculateTotalRounds(league.clubsCount, league.format),
-            hasYellowCardTiebreaker: league.tiebreakers.some(
-              (item) => item.id === "yellow_cards",
-            ),
-            hasRedCardTiebreaker: league.tiebreakers.some(
-              (item) => item.id === "red_cards",
-            ),
-          }));
+        const parsed = parseStep2CompetitionsStorage(JSON.parse(rawStep2));
+        if (parsed) {
+          const parsedLeagues: OperationCompetitionContext[] =
+            parsed.leagues.map((league) => ({
+              id: league.id,
+              name: league.name.trim() || `${league.divisionLevel}ª Divisão`,
+              kind: "league",
+              color: league.color,
+              hasKnockout: league.leagueFormat === "points_knockout",
+              roundDateModel: league.roundDateModel,
+              roundDurationDays: league.roundDurationDays,
+              roundsCount: calculateTotalRounds(
+                league.clubsCount,
+                league.format,
+              ),
+              hasYellowCardTiebreaker: league.tiebreakers.some(
+                (item) => item.id === "yellow_cards" && item.enabled,
+              ),
+              hasRedCardTiebreaker: league.tiebreakers.some(
+                (item) => item.id === "red_cards" && item.enabled,
+              ),
+            }));
 
-          const parsedCups: OperationCompetitionContext[] = (
-            parsed.data.cups ?? []
-          ).map((cup, idx) => {
-            const hasPointsStage = cup.cupFormat !== "knockout";
-            return {
-              id: cup.id,
-              name: cup.name.trim() || `Copa ${idx + 1}`,
-              kind: "cup",
-              color: cup.color,
-              hasKnockout: true,
-              roundDateModel: cup.roundDateModel,
-              roundDurationDays: cup.roundDurationDays,
-              roundsCount: null,
-              hasYellowCardTiebreaker:
-                hasPointsStage &&
-                cup.tiebreakers.some((item) => item.id === "yellow_cards"),
-              hasRedCardTiebreaker:
-                hasPointsStage &&
-                cup.tiebreakers.some((item) => item.id === "red_cards"),
-            };
-          });
+          const parsedCups: OperationCompetitionContext[] = parsed.cups.map(
+            (cup, idx) => {
+              const hasPointsStage = cup.cupFormat !== "knockout";
+              return {
+                id: cup.id,
+                name: cup.name.trim() || `Copa ${idx + 1}`,
+                kind: "cup",
+                color: cup.color,
+                hasKnockout: true,
+                roundDateModel: cup.roundDateModel,
+                roundDurationDays: cup.roundDurationDays,
+                roundsCount: getCupStage1RoundsCount(
+                  cup,
+                  parsed.leagues,
+                  parsed.cups,
+                ),
+                hasYellowCardTiebreaker:
+                  hasPointsStage &&
+                  cup.tiebreakers.some(
+                    (item) => item.id === "yellow_cards" && item.enabled,
+                  ),
+                hasRedCardTiebreaker:
+                  hasPointsStage &&
+                  cup.tiebreakers.some(
+                    (item) => item.id === "red_cards" && item.enabled,
+                  ),
+              };
+            },
+          );
 
           if (parsedLeagues.length > 0 || parsedCups.length > 0) {
             competitions = [...parsedLeagues, ...parsedCups];

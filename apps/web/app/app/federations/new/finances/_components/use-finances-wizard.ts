@@ -47,44 +47,12 @@ import {
   type WizardCupContext,
   type WizardDivisionContext,
 } from "./finances-types";
+import { parseStep2CompetitionsStorage } from "../../_shared/wizard-storage-schemas";
 import {
   suggestNextOvrTierRange,
   suggestNextPositionPrizeRange,
   validateFinancesConfig,
 } from "./finances-validation";
-
-const step2StorageSchema = z.object({
-  leagues: z
-    .array(
-      z.object({
-        id: z.string().min(1),
-        name: z.string(),
-        acronym: z.string().default(""),
-        divisionLevel: z.number().int().min(1),
-        clubsCount: z.number().int().min(2),
-        color: z.string().default("#9cff93"),
-        format: z.enum(["single", "round_trip"]).default("round_trip"),
-      }),
-    )
-    .optional(),
-  cups: z
-    .array(
-      z.object({
-        id: z.string().min(1),
-        name: z.string(),
-        acronym: z.string().default(""),
-        category: z
-          .enum(["main", "secondary", "supercup", "special"])
-          .default("secondary"),
-        color: z.string().default("#00e3fd"),
-        totalSlots: z.number().int().min(2).default(16),
-        cupFormat: z
-          .enum(["knockout", "groups_knockout", "league_knockout"])
-          .default("knockout"),
-      }),
-    )
-    .optional(),
-});
 
 const step4MarketStorageSchema = z.object({
   loansEnabled: z.boolean().optional(),
@@ -1009,10 +977,10 @@ export function useFinancesWizard(initialCatalog?: OptionFileCatalogResponse) {
         WIZARD_STORAGE_KEYS.step2Competitions,
       );
       if (rawStep2) {
-        const parsed = step2StorageSchema.safeParse(JSON.parse(rawStep2));
-        if (parsed.success) {
-          if (parsed.data.leagues && parsed.data.leagues.length > 0) {
-            divisions = parsed.data.leagues.map((league) => ({
+        const parsed = parseStep2CompetitionsStorage(JSON.parse(rawStep2));
+        if (parsed) {
+          if (parsed.leagues.length > 0) {
+            divisions = parsed.leagues.map((league) => ({
               id: league.id,
               name: league.name.trim() || `${league.divisionLevel}ª Divisão`,
               acronym: league.acronym,
@@ -1025,17 +993,15 @@ export function useFinancesWizard(initialCatalog?: OptionFileCatalogResponse) {
               ),
             }));
           }
-          if (parsed.data.cups) {
-            cups = parsed.data.cups.map((cup, idx) => ({
-              id: cup.id,
-              name: cup.name.trim() || `Copa ${idx + 1}`,
-              acronym: cup.acronym,
-              category: cup.category,
-              color: cup.color,
-              totalSlots: cup.totalSlots,
-              cupFormat: cup.cupFormat,
-            }));
-          }
+          cups = parsed.cups.map((cup, idx) => ({
+            id: cup.id,
+            name: cup.name.trim() || `Copa ${idx + 1}`,
+            acronym: cup.acronym,
+            category: cup.category,
+            color: cup.color,
+            totalSlots: cup.totalSlots,
+            cupFormat: cup.cupFormat,
+          }));
         }
       }
     } catch {

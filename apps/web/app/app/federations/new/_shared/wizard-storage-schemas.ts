@@ -1,11 +1,33 @@
 import {
+  DEFAULT_FEDERATION_TIMEZONE,
+  MAX_CLUBS,
+  MAX_CLUBS_PER_LEAGUE,
   MAX_OVR,
+  MAX_POINTS_VALUE,
+  MAX_QUALIFICATION_RULES_PER_CUP,
+  MAX_ROUND_DURATION_DAYS,
   MAX_SQUAD_SIZE,
+  MIN_CLUBS,
   MIN_CLUBS_PER_LEAGUE,
   MIN_OVR,
+  MIN_POINTS_VALUE,
+  MIN_ROUND_DURATION_DAYS,
+  WEEKDAYS,
+  getEffectiveCupKnockoutSlots,
+  isStrictUtcIsoDateTime,
+  isValidIanaTimezone,
+  type Weekday,
 } from "@repo/contracts";
 import z from "zod";
 import { WIZARD_STORAGE_KEYS } from "./wizard-steps";
+import {
+  LOCAL_DATETIME_PATTERN,
+  localDateTimeInputToUtcIso,
+  normalizeTiebreakers,
+  normalizeWeekdaysList,
+  type CupConfig,
+  type LeagueConfig,
+} from "./step2-competitions-core";
 
 /**
  * Fonte única de schemas Zod versionados do `sessionStorage` para todos os 6 passos
@@ -260,7 +282,7 @@ export function writeStep1SetupStorage(input: Step1SetupStorageInput): boolean {
 }
 
 // =============================================================================
-// Passo 02 — Competições & Formatos (schema canônico compartilhado — T05-06)
+// Passo 02 — Competições & Formatos (schema canônico compartilhado — T05-06, A05/06/07)
 // =============================================================================
 
 export const step2TiebreakerCriterionSchema = z.object({
@@ -270,120 +292,635 @@ export const step2TiebreakerCriterionSchema = z.object({
   enabled: z.boolean().optional(),
 });
 
-export const step2ScheduleSettingsSchema = z.object({
+const step2RawScheduleSettingsSchema = z.object({
   startTrigger: z
     .enum(["date", "after_round", "after_competition", "manual"])
-    .default("manual"),
-  startDateTime: z.string().default(""),
-  startReferenceCompetitionId: z.string().default("none"),
-  startReferenceCompetitionIds: z.array(z.string()).optional(),
-  startAfterRound: z.number().int().default(1),
-  roundDateModel: z
-    .enum(["manual", "fixed", "recurrent", "none"])
-    .default("recurrent"),
-  roundDurationDays: z.number().int().min(1).default(7),
-  roundOpeningWeekday: z.string().default("mon"),
-  roundOpeningWeekdays: z.array(z.string()).optional(),
-  autoOpenNextRound: z.boolean().default(false),
-});
-
-export const step2LeagueStorageSchema = step2ScheduleSettingsSchema.extend({
-  id: z.string().min(1),
-  name: z.string().default(""),
-  acronym: z.string().default(""),
-  divisionLevel: z.number().int().min(1).default(1),
-  clubsCount: z.number().int().min(MIN_CLUBS_PER_LEAGUE).default(16),
-  clubIds: z.array(z.string()).optional(),
-  color: z.string().default("#9cff93"),
-  leagueFormat: z.enum(["points", "points_knockout"]).default("points"),
-  format: z.enum(["single", "round_trip"]).default("round_trip"),
-  playoffQualifiers: z.number().int().min(0).default(0),
-  playoffLegs: z.enum(["single_leg", "two_legs"]).default("two_legs"),
-  playoffFinalLegs: z.enum(["single_leg", "two_legs"]).default("two_legs"),
-  playoffTiebreak: z
-    .enum(["extra_time_penalties", "penalties_direct"])
-    .optional(),
-  playoffAwayGoalsRule: z.boolean().optional(),
-  playoffThirdPlaceMatch: z.boolean().optional(),
-  pointsWin: z.number().int().default(3),
-  pointsDraw: z.number().int().default(1),
-  pointsLoss: z.number().int().default(0),
-  calendarMode: z.enum(["auto", "manual"]).default("auto"),
-  alternateHomeAway: z.boolean().default(true),
-  tiebreakers: z.array(step2TiebreakerCriterionSchema).default([]),
-  promotionSlots: z.number().int().min(0).default(0),
-  promotionDestinationId: z.string().default("none"),
-  relegationSlots: z.number().int().min(0).default(0),
-  relegationDestinationId: z.string().default("none"),
-  promotionPlayoffSlots: z.number().int().min(0).default(0).optional(),
-  promotionPlayoffTarget: z.string().default("none").optional(),
-  relegationPlayoffSlots: z.number().int().min(0).default(0).optional(),
-});
-
-export const step2CupQualificationRuleSchema = z.object({
-  id: z.string().min(1),
-  sourceType: z.enum([
-    "league_positions",
-    "league_all",
-    "cup_champion",
-    "all_federation",
-    "manual_invite",
-  ]),
-  sourceCompetitionId: z.string().default("none"),
-  positionFrom: z.number().int().min(1).default(1),
-  slotsCount: z.number().int().min(1).default(1),
-  entryStage: z.enum(["initial", "knockout_bye"]).default("initial"),
-});
-
-export const step2CupStorageSchema = step2ScheduleSettingsSchema.extend({
-  id: z.string().min(1),
-  name: z.string().default(""),
-  acronym: z.string().default(""),
-  category: z
-    .enum(["main", "secondary", "supercup", "special"])
-    .default("main"),
-  color: z.string().default("#00e3fd"),
-  totalSlots: z.number().int().min(MIN_CLUBS_PER_LEAGUE).default(16),
-  cupFormat: z
-    .enum(["knockout", "groups_knockout", "league_knockout"])
-    .default("knockout"),
-  groupsCount: z.number().int().min(1).default(4),
-  advancePerGroup: z.number().int().min(1).default(2),
-  groupStageMatchFormat: z.enum(["single", "round_trip"]).default("round_trip"),
-  leagueStageQualifiers: z.number().int().min(0).default(8),
-  pointsWin: z.number().int().default(3),
-  pointsDraw: z.number().int().default(1),
-  pointsLoss: z.number().int().default(0),
-  knockoutLegs: z.enum(["single_leg", "two_legs"]).default("two_legs"),
-  finalLegs: z.enum(["single_leg", "two_legs"]).default("single_leg"),
-  knockoutTiebreak: z
-    .enum(["extra_time_penalties", "penalties_direct"])
-    .default("extra_time_penalties"),
-  awayGoalsRule: z.boolean().default(false),
-  seedingMode: z
-    .enum(["random", "seeded_ranking", "fixed_bracket"])
-    .default("seeded_ranking"),
-  thirdPlaceMatch: z.boolean().default(false),
-  missingOriginContingency: z.enum(["SKIP", "MANUAL", "RANDOM"]).optional(),
-  tiebreakers: z.array(step2TiebreakerCriterionSchema).default([]),
-  qualificationRules: z.array(step2CupQualificationRuleSchema).default([]),
-});
-
-export const step2CompetitionsStorageSchema = z.object({
-  schemaVersion: z
+    .nullish()
+    .transform((v) => v ?? "manual"),
+  startDateTime: z
+    .string()
+    .nullish()
+    .transform((v) => v ?? ""),
+  startReferenceCompetitionId: z
+    .string()
+    .nullish()
+    .transform((v) => v ?? "none"),
+  startReferenceCompetitionIds: z.array(z.string()).nullish(),
+  startAfterRound: z
     .number()
     .int()
-    .min(1)
-    .default(WIZARD_STORAGE_SCHEMA_VERSION),
-  timezone: z.string().min(1).optional(),
-  hasManualDivisionsCustomization: z.boolean().optional(),
-  leagues: z.array(step2LeagueStorageSchema).min(1),
-  cups: z.array(step2CupStorageSchema).default([]),
+    .nullish()
+    .transform((v) => (typeof v === "number" && Number.isFinite(v) ? Math.max(1, v) : 1)),
+  roundDateModel: z
+    .enum(["manual", "fixed", "recurrent", "none"])
+    .nullish()
+    .transform((v) => v ?? "recurrent"),
+  roundDurationDays: z
+    .number()
+    .int()
+    .nullish()
+    .transform((v) => (typeof v === "number" && Number.isFinite(v) ? v : 7)),
+  /** Campo legado aceito apenas na leitura e convertido para `roundOpeningWeekdays` (`A07-03`). */
+  roundOpeningWeekday: z.string().nullish(),
+  roundOpeningWeekdays: z.array(z.string()).nullish(),
+  autoOpenNextRound: z
+    .boolean()
+    .nullish()
+    .transform((v) => v ?? false),
 });
+
+function normalizeScheduleFields(
+  raw: z.output<typeof step2RawScheduleSettingsSchema>,
+  fallbackWeekday: Weekday,
+  timezone?: string,
+) {
+  const startReferenceCompetitionIds = (() => {
+    const rawList = Array.isArray(raw.startReferenceCompetitionIds)
+      ? raw.startReferenceCompetitionIds
+      : raw.startTrigger === "after_competition" &&
+          raw.startReferenceCompetitionId &&
+          raw.startReferenceCompetitionId !== "none"
+        ? [raw.startReferenceCompetitionId]
+        : [];
+    return deduplicateStrings(
+      rawList
+        .map((id) => id.trim())
+        .filter((id) => id.length > 0 && id !== "none"),
+    );
+  })();
+
+  const roundOpeningWeekdays = normalizeWeekdaysList(
+    raw.roundOpeningWeekdays ?? undefined,
+    raw.roundOpeningWeekday ?? undefined,
+    fallbackWeekday,
+  );
+
+  // Regra: PLT-TIM-01 (A07-03) — quando o timezone já é conhecido, converte data naive legada para ISO UTC Z;
+  // dentro de `step2CompetitionsStorageSchema`, a conversão usa o `timezone` resolvido da federação.
+  const trimmedStartDate = raw.startDateTime.trim();
+  const normalizedStartDateTime =
+    timezone && LOCAL_DATETIME_PATTERN.test(trimmedStartDate)
+      ? localDateTimeInputToUtcIso(trimmedStartDate, timezone)
+      : trimmedStartDate;
+
+  // Regra: CMP-CAL-02 (A07-04, A07-06) — autoOpenNextRound travado false em manual/none
+  const autoOpenNextRound =
+    raw.roundDateModel === "manual" || raw.roundDateModel === "none"
+      ? false
+      : raw.autoOpenNextRound;
+
+  return {
+    startTrigger: raw.startTrigger,
+    startDateTime: normalizedStartDateTime,
+    startReferenceCompetitionId:
+      raw.startReferenceCompetitionId.trim() || "none",
+    startReferenceCompetitionIds,
+    startAfterRound: Math.max(1, raw.startAfterRound),
+    roundDateModel: raw.roundDateModel,
+    roundDurationDays: Math.min(
+      MAX_ROUND_DURATION_DAYS,
+      Math.max(MIN_ROUND_DURATION_DAYS, raw.roundDurationDays),
+    ),
+    roundOpeningWeekdays,
+    autoOpenNextRound,
+  };
+}
+
+export const step2ScheduleSettingsSchema = step2RawScheduleSettingsSchema.transform(
+  (raw) => normalizeScheduleFields(raw, "mon", DEFAULT_FEDERATION_TIMEZONE),
+);
+
+export const step2LeagueStorageSchema = step2RawScheduleSettingsSchema
+  .extend({
+    id: z.string().min(1),
+    name: z.string().nullish().transform((v) => v ?? ""),
+    acronym: z.string().nullish().transform((v) => v ?? ""),
+    divisionLevel: z
+      .number()
+      .int()
+      .min(1)
+      .nullish()
+      .transform((v) => v ?? 1),
+    clubsCount: z
+      .number()
+      .int()
+      .min(1)
+      .nullish()
+      .transform((v) =>
+        Math.min(
+          MAX_CLUBS_PER_LEAGUE,
+          Math.max(MIN_CLUBS_PER_LEAGUE, v ?? 16),
+        ),
+      ),
+    clubIds: z
+      .array(z.string().min(1))
+      .nullish()
+      .transform((v) => v ?? []),
+    color: z.string().nullish().transform((v) => v ?? "#9cff93"),
+    leagueFormat: z
+      .enum(["points", "points_knockout"])
+      .nullish()
+      .transform((v) => v ?? "points"),
+    format: z
+      .enum(["single", "round_trip"])
+      .nullish()
+      .transform((v) => v ?? "round_trip"),
+    knockoutQualifiers: z.number().int().min(0).nullish(),
+    knockoutLegs: z.enum(["single_leg", "two_legs"]).nullish(),
+    knockoutFinalLegs: z.enum(["single_leg", "two_legs"]).nullish(),
+    knockoutTiebreak: z
+      .enum(["extra_time_penalties", "penalties_direct"])
+      .nullish(),
+    knockoutAwayGoalsRule: z.boolean().nullish(),
+    knockoutThirdPlaceMatch: z.boolean().nullish(),
+    // Campos legados migrados/descartados na hidratação (A05-01, A05-06, A05-11)
+    playoffQualifiers: z.number().int().min(0).nullish(),
+    playoffLegs: z.enum(["single_leg", "two_legs"]).nullish(),
+    playoffFinalLegs: z.enum(["single_leg", "two_legs"]).nullish(),
+    playoffTiebreak: z
+      .enum(["extra_time_penalties", "penalties_direct"])
+      .nullish(),
+    playoffAwayGoalsRule: z.boolean().nullish(),
+    playoffThirdPlaceMatch: z.boolean().nullish(),
+    calendarMode: z.enum(["auto", "manual"]).nullish(),
+    promotionPlayoffSlots: z.number().int().min(0).nullish(),
+    promotionPlayoffTarget: z.string().nullish(),
+    relegationPlayoffSlots: z.number().int().min(0).nullish(),
+    pointsWin: z
+      .number()
+      .int()
+      .min(MIN_POINTS_VALUE)
+      .max(MAX_POINTS_VALUE)
+      .nullish()
+      .transform((v) => v ?? 3),
+    pointsDraw: z
+      .number()
+      .int()
+      .min(MIN_POINTS_VALUE)
+      .max(MAX_POINTS_VALUE)
+      .nullish()
+      .transform((v) => v ?? 1),
+    pointsLoss: z
+      .number()
+      .int()
+      .min(MIN_POINTS_VALUE)
+      .max(MAX_POINTS_VALUE)
+      .nullish()
+      .transform((v) => v ?? 0),
+    alternateHomeAway: z
+      .boolean()
+      .nullish()
+      .transform((v) => v ?? true),
+    tiebreakers: z
+      .array(step2TiebreakerCriterionSchema)
+      .nullish()
+      .transform((v) => v ?? []),
+    promotionSlots: z
+      .number()
+      .int()
+      .min(0)
+      .nullish()
+      .transform((v) => v ?? 0),
+    promotionDestinationId: z
+      .string()
+      .nullish()
+      .transform((v) => v ?? "none"),
+    relegationSlots: z
+      .number()
+      .int()
+      .min(0)
+      .nullish()
+      .transform((v) => v ?? 0),
+    relegationDestinationId: z
+      .string()
+      .nullish()
+      .transform((v) => v ?? "none"),
+  })
+  .transform((raw): LeagueConfig => {
+    const schedule = normalizeScheduleFields(raw, "mon");
+    const uniqueClubIds = deduplicateStrings(raw.clubIds);
+    const clubsCount =
+      uniqueClubIds.length >= MIN_CLUBS_PER_LEAGUE &&
+      uniqueClubIds.length <= MAX_CLUBS_PER_LEAGUE
+        ? uniqueClubIds.length
+        : raw.clubsCount;
+
+    const knockoutLegs = raw.knockoutLegs ?? raw.playoffLegs ?? "two_legs";
+    const knockoutFinalLegs =
+      raw.knockoutFinalLegs ?? raw.playoffFinalLegs ?? "single_leg";
+    const knockoutQualifiers =
+      raw.knockoutQualifiers ?? raw.playoffQualifiers ?? 4;
+    const knockoutTiebreak =
+      raw.knockoutTiebreak ?? raw.playoffTiebreak ?? "extra_time_penalties";
+    const rawAwayGoals =
+      raw.knockoutAwayGoalsRule ?? raw.playoffAwayGoalsRule ?? false;
+    // Regra: CMP-FMT-01 (A05-06) — com 2 classificados (Final Direta), apenas knockoutFinalLegs define ida/volta
+    const hasTwoLeggedKnockout =
+      knockoutQualifiers === 2
+        ? knockoutFinalLegs === "two_legs"
+        : knockoutLegs === "two_legs" || knockoutFinalLegs === "two_legs";
+    const knockoutAwayGoalsRule = hasTwoLeggedKnockout ? rawAwayGoals : false;
+    const rawThirdPlace =
+      raw.knockoutThirdPlaceMatch ?? raw.playoffThirdPlaceMatch ?? false;
+    const knockoutThirdPlaceMatch =
+      knockoutQualifiers >= 4 ? rawThirdPlace : false;
+
+    const promotionDestinationId =
+      raw.promotionSlots === 0
+        ? "none"
+        : raw.promotionDestinationId.trim() || "none";
+    const relegationDestinationId =
+      raw.relegationSlots === 0
+        ? "none"
+        : raw.relegationDestinationId.trim() || "none";
+
+    return {
+      ...schedule,
+      id: raw.id,
+      name: raw.name,
+      acronym: raw.acronym,
+      divisionLevel: raw.divisionLevel,
+      clubsCount,
+      clubIds: uniqueClubIds,
+      color: raw.color,
+      leagueFormat: raw.leagueFormat,
+      format: raw.format,
+      knockoutQualifiers,
+      knockoutLegs,
+      knockoutFinalLegs,
+      knockoutTiebreak,
+      knockoutAwayGoalsRule,
+      knockoutThirdPlaceMatch,
+      pointsWin: raw.pointsWin,
+      pointsDraw: raw.pointsDraw,
+      pointsLoss: raw.pointsLoss,
+      alternateHomeAway: raw.alternateHomeAway,
+      tiebreakers: normalizeTiebreakers(raw.tiebreakers),
+      promotionSlots: raw.promotionSlots,
+      promotionDestinationId,
+      relegationSlots: raw.relegationSlots,
+      relegationDestinationId,
+    };
+  });
+
+export const step2CupQualificationRuleSchema = z
+  .object({
+    id: z.string().min(1),
+    sourceType: z.enum([
+      "league_positions",
+      "league_all",
+      "cup_champion",
+      "all_federation",
+      "manual_invite",
+    ]),
+    sourceCompetitionId: z
+      .string()
+      .nullish()
+      .transform((v) => v ?? "none"),
+    positionFrom: z
+      .number()
+      .int()
+      .min(1)
+      .nullish()
+      .transform((v) => v ?? 1),
+    slotsCount: z
+      .number()
+      .int()
+      .min(1)
+      .max(MAX_CLUBS)
+      .nullish()
+      .transform((v) => v ?? 1),
+    entryStage: z
+      .enum(["initial", "knockout_bye"])
+      .nullish()
+      .transform((v) => v ?? "initial"),
+  })
+  .transform((rule) => ({
+    ...rule,
+    positionFrom:
+      rule.sourceType === "league_positions" ? rule.positionFrom : 1,
+  }));
+
+export const step2CupStorageSchema = step2RawScheduleSettingsSchema
+  .extend({
+    id: z.string().min(1),
+    name: z.string().nullish().transform((v) => v ?? ""),
+    acronym: z.string().nullish().transform((v) => v ?? ""),
+    category: z
+      .enum(["main", "secondary", "supercup", "special"])
+      .nullish()
+      .transform((v) => v ?? "main"),
+    color: z.string().nullish().transform((v) => v ?? "#00e3fd"),
+    totalSlots: z
+      .number()
+      .int()
+      .min(1)
+      .nullish()
+      .transform((v) => Math.min(MAX_CLUBS, Math.max(MIN_CLUBS, v ?? 16))),
+    cupFormat: z
+      .enum(["knockout", "groups_knockout", "league_knockout"])
+      .nullish()
+      .transform((v) => v ?? "knockout"),
+    groupsCount: z
+      .number()
+      .int()
+      .min(1)
+      .nullish()
+      .transform((v) => Math.max(2, v ?? 4)),
+    advancePerGroup: z
+      .number()
+      .int()
+      .min(1)
+      .nullish()
+      .transform((v) => v ?? 2),
+    groupStageMatchFormat: z
+      .enum(["single", "round_trip"])
+      .nullish()
+      .transform((v) => v ?? "round_trip"),
+    leagueStageQualifiers: z
+      .number()
+      .int()
+      .min(0)
+      .nullish()
+      .transform((v) => Math.max(2, v ?? 8)),
+    pointsWin: z
+      .number()
+      .int()
+      .min(MIN_POINTS_VALUE)
+      .max(MAX_POINTS_VALUE)
+      .nullish()
+      .transform((v) => v ?? 3),
+    pointsDraw: z
+      .number()
+      .int()
+      .min(MIN_POINTS_VALUE)
+      .max(MAX_POINTS_VALUE)
+      .nullish()
+      .transform((v) => v ?? 1),
+    pointsLoss: z
+      .number()
+      .int()
+      .min(MIN_POINTS_VALUE)
+      .max(MAX_POINTS_VALUE)
+      .nullish()
+      .transform((v) => v ?? 0),
+    knockoutLegs: z
+      .enum(["single_leg", "two_legs"])
+      .nullish()
+      .transform((v) => v ?? "two_legs"),
+    finalLegs: z
+      .enum(["single_leg", "two_legs"])
+      .nullish()
+      .transform((v) => v ?? "single_leg"),
+    knockoutTiebreak: z
+      .enum(["extra_time_penalties", "penalties_direct"])
+      .nullish()
+      .transform((v) => v ?? "extra_time_penalties"),
+    awayGoalsRule: z
+      .boolean()
+      .nullish()
+      .transform((v) => v ?? false),
+    seedingMode: z
+      .enum(["random", "seeded_ranking", "fixed_bracket"])
+      .nullish()
+      .transform((v) => v ?? "seeded_ranking"),
+    thirdPlaceMatch: z
+      .boolean()
+      .nullish()
+      .transform((v) => v ?? false),
+    missingOriginContingency: z
+      .enum(["SKIP", "MANUAL", "RANDOM"])
+      .nullish()
+      .transform((v) => v ?? "MANUAL"),
+    tiebreakers: z
+      .array(step2TiebreakerCriterionSchema)
+      .nullish()
+      .transform((v) => v ?? []),
+    qualificationRules: z
+      .array(step2CupQualificationRuleSchema)
+      .max(MAX_QUALIFICATION_RULES_PER_CUP)
+      .nullish()
+      .transform((v) => v ?? []),
+  })
+  .transform((raw): CupConfig => {
+    const schedule = normalizeScheduleFields(raw, "wed");
+    const sanitizedRules =
+      raw.cupFormat === "knockout"
+        ? raw.qualificationRules.map((rule) => ({
+            ...rule,
+            entryStage: "initial" as const,
+          }))
+        : raw.qualificationRules;
+
+    const byeSlots =
+      raw.cupFormat === "knockout"
+        ? 0
+        : sanitizedRules
+            .filter((rule) => rule.entryStage === "knockout_bye")
+            .reduce((sum, rule) => sum + rule.slotsCount, 0);
+
+    const effectiveKoSlots = getEffectiveCupKnockoutSlots({
+      cupFormat: raw.cupFormat,
+      totalSlots: raw.totalSlots,
+      groupsCount: raw.groupsCount,
+      advancePerGroup: raw.advancePerGroup,
+      leagueStageQualifiers: raw.leagueStageQualifiers,
+      byeSlots,
+    });
+
+    const isTwoClubFinalOnly = effectiveKoSlots <= 2;
+    const hasTwoLeggedMatch = isTwoClubFinalOnly
+      ? raw.finalLegs === "two_legs"
+      : raw.knockoutLegs === "two_legs" || raw.finalLegs === "two_legs";
+
+    return {
+      ...schedule,
+      id: raw.id,
+      name: raw.name,
+      acronym: raw.acronym,
+      category: raw.category,
+      color: raw.color,
+      totalSlots: raw.totalSlots,
+      cupFormat: raw.cupFormat,
+      groupsCount: raw.groupsCount,
+      advancePerGroup: raw.advancePerGroup,
+      groupStageMatchFormat: raw.groupStageMatchFormat,
+      leagueStageQualifiers: raw.leagueStageQualifiers,
+      pointsWin: raw.pointsWin,
+      pointsDraw: raw.pointsDraw,
+      pointsLoss: raw.pointsLoss,
+      knockoutLegs: raw.knockoutLegs,
+      finalLegs: raw.finalLegs,
+      knockoutTiebreak: raw.knockoutTiebreak,
+      awayGoalsRule: hasTwoLeggedMatch ? raw.awayGoalsRule : false,
+      seedingMode: raw.seedingMode,
+      thirdPlaceMatch: effectiveKoSlots >= 4 ? raw.thirdPlaceMatch : false,
+      missingOriginContingency: raw.missingOriginContingency,
+      tiebreakers: normalizeTiebreakers(raw.tiebreakers),
+      qualificationRules: sanitizedRules,
+    };
+  });
+
+export const step2CompetitionsStorageSchema = z
+  .object({
+    schemaVersion: z
+      .number()
+      .int()
+      .min(1)
+      .default(WIZARD_STORAGE_SCHEMA_VERSION),
+    timezone: z
+      .string()
+      .nullish()
+      .transform((value) => {
+        const trimmed = (value ?? "").trim();
+        return isValidIanaTimezone(trimmed)
+          ? trimmed
+          : DEFAULT_FEDERATION_TIMEZONE;
+      }),
+    hasManualDivisionsCustomization: z.boolean().default(false),
+    hasManualInitialCupCustomization: z.boolean().default(false),
+    leagues: z.array(step2LeagueStorageSchema).min(1),
+    cups: z.array(step2CupStorageSchema).default([]),
+  })
+  .transform((parsed) => {
+    // Reaplica conversão de datas naive legadas utilizando o `timezone` resolvido da federação (`PLT-TIM-01`)
+    const normalizeWithTimezone = <T extends { startDateTime: string }>(
+      item: T,
+    ): T => {
+      const trimmed = item.startDateTime.trim();
+      if (!trimmed || isStrictUtcIsoDateTime(trimmed)) {
+        return item;
+      }
+      if (LOCAL_DATETIME_PATTERN.test(trimmed)) {
+        return {
+          ...item,
+          startDateTime: localDateTimeInputToUtcIso(trimmed, parsed.timezone),
+        };
+      }
+      return item;
+    };
+
+    return {
+      ...parsed,
+      leagues: parsed.leagues.map(normalizeWithTimezone),
+      cups: parsed.cups.map(normalizeWithTimezone),
+    };
+  });
 
 export type Step2CompetitionsStoragePayload = z.output<
   typeof step2CompetitionsStorageSchema
 >;
+
+export interface Step2CompetitionsStorageInput {
+  schemaVersion?: number;
+  timezone: string;
+  hasManualDivisionsCustomization?: boolean;
+  hasManualInitialCupCustomization?: boolean;
+  leagues: LeagueConfig[];
+  cups: CupConfig[];
+}
+
+export function parseStep2CompetitionsStorage(
+  raw: unknown,
+): Step2CompetitionsStoragePayload | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+
+  const parsed = step2CompetitionsStorageSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+export function sanitizeStep2CompetitionsForStorage(
+  input: Step2CompetitionsStorageInput,
+): Step2CompetitionsStoragePayload {
+  const safeTimezone = isValidIanaTimezone(input.timezone.trim())
+    ? input.timezone.trim()
+    : DEFAULT_FEDERATION_TIMEZONE;
+
+  return {
+    schemaVersion: input.schemaVersion ?? WIZARD_STORAGE_SCHEMA_VERSION,
+    timezone: safeTimezone,
+    hasManualDivisionsCustomization: Boolean(
+      input.hasManualDivisionsCustomization,
+    ),
+    hasManualInitialCupCustomization: Boolean(
+      input.hasManualInitialCupCustomization,
+    ),
+    leagues: input.leagues.map((league) => ({
+      ...league,
+      clubIds: deduplicateStrings(league.clubIds),
+      startReferenceCompetitionIds: deduplicateStrings(
+        league.startReferenceCompetitionIds,
+      ),
+      roundOpeningWeekdays: normalizeWeekdaysList(
+        league.roundOpeningWeekdays,
+        undefined,
+        "mon",
+      ),
+      autoOpenNextRound:
+        league.roundDateModel === "manual" || league.roundDateModel === "none"
+          ? false
+          : league.autoOpenNextRound,
+      tiebreakers: normalizeTiebreakers(league.tiebreakers),
+    })),
+    cups: input.cups.map((cup) => ({
+      ...cup,
+      startReferenceCompetitionIds: deduplicateStrings(
+        cup.startReferenceCompetitionIds,
+      ),
+      roundOpeningWeekdays: normalizeWeekdaysList(
+        cup.roundOpeningWeekdays,
+        undefined,
+        "wed",
+      ),
+      autoOpenNextRound:
+        cup.roundDateModel === "manual" || cup.roundDateModel === "none"
+          ? false
+          : cup.autoOpenNextRound,
+      tiebreakers: normalizeTiebreakers(cup.tiebreakers),
+      qualificationRules: cup.qualificationRules.map((rule) => ({
+        ...rule,
+        positionFrom:
+          rule.sourceType === "league_positions" ? rule.positionFrom : 1,
+        entryStage:
+          cup.cupFormat === "knockout" ? "initial" : rule.entryStage,
+      })),
+    })),
+  };
+}
+
+export function readStep2CompetitionsStorage(): Step2CompetitionsStoragePayload | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(
+      WIZARD_STORAGE_KEYS.step2Competitions,
+    );
+    if (!raw) return null;
+    return parseStep2CompetitionsStorage(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+export function writeStep2CompetitionsStorage(
+  input: Step2CompetitionsStorageInput,
+): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const sanitized = sanitizeStep2CompetitionsForStorage(input);
+    window.sessionStorage.setItem(
+      WIZARD_STORAGE_KEYS.step2Competitions,
+      JSON.stringify(sanitized),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Re-exportação utilitária de WEEKDAYS para validação externa
+export { WEEKDAYS };
 
 // =============================================================================
 // Passo 03 — Orçamento & Premiações (schema canônico compartilhado — T05-06)

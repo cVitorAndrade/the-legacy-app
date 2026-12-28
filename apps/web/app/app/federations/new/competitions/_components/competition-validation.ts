@@ -1,20 +1,51 @@
-import { calculateLeagueTotalRounds } from "@repo/contracts";
-import type {
-  CompetitionReference,
-  CupConfig,
-  CupEntryStage,
-  CupQualificationRule,
-  LeagueConfig,
+import {
+  COMPETITION_ACRONYM_MAX_LENGTH,
+  COMPETITION_ACRONYM_MIN_LENGTH,
+  COMPETITION_NAME_MAX_LENGTH,
+  COMPETITION_NAME_MIN_LENGTH,
+  DEFAULT_FEDERATION_TIMEZONE,
+  HEX_COLOR_PATTERN,
+  MAX_CLUBS,
+  MAX_CLUBS_PER_LEAGUE,
+  MAX_CUPS,
+  MAX_DIVISIONS,
+  MAX_QUALIFICATION_RULES_PER_CUP,
+  MAX_ROUND_DURATION_DAYS,
+  MIN_CLUBS,
+  MIN_CLUBS_PER_LEAGUE,
+  MIN_ROUND_DURATION_DAYS,
+  POINTS_KNOCKOUT_MIN_CLUBS,
+  POINTS_KNOCKOUT_QUALIFIER_OPTIONS,
+  WEEKDAYS,
+  calculateCupStage1TotalRounds,
+  calculateLeagueTotalRounds,
+  computeDivisionBounds,
+  getEffectiveCupKnockoutSlots,
+  isStrictUtcIsoDateTime,
+  isValidIanaTimezone,
+  validateCompetitionsDag,
+  validateDivisionPyramid,
+  validatePointsScoring,
+  validateTiebreakers,
+} from "@repo/contracts";
+import {
+  MISSING_ORIGIN_CONTINGENCY_LABELS,
+  getActiveTiebreakerIds,
+  type CompetitionReference,
+  type CupConfig,
+  type CupEntryStage,
+  type CupQualificationRule,
+  type LeagueConfig,
+  type ScheduleSettings,
 } from "./types";
 
 export type StandingsZoneKind =
   | "champion"
+  | "knockout_qualifiers"
   | "promotion"
   | "cup_primary"
   | "cup_secondary"
-  | "promotion_playoff"
   | "maintenance"
-  | "relegation_playoff"
   | "relegation";
 
 export type StandingsSlotInfo = {
@@ -22,6 +53,8 @@ export type StandingsSlotInfo = {
   kind: StandingsZoneKind;
   zoneName: string;
   description: string;
+  /** Cor customizada da copa quando a posição representa vaga em copa (`A05-14`). */
+  customColor?: string;
 };
 
 export type ZoneLegendEntry = {
@@ -29,6 +62,7 @@ export type ZoneLegendEntry = {
   kind: StandingsZoneKind;
   label: string;
   range: string;
+  customColor?: string;
 };
 
 export type DerivedLeagueCupQualification = {
@@ -41,6 +75,7 @@ export type DerivedLeagueCupQualification = {
   positionTo: number;
   slotsCount: number;
   rangeLabel: string;
+  hasOverflow: boolean;
 };
 
 export type CupRuleBreakdownItem = {
@@ -122,10 +157,27 @@ export type CompetitionsValidationSummary = {
   totalLeagues: number;
   totalCups: number;
   totalClubs: number;
+  step1ClubsCount: number | null;
+  clubsMatchStep1: boolean;
   errorCount: number;
   warningCount: number;
   items: CompetitionValidationItem[];
 };
+
+export interface ValidateCompetitionsOptions {
+  readonly step1ClubIds?: readonly string[];
+  readonly timezone?: string;
+  readonly now?: Date;
+}
+
+export interface CupMissingOriginsEvaluation {
+  readonly hasPendingOrigins: boolean;
+  readonly pendingReasons: readonly string[];
+  readonly inheritedSkipFromCupIds: readonly string[];
+  readonly effectiveSkippedInSeason1: boolean;
+}
+
+const VALID_WEEKDAY_SET = new Set<string>(WEEKDAYS);
 
 export function isPowerOfTwo(n: number): boolean {
   return n >= 2 && (n & (n - 1)) === 0;
@@ -158,6 +210,28 @@ export function formatPositionRange(start: number, end: number): string {
   return `${start}º ao ${end}º`;
 }
 
+export function getCupStage1RoundsCount(
+  cup: CupConfig,
+  leagues: LeagueConfig[],
+  cups: CupConfig[],
+): number | null {
+  if (cup.cupFormat === "knockout") {
+    return null;
+  }
+  const summary = computeCupQualificationSummary(cup, leagues, cups);
+  const initialSlots =
+    summary.initialStageSlots > 0
+      ? summary.initialStageSlots
+      : Math.max(0, cup.totalSlots - summary.byeStageSlots);
+
+  return calculateCupStage1TotalRounds({
+    cupFormat: cup.cupFormat,
+    initialStageSlots: initialSlots,
+    groupsCount: cup.groupsCount,
+    groupStageMatchFormat: cup.groupStageMatchFormat,
+  });
+}
+
 export function buildCompetitionReferences(
   leagues: LeagueConfig[],
   cups: CupConfig[],
@@ -169,6 +243,7 @@ export function buildCompetitionReferences(
     color: league.color,
     clubsCount: league.clubsCount,
     badgeLabel: `${league.divisionLevel}ª Div.`,
+    roundsCount: calculateLeagueTotalRounds(league.clubsCount, league.format),
   }));
 
   const cupRefs: CompetitionReference[] = cups.map((cup) => ({
@@ -178,6 +253,7 @@ export function buildCompetitionReferences(
     color: cup.color,
     clubsCount: cup.totalSlots,
     badgeLabel: "Copa",
+    roundsCount: getCupStage1RoundsCount(cup, leagues, cups),
   }));
 
   return [...leagueRefs, ...cupRefs];
@@ -208,11 +284,13 @@ export function getDerivedLeagueCupQualifications(
         positionTo: league.clubsCount,
         slotsCount: league.clubsCount,
         rangeLabel: `Todos • 1º ao ${league.clubsCount}º`,
+        hasOverflow: false,
       });
       continue;
     }
 
     const coveredPositions = new Set<number>();
+    let cupRuleOverflow = false;
     for (const rule of cup.qualificationRules) {
       if (
         rule.sourceType === "league_positions" &&
@@ -220,7 +298,11 @@ export function getDerivedLeagueCupQualifications(
         rule.slotsCount > 0
       ) {
         const start = Math.max(1, rule.positionFrom);
-        const end = Math.min(league.clubsCount, start + rule.slotsCount - 1);
+        const rawEnd = start + rule.slotsCount - 1;
+        if (rawEnd > league.clubsCount) {
+          cupRuleOverflow = true;
+        }
+        const end = Math.min(league.clubsCount, rawEnd);
         for (let pos = start; pos <= end; pos++) {
           coveredPositions.add(pos);
         }
@@ -249,6 +331,7 @@ export function getDerivedLeagueCupQualifications(
         positionTo: prev,
         slotsCount: prev - rangeStart + 1,
         rangeLabel: formatPositionRange(rangeStart, prev),
+        hasOverflow: cupRuleOverflow,
       });
 
       if (current !== undefined) {
@@ -360,6 +443,14 @@ export function computeCupQualificationSummary(
   cups: CupConfig[],
 ) {
   const claimedClubKeys = new Set<string>();
+  const hasAllFederationRule = cup.qualificationRules.some(
+    (rule) => rule.sourceType === "all_federation",
+  );
+  const hasInvalidAllFederationCombination =
+    hasAllFederationRule && cup.qualificationRules.length > 1;
+  const hasInvalidByeInDirectKnockout =
+    cup.cupFormat === "knockout" &&
+    cup.qualificationRules.some((rule) => rule.entryStage === "knockout_bye");
 
   const breakdown: CupRuleBreakdownItem[] = cup.qualificationRules.map(
     (rule) => {
@@ -422,7 +513,7 @@ export function computeCupQualificationSummary(
         case "manual_invite":
           sourceName = "Convite / Vaga Livre";
           color = "var(--serie-1)";
-          detail = "Definição manual";
+          detail = "Definição manual (/standings)";
           break;
       }
 
@@ -434,12 +525,23 @@ export function computeCupQualificationSummary(
         slots: effectiveSlots,
         duplicateSlots,
         detail,
-        entryStage: rule.entryStage,
+        entryStage:
+          cup.cupFormat === "knockout" ? "initial" : rule.entryStage,
         hasMissingSource,
         hasPositionOverflow,
       };
     },
   );
+
+  const initialStageSlots = breakdown
+    .filter((item) => item.entryStage === "initial")
+    .reduce((sum, item) => sum + item.slots, 0);
+  const byeStageSlots =
+    cup.cupFormat === "knockout"
+      ? 0
+      : breakdown
+          .filter((item) => item.entryStage === "knockout_bye")
+          .reduce((sum, item) => sum + item.slots, 0);
 
   const allocatedSlots = claimedClubKeys.size;
   const totalDuplicateSlots = breakdown.reduce(
@@ -451,6 +553,8 @@ export function computeCupQualificationSummary(
 
   return {
     breakdown,
+    initialStageSlots,
+    byeStageSlots,
     allocatedSlots,
     totalDuplicateSlots,
     remainingSlots,
@@ -458,7 +562,176 @@ export function computeCupQualificationSummary(
     hasMissingSource: breakdown.some((b) => b.hasMissingSource),
     hasPositionOverflow: breakdown.some((b) => b.hasPositionOverflow),
     hasDuplicateLeaguePositions: totalDuplicateSlots > 0,
+    hasInvalidAllFederationCombination,
+    hasInvalidByeInDirectKnockout,
     isExactMatch: allocatedSlots === cup.totalSlots && cup.totalSlots > 0,
+  };
+}
+
+/**
+ * Calcula o conjunto de competições que garantidamente já terão encerrado antes de `compId` iniciar
+ * na Temporada 1 (fechamento transitivo sobre `startTrigger === "after_competition"`).
+ */
+function collectFinishedBeforeStart(
+  compId: string,
+  allCompetitions: ReadonlyMap<string, ScheduleSettings>,
+): Set<string> {
+  const finished = new Set<string>();
+  const queue: string[] = [];
+
+  const root = allCompetitions.get(compId);
+  if (root?.startTrigger === "after_competition") {
+    for (const refId of root.startReferenceCompetitionIds) {
+      if (refId && refId !== "none" && refId !== compId && !finished.has(refId)) {
+        finished.add(refId);
+        queue.push(refId);
+      }
+    }
+  }
+
+  while (queue.length > 0) {
+    const currentId = queue.shift()!;
+    const current = allCompetitions.get(currentId);
+    if (current?.startTrigger === "after_competition") {
+      for (const refId of current.startReferenceCompetitionIds) {
+        if (
+          refId &&
+          refId !== "none" &&
+          refId !== compId &&
+          !finished.has(refId)
+        ) {
+          finished.add(refId);
+          queue.push(refId);
+        }
+      }
+    }
+  }
+
+  return finished;
+}
+
+/**
+ * Regra: CMP-QLF-02 (A06-01) — Resolução dinâmica na Temporada 1:
+ * detecta se a copa depende de resultados (`league_positions` ou `cup_champion`)
+ * que ainda não estarão encerrados quando ela começar, propagando `SKIP` de copas puladas.
+ */
+export function evaluateCupMissingOrigins(
+  cup: CupConfig,
+  leagues: LeagueConfig[],
+  cups: CupConfig[],
+  visitedCupIds: ReadonlySet<string> = new Set(),
+): CupMissingOriginsEvaluation {
+  if (visitedCupIds.has(cup.id)) {
+    return {
+      hasPendingOrigins: false,
+      pendingReasons: [],
+      inheritedSkipFromCupIds: [],
+      effectiveSkippedInSeason1: false,
+    };
+  }
+
+  const nextVisited = new Set(visitedCupIds);
+  nextVisited.add(cup.id);
+
+  const scheduleById = new Map<string, ScheduleSettings>();
+  for (const league of leagues) {
+    scheduleById.set(league.id, league);
+  }
+  for (const c of cups) {
+    scheduleById.set(c.id, c);
+  }
+
+  const finishedBefore = collectFinishedBeforeStart(cup.id, scheduleById);
+  const pendingReasons: string[] = [];
+  const inheritedSkipFromCupIds: string[] = [];
+
+  for (const rule of cup.qualificationRules) {
+    if (rule.sourceType === "league_positions") {
+      const league = leagues.find((l) => l.id === rule.sourceCompetitionId);
+      if (!league) continue;
+      if (!finishedBefore.has(league.id)) {
+        const leagueName =
+          league.name.trim() || `${league.divisionLevel}ª Divisão`;
+        pendingReasons.push(
+          `Classificação final da ${leagueName} ainda não estará encerrada no início desta copa.`,
+        );
+      }
+      continue;
+    }
+
+    if (rule.sourceType === "cup_champion") {
+      const refCup = cups.find(
+        (c) => c.id === rule.sourceCompetitionId && c.id !== cup.id,
+      );
+      if (!refCup) continue;
+      const refEval = evaluateCupMissingOrigins(
+        refCup,
+        leagues,
+        cups,
+        nextVisited,
+      );
+      const refCupName = refCup.name.trim() || "Copa de origem";
+      if (refEval.effectiveSkippedInSeason1) {
+        if (!inheritedSkipFromCupIds.includes(refCup.id)) {
+          inheritedSkipFromCupIds.push(refCup.id);
+        }
+        pendingReasons.push(
+          `${refCupName} está configurada como "Pular Edição" na T1, deixando esta vaga sem resultado.`,
+        );
+      } else if (!finishedBefore.has(refCup.id)) {
+        pendingReasons.push(
+          `${refCupName} ainda não estará encerrada quando esta copa iniciar.`,
+        );
+      }
+    }
+  }
+
+  // Também propaga Pular Edição se startTrigger (after_competition ou after_round) depender de uma copa pulada na T1
+  const triggerCupRefIds: string[] = [];
+  if (cup.startTrigger === "after_competition") {
+    triggerCupRefIds.push(...cup.startReferenceCompetitionIds);
+  } else if (
+    cup.startTrigger === "after_round" &&
+    cup.startReferenceCompetitionId &&
+    cup.startReferenceCompetitionId !== "none"
+  ) {
+    triggerCupRefIds.push(cup.startReferenceCompetitionId);
+  }
+
+  for (const refId of triggerCupRefIds) {
+    const refCup = cups.find((c) => c.id === refId && c.id !== cup.id);
+    if (!refCup) continue;
+    const refEval = evaluateCupMissingOrigins(
+      refCup,
+      leagues,
+      cups,
+      nextVisited,
+    );
+    if (
+      refEval.effectiveSkippedInSeason1 &&
+      !inheritedSkipFromCupIds.includes(refCup.id)
+    ) {
+      inheritedSkipFromCupIds.push(refCup.id);
+      const triggerVerb =
+        cup.startTrigger === "after_round"
+          ? "dispara após rodada de"
+          : "aguarda o encerramento de";
+      pendingReasons.push(
+        `Esta copa ${triggerVerb} ${refCup.name.trim() || "Copa"}, que será pulada na T1.`,
+      );
+    }
+  }
+
+  const uniqueReasons = Array.from(new Set(pendingReasons));
+  const hasPendingOrigins = uniqueReasons.length > 0;
+  const effectiveSkippedInSeason1 =
+    hasPendingOrigins && cup.missingOriginContingency === "SKIP";
+
+  return {
+    hasPendingOrigins,
+    pendingReasons: uniqueReasons,
+    inheritedSkipFromCupIds,
+    effectiveSkippedInSeason1,
   };
 }
 
@@ -473,9 +746,15 @@ export function buildCupRelationFlow(
   summary: ReturnType<typeof computeCupQualificationSummary>;
 } {
   const summary = computeCupQualificationSummary(cup, leagues, cups);
-  const hasByeEntry = cup.qualificationRules.some(
-    (rule) => rule.entryStage === "knockout_bye",
-  );
+  const isTwoStageCup = cup.cupFormat !== "knockout";
+  const hasByeEntry =
+    isTwoStageCup &&
+    cup.qualificationRules.some((rule) => rule.entryStage === "knockout_bye");
+
+  const effectiveKnockoutLegs =
+    cup.cupFormat === "knockout" && cup.totalSlots <= 2
+      ? cup.finalLegs
+      : cup.knockoutLegs;
 
   const initialStageMeta: Omit<CupFlowStageNode, "incomingSlots"> =
     cup.cupFormat === "groups_knockout"
@@ -496,7 +775,7 @@ export function buildCupRelationFlow(
             id: "initial",
             title: `Mata-mata (${getKnockoutStageName(cup.totalSlots)})`,
             subtitle:
-              cup.knockoutLegs === "two_legs"
+              effectiveKnockoutLegs === "two_legs"
                 ? "Eliminação direta • Ida e Volta"
                 : "Eliminação direta • Jogo Único",
             accentKind: "knockout",
@@ -504,11 +783,8 @@ export function buildCupRelationFlow(
 
   const byeStageMeta: Omit<CupFlowStageNode, "incomingSlots"> = {
     id: "knockout_bye",
-    title:
-      cup.cupFormat === "knockout"
-        ? "Mata-mata • Fase Avançada"
-        : "Mata-mata Direto",
-    subtitle: "Pré-classificados (entram direto nas eliminatórias)",
+    title: "Mata-mata Direto (Bye)",
+    subtitle: "Pré-classificados (entram direto na fase eliminatória)",
     accentKind: "knockout",
   };
 
@@ -528,7 +804,10 @@ export function buildCupRelationFlow(
     stageId === "knockout_bye" ? byeStageMeta.title : initialStageMeta.title;
 
   cup.qualificationRules.forEach((rule, index) => {
-    const targetStageId: CupFlowTargetStageId = rule.entryStage;
+    const targetStageId: CupFlowTargetStageId =
+      isTwoStageCup && rule.entryStage === "knockout_bye"
+        ? "knockout_bye"
+        : "initial";
     const targetStageLabel = getTargetLabel(targetStageId);
 
     if (rule.sourceType === "all_federation") {
@@ -542,7 +821,8 @@ export function buildCupRelationFlow(
           }
         }
         const duplicates = league.clubsCount - effective;
-        const leagueName = league.name.trim() || `${league.divisionLevel}ª Divisão`;
+        const leagueName =
+          league.name.trim() || `${league.divisionLevel}ª Divisão`;
         const node = ensureSourceNode({
           id: `league-${league.id}`,
           name: leagueName,
@@ -551,8 +831,9 @@ export function buildCupRelationFlow(
           totalClubsLabel: `${league.clubsCount} clubes`,
         });
 
-        const issueReason =
-          duplicates > 0
+        const issueReason = summary.hasInvalidAllFederationCombination
+          ? '"Todos da Federação" não pode ser combinado com outra regra'
+          : duplicates > 0
             ? `${duplicates} vaga(s) sobreposta(s) com outra regra`
             : undefined;
 
@@ -596,7 +877,10 @@ export function buildCupRelationFlow(
     }
     const duplicates = clubKeys.length - effective;
 
-    if (rule.sourceType === "league_all" || rule.sourceType === "league_positions") {
+    if (
+      rule.sourceType === "league_all" ||
+      rule.sourceType === "league_positions"
+    ) {
       const league = leagues.find((l) => l.id === rule.sourceCompetitionId);
       const sourceId = league ? `league-${league.id}` : `missing-${rule.id}`;
       const sourceName =
@@ -744,7 +1028,7 @@ export function buildCupRelationFlow(
       duplicateSlotsCount: 0,
       positionsLabel: "Convite direto",
       compactPositionsLabel: "Convite",
-      detailText: `Regra #${index + 1}: ${effective} vaga(s) por convite direto entram em ${targetStageLabel}.`,
+      detailText: `Regra #${index + 1}: ${effective} vaga(s) por convite direto entram em ${targetStageLabel} (definidos em /standings).`,
       viaAllFederation: false,
       hasIssue: false,
     };
@@ -776,16 +1060,194 @@ export function buildCupRelationFlow(
   };
 }
 
+/**
+ * Regra: CMP-CAL-02, PLT-TIM-01 (A07-01, A07-03, A07-06, A07-07)
+ * Valida integralmente os parâmetros de calendário de uma Liga ou Copa.
+ */
+export function validateCompetitionSchedule(params: {
+  competitionId: string;
+  competitionName: string;
+  settings: ScheduleSettings;
+  allReferences: readonly CompetitionReference[];
+  now?: Date;
+}): CompetitionValidationItem[] {
+  const { competitionId, competitionName, settings, allReferences, now } =
+    params;
+  const issues: CompetitionValidationItem[] = [];
+  const target: ValidationTarget[] = [
+    { competitionId, label: competitionName, tab: "schedule" },
+  ];
+
+  const otherRefsById = new Map<string, CompetitionReference>();
+  for (const ref of allReferences) {
+    if (ref.id !== competitionId) {
+      otherRefsById.set(ref.id, ref);
+    }
+  }
+
+  if (settings.startTrigger === "date") {
+    const rawDate = settings.startDateTime.trim();
+    if (!rawDate) {
+      issues.push({
+        id: `schedule-date-missing-${competitionId}`,
+        severity: "error",
+        title: `${competitionName}: Data de Início Obrigatória`,
+        description:
+          'Informe data e hora válidas ou altere o gatilho de início para "Manual".',
+        targets: target,
+      });
+    } else if (!isStrictUtcIsoDateTime(rawDate)) {
+      issues.push({
+        id: `schedule-date-invalid-${competitionId}`,
+        severity: "error",
+        title: `${competitionName}: Data de Início Inválida`,
+        description:
+          "A data de início deve ser convertida em formato ISO-8601 UTC válido.",
+        targets: target,
+      });
+    } else {
+      const referenceNowMs = (now ?? new Date()).getTime();
+      const startMs = Date.parse(rawDate);
+      if (startMs < referenceNowMs) {
+        issues.push({
+          id: `schedule-date-past-${competitionId}`,
+          severity: "error",
+          title: `${competitionName}: Data de Início no Passado`,
+          description:
+            'Agende uma data e hora futura (mesmo dia permitido se no futuro) ou use início "Manual".',
+          targets: target,
+        });
+      }
+    }
+  }
+
+  if (settings.startTrigger === "after_round") {
+    const refId = settings.startReferenceCompetitionId.trim();
+    const ref = refId && refId !== "none" ? otherRefsById.get(refId) : undefined;
+    if (!ref) {
+      issues.push({
+        id: `schedule-after-round-ref-${competitionId}`,
+        severity: "error",
+        title: `${competitionName}: Competição de Referência Obrigatória`,
+        description:
+          'Selecione uma liga ou copa com fase de rodadas para o gatilho "Após Rodada X".',
+        targets: target,
+      });
+    } else if (ref.roundsCount === null || ref.roundsCount < 2) {
+      issues.push({
+        id: `schedule-after-round-unsupported-${competitionId}`,
+        severity: "error",
+        title: `${competitionName}: Referência Sem Fase por Rodadas`,
+        description: `${ref.name} não possui fase classificatória com rodadas suficientes para disparar "Após Rodada X". Use "Após Encerramento" ou escolha uma liga/copa com grupos.`,
+        targets: target,
+      });
+    } else {
+      const maxAllowedRound = ref.roundsCount - 1;
+      if (
+        !Number.isInteger(settings.startAfterRound) ||
+        settings.startAfterRound < 1 ||
+        settings.startAfterRound > maxAllowedRound
+      ) {
+        issues.push({
+          id: `schedule-after-round-range-${competitionId}`,
+          severity: "error",
+          title: `${competitionName}: Rodada Gatilho Fora do Limite`,
+          description: `Para ${ref.name} (${ref.roundsCount} rodadas), a rodada gatilho deve estar entre 1 e ${maxAllowedRound}. Para iniciar ao fim completo, use "Após Encerramento".`,
+          targets: target,
+        });
+      }
+    }
+  }
+
+  if (settings.startTrigger === "after_competition") {
+    const refs = settings.startReferenceCompetitionIds.filter(
+      (id) => id.trim().length > 0 && id !== "none",
+    );
+    const uniqueRefs = new Set(refs);
+    const hasInvalidRef = refs.some((id) => !otherRefsById.has(id));
+    if (refs.length === 0 || hasInvalidRef || uniqueRefs.size !== refs.length) {
+      issues.push({
+        id: `schedule-after-comp-ref-${competitionId}`,
+        severity: "error",
+        title: `${competitionName}: Origem de Encerramento Inválida`,
+        description:
+          'Selecione ao menos uma outra competição válida para aguardar o encerramento em "Após Encerramento".',
+        targets: target,
+      });
+    }
+  }
+
+  if (settings.roundDateModel === "fixed") {
+    if (
+      !Number.isInteger(settings.roundDurationDays) ||
+      settings.roundDurationDays < MIN_ROUND_DURATION_DAYS ||
+      settings.roundDurationDays > MAX_ROUND_DURATION_DAYS
+    ) {
+      issues.push({
+        id: `schedule-duration-${competitionId}`,
+        severity: "error",
+        title: `${competitionName}: Duração de Ciclo Inválida`,
+        description: `Informe um número inteiro entre ${MIN_ROUND_DURATION_DAYS} e ${MAX_ROUND_DURATION_DAYS} dias.`,
+        targets: target,
+      });
+    }
+  }
+
+  if (settings.roundDateModel === "recurrent") {
+    const days = settings.roundOpeningWeekdays;
+    const validUnique =
+      Array.isArray(days) &&
+      days.length >= 1 &&
+      new Set(days).size === days.length &&
+      days.every((day) => VALID_WEEKDAY_SET.has(day));
+    if (!validUnique) {
+      issues.push({
+        id: `schedule-weekdays-${competitionId}`,
+        severity: "error",
+        title: `${competitionName}: Dias de Abertura Inválidos`,
+        description:
+          "Selecione ao menos um dia fixo da semana (Seg a Dom) para o calendário recorrente.",
+        targets: target,
+      });
+    }
+  }
+
+  if (
+    (settings.roundDateModel === "manual" ||
+      settings.roundDateModel === "none") &&
+    settings.autoOpenNextRound
+  ) {
+    issues.push({
+      id: `schedule-auto-open-${competitionId}`,
+      severity: "error",
+      title: `${competitionName}: Abertura Automática Incompatível`,
+      description:
+        'A abertura automática da próxima rodada fica desativada nos modos "Manual por Ciclo" e "Sem Datas".',
+      targets: target,
+    });
+  }
+
+  return issues;
+}
+
 export function getCupCriticalIssues(
   cup: CupConfig,
   leagues: LeagueConfig[],
   cups: CupConfig[],
   precomputedSummary?: ReturnType<typeof computeCupQualificationSummary>,
+  options?: {
+    allReferences?: readonly CompetitionReference[];
+    totalFederationClubs?: number;
+    now?: Date;
+  },
 ): CompetitionValidationItem[] {
   const issues: CompetitionValidationItem[] = [];
   const cupName = cup.name.trim() || "Copa sem nome";
   const summary =
     precomputedSummary ?? computeCupQualificationSummary(cup, leagues, cups);
+  const totalFederationClubs =
+    options?.totalFederationClubs ??
+    leagues.reduce((sum, l) => sum + l.clubsCount, 0);
 
   const cupGeneralTarget: ValidationTarget[] = [
     { competitionId: cup.id, label: cupName, tab: "general" },
@@ -795,17 +1257,41 @@ export function getCupCriticalIssues(
   ];
 
   if (
-    cup.name.trim().length < 2 ||
-    cup.name.trim().length > 60 ||
-    cup.acronym.trim().length < 2 ||
-    cup.acronym.trim().length > 10
+    cup.name.trim().length < COMPETITION_NAME_MIN_LENGTH ||
+    cup.name.trim().length > COMPETITION_NAME_MAX_LENGTH ||
+    cup.acronym.trim().length < COMPETITION_ACRONYM_MIN_LENGTH ||
+    cup.acronym.trim().length > COMPETITION_ACRONYM_MAX_LENGTH
   ) {
     issues.push({
       id: `cup-identity-${cup.id}`,
       severity: "error",
       title: `${cupName}: Identidade Inválida`,
-      description:
-        "Informe nome (2 a 60 caracteres) e sigla (2 a 10 caracteres).",
+      description: `Informe nome (${COMPETITION_NAME_MIN_LENGTH} a ${COMPETITION_NAME_MAX_LENGTH} caracteres) e sigla (${COMPETITION_ACRONYM_MIN_LENGTH} a ${COMPETITION_ACRONYM_MAX_LENGTH} caracteres).`,
+      targets: cupGeneralTarget,
+    });
+  }
+
+  if (!HEX_COLOR_PATTERN.test(cup.color)) {
+    issues.push({
+      id: `cup-color-${cup.id}`,
+      severity: "error",
+      title: `${cupName}: Cor Inválida`,
+      description: "Informe uma cor hexadecimal válida no formato #RRGGBB.",
+      targets: cupGeneralTarget,
+    });
+  }
+
+  if (
+    !Number.isInteger(cup.totalSlots) ||
+    cup.totalSlots < MIN_CLUBS ||
+    cup.totalSlots > MAX_CLUBS ||
+    (totalFederationClubs >= MIN_CLUBS && cup.totalSlots > totalFederationClubs)
+  ) {
+    issues.push({
+      id: `cup-slots-capacity-${cup.id}`,
+      severity: "error",
+      title: `${cupName}: Capacidade Fora do Limite`,
+      description: `A copa deve ter entre ${MIN_CLUBS} e ${Math.min(MAX_CLUBS, Math.max(MIN_CLUBS, totalFederationClubs))} participantes (total de clubes da federação).`,
       targets: cupGeneralTarget,
     });
   }
@@ -817,6 +1303,57 @@ export function getCupCriticalIssues(
       title: `${cupName}: Sem Classificação`,
       description:
         "Defina de quais competições e quantos clubes se classificam para esta copa.",
+      targets: cupQualificationTarget,
+    });
+  }
+
+  if (cup.qualificationRules.length > MAX_QUALIFICATION_RULES_PER_CUP) {
+    issues.push({
+      id: `cup-max-rules-${cup.id}`,
+      severity: "error",
+      title: `${cupName}: Limite de Regras Excedido`,
+      description: `Cada copa suporta no máximo ${MAX_QUALIFICATION_RULES_PER_CUP} regras de classificação.`,
+      targets: cupQualificationTarget,
+    });
+  }
+
+  const hasInvalidCupChampionRule = cup.qualificationRules.some(
+    (rule) =>
+      rule.sourceType === "cup_champion" &&
+      (!Number.isInteger(rule.slotsCount) ||
+        rule.slotsCount < 1 ||
+        rule.slotsCount > 2 ||
+        rule.positionFrom !== 1),
+  );
+  if (hasInvalidCupChampionRule) {
+    issues.push({
+      id: `cup-champion-rule-invalid-${cup.id}`,
+      severity: "error",
+      title: `${cupName}: Regra de Campeão de Copa Inválida`,
+      description:
+        'A regra "Campeão / Finalistas de Copa" aceita apenas 1 (Campeão) ou 2 (Finalistas) vagas a partir da 1ª posição.',
+      targets: cupQualificationTarget,
+    });
+  }
+
+  if (summary.hasInvalidAllFederationCombination) {
+    issues.push({
+      id: `cup-all-fed-exclusive-${cup.id}`,
+      severity: "error",
+      title: `${cupName}: "Todos da Federação" Exclusivo`,
+      description:
+        'A regra "Todos os Clubes da Federação" já inclui 100% dos clubes e não pode ser combinada com outras regras.',
+      targets: cupQualificationTarget,
+    });
+  }
+
+  if (summary.hasInvalidByeInDirectKnockout) {
+    issues.push({
+      id: `cup-bye-direct-ko-${cup.id}`,
+      severity: "error",
+      title: `${cupName}: Pré-classificação Apenas em 2 Fases`,
+      description:
+        'A entrada "Pré-classificado (Mata-mata)" só é permitida em copas de 2 fases (Grupos + Mata-mata ou Pontos Corridos + Mata-mata).',
       targets: cupQualificationTarget,
     });
   }
@@ -863,42 +1400,226 @@ export function getCupCriticalIssues(
     });
   }
 
+  // Regra: CMP-QLF-01 (A06-08) — vagas em aberto agora são erro bloqueante
+  if (
+    cup.qualificationRules.length > 0 &&
+    summary.remainingSlots > 0 &&
+    summary.overflowSlots === 0
+  ) {
+    issues.push({
+      id: `cup-missing-slots-${cup.id}`,
+      severity: "error",
+      title: `${cupName}: Vagas Sem Origem`,
+      description: `Preencha todas as ${cup.totalSlots} vagas da copa (faltam ${summary.remainingSlots}). Para vagas livres, use "Convite / Vaga Livre".`,
+      targets: cupQualificationTarget,
+    });
+  }
+
+  // Regra: CMP-FMT-01 (A06-04, A06-05) — separação explícita initialStageSlots vs byeStageSlots
+  const initialStageSlots = summary.initialStageSlots;
+  const byeStageSlots = summary.byeStageSlots;
+
   if (cup.cupFormat === "groups_knockout") {
-    const teamsPerGroup = Math.floor(
-      cup.totalSlots / Math.max(1, cup.groupsCount),
-    );
-    if (cup.advancePerGroup >= teamsPerGroup) {
+    if (cup.totalSlots < POINTS_KNOCKOUT_MIN_CLUBS) {
       issues.push({
-        id: `cup-advance-invalid-${cup.id}`,
+        id: `cup-groups-min-total-${cup.id}`,
         severity: "error",
-        title: `${cupName}: Classificados por Grupo`,
+        title: `${cupName}: Mínimo de 4 Clubes`,
         description:
-          "O número de classificados por grupo precisa ser menor que o total de clubes em cada grupo.",
+          "Copas em Grupos + Mata-mata exigem ao menos 4 clubes participantes na fase de grupos.",
         targets: cupGeneralTarget,
+      });
+    } else if (
+      cup.qualificationRules.length > 0 &&
+      summary.remainingSlots === 0 &&
+      initialStageSlots < POINTS_KNOCKOUT_MIN_CLUBS
+    ) {
+      issues.push({
+        id: `cup-groups-initial-slots-${cup.id}`,
+        severity: "error",
+        title: `${cupName}: Fase de Grupos Insuficiente`,
+        description: `Apenas ${initialStageSlots} clube(s) entram na Fase de Grupos (mínimo 4, pois ${byeStageSlots} entram direto no mata-mata).`,
+        targets: cupQualificationTarget,
+      });
+    } else {
+      const effectiveInitial =
+        cup.qualificationRules.length > 0 && summary.remainingSlots === 0
+          ? initialStageSlots
+          : Math.max(0, cup.totalSlots - byeStageSlots);
+      const teamsPerGroup = Math.floor(
+        effectiveInitial / Math.max(1, cup.groupsCount),
+      );
+      if (cup.groupsCount < 2 || teamsPerGroup < 2) {
+        issues.push({
+          id: `cup-groups-size-${cup.id}`,
+          severity: "error",
+          title: `${cupName}: Distribuição de Grupos Inválida`,
+          description:
+            "Exige ao menos 2 grupos com no mínimo 2 clubes por grupo na fase inicial.",
+          targets: cupGeneralTarget,
+        });
+      } else if (
+        cup.advancePerGroup < 1 ||
+        cup.advancePerGroup > teamsPerGroup
+      ) {
+        issues.push({
+          id: `cup-advance-invalid-${cup.id}`,
+          severity: "error",
+          title: `${cupName}: Classificados por Grupo`,
+          description: `O número de classificados por grupo (${cup.advancePerGroup}) não pode exceder os ${teamsPerGroup} clubes de cada grupo.`,
+          targets: cupGeneralTarget,
+        });
+      } else if (cup.advancePerGroup === teamsPerGroup) {
+        // Regra: CMP-FMT-01 (A06 #4) — quando todos avançam: clubsPerGroup >= 3 e bloqueia random
+        if (teamsPerGroup < 3) {
+          issues.push({
+            id: `cup-groups-all-advance-size-${cup.id}`,
+            severity: "error",
+            title: `${cupName}: Todos Avançam Exige 3+ por Grupo`,
+            description:
+              "Quando todos os clubes avançam da fase de grupos, cada grupo deve ter ao menos 3 clubes.",
+            targets: cupGeneralTarget,
+          });
+        }
+        if (cup.seedingMode === "random") {
+          issues.push({
+            id: `cup-groups-all-advance-seeding-${cup.id}`,
+            severity: "error",
+            title: `${cupName}: Chaveamento por Mérito Obrigatório`,
+            description:
+              'Quando todos os clubes avançam da fase de grupos, o "Sorteio Livre" fica bloqueado; use "Potes por Divisão / Ranking" ou "Chave Fixa por Campanha".',
+            targets: cupGeneralTarget,
+          });
+        }
+      }
+
+      const knockoutTotal = cup.groupsCount * cup.advancePerGroup + byeStageSlots;
+      if (knockoutTotal < 2) {
+        issues.push({
+          id: `cup-groups-ko-min-${cup.id}`,
+          severity: "error",
+          title: `${cupName}: Mata-mata Sem Clubes Suficientes`,
+          description:
+            "A fase eliminatória precisa receber pelo menos 2 clubes.",
+          targets: cupGeneralTarget,
+        });
+      }
+    }
+  }
+
+  if (cup.cupFormat === "league_knockout") {
+    if (cup.totalSlots < POINTS_KNOCKOUT_MIN_CLUBS) {
+      issues.push({
+        id: `cup-league-min-total-${cup.id}`,
+        severity: "error",
+        title: `${cupName}: Mínimo de 4 Clubes`,
+        description:
+          "Copas em Pontos Corridos + Mata-mata exigem ao menos 4 clubes participantes na fase inicial.",
+        targets: cupGeneralTarget,
+      });
+    } else if (
+      cup.qualificationRules.length > 0 &&
+      summary.remainingSlots === 0 &&
+      initialStageSlots < POINTS_KNOCKOUT_MIN_CLUBS
+    ) {
+      issues.push({
+        id: `cup-league-initial-slots-${cup.id}`,
+        severity: "error",
+        title: `${cupName}: Fase Classificatória Insuficiente`,
+        description: `Apenas ${initialStageSlots} clube(s) disputam a fase de pontos corridos (mínimo 4, pois ${byeStageSlots} entram direto no mata-mata).`,
+        targets: cupQualificationTarget,
+      });
+    } else {
+      const effectiveInitial =
+        cup.qualificationRules.length > 0 && summary.remainingSlots === 0
+          ? initialStageSlots
+          : Math.max(0, cup.totalSlots - byeStageSlots);
+
+      if (
+        cup.leagueStageQualifiers < 2 ||
+        cup.leagueStageQualifiers > effectiveInitial
+      ) {
+        issues.push({
+          id: `cup-league-ko-${cup.id}`,
+          severity: "error",
+          title: `${cupName}: Classificados ao Mata-mata`,
+          description: `A quantidade de classificados ao mata-mata deve estar entre 2 e ${effectiveInitial} (clubes na fase classificatória).`,
+          targets: cupGeneralTarget,
+        });
+      } else if (
+        cup.leagueStageQualifiers === effectiveInitial &&
+        cup.seedingMode !== "seeded_ranking"
+      ) {
+        // Regra: CMP-FMT-01 (A06 #4) — quando todos avançam em league_knockout, exige seeded_ranking
+        issues.push({
+          id: `cup-league-all-advance-seeding-${cup.id}`,
+          severity: "error",
+          title: `${cupName}: Chaveamento por Campanha Obrigatório`,
+          description:
+            'Quando todos os clubes da fase de pontos corridos avançam, utilize "Potes por Divisão / Ranking" (cruzamento por campanha).',
+          targets: cupGeneralTarget,
+        });
+      }
+    }
+  }
+
+  // Regra: CMP-PTS-01 (A06-09) — pontuação e desempates em copas com fase classificatória
+  if (cup.cupFormat !== "knockout") {
+    const scoringCheck = validatePointsScoring(
+      cup.pointsWin,
+      cup.pointsDraw,
+      cup.pointsLoss,
+    );
+    if (!scoringCheck.valid) {
+      issues.push({
+        id: `cup-points-scoring-${cup.id}`,
+        severity: "error",
+        title: `${cupName}: Pontuação Inválida`,
+        description:
+          "Use inteiros entre 0 e 10 obedecendo Vitória > Empate ≥ Derrota (com Vitória ≥ 1).",
+        targets: cupGeneralTarget,
+      });
+    }
+
+    const activeTiebreakers = getActiveTiebreakerIds(cup.tiebreakers);
+    const tiebreakersCheck = validateTiebreakers(activeTiebreakers);
+    if (!tiebreakersCheck.valid) {
+      issues.push({
+        id: `cup-tiebreakers-${cup.id}`,
+        severity: "error",
+        title: `${cupName}: Critérios de Desempate Inválidos`,
+        description:
+          'Mantenha ao menos 1 critério esportivo ativo e "Sorteio" fixo na última posição.',
+        targets: cupQualificationTarget,
       });
     }
   }
 
-  if (
-    cup.cupFormat === "league_knockout" &&
-    cup.leagueStageQualifiers >= cup.totalSlots
-  ) {
-    issues.push({
-      id: `cup-league-ko-${cup.id}`,
-      severity: "error",
-      title: `${cupName}: Classificados ao Mata-mata`,
-      description:
-        "A quantidade de classificados ao mata-mata deve ser menor que o total de participantes da copa.",
-      targets: cupGeneralTarget,
-    });
+  // Regra: CMP-CAL-02 (A07-01/03/07)
+  if (options?.allReferences) {
+    issues.push(
+      ...validateCompetitionSchedule({
+        competitionId: cup.id,
+        competitionName: cupName,
+        settings: cup,
+        allReferences: options.allReferences,
+        now: options.now,
+      }),
+    );
   }
 
   return issues;
 }
 
+/**
+ * Regra: CMP-ZON-01, CMP-FMT-01 (A05-01, A05-06, A05-07, A05-14)
+ * Calcula zonas de classificação de uma liga sem playoffs de acesso/permanência,
+ * destacando Top N em `points_knockout` e preservando cores individuais de copas.
+ */
 export function computeStandingsSlots(
   league: LeagueConfig,
   cups: CupConfig[],
+  totalLeaguesCount?: number,
 ): {
   slots: StandingsSlotInfo[];
   legend: ZoneLegendEntry[];
@@ -907,25 +1628,28 @@ export function computeStandingsSlots(
 } {
   const total = Math.max(2, league.clubsCount);
   const isTopDivision = league.divisionLevel === 1;
+  const isBottomDivision =
+    totalLeaguesCount !== undefined
+      ? league.divisionLevel >= totalLeaguesCount
+      : false;
   const derivedCups = getDerivedLeagueCupQualifications(league, cups);
 
   const promotionCount = isTopDivision ? 0 : Math.max(0, league.promotionSlots);
-  const promotionPlayoffCount = isTopDivision
+  const relegationCount = isBottomDivision
     ? 0
-    : Math.max(0, league.promotionPlayoffSlots);
-  const relegationCount = Math.max(0, league.relegationSlots);
-  const relegationPlayoffCount = Math.max(0, league.relegationPlayoffSlots);
+    : Math.max(0, league.relegationSlots);
 
-  const upperBoundary = Math.max(
-    1,
-    isTopDivision ? 1 : promotionCount + promotionPlayoffCount,
-  );
-  const lowerBoundary = relegationCount + relegationPlayoffCount;
-  const hasZoneOverflow = upperBoundary + lowerBoundary > total;
+  const hasZoneOverflow =
+    promotionCount >= total ||
+    relegationCount >= total ||
+    promotionCount + relegationCount >= total;
 
   const relegationStart = total - relegationCount + 1;
-  const relegationPlayoffStart = relegationStart - relegationPlayoffCount;
   const championPromotes = !isTopDivision && promotionCount > 0;
+  const isPointsKnockout = league.leagueFormat === "points_knockout";
+  const knockoutCutoff = isPointsKnockout
+    ? Math.min(total, Math.max(2, league.knockoutQualifiers))
+    : 0;
 
   const slots: StandingsSlotInfo[] = Array.from({ length: total }, (_, idx) => {
     const pos = idx + 1;
@@ -941,29 +1665,17 @@ export function computeStandingsSlots(
         ? ` Também garante vaga em: ${matchingCupNames.join(", ")}.`
         : "";
 
-    if (relegationCount > 0 && pos >= relegationStart) {
-      return {
-        position: pos,
-        kind: "relegation",
-        zoneName: "Rebaixamento Direto",
-        description: `Queda para a divisão inferior na próxima temporada.${cupSuffix}`,
-      };
-    }
-
-    if (
-      relegationPlayoffCount > 0 &&
-      pos >= relegationPlayoffStart &&
-      pos < relegationStart
-    ) {
-      return {
-        position: pos,
-        kind: "relegation_playoff",
-        zoneName: "Playoff de Permanência",
-        description: `Disputa repescagem para garantir permanência na divisão atual.${cupSuffix}`,
-      };
-    }
-
     if (pos === 1) {
+      if (isPointsKnockout) {
+        return {
+          position: pos,
+          kind: "knockout_qualifiers",
+          zoneName: championPromotes
+            ? "1º da 1ª Fase • Mata-Mata & Acesso"
+            : "1º da 1ª Fase • Mata-Mata Final",
+          description: `Líder da fase classificatória com vantagem de mando no Mata-Mata Final (título decidido nas eliminatórias).${cupSuffix}`,
+        };
+      }
       return {
         position: pos,
         kind: "champion",
@@ -976,32 +1688,38 @@ export function computeStandingsSlots(
       };
     }
 
+    if (relegationCount > 0 && pos >= relegationStart) {
+      return {
+        position: pos,
+        kind: "relegation",
+        zoneName: "Rebaixamento Direto",
+        description: `Queda direta para a divisão inferior na próxima temporada.${cupSuffix}`,
+      };
+    }
+
     if (!isTopDivision && pos <= promotionCount) {
       return {
         position: pos,
         kind: "promotion",
         zoneName:
-          matchingCupNames.length > 0
-            ? `Acesso & ${matchingCupNames[0]}`
-            : "Acesso Direto",
+          isPointsKnockout && pos <= knockoutCutoff
+            ? "Acesso Direto & Mata-Mata Final"
+            : matchingCupNames.length > 0
+              ? `Acesso & ${matchingCupNames[0]}`
+              : "Acesso Direto",
         description: `Garante subida direta para a divisão superior na próxima temporada.${cupSuffix}`,
       };
     }
 
-    if (
-      !isTopDivision &&
-      promotionPlayoffCount > 0 &&
-      pos > promotionCount &&
-      pos <= promotionCount + promotionPlayoffCount
-    ) {
+    if (isPointsKnockout && pos <= knockoutCutoff) {
       return {
         position: pos,
-        kind: "promotion_playoff",
+        kind: "knockout_qualifiers",
         zoneName:
           matchingCupNames.length > 0
-            ? `Playoff & ${matchingCupNames[0]}`
-            : "Playoff de Acesso",
-        description: `Classificação para a repescagem valendo vaga na divisão superior.${cupSuffix}`,
+            ? `Mata-Mata Final & ${matchingCupNames[0]}`
+            : "Mata-Mata Final",
+        description: `Classificação ao Mata-Mata Final da divisão (cruzamento por campanha 1º × ${knockoutCutoff}º).${cupSuffix}`,
       };
     }
 
@@ -1017,6 +1735,7 @@ export function computeStandingsSlots(
           primaryCupMatch.kind === "all_clubs"
             ? `Todos os clubes da divisão participam de ${matchingCupNames.join(" e ")} (sincronizado pela regra da copa).`
             : `Acesso direto à disputa de ${matchingCupNames.join(" e ")} (sincronizado pela regra da copa).`,
+        customColor: primaryCupMatch.cupColor,
       };
     }
 
@@ -1045,25 +1764,43 @@ export function computeStandingsSlots(
     });
   };
 
-  pushStaticRange(
-    "champion",
-    championPromotes ? "Campeão & Acesso" : "Campeão",
-  );
-  pushStaticRange("promotion", "Acesso Direto");
+  if (isPointsKnockout) {
+    legend.push({
+      key: "knockout_qualifiers",
+      kind: "knockout_qualifiers",
+      label: "Mata-Mata Final",
+      range: formatPositionRange(1, knockoutCutoff),
+    });
+    if (!isTopDivision && promotionCount > 0) {
+      legend.push({
+        key: "promotion",
+        kind: "promotion",
+        label: "Acesso Direto",
+        range: formatPositionRange(1, promotionCount),
+      });
+    }
+  } else {
+    pushStaticRange(
+      "champion",
+      championPromotes ? "Campeão & Acesso" : "Campeão",
+    );
+    pushStaticRange("promotion", "Acesso Direto");
+  }
 
   for (const cupQual of derivedCups) {
     legend.push({
       key: `cup-${cupQual.cupId}-${cupQual.kind}-${cupQual.positionFrom}-${cupQual.positionTo}`,
       kind: cupQual.visualTier,
-      label: cupQual.cupName,
+      label: cupQual.hasOverflow
+        ? `${cupQual.cupName} (excede tabela)`
+        : cupQual.cupName,
       range: cupQual.rangeLabel,
+      customColor: cupQual.cupColor,
     });
   }
 
-  pushStaticRange("promotion_playoff", "Playoff");
   pushStaticRange("maintenance", "Manutenção");
-  pushStaticRange("relegation_playoff", "Playoff Permanência");
-  pushStaticRange("relegation", "Rebaixamento");
+  pushStaticRange("relegation", "Rebaixamento Direto");
 
   return { slots, legend, hasZoneOverflow, derivedCups };
 }
@@ -1071,11 +1808,29 @@ export function computeStandingsSlots(
 export function validateCompetitions(
   leagues: LeagueConfig[],
   cups: CupConfig[],
+  options: ValidateCompetitionsOptions = {},
 ): CompetitionsValidationSummary {
   const items: CompetitionValidationItem[] = [];
   const totalLeagues = leagues.length;
   const totalCups = cups.length;
   const totalClubs = leagues.reduce((acc, l) => acc + l.clubsCount, 0);
+  const step1UniqueClubIds = options.step1ClubIds
+    ? Array.from(new Set(options.step1ClubIds))
+    : null;
+  const step1ClubsCount = step1UniqueClubIds ? step1UniqueClubIds.length : null;
+  const timezone = options.timezone ?? DEFAULT_FEDERATION_TIMEZONE;
+
+  const allReferences = buildCompetitionReferences(leagues, cups);
+  const leaguesById = new Map(leagues.map((l) => [l.id, l]));
+
+  if (!isValidIanaTimezone(timezone)) {
+    items.push({
+      id: "invalid-timezone",
+      severity: "error",
+      title: "Fuso Horário Inválido",
+      description: `O fuso horário "${timezone}" não é um identificador IANA válido (ex.: America/Sao_Paulo, UTC).`,
+    });
+  }
 
   if (totalLeagues === 0) {
     items.push({
@@ -1087,106 +1842,495 @@ export function validateCompetitions(
     });
   }
 
-  const missingLeagueIdentity = leagues.filter(
-    (l) =>
-      l.name.trim().length < 2 ||
-      l.name.trim().length > 60 ||
-      l.acronym.trim().length < 2 ||
-      l.acronym.trim().length > 10,
-  );
-  if (missingLeagueIdentity.length > 0) {
+  if (totalLeagues > MAX_DIVISIONS) {
     items.push({
-      id: "missing-league-identity",
+      id: "max-divisions-exceeded",
       severity: "error",
-      title: "Identidade de Liga Inválida",
-      description: `${missingLeagueIdentity.length} liga(s) precisam de nome (2 a 60 caracteres) e sigla (2 a 10 caracteres).`,
-      targets: missingLeagueIdentity.map((l) => ({
-        competitionId: l.id,
-        label: l.name.trim() || `${l.divisionLevel}ª Divisão`,
-        tab: "general",
-      })),
+      title: `Limite de ${MAX_DIVISIONS} Divisões Excedido`,
+      description: `A plataforma suporta no máximo ${MAX_DIVISIONS} divisões por temporada.`,
     });
   }
 
-  const overflowLeagues = leagues.filter(
-    (l) => computeStandingsSlots(l, cups).hasZoneOverflow,
-  );
-  if (overflowLeagues.length > 0) {
-    const names = overflowLeagues
-      .map((l) => l.name.trim() || `${l.divisionLevel}ª Divisão`)
-      .join(", ");
+  if (totalCups > MAX_CUPS) {
     items.push({
-      id: "zone-overflow",
+      id: "max-cups-exceeded",
       severity: "error",
-      title: "Sobreposição de Zonas",
-      description: `As vagas configuradas excedem o total de clubes em: ${names}.`,
-      targets: overflowLeagues.map((l) => ({
-        competitionId: l.id,
-        label: l.name.trim() || `${l.divisionLevel}ª Divisão`,
-        tab: "zones",
-      })),
+      title: `Limite de ${MAX_CUPS} Copas Excedido`,
+      description: `A plataforma suporta no máximo ${MAX_CUPS} copas por temporada.`,
     });
   }
 
-  const invalidLeaguePlayoffs = leagues.filter(
-    (l) =>
-      l.leagueFormat === "points_knockout" &&
-      l.playoffQualifiers > l.clubsCount,
-  );
-  if (invalidLeaguePlayoffs.length > 0) {
+  // Regra: CMP-DIV-01 (A05-02, A05-03) — conservação estrita contra clubes do Passo 01 e integridade de clubIds
+  let clubsMatchStep1 = true;
+  if (totalClubs > MAX_CLUBS) {
+    clubsMatchStep1 = false;
     items.push({
-      id: "league-playoff-overflow",
+      id: "total-clubs-exceeded",
       severity: "error",
-      title: "Mata-mata Maior que a Liga",
+      title: `Limite de ${MAX_CLUBS} Clubes Excedido`,
+      description: `A soma das ligas (${totalClubs} clubes) ultrapassa o limite máximo de ${MAX_CLUBS} clubes na federação.`,
+    });
+  }
+
+  if (step1UniqueClubIds !== null) {
+    if (
+      step1UniqueClubIds.length < MIN_CLUBS ||
+      step1UniqueClubIds.length > MAX_CLUBS
+    ) {
+      clubsMatchStep1 = false;
+      items.push({
+        id: "step1-clubs-out-of-range",
+        severity: "error",
+        title: "Clubes Insuficientes no Passo 01",
+        description: `Selecione entre ${MIN_CLUBS} e ${MAX_CLUBS} clubes no Passo 01 antes de configurar as competições.`,
+      });
+    } else {
+      const pyramidCheck = validateDivisionPyramid(
+        leagues.map((l) => l.clubIds),
+        step1UniqueClubIds,
+      );
+      const anyCountMismatch = leagues.some(
+        (l) => l.clubIds.length !== l.clubsCount,
+      );
+      if (
+        !pyramidCheck.valid ||
+        anyCountMismatch ||
+        totalClubs !== step1UniqueClubIds.length
+      ) {
+        clubsMatchStep1 = false;
+        items.push({
+          id: "step1-clubs-mismatch",
+          severity: "error",
+          title: "Distribuição Divergente do Passo 01",
+          description: `O Passo 01 possui ${step1UniqueClubIds.length} clube(s) selecionado(s), mas as divisões somam ${totalClubs} vaga(s) ou possuem clubes órfãos/duplicados.`,
+          targets: leagues[0]
+            ? [
+                {
+                  competitionId: leagues[0].id,
+                  label: leagues[0].name.trim() || "1ª Divisão",
+                  tab: "general",
+                },
+              ]
+            : undefined,
+        });
+      }
+    }
+  } else if (totalLeagues > 0) {
+    const seenClubIds = new Set<string>();
+    let hasDuplicateClub = false;
+    let hasInvalidClubList = false;
+
+    for (const league of leagues) {
+      if (
+        league.clubIds.length < MIN_CLUBS_PER_LEAGUE ||
+        league.clubIds.length !== league.clubsCount
+      ) {
+        hasInvalidClubList = true;
+      }
+      for (const clubId of league.clubIds) {
+        if (seenClubIds.has(clubId)) {
+          hasDuplicateClub = true;
+        }
+        seenClubIds.add(clubId);
+      }
+    }
+
+    if (hasInvalidClubList || hasDuplicateClub) {
+      clubsMatchStep1 = false;
+      items.push({
+        id: "league-club-ids-invalid",
+        severity: "error",
+        title: "Alocação de Clubes Inválida nas Divisões",
+        description: hasDuplicateClub
+          ? "Um mesmo clube aparece alocado em mais de uma divisão."
+          : "Cada divisão deve possuir sua lista explícita de clubes correspondente à capacidade configurada.",
+        targets: leagues[0]
+          ? [
+              {
+                competitionId: leagues[0].id,
+                label: leagues[0].name.trim() || "1ª Divisão",
+                tab: "general",
+              },
+            ]
+          : undefined,
+      });
+    }
+  }
+
+  // Regra: CMP-DIV-01 (A05-09) — divisionLevel único e contíguo 1..D
+  const sortedLevels = leagues.map((l) => l.divisionLevel).sort((a, b) => a - b);
+  const levelsValid = sortedLevels.every((level, idx) => level === idx + 1);
+  if (totalLeagues > 0 && !levelsValid) {
+    items.push({
+      id: "invalid-division-levels",
+      severity: "error",
+      title: "Níveis de Divisão Inválidos",
       description:
-        "O número de classificados ao mata-mata excede o total de clubes da liga.",
-      targets: invalidLeaguePlayoffs.map((l) => ({
-        competitionId: l.id,
-        label: l.name.trim() || `${l.divisionLevel}ª Divisão`,
-        tab: "general",
-      })),
+        "As divisões devem possuir níveis únicos e contínuos de 1ª até a última divisão.",
     });
   }
+
+  // Regra: CMP-DIV-01 (A05-09, A06-10) — unicidade de nomes e siglas na temporada (case-insensitive)
+  const nameGroups = new Map<
+    string,
+    Array<{ id: string; label: string; kind: "league" | "cup" }>
+  >();
+  const acronymGroups = new Map<
+    string,
+    Array<{ id: string; label: string; kind: "league" | "cup" }>
+  >();
+
+  for (const league of leagues) {
+    const n = league.name.trim().toLowerCase();
+    const a = league.acronym.trim().toLowerCase();
+    const label = league.name.trim() || `${league.divisionLevel}ª Divisão`;
+    if (n.length >= COMPETITION_NAME_MIN_LENGTH) {
+      const list = nameGroups.get(n) ?? [];
+      list.push({ id: league.id, label, kind: "league" });
+      nameGroups.set(n, list);
+    }
+    if (a.length >= COMPETITION_ACRONYM_MIN_LENGTH) {
+      const list = acronymGroups.get(a) ?? [];
+      list.push({ id: league.id, label, kind: "league" });
+      acronymGroups.set(a, list);
+    }
+  }
+
+  for (const cup of cups) {
+    const n = cup.name.trim().toLowerCase();
+    const a = cup.acronym.trim().toLowerCase();
+    const label = cup.name.trim() || "Copa sem nome";
+    if (n.length >= COMPETITION_NAME_MIN_LENGTH) {
+      const list = nameGroups.get(n) ?? [];
+      list.push({ id: cup.id, label, kind: "cup" });
+      nameGroups.set(n, list);
+    }
+    if (a.length >= COMPETITION_ACRONYM_MIN_LENGTH) {
+      const list = acronymGroups.get(a) ?? [];
+      list.push({ id: cup.id, label, kind: "cup" });
+      acronymGroups.set(a, list);
+    }
+  }
+
+  for (const [normName, entries] of nameGroups) {
+    if (entries.length > 1) {
+      items.push({
+        id: `duplicate-competition-name-${normName}`,
+        severity: "error",
+        title: "Nome de Competição Duplicado",
+        description: `O nome "${entries[0]!.label}" está repetido em ${entries.length} competições da mesma temporada.`,
+        targets: entries.map((e) => ({
+          competitionId: e.id,
+          label: e.label,
+          tab: "general",
+        })),
+      });
+    }
+  }
+
+  for (const [normAcronym, entries] of acronymGroups) {
+    if (entries.length > 1) {
+      items.push({
+        id: `duplicate-competition-acronym-${normAcronym}`,
+        severity: "error",
+        title: "Sigla de Competição Duplicada",
+        description: `A sigla "${normAcronym.toUpperCase()}" está repetida em ${entries.length} competições da mesma temporada.`,
+        targets: entries.map((e) => ({
+          competitionId: e.id,
+          label: e.label,
+          tab: "general",
+        })),
+      });
+    }
+  }
+
+  // Validação por liga
+  for (const league of leagues) {
+    const leagueName =
+      league.name.trim() || `${league.divisionLevel}ª Divisão`;
+    const generalTarget: ValidationTarget[] = [
+      { competitionId: league.id, label: leagueName, tab: "general" },
+    ];
+    const zonesTarget: ValidationTarget[] = [
+      { competitionId: league.id, label: leagueName, tab: "zones" },
+    ];
+
+    if (
+      league.name.trim().length < COMPETITION_NAME_MIN_LENGTH ||
+      league.name.trim().length > COMPETITION_NAME_MAX_LENGTH ||
+      league.acronym.trim().length < COMPETITION_ACRONYM_MIN_LENGTH ||
+      league.acronym.trim().length > COMPETITION_ACRONYM_MAX_LENGTH
+    ) {
+      items.push({
+        id: `league-identity-${league.id}`,
+        severity: "error",
+        title: `${leagueName}: Identidade Inválida`,
+        description: `Informe nome (${COMPETITION_NAME_MIN_LENGTH} a ${COMPETITION_NAME_MAX_LENGTH} caracteres) e sigla (${COMPETITION_ACRONYM_MIN_LENGTH} a ${COMPETITION_ACRONYM_MAX_LENGTH} caracteres).`,
+        targets: generalTarget,
+      });
+    }
+
+    if (!HEX_COLOR_PATTERN.test(league.color)) {
+      items.push({
+        id: `league-color-${league.id}`,
+        severity: "error",
+        title: `${leagueName}: Cor Inválida`,
+        description: "Informe uma cor hexadecimal válida no formato #RRGGBB.",
+        targets: generalTarget,
+      });
+    }
+
+    if (
+      !Number.isInteger(league.clubsCount) ||
+      league.clubsCount < MIN_CLUBS_PER_LEAGUE ||
+      league.clubsCount > MAX_CLUBS_PER_LEAGUE
+    ) {
+      items.push({
+        id: `league-clubs-bounds-${league.id}`,
+        severity: "error",
+        title: `${leagueName}: Quantidade de Clubes Inválida`,
+        description: `Cada divisão deve possuir entre ${MIN_CLUBS_PER_LEAGUE} e ${MAX_CLUBS_PER_LEAGUE} clubes.`,
+        targets: generalTarget,
+      });
+    }
+
+    // Regra: CMP-FMT-01 (A05-06) — points_knockout (Mata-Mata Final)
+    if (league.leagueFormat === "points_knockout") {
+      if (league.clubsCount < POINTS_KNOCKOUT_MIN_CLUBS) {
+        items.push({
+          id: `league-ko-min-clubs-${league.id}`,
+          severity: "error",
+          title: `${leagueName}: Mata-Mata Final Exige 4+ Clubes`,
+          description: `Ligas em Pontos Corridos + Mata-Mata exigem ao menos ${POINTS_KNOCKOUT_MIN_CLUBS} clubes participantes.`,
+          targets: generalTarget,
+        });
+      } else if (
+        !(POINTS_KNOCKOUT_QUALIFIER_OPTIONS as readonly number[]).includes(
+          league.knockoutQualifiers,
+        ) ||
+        league.knockoutQualifiers > league.clubsCount
+      ) {
+        items.push({
+          id: `league-ko-qualifiers-${league.id}`,
+          severity: "error",
+          title: `${leagueName}: Classificados ao Mata-Mata Final`,
+          description: `Escolha uma potência de 2 (2, 4, 8, 16 ou 32) menor ou igual aos ${league.clubsCount} clubes da liga.`,
+          targets: generalTarget,
+        });
+      }
+    }
+
+    // Regra: CMP-PTS-01 (A05-08, T04-08)
+    const scoringCheck = validatePointsScoring(
+      league.pointsWin,
+      league.pointsDraw,
+      league.pointsLoss,
+    );
+    if (!scoringCheck.valid) {
+      items.push({
+        id: `league-points-scoring-${league.id}`,
+        severity: "error",
+        title: `${leagueName}: Pontuação Inválida`,
+        description:
+          "Use inteiros entre 0 e 10 obedecendo Vitória > Empate ≥ Derrota (com Vitória ≥ 1).",
+        targets: generalTarget,
+      });
+    }
+
+    const activeTiebreakers = getActiveTiebreakerIds(league.tiebreakers);
+    const tiebreakersCheck = validateTiebreakers(activeTiebreakers);
+    if (!tiebreakersCheck.valid) {
+      items.push({
+        id: `league-tiebreakers-${league.id}`,
+        severity: "error",
+        title: `${leagueName}: Critérios de Desempate Inválidos`,
+        description:
+          'Mantenha ao menos 1 critério esportivo ativo e "Sorteio" fixo na última posição.',
+        targets: zonesTarget,
+      });
+    }
+
+    // Regra: CMP-ZON-01 (A05-01, A05-07) — extremos travados em 0 + destinos hierárquicos válidos
+    const isTopDivision = league.divisionLevel === 1;
+    const isBottomDivision = league.divisionLevel === totalLeagues;
+
+    if (
+      isTopDivision &&
+      (league.promotionSlots > 0 ||
+        (league.promotionDestinationId &&
+          league.promotionDestinationId !== "none"))
+    ) {
+      items.push({
+        id: `league-top-promotion-${league.id}`,
+        severity: "error",
+        title: `${leagueName}: Acesso Inválido na 1ª Divisão`,
+        description:
+          "A 1ª Divisão é o topo da pirâmide e deve manter 0 vagas de acesso.",
+        targets: zonesTarget,
+      });
+    }
+
+    if (
+      isBottomDivision &&
+      (league.relegationSlots > 0 ||
+        (league.relegationDestinationId &&
+          league.relegationDestinationId !== "none"))
+    ) {
+      items.push({
+        id: `league-bottom-relegation-${league.id}`,
+        severity: "error",
+        title: `${leagueName}: Rebaixamento Inválido na Base`,
+        description:
+          "A última divisão (ou liga única) é a base da pirâmide e deve manter 0 vagas de rebaixamento.",
+        targets: zonesTarget,
+      });
+    }
+
+    if (
+      !isTopDivision &&
+      league.promotionSlots === 0 &&
+      league.promotionDestinationId &&
+      league.promotionDestinationId !== "none"
+    ) {
+      items.push({
+        id: `league-promotion-dest-without-slots-${league.id}`,
+        severity: "error",
+        title: `${leagueName}: Destino de Acesso Sem Vagas`,
+        description:
+          'Limpe o destino de acesso ("Sem destino vinculado") quando as vagas de acesso estiverem em 0.',
+        targets: zonesTarget,
+      });
+    }
+
+    if (!isTopDivision && league.promotionSlots > 0) {
+      const dest = leaguesById.get(league.promotionDestinationId);
+      if (
+        !dest ||
+        dest.id === league.id ||
+        dest.divisionLevel >= league.divisionLevel
+      ) {
+        items.push({
+          id: `league-promotion-dest-${league.id}`,
+          severity: "error",
+          title: `${leagueName}: Destino de Acesso Inválido`,
+          description:
+            "Selecione uma divisão hierarquicamente superior como destino dos promovidos.",
+          targets: zonesTarget,
+        });
+      }
+    }
+
+    if (
+      !isBottomDivision &&
+      league.relegationSlots === 0 &&
+      league.relegationDestinationId &&
+      league.relegationDestinationId !== "none"
+    ) {
+      items.push({
+        id: `league-relegation-dest-without-slots-${league.id}`,
+        severity: "error",
+        title: `${leagueName}: Destino de Rebaixamento Sem Vagas`,
+        description:
+          'Limpe o destino de rebaixamento ("Sem destino vinculado") quando as vagas de rebaixamento estiverem em 0.',
+        targets: zonesTarget,
+      });
+    }
+
+    if (!isBottomDivision && league.relegationSlots > 0) {
+      const dest = leaguesById.get(league.relegationDestinationId);
+      if (
+        !dest ||
+        dest.id === league.id ||
+        dest.divisionLevel <= league.divisionLevel
+      ) {
+        items.push({
+          id: `league-relegation-dest-${league.id}`,
+          severity: "error",
+          title: `${leagueName}: Destino de Rebaixamento Inválido`,
+          description:
+            "Selecione uma divisão hierarquicamente inferior como destino dos rebaixados.",
+          targets: zonesTarget,
+        });
+      }
+    }
+
+    if (computeStandingsSlots(league, cups, totalLeagues).hasZoneOverflow) {
+      items.push({
+        id: `zone-overflow-${league.id}`,
+        severity: "error",
+        title: `${leagueName}: Sobreposição de Zonas`,
+        description:
+          "A soma de vagas de acesso e rebaixamento não pode igualar ou exceder o total de clubes da divisão.",
+        targets: zonesTarget,
+      });
+    }
+
+    // Regra: CMP-CAL-02 (A07-01/03/07)
+    items.push(
+      ...validateCompetitionSchedule({
+        competitionId: league.id,
+        competitionName: leagueName,
+        settings: league,
+        allReferences,
+        now: options.now,
+      }),
+    );
+  }
+
+  // Validação por copa
+  const effectiveFederationClubs =
+    step1ClubsCount ?? (totalClubs > 0 ? totalClubs : MAX_CLUBS);
 
   for (const cup of cups) {
     const cupName = cup.name.trim() || "Copa sem nome";
     const summary = computeCupQualificationSummary(cup, leagues, cups);
-    const criticalCupIssues = getCupCriticalIssues(cup, leagues, cups, summary);
+    const criticalCupIssues = getCupCriticalIssues(cup, leagues, cups, summary, {
+      allReferences,
+      totalFederationClubs: effectiveFederationClubs,
+      now: options.now,
+    });
     items.push(...criticalCupIssues);
 
-    if (
-      cup.qualificationRules.length > 0 &&
-      summary.remainingSlots > 0 &&
-      summary.overflowSlots === 0
-    ) {
-      items.push({
-        id: `cup-missing-slots-${cup.id}`,
-        severity: "warning",
-        title: `${cupName}: Vagas em Aberto`,
-        description: `Faltam distribuir ${summary.remainingSlots} de ${cup.totalSlots} vagas nas regras de classificação.`,
-        targets: [
-          { competitionId: cup.id, label: cupName, tab: "qualification" },
-        ],
-      });
-    }
+    const initialStageSlots = summary.initialStageSlots;
+    const byeStageSlots = summary.byeStageSlots;
 
-    if (cup.cupFormat === "groups_knockout") {
-      if (cup.totalSlots % cup.groupsCount !== 0) {
+    if (
+      cup.cupFormat === "groups_knockout" &&
+      initialStageSlots >= POINTS_KNOCKOUT_MIN_CLUBS &&
+      cup.groupsCount >= 2
+    ) {
+      if (initialStageSlots % cup.groupsCount !== 0) {
         items.push({
           id: `cup-groups-uneven-${cup.id}`,
           severity: "warning",
           title: `${cupName}: Grupos Desiguais`,
-          description: `${cup.totalSlots} clubes divididos em ${cup.groupsCount} grupos gera grupos com quantidades diferentes.`,
+          description: `${initialStageSlots} clubes na fase de grupos divididos em ${cup.groupsCount} grupos gera grupos com quantidades diferentes.`,
           targets: [{ competitionId: cup.id, label: cupName, tab: "general" }],
         });
       }
-      const knockoutTotal = cup.groupsCount * cup.advancePerGroup;
-      if (!isPowerOfTwo(knockoutTotal)) {
+      const knockoutTotal = cup.groupsCount * cup.advancePerGroup + byeStageSlots;
+      if (knockoutTotal >= 2 && !isPowerOfTwo(knockoutTotal)) {
         items.push({
           id: `cup-ko-bracket-${cup.id}`,
           severity: "warning",
-          title: `${cupName}: Chave de Mata-mata`,
-          description: `${knockoutTotal} classificados não forma potência de 2 (4, 8, 16, 32); será necessária fase preliminar ou melhores terceiros.`,
+          title: `${cupName}: Chave Preliminar no Mata-mata`,
+          description: `${knockoutTotal} clubes na fase eliminatória (${cup.groupsCount * cup.advancePerGroup} dos grupos${byeStageSlots > 0 ? ` + ${byeStageSlots} pré-classificados` : ""}) não forma potência de 2; o motor criará preliminar/byes automáticos.`,
+          targets: [{ competitionId: cup.id, label: cupName, tab: "general" }],
+        });
+      }
+    }
+
+    if (
+      cup.cupFormat === "league_knockout" &&
+      initialStageSlots >= POINTS_KNOCKOUT_MIN_CLUBS
+    ) {
+      const knockoutTotal = cup.leagueStageQualifiers + byeStageSlots;
+      if (knockoutTotal >= 2 && !isPowerOfTwo(knockoutTotal)) {
+        items.push({
+          id: `cup-league-ko-bracket-${cup.id}`,
+          severity: "warning",
+          title: `${cupName}: Chave Preliminar no Mata-mata`,
+          description: `${knockoutTotal} clubes na fase eliminatória não forma potência de 2; o motor criará preliminar/byes automáticos.`,
           targets: [{ competitionId: cup.id, label: cupName, tab: "general" }],
         });
       }
@@ -1201,8 +2345,84 @@ export function validateCompetitions(
         targets: [{ competitionId: cup.id, label: cupName, tab: "general" }],
       });
     }
+
+    // Regra: CMP-QLF-02 — aviso informativo quando uma copa depende de outra marcada como Pular Edição na T1
+    const missingEval = evaluateCupMissingOrigins(cup, leagues, cups);
+    if (
+      missingEval.inheritedSkipFromCupIds.length > 0 &&
+      cup.missingOriginContingency !== "SKIP"
+    ) {
+      const contingencyLabel =
+        MISSING_ORIGIN_CONTINGENCY_LABELS[cup.missingOriginContingency].title;
+      items.push({
+        id: `cup-inherited-skip-${cup.id}`,
+        severity: "warning",
+        title: `${cupName}: Origem Pulada na T1`,
+        description: `Esta copa depende de outra copa configurada como "Pular Edição" na T1; como contingência ativa está "${contingencyLabel}", revise a aba Classificação & Vagas.`,
+        targets: [
+          { competitionId: cup.id, label: cupName, tab: "qualification" },
+        ],
+      });
+    }
   }
 
+  // Regra: CMP-QLF-02 (A06-02) — Validador DAG Unificado (qualificationRules + startTrigger)
+  const dagNodes = [
+    ...leagues.map((league) => {
+      const deps: string[] = [];
+      if (
+        league.startTrigger === "after_round" &&
+        league.startReferenceCompetitionId !== "none"
+      ) {
+        deps.push(league.startReferenceCompetitionId);
+      } else if (league.startTrigger === "after_competition") {
+        deps.push(...league.startReferenceCompetitionIds);
+      }
+      return { id: league.id, dependencies: Array.from(new Set(deps)) };
+    }),
+    ...cups.map((cup) => {
+      const deps: string[] = [];
+      for (const rule of cup.qualificationRules) {
+        if (
+          (rule.sourceType === "league_positions" ||
+            rule.sourceType === "cup_champion") &&
+          rule.sourceCompetitionId &&
+          rule.sourceCompetitionId !== "none"
+        ) {
+          deps.push(rule.sourceCompetitionId);
+        }
+      }
+      if (
+        cup.startTrigger === "after_round" &&
+        cup.startReferenceCompetitionId !== "none"
+      ) {
+        deps.push(cup.startReferenceCompetitionId);
+      } else if (cup.startTrigger === "after_competition") {
+        deps.push(...cup.startReferenceCompetitionIds);
+      }
+      return { id: cup.id, dependencies: Array.from(new Set(deps)) };
+    }),
+  ];
+
+  const dagResult = validateCompetitionsDag(dagNodes);
+  if (!dagResult.valid && dagResult.cycle) {
+    const nameById = new Map(allReferences.map((r) => [r.id, r.name]));
+    const cycleLabels = dagResult.cycle.map((id) => nameById.get(id) ?? id);
+    const uniqueCycleIds = Array.from(new Set(dagResult.cycle));
+    items.push({
+      id: "competitions-dependency-cycle",
+      severity: "error",
+      title: "Dependência Cíclica Detectada (Loop)",
+      description: `Há um ciclo entre regras de classificação e/ou gatilhos de início: ${cycleLabels.join(" → ")}. Remova o loop para habilitar o deploy.`,
+      targets: uniqueCycleIds.map((id) => ({
+        competitionId: id,
+        label: nameById.get(id) ?? id,
+        tab: "schedule",
+      })),
+    });
+  }
+
+  // Pirâmide: verifica slots E destinos reais (elimina falso positivo A05-07)
   const sortedByDivision = [...leagues].sort(
     (a, b) => a.divisionLevel - b.divisionLevel,
   );
@@ -1213,7 +2433,13 @@ export function validateCompetitions(
     const lower = sortedByDivision[i + 1];
     if (!upper || !lower) continue;
 
-    if (upper.relegationSlots !== lower.promotionSlots) {
+    const slotsDiverge = upper.relegationSlots !== lower.promotionSlots;
+    const linksDiverge =
+      (upper.relegationSlots > 0 &&
+        upper.relegationDestinationId !== lower.id) ||
+      (lower.promotionSlots > 0 && lower.promotionDestinationId !== upper.id);
+
+    if (slotsDiverge || linksDiverge) {
       pyramidMismatchFound = true;
       const upperLabel = upper.name.trim() || `${upper.divisionLevel}ª Divisão`;
       const lowerLabel = lower.name.trim() || `${lower.divisionLevel}ª Divisão`;
@@ -1221,7 +2447,9 @@ export function validateCompetitions(
         id: `pyramid-mismatch-${upper.id}-${lower.id}`,
         severity: "warning",
         title: "Divergência na Pirâmide",
-        description: `${upperLabel} rebaixa ${upper.relegationSlots} clube(s), mas ${lowerLabel} promove ${lower.promotionSlots}.`,
+        description: slotsDiverge
+          ? `${upperLabel} rebaixa ${upper.relegationSlots} clube(s), mas ${lowerLabel} promove ${lower.promotionSlots}.`
+          : `Os destinos de acesso/rebaixamento entre ${upperLabel} e ${lowerLabel} não apontam reciprocamente um para o outro.`,
         targets: [
           { competitionId: upper.id, label: upperLabel, tab: "zones" },
           { competitionId: lower.id, label: lowerLabel, tab: "zones" },
@@ -1236,7 +2464,7 @@ export function validateCompetitions(
       severity: "info",
       title: "Pirâmide Equilibrada",
       description:
-        "Acesso e rebaixamento entre divisões adjacentes estão perfeitamente alinhados.",
+        "Acesso, rebaixamento e destinos entre divisões adjacentes estão perfeitamente alinhados.",
     });
   }
 
@@ -1267,7 +2495,7 @@ export function validateCompetitions(
       severity: "success",
       title: "Estrutura Validada",
       description:
-        "Todas as ligas e copas passaram nas verificações críticas de formato e classificação.",
+        "Todas as ligas, copas, regras de classificação e calendários passaram nas verificações críticas.",
     });
   }
 
@@ -1276,8 +2504,101 @@ export function validateCompetitions(
     totalLeagues,
     totalCups,
     totalClubs,
+    step1ClubsCount,
+    clubsMatchStep1,
     errorCount,
     warningCount,
     items,
   };
 }
+
+/**
+ * Lista todas as competições impactadas ao remover uma liga ou copa (`A06-13`, `A07-10`).
+ */
+export function getCompetitionImpactedByRemoval(
+  competitionId: string,
+  leagues: LeagueConfig[],
+  cups: CupConfig[],
+): string[] {
+  const impacts: string[] = [];
+
+  for (const league of leagues) {
+    if (league.id === competitionId) continue;
+    const name = league.name.trim() || `${league.divisionLevel}ª Divisão`;
+    const reasons: string[] = [];
+    if (league.promotionDestinationId === competitionId) {
+      reasons.push("destino de acesso");
+    }
+    if (league.relegationDestinationId === competitionId) {
+      reasons.push("destino de rebaixamento");
+    }
+    if (
+      (league.startTrigger === "after_round" &&
+        league.startReferenceCompetitionId === competitionId) ||
+      (league.startTrigger === "after_competition" &&
+        league.startReferenceCompetitionIds.includes(competitionId))
+    ) {
+      reasons.push("gatilho de calendário");
+    }
+    if (reasons.length > 0) {
+      impacts.push(`${name} (${reasons.join(", ")})`);
+    }
+  }
+
+  for (const cup of cups) {
+    if (cup.id === competitionId) continue;
+    const name = cup.name.trim() || "Copa sem nome";
+    const reasons: string[] = [];
+    const usesInRules = cup.qualificationRules.some(
+      (rule) =>
+        (rule.sourceType === "league_positions" ||
+          rule.sourceType === "league_all" ||
+          rule.sourceType === "cup_champion") &&
+        rule.sourceCompetitionId === competitionId,
+    );
+    if (usesInRules) {
+      reasons.push("regra de classificação");
+    }
+    if (
+      (cup.startTrigger === "after_round" &&
+        cup.startReferenceCompetitionId === competitionId) ||
+      (cup.startTrigger === "after_competition" &&
+        cup.startReferenceCompetitionIds.includes(competitionId))
+    ) {
+      reasons.push("gatilho de calendário");
+    }
+    if (reasons.length > 0) {
+      impacts.push(`${name} (${reasons.join(", ")})`);
+    }
+  }
+
+  return impacts;
+}
+
+/**
+ * Calcula a contagem de erros bloqueantes por aba de uma competição (`A07-10`).
+ */
+export function getCompetitionTabErrorCounts(
+  validation: CompetitionsValidationSummary,
+  competitionId: string,
+): Record<CompetitionTabKey, number> {
+  const counts: Record<CompetitionTabKey, number> = {
+    general: 0,
+    zones: 0,
+    qualification: 0,
+    schedule: 0,
+  };
+
+  for (const item of validation.items) {
+    if (item.severity !== "error" || !item.targets) continue;
+    for (const target of item.targets) {
+      if (target.competitionId === competitionId && target.tab) {
+        counts[target.tab] += 1;
+      }
+    }
+  }
+
+  return counts;
+}
+
+export { computeDivisionBounds, getEffectiveCupKnockoutSlots };

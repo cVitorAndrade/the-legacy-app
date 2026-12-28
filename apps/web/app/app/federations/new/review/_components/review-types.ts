@@ -18,12 +18,16 @@ import {
 } from "../../setup/_components/draft-setup-types";
 import type { Player as TablePlayer } from "../../setup/_components/player-selection-table/columns";
 import {
+  DEFAULT_FEDERATION_TIMEZONE,
   INITIAL_CUPS,
   INITIAL_LEAGUES,
   type CupConfig,
   type LeagueConfig,
 } from "../../competitions/_components/types";
-import { calculateTotalRounds } from "../../competitions/_components/competition-validation";
+import {
+  calculateTotalRounds,
+  getCupStage1RoundsCount,
+} from "../../competitions/_components/competition-validation";
 import {
   createInitialFinancesConfig,
   type FinancesConfig,
@@ -99,6 +103,7 @@ export interface Step1ReviewSnapshot {
 }
 
 export interface Step2ReviewSnapshot {
+  timezone: string;
   leagues: LeagueConfig[];
   cups: CupConfig[];
 }
@@ -373,10 +378,10 @@ export function buildOperationsContexts(
     roundDurationDays: league.roundDurationDays,
     roundsCount: calculateTotalRounds(league.clubsCount, league.format),
     hasYellowCardTiebreaker: league.tiebreakers.some(
-      (item) => item.id === "yellow_cards",
+      (item) => item.id === "yellow_cards" && item.enabled,
     ),
     hasRedCardTiebreaker: league.tiebreakers.some(
-      (item) => item.id === "red_cards",
+      (item) => item.id === "red_cards" && item.enabled,
     ),
   }));
 
@@ -390,13 +395,17 @@ export function buildOperationsContexts(
       hasKnockout: true,
       roundDateModel: cup.roundDateModel,
       roundDurationDays: cup.roundDurationDays,
-      roundsCount: null,
+      roundsCount: getCupStage1RoundsCount(cup, step2.leagues, step2.cups),
       hasYellowCardTiebreaker:
         hasPointsStage &&
-        cup.tiebreakers.some((item) => item.id === "yellow_cards"),
+        cup.tiebreakers.some(
+          (item) => item.id === "yellow_cards" && item.enabled,
+        ),
       hasRedCardTiebreaker:
         hasPointsStage &&
-        cup.tiebreakers.some((item) => item.id === "red_cards"),
+        cup.tiebreakers.some(
+          (item) => item.id === "red_cards" && item.enabled,
+        ),
     };
   });
 
@@ -457,8 +466,10 @@ export function createDefaultReviewSnapshot(
     optSnapshotId,
   );
   const step2: Step2ReviewSnapshot = {
+    timezone: DEFAULT_FEDERATION_TIMEZONE,
     leagues: INITIAL_LEAGUES.map((league) => ({
       ...league,
+      clubIds: [...league.clubIds],
       tiebreakers: league.tiebreakers.map((item) => ({ ...item })),
     })),
     cups: INITIAL_CUPS.map((cup) => ({

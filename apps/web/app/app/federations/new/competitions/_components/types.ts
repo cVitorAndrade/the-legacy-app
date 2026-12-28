@@ -1,170 +1,180 @@
-export type LeagueFormat = "points" | "points_knockout";
-export type MatchFormat = "single" | "round_trip";
-export type CalendarGenerationMode = "auto" | "manual";
-export type StartTrigger =
-  | "date"
-  | "after_round"
-  | "after_competition"
-  | "manual";
-export type RoundDateModel = "manual" | "fixed" | "recurrent" | "none";
+import {
+  COMPETITION_ACRONYM_MAX_LENGTH,
+  COMPETITION_ACRONYM_MIN_LENGTH,
+  COMPETITION_NAME_MAX_LENGTH,
+  COMPETITION_NAME_MIN_LENGTH,
+  DEFAULT_FEDERATION_TIMEZONE,
+  HEX_COLOR_PATTERN,
+  MAX_CLUBS,
+  MAX_CLUBS_PER_LEAGUE,
+  MAX_CUPS,
+  MAX_DIVISIONS,
+  MAX_POINTS_VALUE,
+  MAX_QUALIFICATION_RULES_PER_CUP,
+  MAX_ROUND_DURATION_DAYS,
+  MIN_CLUBS,
+  MIN_CLUBS_PER_LEAGUE,
+  MIN_POINTS_VALUE,
+  MIN_ROUND_DURATION_DAYS,
+  POINTS_KNOCKOUT_MIN_CLUBS,
+  POINTS_KNOCKOUT_QUALIFIER_OPTIONS,
+  TIEBREAKER_IDS,
+  WEEKDAYS,
+  distributeClubsInitialPyramid,
+  type CupCategory,
+  type CupFormat,
+  type LeagueFormat,
+  type MissingOriginContingency,
+  type RoundDateModel,
+  type StartTrigger,
+  type TiebreakerId,
+  type Weekday,
+} from "@repo/contracts";
+import {
+  INITIAL_TIEBREAKERS,
+  WEEKDAY_OPTIONS,
+  getActiveTiebreakerIds,
+  normalizeTiebreakerId,
+  normalizeTiebreakers,
+  normalizeWeekday,
+  normalizeWeekdaysList,
+  type BracketSeedingMode,
+  type CompetitionReference,
+  type CupConfig,
+  type CupEntryStage,
+  type CupQualificationRule,
+  type CupQualificationSourceType,
+  type KnockoutLegs,
+  type KnockoutTiebreak,
+  type LeagueConfig,
+  type MatchFormat,
+  type ScheduleSettings,
+  type TiebreakerCriterion,
+  type WeekdayOption,
+} from "../../_shared/step2-competitions-core";
 
-export type CupCategory = "main" | "secondary" | "supercup" | "special";
-export type CupFormat = "knockout" | "groups_knockout" | "league_knockout";
-export type KnockoutLegs = "single_leg" | "two_legs";
-export type KnockoutTiebreak = "extra_time_penalties" | "penalties_direct";
-export type BracketSeedingMode = "random" | "seeded_ranking" | "fixed_bracket";
-
-export type CupQualificationSourceType =
-  | "league_positions"
-  | "league_all"
-  | "cup_champion"
-  | "all_federation"
-  | "manual_invite";
-
-export type CupEntryStage = "initial" | "knockout_bye";
-
-export type CupQualificationRule = {
-  id: string;
-  sourceType: CupQualificationSourceType;
-  sourceCompetitionId: string;
-  positionFrom: number;
-  slotsCount: number;
-  entryStage: CupEntryStage;
+export {
+  COMPETITION_ACRONYM_MAX_LENGTH,
+  COMPETITION_ACRONYM_MIN_LENGTH,
+  COMPETITION_NAME_MAX_LENGTH,
+  COMPETITION_NAME_MIN_LENGTH,
+  DEFAULT_FEDERATION_TIMEZONE,
+  HEX_COLOR_PATTERN,
+  INITIAL_TIEBREAKERS,
+  MAX_CLUBS,
+  MAX_CLUBS_PER_LEAGUE,
+  MAX_CUPS,
+  MAX_DIVISIONS,
+  MAX_POINTS_VALUE,
+  MAX_QUALIFICATION_RULES_PER_CUP,
+  MAX_ROUND_DURATION_DAYS,
+  MIN_CLUBS,
+  MIN_CLUBS_PER_LEAGUE,
+  MIN_POINTS_VALUE,
+  MIN_ROUND_DURATION_DAYS,
+  POINTS_KNOCKOUT_MIN_CLUBS,
+  POINTS_KNOCKOUT_QUALIFIER_OPTIONS,
+  TIEBREAKER_IDS,
+  WEEKDAYS,
+  WEEKDAY_OPTIONS,
+  getActiveTiebreakerIds,
+  normalizeTiebreakerId,
+  normalizeTiebreakers,
+  normalizeWeekday,
+  normalizeWeekdaysList,
 };
 
-export type TiebreakerCriterion = {
-  id: string;
-  title: string;
-  description: string;
+export type {
+  BracketSeedingMode,
+  CompetitionReference,
+  CupCategory,
+  CupConfig,
+  CupEntryStage,
+  CupFormat,
+  CupQualificationRule,
+  CupQualificationSourceType,
+  KnockoutLegs,
+  KnockoutTiebreak,
+  LeagueConfig,
+  LeagueFormat,
+  MatchFormat,
+  MissingOriginContingency,
+  RoundDateModel,
+  ScheduleSettings,
+  StartTrigger,
+  TiebreakerCriterion,
+  TiebreakerId,
+  Weekday,
+  WeekdayOption,
 };
 
-export type ScheduleSettings = {
-  startTrigger: StartTrigger;
-  startDateTime: string;
-  startReferenceCompetitionId: string;
-  startAfterRound: number;
-  roundDateModel: RoundDateModel;
-  roundDurationDays: number;
-  roundOpeningWeekday: string;
-  autoOpenNextRound: boolean;
-};
+export interface TimezonePresetOption {
+  readonly value: string;
+  readonly label: string;
+  readonly region: string;
+}
 
-export type CompetitionReference = {
-  id: string;
-  name: string;
-  kind: "league" | "cup";
-  color: string;
-  clubsCount: number;
-  badgeLabel: string;
-};
-
-export type LeagueConfig = ScheduleSettings & {
-  id: string;
-  name: string;
-  acronym: string;
-  divisionLevel: number;
-  clubsCount: number;
-  color: string;
-  leagueFormat: LeagueFormat;
-  format: MatchFormat;
-  playoffQualifiers: number;
-  playoffLegs: KnockoutLegs;
-  playoffFinalLegs: KnockoutLegs;
-  pointsWin: number;
-  pointsDraw: number;
-  pointsLoss: number;
-  calendarMode: CalendarGenerationMode;
-  alternateHomeAway: boolean;
-  tiebreakers: TiebreakerCriterion[];
-  promotionSlots: number;
-  promotionDestinationId: string;
-  relegationSlots: number;
-  relegationDestinationId: string;
-  promotionPlayoffSlots: number;
-  promotionPlayoffTarget: string;
-  relegationPlayoffSlots: number;
-};
-
-export type CupConfig = ScheduleSettings & {
-  id: string;
-  name: string;
-  acronym: string;
-  category: CupCategory;
-  color: string;
-  totalSlots: number;
-  cupFormat: CupFormat;
-  groupsCount: number;
-  advancePerGroup: number;
-  groupStageMatchFormat: MatchFormat;
-  leagueStageQualifiers: number;
-  pointsWin: number;
-  pointsDraw: number;
-  pointsLoss: number;
-  knockoutLegs: KnockoutLegs;
-  finalLegs: KnockoutLegs;
-  knockoutTiebreak: KnockoutTiebreak;
-  awayGoalsRule: boolean;
-  seedingMode: BracketSeedingMode;
-  thirdPlaceMatch: boolean;
-  tiebreakers: TiebreakerCriterion[];
-  qualificationRules: CupQualificationRule[];
-};
-
-export const INITIAL_TIEBREAKERS: TiebreakerCriterion[] = [
+export const FEDERATION_TIMEZONE_PRESETS: readonly TimezonePresetOption[] = [
   {
-    id: "wins",
-    title: "Maior nº de Vitórias",
-    description: "Prioriza a equipe com mais partidas vencidas no campeonato.",
+    value: "America/Sao_Paulo",
+    label: "Brasília (America/Sao_Paulo)",
+    region: "Brasil • BRT/BRST",
   },
   {
-    id: "goal_diff",
-    title: "Saldo de Gols",
-    description: "Diferença entre gols marcados e gols sofridos.",
+    value: "America/Manaus",
+    label: "Manaus (America/Manaus)",
+    region: "Brasil • AMT",
   },
   {
-    id: "goals_pro",
-    title: "Gols Pró (Marcados)",
-    description: "Total de gols marcados pela equipe.",
+    value: "America/Noronha",
+    label: "Fernando de Noronha (America/Noronha)",
+    region: "Brasil • FNT",
   },
   {
-    id: "head_to_head",
-    title: "Confronto Direto",
-    description: "Resultados dos jogos entre as equipes empatadas.",
+    value: "America/Rio_Branco",
+    label: "Rio Branco (America/Rio_Branco)",
+    region: "Brasil • ACT",
   },
   {
-    id: "goals_against",
-    title: "Menor nº de Gols Sofridos",
-    description:
-      "Prioriza a equipe que sofreu o menor número de gols na competição.",
+    value: "America/Argentina/Buenos_Aires",
+    label: "Buenos Aires (America/Argentina/Buenos_Aires)",
+    region: "América do Sul • ART",
   },
   {
-    id: "yellow_cards",
-    title: "Menor nº de Cartões Amarelos",
-    description:
-      "Prioriza a equipe com o menor número de cartões amarelos recebidos.",
+    value: "America/Montevideo",
+    label: "Montevidéu (America/Montevideo)",
+    region: "América do Sul • UYT",
   },
   {
-    id: "red_cards",
-    title: "Menor nº de Cartões Vermelhos",
-    description:
-      "Prioriza a equipe com o menor número de cartões vermelhos recebidos.",
+    value: "America/Santiago",
+    label: "Santiago (America/Santiago)",
+    region: "América do Sul • CLT",
   },
   {
-    id: "draw",
-    title: "Sorteio",
-    description:
-      "Último critério de desempate, realizado por sorteio quando todos os outros critérios permanecem iguais.",
+    value: "Europe/Lisbon",
+    label: "Lisboa (Europe/Lisbon)",
+    region: "Europa • WET",
   },
-];
-
-export const WEEKDAYS = [
-  "Segunda-feira",
-  "Terça-feira",
-  "Quarta-feira",
-  "Quinta-feira",
-  "Sexta-feira",
-  "Sábado",
-  "Domingo",
+  {
+    value: "Europe/Madrid",
+    label: "Madri (Europe/Madrid)",
+    region: "Europa • CET",
+  },
+  {
+    value: "Europe/London",
+    label: "Londres (Europe/London)",
+    region: "Europa • GMT",
+  },
+  {
+    value: "America/New_York",
+    label: "Nova York (America/New_York)",
+    region: "América do Norte • EST",
+  },
+  {
+    value: "UTC",
+    label: "Tempo Universal Coordenado (UTC)",
+    region: "Global • UTC+0",
+  },
 ] as const;
 
 export const CUP_CATEGORY_LABELS: Record<CupCategory, string> = {
@@ -180,7 +190,28 @@ export const CUP_FORMAT_LABELS: Record<CupFormat, string> = {
   league_knockout: "Pontos Corridos + Mata-mata",
 };
 
-export const CUP_SLOT_PRESETS = [4, 8, 16, 32, 64] as const;
+export const MISSING_ORIGIN_CONTINGENCY_LABELS: Record<
+  MissingOriginContingency,
+  { title: string; description: string }
+> = {
+  MANUAL: {
+    title: "Definir Manualmente",
+    description:
+      "O organizador escolhe os clubes das vagas pendentes no painel administrativo em /standings antes de iniciar a copa.",
+  },
+  RANDOM: {
+    title: "Sorteio Automático",
+    description:
+      "O sistema sorteia deterministicamente clubes elegíveis da federação para preencher as vagas sem histórico prévio.",
+  },
+  SKIP: {
+    title: "Pular Edição",
+    description:
+      "A copa não ocorre nesta temporada (edição pulada) e propaga o aviso/pulo para todas as copas dependentes.",
+  },
+};
+
+export const CUP_SLOT_PRESETS = [2, 4, 8, 16, 32, 64] as const;
 
 export type PresetColorOption = {
   hex: string;
@@ -264,12 +295,42 @@ export function getDivisionStyle(divisionLevel: number): DivisionVisualStyle {
   };
 }
 
+export function resolveSafeKnockoutQualifiers(
+  clubsCount: number,
+  preferred = 4,
+): number {
+  const validOptions = POINTS_KNOCKOUT_QUALIFIER_OPTIONS.filter(
+    (opt) => opt <= clubsCount,
+  );
+  if (validOptions.length === 0) {
+    return 2;
+  }
+  if (validOptions.includes(preferred as (typeof validOptions)[number])) {
+    return preferred;
+  }
+  return validOptions[validOptions.length - 1] ?? 2;
+}
+
+export function computeSafeMovementSlots(
+  upperCount: number,
+  lowerCount: number,
+): number {
+  const maxByUpper = Math.max(0, upperCount - 1);
+  const maxByLower = Math.max(0, lowerCount - 1);
+  const maxShared = Math.min(maxByUpper, maxByLower);
+  if (maxShared <= 0) return 0;
+  const preferred = Math.min(4, Math.max(1, Math.floor(Math.min(upperCount, lowerCount) / 4)));
+  return Math.min(preferred, maxShared);
+}
+
 export function createDefaultLeague(
   divisionLevel: number,
   options: {
     id: string;
     name?: string;
     acronym?: string;
+    clubsCount?: number;
+    clubIds?: string[];
     promotionDestinationId?: string;
     relegationDestinationId?: string;
     relegationSlots?: number;
@@ -284,39 +345,61 @@ export function createDefaultLeague(
       (divisionLevel - 1) % COMPETITION_PRESET_COLORS.length
     ]?.hex ?? "#9cff93";
 
+  const clubIds = options.clubIds ? [...options.clubIds] : [];
+  const clubsCount =
+    clubIds.length > 0 ? clubIds.length : (options.clubsCount ?? 16);
+
+  const promotionSlots = isTopDivision
+    ? 0
+    : Math.min(options.promotionSlots ?? 0, Math.max(0, clubsCount - 1));
+  const promotionDestinationId =
+    isTopDivision || promotionSlots === 0
+      ? "none"
+      : (options.promotionDestinationId ?? "none");
+
+  const relegationSlots = Math.min(
+    options.relegationSlots ?? 0,
+    Math.max(0, clubsCount - 1 - promotionSlots),
+  );
+  const relegationDestinationId =
+    relegationSlots === 0
+      ? "none"
+      : (options.relegationDestinationId ?? "none");
+
   return {
     id: options.id,
     name:
       options.name ?? (isTopDivision ? "Série A Elite" : `Série ${letter}`),
     acronym: options.acronym ?? (isTopDivision ? "SAE" : `SR${letter}`),
     divisionLevel,
-    clubsCount: 20,
+    clubsCount,
+    clubIds,
     color: defaultColor,
     leagueFormat: "points",
     format: "round_trip",
-    playoffQualifiers: 4,
-    playoffLegs: "two_legs",
-    playoffFinalLegs: "single_leg",
+    knockoutQualifiers: resolveSafeKnockoutQualifiers(clubsCount, 4),
+    knockoutLegs: "two_legs",
+    knockoutFinalLegs: "single_leg",
+    knockoutTiebreak: "extra_time_penalties",
+    knockoutAwayGoalsRule: false,
+    knockoutThirdPlaceMatch: false,
     pointsWin: 3,
     pointsDraw: 1,
     pointsLoss: 0,
-    calendarMode: "auto",
     alternateHomeAway: true,
     tiebreakers: INITIAL_TIEBREAKERS.map((item) => ({ ...item })),
-    promotionSlots: options.promotionSlots ?? (isTopDivision ? 0 : 4),
-    promotionDestinationId: options.promotionDestinationId ?? "none",
-    relegationSlots: options.relegationSlots ?? 0,
-    relegationDestinationId: options.relegationDestinationId ?? "none",
-    promotionPlayoffSlots: 0,
-    promotionPlayoffTarget: "zone_relegation_above",
-    relegationPlayoffSlots: 0,
-    startTrigger: "date",
+    promotionSlots,
+    promotionDestinationId,
+    relegationSlots,
+    relegationDestinationId,
+    startTrigger: "manual",
     startDateTime: "",
     startReferenceCompetitionId: "none",
-    startAfterRound: 5,
+    startReferenceCompetitionIds: [],
+    startAfterRound: 1,
     roundDateModel: "recurrent",
     roundDurationDays: 7,
-    roundOpeningWeekday: "Segunda-feira",
+    roundOpeningWeekdays: ["mon"],
     autoOpenNextRound: false,
   };
 }
@@ -330,13 +413,36 @@ export function createDefaultCup(options: {
   totalSlots?: number;
   cupFormat?: CupFormat;
   leagueStageQualifiers?: number;
+  startTrigger?: StartTrigger;
   startReferenceCompetitionId?: string;
+  startReferenceCompetitionIds?: string[];
+  startAfterRound?: number;
+  missingOriginContingency?: MissingOriginContingency;
   qualificationRules?: CupQualificationRule[];
 }): CupConfig {
-  const totalSlots = options.totalSlots ?? 16;
+  const totalSlots = Math.max(MIN_CLUBS, options.totalSlots ?? 16);
+  const cupFormat = options.cupFormat ?? "knockout";
+  const maxGroups = Math.max(2, Math.floor(totalSlots / 2));
+  const groupsCount = Math.min(4, maxGroups);
+  const clubsPerGroup = Math.max(1, Math.floor(totalSlots / groupsCount));
+  const advancePerGroup = Math.max(1, Math.min(2, clubsPerGroup - 1 || 1));
   const defaultQualifiers =
     options.leagueStageQualifiers ??
-    (totalSlots <= 4 ? 2 : totalSlots <= 8 ? 4 : 8);
+    resolveSafeKnockoutQualifiers(
+      totalSlots,
+      totalSlots <= 4 ? 2 : totalSlots <= 8 ? 4 : 8,
+    );
+
+  const startReferenceCompetitionIds =
+    options.startReferenceCompetitionIds ?? [];
+  const startTrigger: StartTrigger =
+    options.startTrigger ??
+    (startReferenceCompetitionIds.length > 0
+      ? "after_competition"
+      : options.startReferenceCompetitionId &&
+          options.startReferenceCompetitionId !== "none"
+        ? "after_round"
+        : "manual");
 
   return {
     id: options.id,
@@ -345,9 +451,9 @@ export function createDefaultCup(options: {
     category: options.category ?? "secondary",
     color: options.color ?? "#00e3fd",
     totalSlots,
-    cupFormat: options.cupFormat ?? "knockout",
-    groupsCount: Math.min(4, Math.max(2, Math.floor(totalSlots / 2))),
-    advancePerGroup: 2,
+    cupFormat,
+    groupsCount,
+    advancePerGroup,
     groupStageMatchFormat: "round_trip",
     leagueStageQualifiers: defaultQualifiers,
     pointsWin: 3,
@@ -359,71 +465,132 @@ export function createDefaultCup(options: {
     awayGoalsRule: false,
     seedingMode: "seeded_ranking",
     thirdPlaceMatch: false,
+    missingOriginContingency: options.missingOriginContingency ?? "MANUAL",
     tiebreakers: INITIAL_TIEBREAKERS.map((item) => ({ ...item })),
     qualificationRules: options.qualificationRules ?? [],
-    startTrigger:
-      options.startReferenceCompetitionId &&
-      options.startReferenceCompetitionId !== "none"
-        ? "after_round"
-        : "date",
+    startTrigger,
     startDateTime: "",
     startReferenceCompetitionId:
       options.startReferenceCompetitionId ?? "none",
-    startAfterRound: 4,
+    startReferenceCompetitionIds,
+    startAfterRound: options.startAfterRound ?? 1,
     roundDateModel: "recurrent",
     roundDurationDays: 7,
-    roundOpeningWeekday: "Quarta-feira",
+    roundOpeningWeekdays: ["wed"],
     autoOpenNextRound: false,
   };
 }
 
-export const INITIAL_LEAGUES: LeagueConfig[] = [
-  createDefaultLeague(1, {
-    id: "league-serie-a",
-    name: "Série A Elite",
-    acronym: "SAE",
-    promotionSlots: 0,
-    relegationSlots: 4,
-    relegationDestinationId: "league-serie-b",
-  }),
-  createDefaultLeague(2, {
-    id: "league-serie-b",
-    name: "Série B",
-    acronym: "SRB",
-    promotionSlots: 4,
-    promotionDestinationId: "league-serie-a",
-    relegationSlots: 0,
-    relegationDestinationId: "none",
-  }),
-];
+/**
+ * Regra: CMP-DIV-01, CMP-QLF-01, CMP-CAL-02 (A05 #5, A06 #5, A07 #1)
+ * Cria estrutura inicial 100% válida em 1 clique para qualquer `2 <= N <= 140`:
+ * - `D = min(5, ceil(N / 20))` divisões equilibradas com `clubIds` reais e acesso/descenso seguros;
+ * - `Copa Nacional` em `knockout` direto com `all_federation` (`totalSlots = N`, `startTrigger = "manual"`).
+ */
+export function createInitialCompetitionsForClubs(
+  selectedClubIds: readonly string[],
+): { leagues: LeagueConfig[]; cups: CupConfig[] } {
+  const uniqueClubIds = Array.from(new Set(selectedClubIds));
+  const totalClubs = uniqueClubIds.length;
 
-export const INITIAL_CUPS: CupConfig[] = [
-  createDefaultCup({
-    id: "cup-nacional",
-    name: "Copa Nacional",
-    acronym: "CPN",
-    category: "main",
-    color: "#00e3fd",
-    totalSlots: 16,
-    cupFormat: "knockout",
-    startReferenceCompetitionId: "league-serie-a",
-    qualificationRules: [
-      {
-        id: "qual-1",
-        sourceType: "league_positions",
-        sourceCompetitionId: "league-serie-a",
-        positionFrom: 1,
-        slotsCount: 8,
-        entryStage: "initial",
-      },
-      {
-        id: "qual-2",
-        sourceType: "league_positions",
-        sourceCompetitionId: "league-serie-b",
-        positionFrom: 1,
-        slotsCount: 8,
-        entryStage: "initial",
-      },
-    ],
-  }),
-];
+  const fallbackIds =
+    totalClubs >= MIN_CLUBS
+      ? uniqueClubIds.slice(0, MAX_CLUBS)
+      : Array.from({ length: 16 }, (_, idx) => `club-${idx + 1}`);
+
+  const buckets = distributeClubsInitialPyramid(fallbackIds);
+  const effectiveBuckets = buckets.length > 0 ? buckets : [fallbackIds];
+  const letters = ["a", "b", "c", "d", "e"];
+
+  const leagueIds = effectiveBuckets.map(
+    (_, idx) => `league-serie-${letters[idx] ?? idx + 1}`,
+  );
+
+  const leagues: LeagueConfig[] = effectiveBuckets.map((clubIds, idx) => {
+    const divisionLevel = idx + 1;
+    const isTop = idx === 0;
+    const isBottom = idx === effectiveBuckets.length - 1;
+    const upperId = !isTop ? leagueIds[idx - 1] : undefined;
+    const lowerId = !isBottom ? leagueIds[idx + 1] : undefined;
+    const upperCount = !isTop ? (effectiveBuckets[idx - 1]?.length ?? 0) : 0;
+    const lowerCount = !isBottom ? (effectiveBuckets[idx + 1]?.length ?? 0) : 0;
+
+    let promotionSlots =
+      !isTop && upperId
+        ? computeSafeMovementSlots(upperCount, clubIds.length)
+        : 0;
+    let relegationSlots =
+      !isBottom && lowerId
+        ? computeSafeMovementSlots(clubIds.length, lowerCount)
+        : 0;
+
+    // Garante sempre `promotionSlots + relegationSlots < clubIds.length`
+    if (promotionSlots + relegationSlots >= clubIds.length) {
+      const maxCombined = Math.max(0, clubIds.length - 1);
+      if (relegationSlots > maxCombined - promotionSlots) {
+        relegationSlots = Math.max(0, maxCombined - promotionSlots);
+      }
+      if (promotionSlots > maxCombined - relegationSlots) {
+        promotionSlots = Math.max(0, maxCombined - relegationSlots);
+      }
+    }
+
+    return createDefaultLeague(divisionLevel, {
+      id: leagueIds[idx]!,
+      clubIds,
+      clubsCount: clubIds.length,
+      promotionSlots,
+      promotionDestinationId: promotionSlots > 0 && upperId ? upperId : "none",
+      relegationSlots,
+      relegationDestinationId:
+        relegationSlots > 0 && lowerId ? lowerId : "none",
+    });
+  });
+
+  // Garante simetria estrita de acesso/descenso entre divisões adjacentes
+  for (let i = 0; i < leagues.length - 1; i += 1) {
+    const upper = leagues[i]!;
+    const lower = leagues[i + 1]!;
+    const synced = Math.min(upper.relegationSlots, lower.promotionSlots);
+    upper.relegationSlots = synced;
+    upper.relegationDestinationId = synced > 0 ? lower.id : "none";
+    lower.promotionSlots = synced;
+    lower.promotionDestinationId = synced > 0 ? upper.id : "none";
+  }
+
+  const effectiveTotal = leagues.reduce((sum, l) => sum + l.clubsCount, 0);
+
+  const cups: CupConfig[] = [
+    createDefaultCup({
+      id: "cup-nacional",
+      name: "Copa Nacional",
+      acronym: "CPN",
+      category: "main",
+      color: "#00e3fd",
+      totalSlots: effectiveTotal,
+      cupFormat: "knockout",
+      startTrigger: "manual",
+      qualificationRules: [
+        {
+          id: "qual-1",
+          sourceType: "all_federation",
+          sourceCompetitionId: "all",
+          positionFrom: 1,
+          slotsCount: effectiveTotal,
+          entryStage: "initial",
+        },
+      ],
+    }),
+  ];
+
+  return { leagues, cups };
+}
+
+const DEFAULT_INITIAL_COMPETITIONS = createInitialCompetitionsForClubs(
+  Array.from({ length: 16 }, (_, idx) => `default-club-${idx + 1}`),
+);
+
+export const INITIAL_LEAGUES: LeagueConfig[] =
+  DEFAULT_INITIAL_COMPETITIONS.leagues;
+
+export const INITIAL_CUPS: CupConfig[] = DEFAULT_INITIAL_COMPETITIONS.cups;

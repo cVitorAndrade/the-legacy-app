@@ -1,13 +1,13 @@
 "use client";
 
 import {
+  AlertTriangle,
   ArrowDown,
   ArrowDownUp,
   ArrowUp,
   ArrowUpRight,
   Crown,
   Shield,
-  Swords,
   Trophy,
 } from "lucide-react";
 import { Label } from "@repo/ui/components/ui/label";
@@ -41,6 +41,12 @@ interface LeagueZonesTabProps {
   ) => void;
 }
 
+/**
+ * Regra: CMP-ZON-01, CMP-PTS-01 (A05-01, A05-07)
+ * - Zero playoffs de acesso ou permanência (movimentação exclusivamente direta).
+ * - 1ª divisão exibe card "Divisão de Elite" (acesso = 0); última divisão / liga única exibe "Base da Pirâmide" (rebaixamento = 0).
+ * - Selects de destino filtrados estritamente por hierarquia (`divisionLevel` superior/inferior).
+ */
 export function LeagueZonesTab({
   league,
   allLeagues,
@@ -49,26 +55,47 @@ export function LeagueZonesTab({
   onSelectCompetition,
 }: LeagueZonesTabProps) {
   const isTopDivision = league.divisionLevel === 1;
+  const isBottomDivision = league.divisionLevel === allLeagues.length;
   const divisionStyle = getDivisionStyle(league.divisionLevel);
-  const otherLeagues = allLeagues.filter((item) => item.id !== league.id);
+
+  const upperLeagues = allLeagues
+    .filter((item) => item.divisionLevel < league.divisionLevel)
+    .sort((a, b) => a.divisionLevel - b.divisionLevel);
+  const lowerLeagues = allLeagues
+    .filter((item) => item.divisionLevel > league.divisionLevel)
+    .sort((a, b) => a.divisionLevel - b.divisionLevel);
 
   const { slots, legend, hasZoneOverflow, derivedCups } = computeStandingsSlots(
     league,
     allCups,
+    allLeagues.length,
   );
 
   const promotionRange =
-    league.promotionSlots > 0
-      ? formatPositionRange(1, Math.min(league.promotionSlots, league.clubsCount))
+    !isTopDivision && league.promotionSlots > 0
+      ? formatPositionRange(
+          1,
+          Math.min(league.promotionSlots, league.clubsCount),
+        )
       : "Desativado";
 
   const relegationRange =
-    league.relegationSlots > 0
+    !isBottomDivision && league.relegationSlots > 0
       ? formatPositionRange(
           Math.max(1, league.clubsCount - league.relegationSlots + 1),
           league.clubsCount,
         )
       : "Desativado";
+
+  const hasMissingPromotionDest =
+    !isTopDivision &&
+    league.promotionSlots > 0 &&
+    !upperLeagues.some((target) => target.id === league.promotionDestinationId);
+
+  const hasMissingRelegationDest =
+    !isBottomDivision &&
+    league.relegationSlots > 0 &&
+    !lowerLeagues.some((target) => target.id === league.relegationDestinationId);
 
   return (
     <div className="flex flex-col gap-5 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 duration-200">
@@ -78,8 +105,8 @@ export function LeagueZonesTab({
       />
 
       <SectionCard
-        title="Matriz de Movimentação (Sobe e Cai)"
-        description="Configure acesso, rebaixamento e playoffs. As vagas classificatórias para copas são refletidas automaticamente pelas regras de cada copa."
+        title="Matriz de Movimentação Direta (Sobe e Cai)"
+        description="Configure acesso e rebaixamento diretos entre divisões. Vagas classificatórias para copas são sincronizadas automaticamente pelas regras de cada copa."
         icon={<ArrowDownUp className="w-4 h-4" />}
         badge={
           <span
@@ -107,16 +134,22 @@ export function LeagueZonesTab({
 
               <p className="text-xs text-muted-foreground leading-relaxed">
                 A 1ª Divisão é a elite da federação e não possui acesso para uma
-                divisão superior. O 1º colocado conquista o título principal da
-                temporada.
+                divisão superior.{" "}
+                {league.leagueFormat === "points_knockout"
+                  ? `Os Top ${league.knockoutQualifiers} avançam ao Mata-Mata Final em busca do título.`
+                  : "O 1º colocado conquista o título principal da temporada."}
               </p>
 
               <div className="flex justify-between items-center border-t border-primary/15 pt-3">
                 <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">
-                  Posição do Título:
+                  {league.leagueFormat === "points_knockout"
+                    ? "Zona do Mata-Mata Final:"
+                    : "Posição do Título:"}
                 </span>
-                <span className="font-mono text-xs font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-sm border border-primary/20">
-                  1º Lugar
+                <span className="font-mono text-xs font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-sm border border-primary/20 tabular-nums">
+                  {league.leagueFormat === "points_knockout"
+                    ? formatPositionRange(1, league.knockoutQualifiers)
+                    : "1º Lugar"}
                 </span>
               </div>
             </div>
@@ -128,7 +161,7 @@ export function LeagueZonesTab({
                   className="font-bold text-primary flex items-center gap-1.5 uppercase text-xs tracking-widest font-heading"
                 >
                   <ArrowUp className="w-4 h-4" aria-hidden="true" />
-                  Acesso (Sobe)
+                  Acesso Direto (Sobe)
                 </Label>
                 <span className="text-[10px] font-bold text-primary uppercase tracking-widest">
                   Promoção Direta
@@ -137,7 +170,7 @@ export function LeagueZonesTab({
 
               <NumberStepper
                 id={`${league.id}-promotion-slots`}
-                label="Vagas de acesso"
+                label="Vagas de acesso direto"
                 value={league.promotionSlots}
                 onChange={(promotionSlots) => onUpdate({ promotionSlots })}
                 min={0}
@@ -154,26 +187,47 @@ export function LeagueZonesTab({
                 </Label>
                 <Select
                   value={league.promotionDestinationId}
+                  disabled={league.promotionSlots === 0}
                   onValueChange={(promotionDestinationId) =>
                     onUpdate({ promotionDestinationId })
                   }
                 >
                   <SelectTrigger
                     id={`${league.id}-promotion-dest`}
-                    className="h-9 bg-background border-primary/30 text-foreground"
+                    aria-invalid={hasMissingPromotionDest}
+                    aria-describedby={
+                      hasMissingPromotionDest
+                        ? `${league.id}-promotion-dest-error`
+                        : undefined
+                    }
+                    className={cn(
+                      "h-9 bg-background text-foreground cursor-pointer",
+                      hasMissingPromotionDest
+                        ? "border-destructive"
+                        : "border-primary/30",
+                    )}
                   >
-                    <SelectValue placeholder="Selecione o destino..." />
+                    <SelectValue placeholder="Selecione a divisão superior..." />
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="none">Sem destino vinculado</SelectItem>
-                    {otherLeagues.map((target) => (
+                    {upperLeagues.map((target) => (
                       <SelectItem key={target.id} value={target.id}>
-                        {target.name || `${target.divisionLevel}ª Divisão`} (
-                        {target.divisionLevel}ª Div.)
+                        {target.name.trim() || `${target.divisionLevel}ª Divisão`}{" "}
+                        ({target.divisionLevel}ª Div.)
                       </SelectItem>
                     ))}
                   </SelectContent>
                 </Select>
+                {hasMissingPromotionDest && (
+                  <p
+                    id={`${league.id}-promotion-dest-error`}
+                    role="alert"
+                    className="text-[11px] font-medium text-destructive"
+                  >
+                    Selecione uma divisão superior válida para as vagas de acesso.
+                  </p>
+                )}
               </div>
 
               <div className="mt-auto flex justify-between items-center border-t border-primary/15 pt-3">
@@ -187,175 +241,120 @@ export function LeagueZonesTab({
             </div>
           )}
 
-          <div className="border bg-destructive/5 border-destructive/20 rounded-lg p-4 flex flex-col gap-4">
-            <div className="flex items-center justify-between gap-2">
-              <Label
-                htmlFor={`${league.id}-relegation-slots`}
-                className="font-bold text-destructive flex items-center gap-1.5 uppercase text-xs tracking-widest font-heading"
-              >
-                <ArrowDown className="w-4 h-4" aria-hidden="true" />
-                Rebaixamento (Cai)
-              </Label>
-              <span className="text-[10px] font-bold text-destructive uppercase tracking-widest">
-                Queda Direta
-              </span>
+          {isBottomDivision ? (
+            <div className="border bg-card/40 border-border/60 rounded-lg p-4 flex flex-col justify-between gap-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-muted-foreground flex items-center gap-1.5 uppercase text-xs tracking-widest font-heading">
+                  <Shield className="w-4 h-4 text-secondary" aria-hidden="true" />
+                  Base da Pirâmide
+                </span>
+                <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">
+                  Sem Rebaixamento
+                </span>
+              </div>
+
+              <p className="text-xs text-muted-foreground leading-relaxed">
+                {allLeagues.length === 1
+                  ? "Em federações com divisão única não há rebaixamento. Crie uma 2ª divisão caso deseje configurar descenso."
+                  : "Esta é a divisão mais baixa da pirâmide e mantém 0 vagas de rebaixamento."}
+              </p>
+
+              <div className="flex justify-between items-center border-t border-border/40 pt-3">
+                <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">
+                  Vagas de Queda:
+                </span>
+                <span className="font-mono text-xs font-bold text-muted-foreground bg-muted px-2 py-0.5 rounded-sm border border-border/60 tabular-nums">
+                  0 (Base)
+                </span>
+              </div>
             </div>
-
-            <NumberStepper
-              id={`${league.id}-relegation-slots`}
-              label="Vagas de rebaixamento"
-              value={league.relegationSlots}
-              onChange={(relegationSlots) => onUpdate({ relegationSlots })}
-              min={0}
-              max={Math.max(0, league.clubsCount - 1)}
-              tone="tertiary"
-            />
-
-            <div className="flex flex-col gap-1.5">
-              <Label
-                htmlFor={`${league.id}-relegation-dest`}
-                className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
-              >
-                Destino dos Rebaixados
-              </Label>
-              <Select
-                value={league.relegationDestinationId}
-                onValueChange={(relegationDestinationId) =>
-                  onUpdate({ relegationDestinationId })
-                }
-              >
-                <SelectTrigger
-                  id={`${league.id}-relegation-dest`}
-                  className="h-9 bg-background border-destructive/30 text-foreground"
-                >
-                  <SelectValue placeholder="Selecione o destino..." />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="none">Sem divisão inferior</SelectItem>
-                  {otherLeagues.map((target) => (
-                    <SelectItem key={target.id} value={target.id}>
-                      {target.name || `${target.divisionLevel}ª Divisão`} (
-                      {target.divisionLevel}ª Div.)
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            <div className="mt-auto flex justify-between items-center border-t border-destructive/15 pt-3">
-              <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">
-                Posições Diretas:
-              </span>
-              <span className="font-mono text-xs font-bold text-destructive bg-destructive/10 px-2 py-0.5 rounded-sm border border-destructive/20 tabular-nums">
-                {relegationRange}
-              </span>
-            </div>
-          </div>
-        </div>
-
-        <div
-          className={cn(
-            "grid grid-cols-1 gap-4 pt-2 border-t border-border/40",
-            !isTopDivision && "md:grid-cols-2",
-          )}
-        >
-          {!isTopDivision && (
-            <div className="bg-secondary/5 border border-secondary/20 rounded-lg p-4 flex flex-col gap-3">
+          ) : (
+            <div className="border bg-destructive/5 border-destructive/20 rounded-lg p-4 flex flex-col gap-4">
               <div className="flex items-center justify-between gap-2">
                 <Label
-                  htmlFor={`${league.id}-promo-playoff`}
-                  className="font-bold text-secondary flex items-center gap-1.5 uppercase text-xs tracking-widest font-heading"
+                  htmlFor={`${league.id}-relegation-slots`}
+                  className="font-bold text-destructive flex items-center gap-1.5 uppercase text-xs tracking-widest font-heading"
                 >
-                  <Swords className="w-4 h-4" aria-hidden="true" />
-                  Playoff de Acesso
+                  <ArrowDown className="w-4 h-4" aria-hidden="true" />
+                  Rebaixamento Direto (Cai)
                 </Label>
-                <span className="text-[10px] font-bold text-secondary uppercase tracking-widest">
-                  Repescagem
+                <span className="text-[10px] font-bold text-destructive uppercase tracking-widest">
+                  Queda Direta
                 </span>
               </div>
 
               <NumberStepper
-                id={`${league.id}-promo-playoff`}
-                label="Times no playoff de acesso"
-                value={league.promotionPlayoffSlots}
-                onChange={(promotionPlayoffSlots) =>
-                  onUpdate({ promotionPlayoffSlots })
-                }
+                id={`${league.id}-relegation-slots`}
+                label="Vagas de rebaixamento direto"
+                value={league.relegationSlots}
+                onChange={(relegationSlots) => onUpdate({ relegationSlots })}
                 min={0}
-                max={8}
-                tone="secondary"
+                max={Math.max(0, league.clubsCount - 1)}
+                tone="tertiary"
               />
 
-              {league.promotionPlayoffSlots > 0 ? (
-                <div className="flex flex-col gap-1.5 motion-safe:animate-in motion-safe:fade-in duration-150">
-                  <Label
-                    htmlFor={`${league.id}-promo-playoff-target`}
-                    className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
-                  >
-                    Adversário do Playoff
-                  </Label>
-                  <Select
-                    value={league.promotionPlayoffTarget}
-                    onValueChange={(promotionPlayoffTarget) =>
-                      onUpdate({ promotionPlayoffTarget })
+              <div className="flex flex-col gap-1.5">
+                <Label
+                  htmlFor={`${league.id}-relegation-dest`}
+                  className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
+                >
+                  Destino dos Rebaixados
+                </Label>
+                <Select
+                  value={league.relegationDestinationId}
+                  disabled={league.relegationSlots === 0}
+                  onValueChange={(relegationDestinationId) =>
+                    onUpdate({ relegationDestinationId })
+                  }
+                >
+                  <SelectTrigger
+                    id={`${league.id}-relegation-dest`}
+                    aria-invalid={hasMissingRelegationDest}
+                    aria-describedby={
+                      hasMissingRelegationDest
+                        ? `${league.id}-relegation-dest-error`
+                        : undefined
                     }
+                    className={cn(
+                      "h-9 bg-background text-foreground cursor-pointer",
+                      hasMissingRelegationDest
+                        ? "border-destructive"
+                        : "border-destructive/30",
+                    )}
                   >
-                    <SelectTrigger
-                      id={`${league.id}-promo-playoff-target`}
-                      className="h-9 bg-background border-secondary/30 text-foreground"
-                    >
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="internal_bracket">
-                        Mata-mata interno da divisão
+                    <SelectValue placeholder="Selecione a divisão inferior..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Sem destino vinculado</SelectItem>
+                    {lowerLeagues.map((target) => (
+                      <SelectItem key={target.id} value={target.id}>
+                        {target.name.trim() || `${target.divisionLevel}ª Divisão`}{" "}
+                        ({target.divisionLevel}ª Div.)
                       </SelectItem>
-                      <SelectItem value="zone_relegation_above">
-                        Playoff de permanência da divisão acima
-                      </SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              ) : (
-                <p className="text-[11px] text-muted-foreground">
-                  Defina 0 para desativar repescagem de acesso.
-                </p>
-              )}
+                    ))}
+                  </SelectContent>
+                </Select>
+                {hasMissingRelegationDest && (
+                  <p
+                    id={`${league.id}-relegation-dest-error`}
+                    role="alert"
+                    className="text-[11px] font-medium text-destructive"
+                  >
+                    Selecione uma divisão inferior válida para as vagas de rebaixamento.
+                  </p>
+                )}
+              </div>
+
+              <div className="mt-auto flex justify-between items-center border-t border-destructive/15 pt-3">
+                <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">
+                  Posições Diretas:
+                </span>
+                <span className="font-mono text-xs font-bold text-destructive bg-destructive/10 px-2 py-0.5 rounded-sm border border-destructive/20 tabular-nums">
+                  {relegationRange}
+                </span>
+              </div>
             </div>
           )}
-
-          <div className="bg-card/40 border border-border/50 rounded-lg p-4 flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-2">
-              <Label
-                htmlFor={`${league.id}-relegation-playoff`}
-                className="font-bold text-muted-foreground flex items-center gap-1.5 uppercase text-xs tracking-widest font-heading"
-              >
-                <Shield className="w-4 h-4 text-quaternary" aria-hidden="true" />
-                Playoff de Permanência
-              </Label>
-              <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">
-                Repescagem
-              </span>
-            </div>
-
-            <NumberStepper
-              id={`${league.id}-relegation-playoff`}
-              label="Times no playoff de permanência"
-              value={league.relegationPlayoffSlots}
-              onChange={(relegationPlayoffSlots) =>
-                onUpdate({ relegationPlayoffSlots })
-              }
-              min={0}
-              max={8}
-              tone="neutral"
-              className="max-w-xs"
-            />
-
-            <p className="text-[11px] text-muted-foreground">
-              Clubes logo acima do Z-rebaixamento que disputam repescagem pela
-              permanência. Valor 0 = desativado.
-            </p>
-          </div>
         </div>
 
         <div className="flex flex-col gap-2.5 pt-2 border-t border-border/40">
@@ -384,7 +383,12 @@ export function LeagueZonesTab({
                   onClick={() =>
                     onSelectCompetition(item.cupId, "qualification")
                   }
-                  className="inline-flex items-center gap-2 px-3 py-1.5 rounded-md border border-secondary/30 bg-secondary/5 hover:bg-secondary/10 transition-colors text-xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className={cn(
+                    "inline-flex items-center gap-2 px-3 py-1.5 rounded-md border transition-colors text-xs cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    item.hasOverflow
+                      ? "border-destructive/40 bg-destructive/10 hover:bg-destructive/15"
+                      : "border-secondary/30 bg-secondary/5 hover:bg-secondary/10",
+                  )}
                 >
                   <span
                     aria-hidden="true"
@@ -394,9 +398,20 @@ export function LeagueZonesTab({
                   <span className="font-heading font-bold text-foreground">
                     {item.cupName}
                   </span>
-                  <span className="font-mono text-[10px] font-bold uppercase tracking-wider text-secondary tabular-nums">
+                  <span
+                    className={cn(
+                      "font-mono text-[10px] font-bold uppercase tracking-wider tabular-nums",
+                      item.hasOverflow ? "text-destructive" : "text-secondary",
+                    )}
+                  >
                     {item.rangeLabel}
                   </span>
+                  {item.hasOverflow && (
+                    <AlertTriangle
+                      className="w-3 h-3 text-destructive shrink-0"
+                      aria-hidden="true"
+                    />
+                  )}
                   <ArrowUpRight
                     className="w-3.5 h-3.5 text-muted-foreground"
                     aria-hidden="true"

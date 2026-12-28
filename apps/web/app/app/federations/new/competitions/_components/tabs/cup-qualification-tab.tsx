@@ -4,11 +4,17 @@ import {
   AlertTriangle,
   CheckCircle2,
   GitBranch,
+  Info,
   Network,
   PlusCircle,
+  ShieldAlert,
   Trash2,
   Users,
 } from "lucide-react";
+import {
+  MAX_QUALIFICATION_RULES_PER_CUP,
+  MISSING_ORIGIN_CONTINGENCIES,
+} from "@repo/contracts";
 import { Button } from "@repo/ui/components/ui/button";
 import { Label } from "@repo/ui/components/ui/label";
 import {
@@ -27,24 +33,31 @@ import {
 import { cn } from "@repo/ui/lib/utils";
 import {
   computeCupQualificationSummary,
+  evaluateCupMissingOrigins,
   formatPositionRange,
 } from "../competition-validation";
-import type {
-  CupConfig,
-  CupEntryStage,
-  CupQualificationRule,
-  CupQualificationSourceType,
-  LeagueConfig,
+import {
+  MISSING_ORIGIN_CONTINGENCY_LABELS,
+  type CupConfig,
+  type CupEntryStage,
+  type CupQualificationRule,
+  type CupQualificationSourceType,
+  type LeagueConfig,
 } from "../types";
 import { CupRelationsModal } from "../cup-relations-modal";
 import { NumberStepper } from "../../../_shared/number-stepper";
 import { SectionCard } from "../../../_shared/section-card";
+import {
+  SelectableOptionCard,
+  SelectableOptionGroup,
+} from "../../../_shared/selectable-option-card";
 import { TiebreakersSortableSection } from "./tiebreakers-sortable-section";
 
 interface CupQualificationTabProps {
   cup: CupConfig;
   allLeagues: LeagueConfig[];
   allCups: CupConfig[];
+  totalFederationClubs: number;
   onUpdateCup: (patch: Partial<CupConfig>) => void;
   onAddRule: () => void;
   onUpdateRule: (ruleId: string, patch: Partial<CupQualificationRule>) => void;
@@ -72,6 +85,7 @@ export function CupQualificationTab({
   cup,
   allLeagues,
   allCups,
+  totalFederationClubs,
   onUpdateCup,
   onAddRule,
   onUpdateRule,
@@ -80,14 +94,36 @@ export function CupQualificationTab({
 }: CupQualificationTabProps) {
   const otherCups = allCups.filter((item) => item.id !== cup.id);
   const summary = computeCupQualificationSummary(cup, allLeagues, allCups);
+  const missingOriginsEval = evaluateCupMissingOrigins(
+    cup,
+    allLeagues,
+    allCups,
+  );
   const hasPointsStage =
     cup.cupFormat === "groups_knockout" || cup.cupFormat === "league_knockout";
+  const allowsKnockoutBye = hasPointsStage;
+
+  const hasAllFederationRule = cup.qualificationRules.some(
+    (rule) => rule.sourceType === "all_federation",
+  );
+  const hasReachedMaxRules =
+    cup.qualificationRules.length >= MAX_QUALIFICATION_RULES_PER_CUP;
+  const hasMultipleOriginRules = cup.qualificationRules.length > 1;
+  const hasCupAndLeagueMix =
+    cup.qualificationRules.some((r) => r.sourceType === "cup_champion") &&
+    cup.qualificationRules.some(
+      (r) =>
+        r.sourceType === "league_positions" || r.sourceType === "league_all",
+    );
 
   const hasErrors =
     summary.overflowSlots > 0 ||
+    summary.remainingSlots > 0 ||
     summary.hasMissingSource ||
     summary.hasPositionOverflow ||
-    summary.hasDuplicateLeaguePositions;
+    summary.hasDuplicateLeaguePositions ||
+    summary.hasInvalidAllFederationCombination ||
+    summary.hasInvalidByeInDirectKnockout;
 
   const statusTone = hasErrors
     ? "text-destructive border-destructive/30 bg-destructive/10"
@@ -102,7 +138,7 @@ export function CupQualificationTab({
     <div className="flex flex-col gap-5 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 duration-200">
       <SectionCard
         title="Distribuição de Vagas"
-        description="Acompanhe quantas vagas únicas já foram preenchidas pelas competições classificatórias."
+        description="Todas as vagas da copa precisam ter origem explícita (100% preenchidas)."
         icon={<Users className="w-4 h-4" />}
         accent="secondary"
         badge={
@@ -111,6 +147,7 @@ export function CupQualificationTab({
               cup={cup}
               allLeagues={allLeagues}
               allCups={allCups}
+              totalFederationClubs={totalFederationClubs}
               trigger={
                 <Button
                   type="button"
@@ -161,12 +198,12 @@ export function CupQualificationTab({
                     <TooltipTrigger asChild>
                       <button
                         type="button"
-                        aria-label={`${entry.sourceName}: ${entry.slots} vagas únicas (${entry.detail})`}
+                        aria-label={`${entry.sourceName}: ${entry.slots} ${entry.slots === 1 ? "vaga única" : "vagas únicas"} (${entry.detail})`}
                         style={{
                           width: `${flexPercent}%`,
                           backgroundColor: entry.color,
                         }}
-                        className="h-full rounded-[2px] transition-all motion-reduce:transition-none duration-300 flex items-center justify-center cursor-crosshair focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                        className="h-full rounded-[2px] transition-all motion-reduce:transition-none duration-300 flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                       >
                         {flexPercent >= 10 && (
                           <span
@@ -209,16 +246,16 @@ export function CupQualificationTab({
                   <TooltipTrigger asChild>
                     <button
                       type="button"
-                      aria-label={`Vagas em aberto: ${summary.remainingSlots} vaga(s) sem origem definida`}
+                      aria-label={`Vagas sem origem: ${summary.remainingSlots} vaga(s) pendente(s)`}
                       style={{ width: `${remainingPercent}%` }}
-                      className="h-full rounded-[2px] bg-muted/30 hover:bg-muted/50 flex items-center justify-center transition-colors cursor-crosshair focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
+                      className="h-full rounded-[2px] bg-destructive/15 hover:bg-destructive/25 border border-dashed border-destructive/40 flex items-center justify-center transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
                     >
                       {remainingPercent >= 10 && (
                         <span
                           aria-hidden="true"
-                          className="text-[10px] font-mono font-bold text-muted-foreground tabular-nums"
+                          className="text-[10px] font-mono font-bold text-destructive tabular-nums"
                         >
-                          +{summary.remainingSlots}
+                          -{summary.remainingSlots}
                         </span>
                       )}
                     </button>
@@ -227,12 +264,13 @@ export function CupQualificationTab({
                     sideOffset={12}
                     className="flex flex-col gap-1.5 p-3 max-w-64 bg-popover border border-border shadow-xl"
                   >
-                    <span className="font-heading font-bold text-xs text-quaternary">
-                      Vagas em Aberto
+                    <span className="font-heading font-bold text-xs text-destructive">
+                      Vagas Sem Origem (Obrigatório)
                     </span>
                     <p className="text-xs text-muted-foreground">
-                      Ainda faltam distribuir {summary.remainingSlots} vaga(s)
-                      para completar os {cup.totalSlots} participantes.
+                      Faltam preencher {summary.remainingSlots} de{" "}
+                      {cup.totalSlots} vagas. Adicione origens ou use &ldquo;Convite
+                      / Vaga Livre&rdquo;.
                     </p>
                   </TooltipContent>
                 </Tooltip>
@@ -246,10 +284,26 @@ export function CupQualificationTab({
                 <div
                   aria-hidden="true"
                   className="w-2.5 h-2.5 rounded"
-                  style={{ backgroundColor: entry.color }}
+                  style={{
+                    backgroundColor:
+                      entry.slots === 0 && entry.duplicateSlots > 0
+                        ? "var(--destructive)"
+                        : entry.color,
+                  }}
                 />
-                <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest tabular-nums">
-                  {entry.sourceName} ({entry.slots} — {entry.detail})
+                <span
+                  className={cn(
+                    "text-[10px] font-bold uppercase tracking-widest tabular-nums",
+                    entry.slots === 0 && entry.duplicateSlots > 0
+                      ? "text-destructive"
+                      : "text-muted-foreground",
+                  )}
+                >
+                  {entry.sourceName} ({entry.slots}
+                  {entry.slots === 0 && entry.duplicateSlots > 0
+                    ? " — 100% sobreposta"
+                    : ` — ${entry.detail}`}
+                  )
                 </span>
               </div>
             ))}
@@ -258,29 +312,27 @@ export function CupQualificationTab({
               <div className="flex items-center gap-2">
                 <div
                   aria-hidden="true"
-                  className="w-2.5 h-2.5 rounded bg-muted/40 border border-border/60"
+                  className="w-2.5 h-2.5 rounded bg-destructive/20 border border-destructive/60"
                 />
-                <span className="text-[10px] font-bold text-quaternary uppercase tracking-widest tabular-nums">
-                  Em aberto ({summary.remainingSlots} vagas)
+                <span className="text-[10px] font-bold text-destructive uppercase tracking-widest tabular-nums">
+                  Sem origem ({summary.remainingSlots}{" "}
+                  {summary.remainingSlots === 1 ? "vaga" : "vagas"})
                 </span>
               </div>
             )}
 
             {summary.totalDuplicateSlots > 0 && (
               <span
-                role="status"
-                aria-live="polite"
+                role="alert"
                 className="text-[10px] font-bold text-destructive uppercase tracking-widest tabular-nums"
               >
                 Sobreposição: {summary.totalDuplicateSlots} vaga(s) repetida(s)
-                desconsiderada(s)
               </span>
             )}
 
             {summary.overflowSlots > 0 && (
               <span
-                role="status"
-                aria-live="polite"
+                role="alert"
                 className="text-[10px] font-bold text-destructive uppercase tracking-widest tabular-nums"
               >
                 Excedente: +{summary.overflowSlots} vaga(s) acima do limite
@@ -292,7 +344,7 @@ export function CupQualificationTab({
 
       <SectionCard
         title="Origens de Classificação"
-        description="Defina quem se classifica, quantos clubes entram e de quais competições vêm as vagas."
+        description="A ordem das regras abaixo define a prioridade de cabeças de chave (pré-classificados) e o desempate de vagas duplicadas."
         icon={<GitBranch className="w-4 h-4" />}
         accent="secondary"
         badge={
@@ -300,11 +352,21 @@ export function CupQualificationTab({
             type="button"
             size="sm"
             variant="secondary"
+            disabled={hasAllFederationRule || hasReachedMaxRules}
+            title={
+              hasAllFederationRule
+                ? '"Todos os Clubes da Federação" já cobre 100% dos clubes.'
+                : hasReachedMaxRules
+                  ? `Limite máximo de ${MAX_QUALIFICATION_RULES_PER_CUP} regras por copa atingido.`
+                  : undefined
+            }
             onClick={onAddRule}
-            className="h-8 text-[11px] font-heading font-bold uppercase tracking-wider cursor-pointer"
+            className="h-8 text-[11px] font-heading font-bold uppercase tracking-wider cursor-pointer disabled:cursor-not-allowed"
           >
             <PlusCircle className="w-3.5 h-3.5" aria-hidden="true" />
-            Adicionar Origem
+            {hasReachedMaxRules
+              ? `Limite de ${MAX_QUALIFICATION_RULES_PER_CUP} origens`
+              : "Adicionar Origem"}
           </Button>
         }
       >
@@ -353,15 +415,18 @@ export function CupQualificationTab({
               const positionEnd =
                 rule.positionFrom + Math.max(1, rule.slotsCount) - 1;
 
-              const anotherRuleUsesAllFederation = cup.qualificationRules.some(
-                (other) =>
-                  other.id !== rule.id && other.sourceType === "all_federation",
+              const hasOtherRules = cup.qualificationRules.length > 1;
+              const maxManualSlots = Math.max(
+                1,
+                Math.min(cup.totalSlots, totalFederationClubs),
               );
 
               const hasRuleError =
                 Boolean(entry?.hasMissingSource) ||
                 Boolean(entry?.hasPositionOverflow) ||
-                duplicateSlots > 0;
+                duplicateSlots > 0 ||
+                (rule.sourceType === "all_federation" &&
+                  summary.hasInvalidAllFederationCombination);
 
               return (
                 <div
@@ -433,7 +498,7 @@ export function CupQualificationTab({
                       >
                         <SelectTrigger
                           id={`${rule.id}-source-type`}
-                          className="h-10 bg-background border-border text-foreground"
+                          className="h-10 bg-background border-border text-foreground cursor-pointer"
                         >
                           <SelectValue />
                         </SelectTrigger>
@@ -442,22 +507,20 @@ export function CupQualificationTab({
                             Object.keys(
                               SOURCE_TYPE_LABELS,
                             ) as CupQualificationSourceType[]
-                          ).map((type) => (
-                            <SelectItem
-                              key={type}
-                              value={type}
-                              disabled={
-                                type === "all_federation" &&
-                                anotherRuleUsesAllFederation
-                              }
-                            >
-                              {SOURCE_TYPE_LABELS[type]}
-                              {type === "all_federation" &&
-                              anotherRuleUsesAllFederation
-                                ? " (já incluído)"
-                                : ""}
-                            </SelectItem>
-                          ))}
+                          ).map((type) => {
+                            const disableAllFed =
+                              type === "all_federation" && hasOtherRules;
+                            return (
+                              <SelectItem
+                                key={type}
+                                value={type}
+                                disabled={disableAllFed}
+                              >
+                                {SOURCE_TYPE_LABELS[type]}
+                                {disableAllFed ? " (requer regra única)" : ""}
+                              </SelectItem>
+                            );
+                          })}
                         </SelectContent>
                       </Select>
                     </div>
@@ -487,7 +550,10 @@ export function CupQualificationTab({
                             );
                             onUpdateRule(rule.id, {
                               sourceCompetitionId,
-                              positionFrom: nextPos,
+                              positionFrom:
+                                rule.sourceType === "league_positions"
+                                  ? nextPos
+                                  : 1,
                               slotsCount:
                                 rule.sourceType === "league_all"
                                   ? nextMax
@@ -497,8 +563,9 @@ export function CupQualificationTab({
                         >
                           <SelectTrigger
                             id={`${rule.id}-source-league`}
+                            aria-invalid={Boolean(entry?.hasMissingSource)}
                             className={cn(
-                              "h-10 bg-background text-foreground",
+                              "h-10 bg-background text-foreground cursor-pointer",
                               entry?.hasMissingSource
                                 ? "border-destructive"
                                 : "border-border",
@@ -538,8 +605,9 @@ export function CupQualificationTab({
                         >
                           <SelectTrigger
                             id={`${rule.id}-source-cup`}
+                            aria-invalid={Boolean(entry?.hasMissingSource)}
                             className={cn(
-                              "h-10 bg-background text-foreground",
+                              "h-10 bg-background text-foreground cursor-pointer",
                               entry?.hasMissingSource
                                 ? "border-destructive"
                                 : "border-border",
@@ -621,42 +689,56 @@ export function CupQualificationTab({
                               ? 2
                               : rule.sourceType === "league_positions"
                                 ? maxSlotsFromPosition
-                                : cup.totalSlots
+                                : maxManualSlots
                           }
                           tone="secondary"
                         />
                       </div>
                     )}
 
-                    <div className="flex flex-col gap-1.5">
-                      <Label
-                        htmlFor={`${rule.id}-entry-stage`}
-                        className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
-                      >
-                        Fase de Entrada
-                      </Label>
-                      <Select
-                        value={rule.entryStage}
-                        onValueChange={(val) =>
-                          onUpdateRule(rule.id, {
-                            entryStage: val as CupEntryStage,
-                          })
-                        }
-                      >
-                        <SelectTrigger
-                          id={`${rule.id}-entry-stage`}
-                          className="h-10 bg-background border-border text-foreground"
+                    {/* Regra: CMP-QLF-01 (A06-04) — knockout_bye somente em copas de 2 fases */}
+                    {allowsKnockoutBye ? (
+                      <div className="flex flex-col gap-1.5">
+                        <Label
+                          htmlFor={`${rule.id}-entry-stage`}
+                          className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
                         >
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="initial">Fase Inicial</SelectItem>
-                          <SelectItem value="knockout_bye">
-                            Pré-classificado (Mata-mata)
-                          </SelectItem>
-                        </SelectContent>
-                      </Select>
-                    </div>
+                          Fase de Entrada
+                        </Label>
+                        <Select
+                          value={rule.entryStage}
+                          onValueChange={(val) =>
+                            onUpdateRule(rule.id, {
+                              entryStage: val as CupEntryStage,
+                            })
+                          }
+                        >
+                          <SelectTrigger
+                            id={`${rule.id}-entry-stage`}
+                            className="h-10 bg-background border-border text-foreground cursor-pointer"
+                          >
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="initial">
+                              Fase Inicial (1ª Fase)
+                            </SelectItem>
+                            <SelectItem value="knockout_bye">
+                              Pré-classificado no Mata-mata
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-1.5">
+                        <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">
+                          Fase de Entrada
+                        </span>
+                        <div className="h-10 px-3 rounded-md border border-border/50 bg-background/50 flex items-center text-xs text-muted-foreground">
+                          Fase Inicial (Mata-mata Direto)
+                        </div>
+                      </div>
+                    )}
                   </div>
 
                   <div className="pl-2 pt-2 border-t border-border/30 flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
@@ -664,8 +746,8 @@ export function CupQualificationTab({
                       {rule.sourceType === "league_positions" &&
                         (selectedLeague
                           ? rule.slotsCount === 1
-                            ? `Classifica o ${rule.positionFrom}º colocado da ${selectedLeague.name.trim() || `${selectedLeague.divisionLevel}ª Divisão`}`
-                            : `Classifica do ${formatPositionRange(rule.positionFrom, positionEnd)} da ${selectedLeague.name.trim() || `${selectedLeague.divisionLevel}ª Divisão`}`
+                            ? `Classifica o ${rule.positionFrom}º colocado da tabela final da ${selectedLeague.name.trim() || `${selectedLeague.divisionLevel}ª Divisão`}`
+                            : `Classifica do ${formatPositionRange(rule.positionFrom, positionEnd)} da tabela final da ${selectedLeague.name.trim() || `${selectedLeague.divisionLevel}ª Divisão`}`
                           : "Selecione a liga de origem para contabilizar as vagas")}
                       {rule.sourceType === "league_all" &&
                         (selectedLeague
@@ -678,11 +760,16 @@ export function CupQualificationTab({
                       {rule.sourceType === "all_federation" &&
                         `Inclui todos os ${entry?.rawSlots ?? 0} clubes ativos em todas as divisões`}
                       {rule.sourceType === "manual_invite" &&
-                        `${effectiveSlots} clube(s) definido(s) manualmente pelo organizador`}
+                        `${effectiveSlots} clube(s) definidos pelo organizador no painel da copa em Classificação & Copas (/standings)`}
                     </span>
 
                     <span className="font-mono text-[10px] uppercase tracking-widest text-secondary font-bold">
-                      → {ENTRY_STAGE_LABELS[rule.entryStage]}
+                      →{" "}
+                      {
+                        ENTRY_STAGE_LABELS[
+                          allowsKnockoutBye ? rule.entryStage : "initial"
+                        ]
+                      }
                     </span>
                   </div>
                 </div>
@@ -690,13 +777,90 @@ export function CupQualificationTab({
             })}
           </div>
         )}
+
+        {(hasCupAndLeagueMix || hasMultipleOriginRules) && (
+          <div className="flex items-start gap-2.5 rounded-md border border-secondary/30 bg-secondary/5 px-3.5 py-2.5 text-xs text-muted-foreground">
+            <Info
+              aria-hidden="true"
+              className="w-4 h-4 text-secondary shrink-0 mt-0.5"
+            />
+            <span>
+              <strong className="text-foreground">
+                Vaga Duplicada Multi-Via:
+              </strong>{" "}
+              se um clube se classificar por duas vias simultâneas, ele ocupa a
+              entrada mais avançada (Pré-classificado no Mata-mata prevalece
+              sobre a Fase Inicial) e a vaga redundante escorrega
+              automaticamente para a próxima posição elegível da liga (ou
+              vice-campeão da liga em caso de dobradinha na Supercopa).
+            </span>
+          </div>
+        )}
       </SectionCard>
+
+      {/* Regra: CMP-QLF-02 (A06-01) — Contingência condicional na Temporada 1 / Expansão */}
+      {missingOriginsEval.hasPendingOrigins && (
+        <SectionCard
+          title="Edição Sem Resultado Prévio (T1 / Expansão)"
+          description="Uma ou mais origens desta copa ainda não terão classificação encerrada quando ela iniciar na Temporada 1. Escolha a contingência aplicada à edição inaugural:"
+          icon={<ShieldAlert className="w-4 h-4" />}
+          accent="secondary"
+        >
+          <ul className="list-disc pl-5 space-y-1 text-xs text-quaternary">
+            {missingOriginsEval.pendingReasons.map((reason) => (
+              <li key={reason}>{reason}</li>
+            ))}
+          </ul>
+
+          <SelectableOptionGroup
+            id={`${cup.id}-missing-origin-contingency-label`}
+            label="Política de Contingência da Copa"
+            accent="secondary"
+            gridClassName="grid-cols-1 md:grid-cols-3 gap-2.5"
+          >
+            {MISSING_ORIGIN_CONTINGENCIES.map((option) => {
+              const meta = MISSING_ORIGIN_CONTINGENCY_LABELS[option];
+              return (
+                <SelectableOptionCard
+                  key={option}
+                  compact
+                  accent="secondary"
+                  selected={cup.missingOriginContingency === option}
+                  onSelect={() =>
+                    onUpdateCup({ missingOriginContingency: option })
+                  }
+                  title={meta.title}
+                  description={meta.description}
+                />
+              );
+            })}
+          </SelectableOptionGroup>
+
+          {missingOriginsEval.inheritedSkipFromCupIds.length > 0 && (
+            <div
+              role="status"
+              className="flex items-start gap-2 rounded-md border border-quaternary/40 bg-quaternary/10 px-3 py-2 text-xs text-quaternary"
+            >
+              <AlertTriangle
+                className="w-4 h-4 shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <span>
+                Atenção: uma copa de origem está configurada como{" "}
+                <strong>Pular Edição</strong> na Temporada 1. Caso deseje pular
+                esta edição em cascata, selecione <strong>Pular Edição</strong>{" "}
+                acima.
+              </span>
+            </div>
+          )}
+        </SectionCard>
+      )}
 
       {hasPointsStage && (
         <TiebreakersSortableSection
           accent="secondary"
           title="Critérios de Desempate (Fase Classificatória)"
-          description="Ordem de desempate aplicada na tabela de grupos ou pontos corridos antes do mata-mata."
+          description='Ordem de desempate aplicada na fase de grupos ou pontos corridos. "Sorteio" permanece fixo por último.'
           tiebreakers={cup.tiebreakers}
           onChange={(tiebreakers) => onUpdateCup({ tiebreakers })}
         />
