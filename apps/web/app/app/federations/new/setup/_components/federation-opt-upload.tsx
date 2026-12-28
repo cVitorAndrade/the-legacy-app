@@ -22,6 +22,14 @@ import {
 } from "lucide-react";
 import { OPT_MAX_UPLOAD_BYTES, OPT_PAYLOAD_LENGTH } from "@repo/contracts";
 import { Button } from "@repo/ui/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@repo/ui/components/ui/dialog";
 import { cn } from "@repo/ui/lib/utils";
 import {
   parseOptFileClient,
@@ -56,6 +64,7 @@ export interface FederationOptUploadProps {
   isLoadingCatalog?: boolean;
   catalogLoadError?: string | null;
   catalogFallbackNotice?: string | null;
+  hasUserCustomizations?: boolean;
   onRetryCatalog?: () => void;
   onStatusChange?: (status: OptFileStatus, fileName: string | null) => void;
   onCatalogLoaded?: (catalog: OptionFileCatalogResponse) => void;
@@ -190,6 +199,7 @@ export function FederationOptUpload({
   isLoadingCatalog = false,
   catalogLoadError = null,
   catalogFallbackNotice = null,
+  hasUserCustomizations = false,
   onRetryCatalog,
   onStatusChange,
   onCatalogLoaded,
@@ -207,6 +217,9 @@ export function FederationOptUpload({
   const [isDragging, setIsDragging] = useState(false);
   const [showPathGuide, setShowPathGuide] = useState(false);
   const [copiedPath, setCopiedPath] = useState(false);
+  const [pendingConfirmAction, setPendingConfirmAction] = useState<
+    "import" | "reset" | null
+  >(null);
 
   const syncedFileName =
     persistedStatus === "completed"
@@ -402,7 +415,7 @@ export function FederationOptUpload({
     });
   }, [hasPreviousSyncedOpt, syncedFileName, onStatusChange]);
 
-  const handleResetToDefault = useCallback(() => {
+  const executeResetToDefault = useCallback(() => {
     uploadInFlightRef.current = false;
     uploadAbortRef.current?.abort();
     uploadAbortRef.current = null;
@@ -410,9 +423,36 @@ export function FederationOptUpload({
     if (fileInputRef.current) {
       fileInputRef.current.value = "";
     }
+    // Transição de optStatus/optFileName ocorre apenas quando onResetToDefault confirmar sucesso
     onResetToDefault?.();
-    onStatusChange?.("idle", null);
-  }, [onResetToDefault, onStatusChange]);
+  }, [onResetToDefault]);
+
+  // Regra: A04-10 (Decisão #5a) — pede confirmação explícita antes de descartar customizações/pré-alocações
+  const handleRequestStartUpload = useCallback(() => {
+    if (hasUserCustomizations) {
+      setPendingConfirmAction("import");
+      return;
+    }
+    void handleStartUpload();
+  }, [hasUserCustomizations, handleStartUpload]);
+
+  const handleRequestResetToDefault = useCallback(() => {
+    if (hasUserCustomizations) {
+      setPendingConfirmAction("reset");
+      return;
+    }
+    executeResetToDefault();
+  }, [hasUserCustomizations, executeResetToDefault]);
+
+  const handleConfirmPendingAction = useCallback(() => {
+    const action = pendingConfirmAction;
+    setPendingConfirmAction(null);
+    if (action === "import") {
+      void handleStartUpload();
+    } else if (action === "reset") {
+      executeResetToDefault();
+    }
+  }, [pendingConfirmAction, handleStartUpload, executeResetToDefault]);
 
   const hasLocalFile = Boolean(activeFile);
   const isRestoredCompleted =
@@ -650,18 +690,31 @@ export function FederationOptUpload({
               {catalogLoadError}
             </p>
           </div>
-          {onRetryCatalog && (
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={onRetryCatalog}
-              className="border-destructive/40 text-destructive hover:bg-destructive/15 font-heading text-[11px] font-bold uppercase tracking-wider shrink-0 cursor-pointer"
-            >
-              <RefreshCw className="w-3 h-3" aria-hidden="true" />
-              Tentar Novamente
-            </Button>
-          )}
+          <div className="flex items-center gap-2 shrink-0">
+            {(hasDefaultTemplate || hasPreviousSyncedOpt) && onResetToDefault && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={handleRequestResetToDefault}
+                className="text-muted-foreground hover:text-foreground font-heading text-[11px] font-bold uppercase tracking-wider shrink-0 cursor-pointer"
+              >
+                Voltar ao Catálogo Padrão
+              </Button>
+            )}
+            {onRetryCatalog && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={onRetryCatalog}
+                className="border-destructive/40 text-destructive hover:bg-destructive/15 font-heading text-[11px] font-bold uppercase tracking-wider shrink-0 cursor-pointer"
+              >
+                <RefreshCw className="w-3 h-3" aria-hidden="true" />
+                Tentar Novamente
+              </Button>
+            )}
+          </div>
         </div>
       )}
 
@@ -1125,7 +1178,7 @@ export function FederationOptUpload({
                   type="button"
                   variant="ghost"
                   size="sm"
-                  onClick={handleResetToDefault}
+                  onClick={handleRequestResetToDefault}
                   className="font-heading text-xs font-bold uppercase tracking-wider text-muted-foreground hover:text-destructive hover:bg-destructive/10 cursor-pointer"
                 >
                   <Trash2 className="w-3.5 h-3.5" aria-hidden="true" />
@@ -1160,9 +1213,7 @@ export function FederationOptUpload({
               <Button
                 type="button"
                 size="sm"
-                onClick={() => {
-                  void handleStartUpload();
-                }}
+                onClick={handleRequestStartUpload}
                 disabled={!isReady || isUploading}
                 className="bg-primary text-primary-foreground hover:bg-primary/90 font-heading text-xs font-black px-4 uppercase tracking-wider cursor-pointer disabled:opacity-50"
               >
@@ -1176,6 +1227,51 @@ export function FederationOptUpload({
           )}
         </div>
       </div>
+
+      {/* Diálogo de confirmação explícita ao trocar OPT / Usar Padrão com customizações (A04-10) */}
+      <Dialog
+        open={pendingConfirmAction !== null}
+        onOpenChange={(nextOpen) => {
+          if (!nextOpen) {
+            setPendingConfirmAction(null);
+          }
+        }}
+      >
+        <DialogContent className="max-w-md border-border">
+          <DialogHeader>
+            <DialogTitle className="font-heading font-black text-lg uppercase tracking-tight text-foreground">
+              {pendingConfirmAction === "reset"
+                ? "Voltar ao catálogo padrão?"
+                : "Substituir base do Option File?"}
+            </DialogTitle>
+            <DialogDescription className="text-xs font-medium text-muted-foreground leading-relaxed">
+              Você já personalizou clubes, jogadores selecionados ou vínculos de
+              pré-alocação nesta etapa. Ao continuar, as pré-alocações serão
+              limpas e a seleção será reiniciada a partir da nova base. As
+              regras de Overall serão mantidas para sua revisão manual.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:justify-end">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setPendingConfirmAction(null)}
+              className="font-semibold cursor-pointer"
+            >
+              Cancelar
+            </Button>
+            <Button
+              type="button"
+              onClick={handleConfirmPendingAction}
+              className="bg-primary text-primary-foreground hover:bg-primary/90 font-heading text-xs font-black uppercase tracking-wider cursor-pointer"
+            >
+              {pendingConfirmAction === "reset"
+                ? "Confirmar e usar padrão"
+                : "Confirmar e importar"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </section>
   );
 }

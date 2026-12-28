@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
+import type { FederationClub } from "../../setup/_components/draft-setup-types";
 import type { Player as TablePlayer } from "../../setup/_components/player-selection-table/columns";
 import { simulateBalancedDraft } from "../../draft/_components/draft-engine";
 import {
@@ -111,6 +112,25 @@ function buildDeterministicTestPool(): TablePlayer[] {
 
 const SAMPLE_PLAYERS = buildDeterministicTestPool();
 
+const SAMPLE_CLUBS: FederationClub[] = [
+  { id: "rma", name: "Real Madrid", abbreviation: "RMA" },
+  { id: "bar", name: "Barcelona", abbreviation: "BAR" },
+  { id: "mun", name: "Manchester United", abbreviation: "MUN" },
+  { id: "che", name: "Chelsea", abbreviation: "CHE" },
+  { id: "juv", name: "Juventus", abbreviation: "JUV" },
+  { id: "mil", name: "AC Milan", abbreviation: "MIL" },
+];
+
+const SAMPLE_SNAPSHOT_ID = "550e8400-e29b-41d4-a716-446655440000";
+
+function createSampleSnapshot() {
+  return createDefaultReviewSnapshot(
+    SAMPLE_PLAYERS,
+    SAMPLE_CLUBS,
+    SAMPLE_SNAPSHOT_ID,
+  );
+}
+
 describe("slugifyFederationName", () => {
   it("normalizes accents, symbols, and whitespace into a valid URL slug", () => {
     assert.equal(
@@ -135,13 +155,13 @@ describe("slugifyFederationName", () => {
 
 describe("buildDeployManifest & computeManifestFingerprint", () => {
   it("produces deterministic fingerprints and includes pre-deploy dry-run snapshot", () => {
-    const snapshot = createDefaultReviewSnapshot(SAMPLE_PLAYERS);
+    const snapshot = createSampleSnapshot();
     const identity = {
       ...createInitialReviewIdentity("KONAMI-WIN32PES6OPT"),
       confirmRulesReviewed: true,
       confirmLedgerImmutability: true,
     };
-    const draftSetup = buildDraftSetupContext(snapshot, SAMPLE_PLAYERS);
+    const draftSetup = buildDraftSetupContext(snapshot, SAMPLE_PLAYERS, SAMPLE_CLUBS);
     const simulation = simulateBalancedDraft(draftSetup, snapshot.step5);
 
     const manifestA = buildDeployManifest({ snapshot, identity, simulation });
@@ -171,10 +191,10 @@ describe("buildDeployManifest & computeManifestFingerprint", () => {
   });
 
   it("omits rosterSnapshot when executionTiming is post_deploy", () => {
-    const snapshot = createDefaultReviewSnapshot(SAMPLE_PLAYERS);
+    const snapshot = createSampleSnapshot();
     snapshot.step5.executionTiming = "post_deploy";
     const identity = createInitialReviewIdentity();
-    const draftSetup = buildDraftSetupContext(snapshot, SAMPLE_PLAYERS);
+    const draftSetup = buildDraftSetupContext(snapshot, SAMPLE_PLAYERS, SAMPLE_CLUBS);
     const simulation = simulateBalancedDraft(draftSetup, snapshot.step5);
 
     const manifest = buildDeployManifest({ snapshot, identity, simulation });
@@ -182,12 +202,12 @@ describe("buildDeployManifest & computeManifestFingerprint", () => {
   });
 
   it("marks isDrawLocked as false in manifest and receipt when lockedFingerprint is stale", () => {
-    const snapshot = createDefaultReviewSnapshot(SAMPLE_PLAYERS);
+    const snapshot = createSampleSnapshot();
     snapshot.step5IsDrawLocked = true;
     snapshot.step5LockedFingerprint = "stale-fingerprint-from-old-setup";
 
     const identity = createInitialReviewIdentity("MLB.opt");
-    const draftSetup = buildDraftSetupContext(snapshot, SAMPLE_PLAYERS);
+    const draftSetup = buildDraftSetupContext(snapshot, SAMPLE_PLAYERS, SAMPLE_CLUBS);
     const simulation = simulateBalancedDraft(draftSetup, snapshot.step5);
 
     const manifest = buildDeployManifest({ snapshot, identity, simulation });
@@ -209,7 +229,7 @@ describe("buildDeployManifest & computeManifestFingerprint", () => {
   });
 
   it("generates a deterministic deployed federation receipt from manifest and clock", () => {
-    const snapshot = createDefaultReviewSnapshot(SAMPLE_PLAYERS);
+    const snapshot = createSampleSnapshot();
     const identity = createInitialReviewIdentity("MLB.opt");
     const manifest = buildDeployManifest({
       snapshot,
@@ -229,7 +249,7 @@ describe("buildDeployManifest & computeManifestFingerprint", () => {
 
 describe("validateReviewAudit", () => {
   it("blocks deploy until both sign-off confirmations are checked and divisions match selected clubs", () => {
-    const snapshot = createDefaultReviewSnapshot(SAMPLE_PLAYERS);
+    const snapshot = createSampleSnapshot();
     // Alinha vagas das divisões e prêmios com os 6 clubes selecionados (1 liga de 6 clubes)
     snapshot.step2.leagues = [
       {
@@ -253,13 +273,14 @@ describe("validateReviewAudit", () => {
       ],
     };
     const identity = createInitialReviewIdentity();
-    const draftSetup = buildDraftSetupContext(snapshot, SAMPLE_PLAYERS);
+    const draftSetup = buildDraftSetupContext(snapshot, SAMPLE_PLAYERS, SAMPLE_CLUBS);
     const simulation = simulateBalancedDraft(draftSetup, snapshot.step5);
 
     const unsigned = validateReviewAudit({
       snapshot,
       identity,
       allPlayers: SAMPLE_PLAYERS,
+      catalogClubs: SAMPLE_CLUBS,
       simulation,
     });
 
@@ -276,6 +297,7 @@ describe("validateReviewAudit", () => {
         confirmLedgerImmutability: true,
       },
       allPlayers: SAMPLE_PLAYERS,
+      catalogClubs: SAMPLE_CLUBS,
       simulation,
     });
 
@@ -288,7 +310,7 @@ describe("validateReviewAudit", () => {
   });
 
   it("blocks deploy when identity fields or patchLabel exceed backend DTO limits", () => {
-    const snapshot = createDefaultReviewSnapshot(SAMPLE_PLAYERS);
+    const snapshot = createSampleSnapshot();
     const identity = {
       ...createInitialReviewIdentity(),
       federationName: "AB",
@@ -298,13 +320,14 @@ describe("validateReviewAudit", () => {
       confirmRulesReviewed: true,
       confirmLedgerImmutability: true,
     };
-    const draftSetup = buildDraftSetupContext(snapshot, SAMPLE_PLAYERS);
+    const draftSetup = buildDraftSetupContext(snapshot, SAMPLE_PLAYERS, SAMPLE_CLUBS);
     const simulation = simulateBalancedDraft(draftSetup, snapshot.step5);
 
     const audit = validateReviewAudit({
       snapshot,
       identity,
       allPlayers: SAMPLE_PLAYERS,
+      catalogClubs: SAMPLE_CLUBS,
       simulation,
     });
 
@@ -318,7 +341,7 @@ describe("validateReviewAudit", () => {
   });
 
   it("surfaces upstream blocking errors from Step 1 and Step 2", () => {
-    const snapshot = createDefaultReviewSnapshot(SAMPLE_PLAYERS);
+    const snapshot = createSampleSnapshot();
     snapshot.step1.selectedClubIds = ["rma"];
     snapshot.step2.leagues = [];
     const identity = {
@@ -331,6 +354,7 @@ describe("validateReviewAudit", () => {
       snapshot,
       identity,
       allPlayers: SAMPLE_PLAYERS,
+      catalogClubs: SAMPLE_CLUBS,
       simulation: null,
     });
 
@@ -342,20 +366,21 @@ describe("validateReviewAudit", () => {
   });
 
   it("blocks deploy on club/division capacity mismatch and emits warning for unlocked active season launch", () => {
-    const snapshot = createDefaultReviewSnapshot(SAMPLE_PLAYERS);
+    const snapshot = createSampleSnapshot();
     const identity = {
       ...createInitialReviewIdentity(),
       launchMode: "active_season" as const,
       confirmRulesReviewed: true,
       confirmLedgerImmutability: true,
     };
-    const draftSetup = buildDraftSetupContext(snapshot, SAMPLE_PLAYERS);
+    const draftSetup = buildDraftSetupContext(snapshot, SAMPLE_PLAYERS, SAMPLE_CLUBS);
     const simulation = simulateBalancedDraft(draftSetup, snapshot.step5);
 
     const audit = validateReviewAudit({
       snapshot,
       identity,
       allPlayers: SAMPLE_PLAYERS,
+      catalogClubs: SAMPLE_CLUBS,
       simulation,
     });
 
@@ -373,13 +398,13 @@ describe("validateReviewAudit", () => {
   });
 
   it("emits cross-step warnings for exposed self-pick roster and active-season club draw", () => {
-    const snapshot = createDefaultReviewSnapshot(SAMPLE_PLAYERS);
+    const snapshot = createSampleSnapshot();
     const baseIdentity = {
       ...createInitialReviewIdentity(),
       confirmRulesReviewed: true,
       confirmLedgerImmutability: true,
     };
-    const draftSetup = buildDraftSetupContext(snapshot, SAMPLE_PLAYERS);
+    const draftSetup = buildDraftSetupContext(snapshot, SAMPLE_PLAYERS, SAMPLE_CLUBS);
     const simulation = simulateBalancedDraft(draftSetup, snapshot.step5);
 
     const exposedAudit = validateReviewAudit({
@@ -393,6 +418,7 @@ describe("validateReviewAudit", () => {
         },
       },
       allPlayers: SAMPLE_PLAYERS,
+      catalogClubs: SAMPLE_CLUBS,
       simulation,
     });
     assert.ok(
@@ -412,6 +438,7 @@ describe("validateReviewAudit", () => {
         },
       },
       allPlayers: SAMPLE_PLAYERS,
+      catalogClubs: SAMPLE_CLUBS,
       simulation,
     });
     assert.ok(

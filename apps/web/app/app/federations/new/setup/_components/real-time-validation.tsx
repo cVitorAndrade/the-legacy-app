@@ -4,9 +4,11 @@ import {
   AlertTriangle,
   ArrowRight,
   CheckCircle2,
+  Clock,
   Crosshair,
   Filter,
   Hand,
+  Loader2,
   Lock,
   Shield,
   ShieldCheck,
@@ -22,6 +24,7 @@ import {
   CardHeader,
 } from "@repo/ui/components/ui/card";
 import { Button } from "@repo/ui/components/ui/button";
+import { Skeleton } from "@repo/ui/components/ui/skeleton";
 import { cn } from "@repo/ui/lib/utils";
 import {
   ValidationAlertCard,
@@ -42,10 +45,16 @@ import {
 
 interface RealTimeValidationProps {
   validation: DraftSetupValidationSummary;
+  isLoadingSnapshot?: boolean;
+  snapshotLoadError?: string | null;
   activePositionFilter: PositionFilterCategory;
   activeOverallRangeFilter: [number | undefined, number | undefined] | null;
   onFilterByPosition: (category: PositionFilterCategory) => void;
   onFilterByOverallRange: (range: [number, number]) => void;
+  onFilterByCombined?: (
+    category?: PositionFilterCategory,
+    range?: [number, number] | null,
+  ) => void;
   onContinue: () => void;
 }
 
@@ -140,21 +149,28 @@ function PositionRuleCard({
 }: PositionRuleCardProps) {
   const theme = POSITION_THEME[row.category];
   const Icon = theme.icon;
+  const isAwaiting = row.status === "awaiting_clubs";
   const isShortage = row.status === "shortage";
   const isExact = row.status === "exact";
 
-  const statusLabel = isShortage
-    ? `Faltam ${row.missing}`
-    : isExact
-      ? "No limite"
-      : `+${row.surplus} sobra`;
+  const statusLabel = isAwaiting
+    ? "Aguardando clubes"
+    : isShortage
+      ? `Faltam ${row.missing}`
+      : isExact
+        ? "No limite"
+        : `+${row.surplus} sobra`;
 
   return (
     <button
       type="button"
       aria-pressed={isFiltered}
       onClick={onClick}
-      aria-label={`${row.label}: ${row.available} de ${row.required} necessários (${statusLabel}). Clique para filtrar ${row.shortLabel} na base de jogadores.`}
+      aria-label={
+        isAwaiting
+          ? `${row.label}: ${row.available} disponíveis na base (selecione ao menos 2 clubes para calcular a cota). Clique para filtrar ${row.shortLabel}.`
+          : `${row.label}: ${row.available} de ${row.required} necessários (${statusLabel}). Clique para filtrar ${row.shortLabel} na base de jogadores.`
+      }
       className={cn(
         "w-full text-left relative overflow-hidden rounded-lg border p-3 transition-colors motion-reduce:transition-none cursor-pointer group focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
         isShortage
@@ -168,7 +184,11 @@ function PositionRuleCard({
         aria-hidden="true"
         className={cn(
           "absolute left-0 top-0 bottom-0 w-1",
-          isShortage ? "bg-destructive" : theme.accentBar,
+          isShortage
+            ? "bg-destructive"
+            : isAwaiting
+              ? "bg-muted-foreground/50"
+              : theme.accentBar,
         )}
       />
 
@@ -203,7 +223,9 @@ function PositionRuleCard({
             </span>
 
             <span className="font-mono text-[10px] text-muted-foreground tabular-nums mt-0.5">
-              {row.perClub}/clube × {clubsCount}
+              {isAwaiting
+                ? `${row.perClub}/clube • aguarda clubes`
+                : `${row.perClub}/clube × ${clubsCount}`}
             </span>
           </span>
         </span>
@@ -214,22 +236,25 @@ function PositionRuleCard({
               {row.available}
             </span>
             <span className="text-xs font-bold text-muted-foreground">
-              {" "}
-              / {row.required}
+              {isAwaiting ? " disp." : ` / ${row.required}`}
             </span>
           </span>
 
           <span
             className={cn(
               "mt-1 inline-flex items-center gap-1 rounded-sm px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider",
-              isShortage
-                ? "bg-destructive/15 text-destructive"
-                : isExact
-                  ? "bg-quaternary/15 text-quaternary"
-                  : "bg-primary/10 text-primary",
+              isAwaiting
+                ? "bg-muted text-muted-foreground"
+                : isShortage
+                  ? "bg-destructive/15 text-destructive"
+                  : isExact
+                    ? "bg-quaternary/15 text-quaternary"
+                    : "bg-primary/10 text-primary",
             )}
           >
-            {isShortage ? (
+            {isAwaiting ? (
+              <Clock className="w-2.5 h-2.5" aria-hidden="true" />
+            ) : isShortage ? (
               <AlertTriangle className="w-2.5 h-2.5" aria-hidden="true" />
             ) : (
               <CheckCircle2 className="w-2.5 h-2.5" aria-hidden="true" />
@@ -247,14 +272,18 @@ function PositionRuleCard({
           <span
             className={cn(
               "block h-full rounded-full transition-all motion-reduce:transition-none duration-300",
-              isShortage ? "bg-destructive" : theme.progressBar,
+              isAwaiting
+                ? "bg-muted-foreground/40"
+                : isShortage
+                  ? "bg-destructive"
+                  : theme.progressBar,
             )}
             style={{ width: `${row.coveragePct}%` }}
           />
         </span>
 
         <span className="font-mono text-[10px] font-bold text-muted-foreground tabular-nums w-8 text-right">
-          {row.coveragePct}%
+          {isAwaiting ? "—" : `${row.coveragePct}%`}
         </span>
 
         <span className="inline-flex items-center gap-1 font-mono text-[9px] font-bold uppercase tracking-wider text-muted-foreground group-hover:text-primary transition-colors">
@@ -268,10 +297,13 @@ function PositionRuleCard({
 
 export function RealTimeValidation({
   validation,
+  isLoadingSnapshot = false,
+  snapshotLoadError = null,
   activePositionFilter,
   activeOverallRangeFilter,
   onFilterByPosition,
   onFilterByOverallRange,
+  onFilterByCombined,
   onContinue,
 }: RealTimeValidationProps) {
   const {
@@ -282,39 +314,49 @@ export function RealTimeValidation({
     positionRows,
     overallRows,
     totalOverallSlotsPerClub,
+    freeOverallSlotsPerClub,
     overallSlotsOverflow,
     blockingErrorsCount,
     isValid,
     checklist,
   } = validation;
 
+  const hasMinClubs = clubsCount >= MIN_CLUBS_REQUIRED;
   const isPoolCapacityReady =
-    clubsCount >= MIN_CLUBS_REQUIRED &&
-    totalSelectedPlayers >= requiredTotalForDraft;
+    hasMinClubs && totalSelectedPlayers >= requiredTotalForDraft;
   const satisfiedPositionsCount = positionRows.filter(
-    (row) => row.status !== "shortage",
+    (row) => row.status === "healthy" || row.status === "exact",
   ).length;
+  const canContinue = isValid && !isLoadingSnapshot && !snapshotLoadError;
 
+  // Regra: A04-12 — repassa filtros de posição e OVR tanto em ações primárias quanto secundárias
   const handleSectionJump = (
     sectionId: DraftSectionId,
     posFilter?: PositionCategory,
     ovrRange?: [number, number],
   ) => {
-    if (sectionId === "step1-player-selector" && posFilter) {
-      onFilterByPosition(posFilter);
-      return;
-    }
-    if (sectionId === "step1-player-selector" && ovrRange) {
-      onFilterByOverallRange(ovrRange);
-      return;
+    if (sectionId === "step1-player-selector") {
+      if (posFilter && ovrRange && onFilterByCombined) {
+        onFilterByCombined(posFilter, ovrRange);
+        return;
+      }
+      if (posFilter) {
+        onFilterByPosition(posFilter);
+        return;
+      }
+      if (ovrRange) {
+        onFilterByOverallRange(ovrRange);
+        return;
+      }
     }
     scrollToDraftSection(sectionId);
   };
 
   return (
+    // Regra: A04-15 — desconta altura do AppHeaderHud no sticky desktop
     <aside
       aria-label="Validação em tempo real do plantel e regras"
-      className="w-full xl:h-screen flex flex-col shrink-0 xl:sticky xl:top-0"
+      className="w-full xl:h-[calc(100dvh-5rem)] flex flex-col shrink-0 xl:sticky xl:top-16"
     >
       <Card className="w-full h-full flex flex-col shrink-0 overflow-hidden bg-bento-card border border-border shadow-2xl rounded-xl">
         <CardHeader className="border-b border-border/50 bg-card/30 p-4 flex flex-col gap-5 shrink-0">
@@ -328,18 +370,27 @@ export function RealTimeValidation({
                 className="mt-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground tabular-nums"
               >
                 {totalPlayersPerClub} atletas/clube •{" "}
-                {isValid
-                  ? "Base apta ao draft"
-                  : `${blockingErrorsCount} ${blockingErrorsCount === 1 ? "pendência" : "pendências"}`}
+                {isLoadingSnapshot
+                  ? "Carregando Option File..."
+                  : canContinue
+                    ? "Base apta ao draft"
+                    : `${blockingErrorsCount} ${blockingErrorsCount === 1 ? "pendência" : "pendências"}`}
               </p>
             </div>
-            <ShieldCheck
-              aria-hidden="true"
-              className={cn(
-                "w-6 h-6 transition-colors shrink-0",
-                isValid ? "text-primary" : "text-destructive",
-              )}
-            />
+            {isLoadingSnapshot ? (
+              <Loader2
+                aria-hidden="true"
+                className="w-6 h-6 text-primary motion-safe:animate-spin shrink-0"
+              />
+            ) : (
+              <ShieldCheck
+                aria-hidden="true"
+                className={cn(
+                  "w-6 h-6 transition-colors shrink-0",
+                  canContinue ? "text-primary" : "text-destructive",
+                )}
+              />
+            )}
           </div>
 
           <div className="grid grid-cols-3 bg-card border border-border rounded-md overflow-hidden text-center divide-x divide-border shadow-sm tabular-nums">
@@ -351,12 +402,14 @@ export function RealTimeValidation({
               <div
                 className={cn(
                   "text-lg font-heading font-bold",
-                  clubsCount >= MIN_CLUBS_REQUIRED
-                    ? "text-foreground"
-                    : "text-destructive",
+                  isLoadingSnapshot
+                    ? "text-muted-foreground"
+                    : hasMinClubs
+                      ? "text-foreground"
+                      : "text-destructive",
                 )}
               >
-                {clubsCount}
+                {isLoadingSnapshot ? "—" : clubsCount}
               </div>
             </div>
 
@@ -365,16 +418,20 @@ export function RealTimeValidation({
                 Mínimo Draft
               </div>
               <div className="text-lg font-heading font-bold text-foreground">
-                {requiredTotalForDraft}
+                {isLoadingSnapshot || !hasMinClubs
+                  ? "—"
+                  : requiredTotalForDraft}
               </div>
             </div>
 
             <div
               className={cn(
                 "px-2 py-2 flex flex-col items-center justify-center border-b-2 transition-colors",
-                isPoolCapacityReady
-                  ? "border-primary bg-primary/5"
-                  : "border-destructive bg-destructive/5",
+                isLoadingSnapshot || !hasMinClubs
+                  ? "border-border bg-background/50"
+                  : isPoolCapacityReady
+                    ? "border-primary bg-primary/5"
+                    : "border-destructive bg-destructive/5",
               )}
             >
               <div className="text-[10px] font-heading font-semibold uppercase tracking-widest text-muted-foreground mb-0.5">
@@ -383,17 +440,58 @@ export function RealTimeValidation({
               <div
                 className={cn(
                   "text-lg font-heading font-bold transition-colors",
-                  isPoolCapacityReady ? "text-primary" : "text-destructive",
+                  isLoadingSnapshot
+                    ? "text-muted-foreground"
+                    : !hasMinClubs
+                      ? "text-foreground"
+                      : isPoolCapacityReady
+                        ? "text-primary"
+                        : "text-destructive",
                 )}
               >
-                {totalSelectedPlayers}
+                {isLoadingSnapshot ? "—" : totalSelectedPlayers}
               </div>
             </div>
           </div>
         </CardHeader>
 
         <CardContent className="flex-1 overflow-y-auto p-4 space-y-7 scrollbar-thin">
-          {/* Regras de Posição */}
+          {isLoadingSnapshot ? (
+            <div
+              role="status"
+              aria-live="polite"
+              aria-busy="true"
+              className="space-y-6"
+            >
+              <span className="sr-only">
+                Carregando validações do Option File...
+              </span>
+              <div className="space-y-2.5">
+                <Skeleton className="h-4 w-36 bg-muted/60" />
+                {Array.from({ length: 4 }).map((_, index) => (
+                  <Skeleton
+                    key={`pos-skel-${index}`}
+                    className="h-16 w-full rounded-lg bg-muted/45"
+                  />
+                ))}
+              </div>
+              <div className="space-y-2.5">
+                <Skeleton className="h-4 w-32 bg-muted/60" />
+                {Array.from({ length: 3 }).map((_, index) => (
+                  <Skeleton
+                    key={`ovr-skel-${index}`}
+                    className="h-12 w-full rounded-md bg-muted/45"
+                  />
+                ))}
+              </div>
+              <div className="space-y-2.5">
+                <Skeleton className="h-4 w-40 bg-muted/60" />
+                <Skeleton className="h-20 w-full rounded-lg bg-muted/45" />
+              </div>
+            </div>
+          ) : (
+            <>
+              {/* Regras de Posição */}
           <section className="space-y-3" aria-labelledby="sidebar-pos-heading">
             <div className="flex items-center justify-between gap-2">
               <h3
@@ -409,17 +507,23 @@ export function RealTimeValidation({
               <span
                 className={cn(
                   "font-mono text-[10px] font-bold uppercase tracking-wider px-1.5 py-0.5 rounded-sm tabular-nums",
-                  satisfiedPositionsCount === positionRows.length
-                    ? "bg-primary/10 text-primary"
-                    : "bg-destructive/15 text-destructive",
+                  !hasMinClubs
+                    ? "bg-muted text-muted-foreground"
+                    : satisfiedPositionsCount === positionRows.length
+                      ? "bg-primary/10 text-primary"
+                      : "bg-destructive/15 text-destructive",
                 )}
               >
-                {satisfiedPositionsCount}/{positionRows.length} OK
+                {!hasMinClubs
+                  ? "Aguardando"
+                  : `${satisfiedPositionsCount}/${positionRows.length} OK`}
               </span>
             </div>
 
             <p className="text-[11px] text-muted-foreground leading-snug">
-              Clique em uma linha para filtrar a base de jogadores por setor.
+              {hasMinClubs
+                ? "Clique em uma linha para filtrar a base de jogadores por setor."
+                : "Selecione ao menos 2 clubes para calcular as cotas por setor."}
             </p>
 
             <div className="space-y-2">
@@ -456,7 +560,9 @@ export function RealTimeValidation({
                     : "bg-muted text-muted-foreground",
                 )}
               >
-                {totalOverallSlotsPerClub}/{totalPlayersPerClub} vagas
+                {totalOverallSlotsPerClub}/{totalPlayersPerClub} cotas
+                {freeOverallSlotsPerClub > 0 &&
+                  ` • ${freeOverallSlotsPerClub} livres`}
               </span>
             </div>
 
@@ -479,6 +585,10 @@ export function RealTimeValidation({
                   const isRangeFiltered =
                     activeOverallRangeFilter?.[0] === row.rule.range.min &&
                     activeOverallRangeFilter?.[1] === row.rule.range.max;
+                  const hasStructuralError =
+                    row.hasOverlap || row.isInvalidRange || row.hasDuplicateId;
+                  const showError =
+                    hasStructuralError || (!row.isAwaitingClubs && !row.isValid);
 
                   return (
                     <button
@@ -491,10 +601,14 @@ export function RealTimeValidation({
                           row.rule.range.max,
                         ])
                       }
-                      aria-label={`Faixa OVR ${row.rule.range.min} a ${row.rule.range.max}: ${row.available} de ${row.required} disponíveis. Filtrar base por essa faixa.`}
+                      aria-label={
+                        row.isAwaitingClubs
+                          ? `Faixa OVR ${row.rule.range.min} a ${row.rule.range.max}: ${row.available} disponíveis (aguardando clubes). Filtrar base por essa faixa.`
+                          : `Faixa OVR ${row.rule.range.min} a ${row.rule.range.max}: ${row.available} de ${row.required} disponíveis. Filtrar base por essa faixa.`
+                      }
                       className={cn(
                         "w-full text-left rounded-md border border-l-2 p-2.5 transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                        !row.isValid
+                        showError
                           ? "bg-destructive/5 border-destructive/40 border-l-destructive hover:bg-destructive/10"
                           : isRangeFiltered
                             ? cn("bg-card border-primary/50", tierStyle.border)
@@ -509,16 +623,16 @@ export function RealTimeValidation({
                           <span
                             className={cn(
                               "font-heading font-black text-xs uppercase tracking-wider",
-                              row.isValid ? tierStyle.text : "text-destructive",
+                              showError ? "text-destructive" : tierStyle.text,
                             )}
                           >
                             OVR {row.rule.range.min}–{row.rule.range.max}
                           </span>
                           <span className="font-mono text-[10px] text-muted-foreground">
-                            {row.rule.quantity}/clube
+                            mín. {row.rule.quantity}/clube
                           </span>
                           {row.hasOverlap && (
-                            <span className="font-mono text-[9px] font-bold uppercase px-1 py-0.5 rounded-sm bg-quaternary/15 text-quaternary">
+                            <span className="font-mono text-[9px] font-bold uppercase px-1 py-0.5 rounded-sm bg-destructive/15 text-destructive">
                               Sobrepõe
                             </span>
                           )}
@@ -527,13 +641,13 @@ export function RealTimeValidation({
                         <span className="font-mono text-xs font-bold shrink-0">
                           <span
                             className={
-                              row.isValid ? "text-foreground" : "text-destructive"
+                              showError ? "text-destructive" : "text-foreground"
                             }
                           >
                             {row.available}
                           </span>
                           <span className="text-muted-foreground">
-                            /{row.required}
+                            {row.isAwaitingClubs ? " disp." : `/${row.required}`}
                           </span>
                         </span>
                       </span>
@@ -546,7 +660,11 @@ export function RealTimeValidation({
                           <span
                             className={cn(
                               "block h-full rounded-full transition-all motion-reduce:transition-none duration-300",
-                              row.isValid ? tierStyle.bar : "bg-destructive",
+                              row.isAwaitingClubs
+                                ? "bg-muted-foreground/40"
+                                : showError
+                                  ? "bg-destructive"
+                                  : tierStyle.bar,
                             )}
                             style={{ width: `${row.coveragePct}%` }}
                           />
@@ -554,12 +672,26 @@ export function RealTimeValidation({
                         <span
                           className={cn(
                             "font-mono text-[9px] font-bold uppercase tracking-wider shrink-0",
-                            row.isValid ? "text-primary" : "text-destructive",
+                            hasStructuralError
+                              ? "text-destructive"
+                              : row.isAwaitingClubs
+                                ? "text-muted-foreground"
+                                : row.isValid
+                                  ? "text-primary"
+                                  : "text-destructive",
                           )}
                         >
-                          {row.isValid
-                            ? `+${row.surplus}`
-                            : `Faltam ${row.missing}`}
+                          {hasStructuralError
+                            ? row.isInvalidRange
+                              ? "Inválida"
+                              : row.hasDuplicateId
+                                ? "Duplicada"
+                                : "Sobreposta"
+                            : row.isAwaitingClubs
+                              ? "Aguardando"
+                              : row.isValid
+                                ? `+${row.surplus}`
+                                : `Faltam ${row.missing}`}
                         </span>
                       </span>
                     </button>
@@ -608,7 +740,12 @@ export function RealTimeValidation({
                   actions.push({
                     key: `${item.id}-secondary`,
                     label: item.secondaryActionLabel,
-                    onClick: () => handleSectionJump(secondarySection),
+                    onClick: () =>
+                      handleSectionJump(
+                        secondarySection,
+                        item.targetPositionFilter,
+                        item.targetOverallRange,
+                      ),
                   });
                 }
 
@@ -636,25 +773,40 @@ export function RealTimeValidation({
               })}
             </div>
           </section>
+            </>
+          )}
         </CardContent>
 
         <div className="bg-card/50 border-t border-border mt-auto shrink-0">
           <CardFooter className="p-5 flex-col bg-transparent z-10 border-none gap-2.5">
             <Button
               type="button"
-              disabled={!isValid}
+              disabled={!canContinue}
               onClick={onContinue}
               className={cn(
                 "w-full h-12 font-heading font-bold text-sm uppercase tracking-widest flex items-center justify-center gap-2 transition-all motion-reduce:transition-none duration-300",
-                isValid
+                canContinue
                   ? "bg-primary text-primary-foreground hover:bg-primary/90 shadow-[0_0_15px_color-mix(in_srgb,var(--primary)_45%,transparent)] cursor-pointer"
                   : "bg-muted text-muted-foreground opacity-60 cursor-not-allowed",
               )}
             >
-              {isValid ? (
+              {isLoadingSnapshot ? (
+                <>
+                  <Loader2
+                    className="w-4 h-4 motion-safe:animate-spin"
+                    aria-hidden="true"
+                  />
+                  Carregando Option File...
+                </>
+              ) : canContinue ? (
                 <>
                   Avançar para Competições
                   <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                </>
+              ) : snapshotLoadError && blockingErrorsCount === 0 ? (
+                <>
+                  <Lock className="w-4 h-4" aria-hidden="true" />
+                  Option File Indisponível
                 </>
               ) : (
                 <>
@@ -666,9 +818,13 @@ export function RealTimeValidation({
             </Button>
 
             <p className="text-center font-sans font-bold text-[10px] uppercase tracking-widest text-muted-foreground">
-              {isValid
-                ? "Passo 01 validado • Próximo: Competições & Formatos"
-                : "Resolva os itens vermelhos para liberar o Passo 02"}
+              {isLoadingSnapshot
+                ? "Aguarde a restauração do catálogo do Option File"
+                : snapshotLoadError && blockingErrorsCount === 0
+                  ? "Recarregue o Option File acima para liberar o Passo 02"
+                  : canContinue
+                    ? "Passo 01 validado • Próximo: Competições & Formatos"
+                    : "Resolva os itens vermelhos para liberar o Passo 02"}
             </p>
           </CardFooter>
         </div>

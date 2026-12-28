@@ -16,6 +16,7 @@ import {
   WIZARD_ROUTES,
   WIZARD_STORAGE_KEYS,
 } from "../../_shared/wizard-steps";
+import { parseStep1SetupStorage } from "../../_shared/wizard-storage-schemas";
 import { INITIAL_POSITION_COUNTS } from "../../setup/_components/draft-setup-types";
 import {
   INITIAL_CUPS,
@@ -51,19 +52,6 @@ import {
   suggestNextPositionPrizeRange,
   validateFinancesConfig,
 } from "./finances-validation";
-
-const step1StorageSchema = z.object({
-  selectedClubIds: z.array(z.string()).optional(),
-  selectedPlayerIds: z.array(z.string()).optional(),
-  positionCounts: z
-    .object({
-      goalkeepers: z.number().int().min(1),
-      defenders: z.number().int().min(1),
-      midfielders: z.number().int().min(1),
-      forwards: z.number().int().min(1),
-    })
-    .optional(),
-});
 
 const step2StorageSchema = z.object({
   leagues: z
@@ -972,13 +960,13 @@ export function useFinancesWizard(initialCatalog?: OptionFileCatalogResponse) {
         WIZARD_STORAGE_KEYS.step1Setup,
       );
       if (rawStep1) {
-        const parsed = step1StorageSchema.safeParse(JSON.parse(rawStep1));
-        if (parsed.success) {
+        const step1Data = parseStep1SetupStorage(JSON.parse(rawStep1));
+        if (step1Data) {
           if (
-            parsed.data.selectedClubIds &&
-            parsed.data.selectedClubIds.length > 0
+            step1Data.selectedClubIds &&
+            step1Data.selectedClubIds.length > 0
           ) {
-            const selectedSet = new Set(parsed.data.selectedClubIds);
+            const selectedSet = new Set(step1Data.selectedClubIds);
             const resolved = catalog.clubs
               .filter((club) => selectedSet.has(club.id))
               .map((club) => ({
@@ -993,10 +981,10 @@ export function useFinancesWizard(initialCatalog?: OptionFileCatalogResponse) {
           }
 
           if (
-            parsed.data.selectedPlayerIds &&
-            parsed.data.selectedPlayerIds.length > 0
+            step1Data.selectedPlayerIds &&
+            step1Data.selectedPlayerIds.length > 0
           ) {
-            const playerSet = new Set(parsed.data.selectedPlayerIds);
+            const playerSet = new Set(step1Data.selectedPlayerIds);
             const resolvedOveralls = catalog.players
               .filter((player) => playerSet.has(player.id))
               .map((player) => player.overall);
@@ -1005,8 +993,8 @@ export function useFinancesWizard(initialCatalog?: OptionFileCatalogResponse) {
             }
           }
 
-          if (parsed.data.positionCounts) {
-            const pc = parsed.data.positionCounts;
+          if (step1Data.positionCounts) {
+            const pc = step1Data.positionCounts;
             squadSize =
               pc.goalkeepers + pc.defenders + pc.midfielders + pc.forwards;
           }

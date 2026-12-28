@@ -68,5 +68,6 @@ export const WIZARD_STORAGE_KEYS = {
   step4Market: "the-legacy:federation-wizard:step-4-market:v1",
   step5Draft: "the-legacy:federation-wizard:step-5-draft:v1",
   step6Review: "the-legacy:federation-wizard:step-6-review:v1",
+  stepStatuses: "the-legacy:federation-wizard:step-statuses:v1",
   deployedFederation: "the-legacy:federation-wizard:deployed:v1",
 } as const;

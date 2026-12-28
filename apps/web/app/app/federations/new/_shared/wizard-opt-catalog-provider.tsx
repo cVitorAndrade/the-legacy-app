@@ -27,7 +27,7 @@ export interface WizardOptCatalogState {
   catalog: OptionFileCatalogResponse;
   defaultCatalog: OptionFileCatalogResponse;
   setCatalog: (nextCatalog: OptionFileCatalogResponse) => void;
-  resetToDefault: () => Promise<OptionFileCatalogResponse>;
+  resetToDefault: () => Promise<OptionFileCatalogResponse | null>;
   retry: () => void;
   isLoadingSnapshot: boolean;
   isSnapshotSettled: boolean;
@@ -233,52 +233,55 @@ export function useOptCatalogLoader(
   }, []);
 
   // Aviso #1: busca o catálogo padrão sob demanda quando a sessão recarregou direto com um OPT customizado
-  const resetToDefault = useCallback(async (): Promise<OptionFileCatalogResponse> => {
-    if (hasLoadedDefaultRef.current && defaultCatalogRef.current.snapshot) {
-      setCatalog(defaultCatalogRef.current);
-      return defaultCatalogRef.current;
-    }
+  const resetToDefault =
+    useCallback(async (): Promise<OptionFileCatalogResponse | null> => {
+      if (hasLoadedDefaultRef.current && defaultCatalogRef.current.snapshot) {
+        setCatalog(defaultCatalogRef.current);
+        return defaultCatalogRef.current;
+      }
 
-    const seq = ++requestSeqRef.current;
-    activeAbortRef.current?.abort();
-    const controller = new AbortController();
-    activeAbortRef.current = controller;
+      const seq = ++requestSeqRef.current;
+      activeAbortRef.current?.abort();
+      const controller = new AbortController();
+      activeAbortRef.current = controller;
 
-    setIsLoadingSnapshot(true);
-    setSnapshotLoadError(null);
-    setSnapshotErrorCode(null);
-    setSnapshotFallbackNotice(null);
+      setIsLoadingSnapshot(true);
+      setSnapshotLoadError(null);
+      setSnapshotErrorCode(null);
+      setSnapshotFallbackNotice(null);
 
-    try {
-      const loadedDefault = await getDefaultOptCatalogClient(controller.signal);
-      if (requestSeqRef.current !== seq) {
-        return catalogRef.current;
+      try {
+        const loadedDefault = await getDefaultOptCatalogClient(
+          controller.signal,
+        );
+        if (requestSeqRef.current !== seq) {
+          return null;
+        }
+        hasLoadedDefaultRef.current = true;
+        defaultCatalogRef.current = loadedDefault;
+        loadedSnapshotIdRef.current = loadedDefault.snapshot?.id ?? null;
+        catalogRef.current = loadedDefault;
+        setDefaultCatalog(loadedDefault);
+        setCatalogState(loadedDefault);
+        return loadedDefault;
+      } catch (error) {
+        if (requestSeqRef.current !== seq || axios.isCancel(error)) {
+          return null;
+        }
+        const mapped = extractOptCatalogError(error);
+        setSnapshotErrorCode(mapped.code);
+        setSnapshotLoadError(mapped.message);
+        return null;
+      } finally {
+        if (activeAbortRef.current === controller) {
+          activeAbortRef.current = null;
+        }
+        if (requestSeqRef.current === seq) {
+          setIsLoadingSnapshot(false);
+          setIsSnapshotSettled(true);
+        }
       }
-      hasLoadedDefaultRef.current = true;
-      defaultCatalogRef.current = loadedDefault;
-      loadedSnapshotIdRef.current = loadedDefault.snapshot?.id ?? null;
-      catalogRef.current = loadedDefault;
-      setDefaultCatalog(loadedDefault);
-      setCatalogState(loadedDefault);
-      return loadedDefault;
-    } catch (error) {
-      if (requestSeqRef.current !== seq || axios.isCancel(error)) {
-        return catalogRef.current;
-      }
-      const mapped = extractOptCatalogError(error);
-      setSnapshotErrorCode(mapped.code);
-      setSnapshotLoadError(mapped.message);
-      return catalogRef.current;
-    } finally {
-      if (activeAbortRef.current === controller) {
-        activeAbortRef.current = null;
-      }
-      if (requestSeqRef.current === seq) {
-        setIsLoadingSnapshot(false);
-        setIsSnapshotSettled(true);
-      }
-    }
-  }, [setCatalog]);
+    }, [setCatalog]);
 
   const retry = useCallback(() => {
     hasLoadedDefaultRef.current = false;

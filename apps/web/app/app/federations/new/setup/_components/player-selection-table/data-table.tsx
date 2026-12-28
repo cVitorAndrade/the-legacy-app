@@ -1,5 +1,6 @@
 "use client";
 
+import { resolveDraftPositionCategory } from "@repo/draft-core";
 import {
   type ColumnDef,
   type ColumnFiltersState,
@@ -25,10 +26,10 @@ import {
   TableRow,
 } from "@repo/ui/components/ui/table";
 import { Button } from "@repo/ui/components/ui/button";
+import { Skeleton } from "@repo/ui/components/ui/skeleton";
 import { cn } from "@repo/ui/lib/utils";
-import { RotateCcw } from "lucide-react";
-import React, { useCallback, useEffect, useId, useMemo, useRef } from "react";
-import { getPositionCategory } from "../../../../../../../lib/utils";
+import { CheckCircle2, RotateCcw } from "lucide-react";
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import type { PositionFilterCategory } from "../draft-setup-types";
 import type { Player } from "./columns";
 import { Filter } from "./filters";
@@ -38,6 +39,7 @@ interface DataTableProps {
   columns: ColumnDef<Player>[];
   data: Player[];
   selectedPlayerIds: string[];
+  isLoading?: boolean;
   positionCategoryFilter: PositionFilterCategory;
   overallRangeFilter: [number | undefined, number | undefined] | null;
   filterResetNonce: number;
@@ -86,6 +88,7 @@ export function DataTable({
   columns,
   data,
   selectedPlayerIds,
+  isLoading = false,
   positionCategoryFilter,
   overallRangeFilter,
   filterResetNonce,
@@ -95,6 +98,7 @@ export function DataTable({
 }: DataTableProps) {
   const sectorLabelId = useId();
   const [sorting, setSorting] = React.useState<SortingState>([]);
+  const [onlySelected, setOnlySelected] = useState(false);
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>(
     () =>
       overallRangeFilter
@@ -102,12 +106,26 @@ export function DataTable({
         : [],
   );
 
-  const categoryFilteredData = useMemo(() => {
-    if (positionCategoryFilter === "ALL") return data;
-    return data.filter(
-      (player) => getPositionCategory(player.position) === positionCategoryFilter,
-    );
-  }, [data, positionCategoryFilter]);
+  const selectedSet = useMemo(
+    () => new Set(selectedPlayerIds),
+    [selectedPlayerIds],
+  );
+
+  // Regra: A04-08, A04-12 — filtra setor via resolveDraftPositionCategory (sem fallback FWD) + "Só selecionados"
+  const preFilteredData = useMemo(() => {
+    return data.filter((player) => {
+      if (onlySelected && !selectedSet.has(player.id)) {
+        return false;
+      }
+      if (
+        positionCategoryFilter !== "ALL" &&
+        resolveDraftPositionCategory(player.position) !== positionCategoryFilter
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [data, onlySelected, selectedSet, positionCategoryFilter]);
 
   const rowSelection = useMemo<RowSelectionState>(() => {
     const selection: RowSelectionState = {};
@@ -145,7 +163,7 @@ export function DataTable({
   );
 
   const table = useReactTable({
-    data: categoryFilteredData,
+    data: preFilteredData,
     columns,
     getRowId: (row) => row.id,
     getCoreRowModel: getCoreRowModel(),
@@ -171,6 +189,7 @@ export function DataTable({
     if (prevResetNonceRef.current === filterResetNonce) return;
     prevResetNonceRef.current = filterResetNonce;
 
+    setOnlySelected(false);
     setColumnFilters(
       overallRangeFilter
         ? [{ id: "overall", value: overallRangeFilter }]
@@ -195,12 +214,17 @@ export function DataTable({
   };
 
   const hasActiveFilters =
-    positionCategoryFilter !== "ALL" || columnFilters.length > 0;
+    onlySelected ||
+    positionCategoryFilter !== "ALL" ||
+    columnFilters.length > 0;
 
+  // Regra: A04-12 — reset sempre retorna à página 0 e limpa todos os filtros
   const handleResetFilters = () => {
+    setOnlySelected(false);
     onPositionCategoryFilterChange("ALL");
     onOverallRangeFilterChange(null);
     setColumnFilters([]);
+    table.setPageIndex(0);
   };
 
   const nameColumn = table.getColumn("name");
@@ -210,6 +234,8 @@ export function DataTable({
   const nationalityColumn = table.getColumn("nationality");
 
   const filteredCount = table.getFilteredRowModel().rows.length;
+  const isCatalogEmpty = data.length === 0;
+  const showLoadingSkeleton = isLoading && isCatalogEmpty;
 
   return (
     <div>
@@ -268,7 +294,7 @@ export function DataTable({
             </div>
           )}
           {overallColumn && (
-            <div className="w-40">
+            <div className="w-44">
               <Filter column={overallColumn} />
             </div>
           )}
@@ -282,6 +308,24 @@ export function DataTable({
               <Filter column={nationalityColumn} />
             </div>
           )}
+
+          <button
+            type="button"
+            aria-pressed={onlySelected}
+            onClick={() => {
+              setOnlySelected((prev) => !prev);
+              table.setPageIndex(0);
+            }}
+            className={cn(
+              "inline-flex items-center gap-1.5 h-9 px-3 rounded-md border font-heading text-xs font-bold uppercase tracking-wider transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+              onlySelected
+                ? "bg-primary/15 border-primary/50 text-primary"
+                : "bg-card border-input text-muted-foreground hover:text-foreground",
+            )}
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" aria-hidden="true" />
+            Só selecionados ({selectedPlayerIds.length})
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t border-border/50">
@@ -309,7 +353,7 @@ export function DataTable({
               size="sm"
               disabled={filteredCount === 0}
               onClick={handleSelectAllFiltered}
-              className="font-heading text-xs uppercase tracking-wider"
+              className="font-heading text-xs uppercase tracking-wider cursor-pointer"
             >
               Selecionar Filtrados ({filteredCount})
             </Button>
@@ -319,7 +363,7 @@ export function DataTable({
               size="sm"
               disabled={table.getFilteredSelectedRowModel().rows.length === 0}
               onClick={handleUnselectAllFiltered}
-              className="font-heading text-xs uppercase tracking-wider text-muted-foreground hover:text-foreground"
+              className="font-heading text-xs uppercase tracking-wider text-muted-foreground hover:text-foreground cursor-pointer"
             >
               Desmarcar
             </Button>
@@ -332,21 +376,41 @@ export function DataTable({
           <TableHeader>
             {table.getHeaderGroups().map((headerGroup) => (
               <TableRow key={headerGroup.id}>
-                {headerGroup.headers.map((header) => (
-                  <TableHead key={header.id}>
-                    {header.isPlaceholder
-                      ? null
-                      : flexRender(
-                          header.column.columnDef.header,
-                          header.getContext(),
-                        )}
-                  </TableHead>
-                ))}
+                {headerGroup.headers.map((header) => {
+                  const sorted = header.column.getIsSorted();
+                  const ariaSort = header.column.getCanSort()
+                    ? sorted === "asc"
+                      ? "ascending"
+                      : sorted === "desc"
+                        ? "descending"
+                        : "none"
+                    : undefined;
+                  return (
+                    <TableHead key={header.id} aria-sort={ariaSort}>
+                      {header.isPlaceholder
+                        ? null
+                        : flexRender(
+                            header.column.columnDef.header,
+                            header.getContext(),
+                          )}
+                    </TableHead>
+                  );
+                })}
               </TableRow>
             ))}
           </TableHeader>
-          <TableBody>
-            {table.getRowModel().rows?.length ? (
+          <TableBody aria-busy={showLoadingSkeleton || undefined}>
+            {showLoadingSkeleton ? (
+              Array.from({ length: 6 }).map((_, rowIdx) => (
+                <TableRow key={`player-skeleton-${rowIdx}`} aria-hidden="true">
+                  {columns.map((_, colIdx) => (
+                    <TableCell key={`player-skeleton-${rowIdx}-${colIdx}`}>
+                      <Skeleton className="h-5 w-full bg-muted/60" />
+                    </TableCell>
+                  ))}
+                </TableRow>
+              ))
+            ) : table.getRowModel().rows?.length ? (
               table.getRowModel().rows.map((row) => (
                 <TableRow
                   key={row.id}
@@ -375,7 +439,9 @@ export function DataTable({
                   colSpan={columns.length}
                   className="h-24 text-center text-muted-foreground"
                 >
-                  Nenhum jogador encontrado para os filtros aplicados.
+                  {isCatalogEmpty
+                    ? "Nenhum catálogo de jogadores carregado. Importe um Option File acima."
+                    : "Nenhum jogador encontrado para os filtros aplicados."}
                 </TableCell>
               </TableRow>
             )}

@@ -411,6 +411,95 @@ describe("WizardOptCatalogProvider & useActiveOptCatalog (A03-09, A03-12)", () =
     }
   });
 
+  it("A04-02: resetToDefault retorna null em caso de falha HTTP 500 e preserva o catálogo customizado carregado", async () => {
+    useAuthStore.setState({
+      accessToken: "valid-jwt",
+      isHydrated: true,
+      isLoading: false,
+    });
+    const customId = "33333333-3333-4333-8333-333333333333";
+    window.sessionStorage.setItem(
+      WIZARD_STORAGE_KEYS.step1Setup,
+      JSON.stringify({
+        optSnapshotId: customId,
+        optStatus: "completed",
+        optFileName: "custom-keep.opt",
+      }),
+    );
+
+    let lastResetResult: unknown = "unset";
+    function ResetProbe() {
+      const { catalog, snapshotLoadError, resetToDefault } =
+        useActiveOptCatalog();
+      return (
+        <div>
+          <span data-testid="snap-fail-reset">
+            {catalog.snapshot?.id ?? "none"}
+          </span>
+          <span data-testid="err-fail-reset">{snapshotLoadError ?? ""}</span>
+          <button
+            type="button"
+            onClick={() => {
+              void resetToDefault().then((result) => {
+                lastResetResult = result;
+              });
+            }}
+          >
+            Executar reset
+          </button>
+        </div>
+      );
+    }
+
+    const getMock = mock.method(api, "get", async (url: string) => {
+      if (url === `/option-file/snapshots/${customId}`) {
+        return { data: makeWireCatalog(customId, "Meu Patch", false) };
+      }
+      throw new AxiosError(
+        "Server Error",
+        "ERR_BAD_RESPONSE",
+        undefined,
+        undefined,
+        {
+          status: 500,
+          statusText: "Internal Server Error",
+          headers: new AxiosHeaders(),
+          config: { headers: new AxiosHeaders() },
+          data: { code: "INTERNAL_SERVER_ERROR" },
+        },
+      );
+    });
+
+    try {
+      const view = render(
+        <WizardOptCatalogProvider>
+          <ResetProbe />
+        </WizardOptCatalogProvider>,
+      );
+
+      await waitFor(() => {
+        assert.equal(
+          view.getByTestId("snap-fail-reset").textContent,
+          customId,
+        );
+      });
+
+      fireEvent.click(view.getByRole("button", { name: "Executar reset" }));
+
+      await waitFor(() => {
+        assert.equal(lastResetResult, null);
+        assert.match(
+          view.getByTestId("err-fail-reset").textContent ?? "",
+          /Não foi possível carregar o catálogo/i,
+        );
+      });
+
+      assert.equal(view.getByTestId("snap-fail-reset").textContent, customId);
+    } finally {
+      getMock.mock.restore();
+    }
+  });
+
   it("A03-09: expõe retry() para recuperar de erro transitório 500/rede", async () => {
     useAuthStore.setState({
       accessToken: "valid-jwt",

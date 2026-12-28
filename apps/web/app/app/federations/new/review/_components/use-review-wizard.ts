@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { useRouter } from "next/navigation";
-import { MAX_OVR, MIN_OVR } from "@repo/contracts";
 import axios from "axios";
 import z from "zod";
 import {
@@ -26,10 +25,7 @@ import {
   WIZARD_ROUTES,
   WIZARD_STORAGE_KEYS,
 } from "../../_shared/wizard-steps";
-import {
-  MAX_PLAYERS_PER_CLUB,
-  MIN_PLAYERS_PER_CLUB,
-} from "../../setup/_components/draft-setup-types";
+import { parseStep1SetupStorage } from "../../_shared/wizard-storage-schemas";
 import type {
   CupConfig,
   LeagueConfig,
@@ -82,62 +78,6 @@ import {
   type ReviewSectionId,
 } from "./review-types";
 import { validateReviewAudit } from "./review-validation";
-
-const step1StorageSchema = z.object({
-  optSnapshotId: z.string().nullable().optional(),
-  optStatus: z
-    .enum(["idle", "ready", "uploading", "completed", "error"])
-    .optional(),
-  optFileName: z.string().nullable().optional(),
-  positionCounts: z
-    .object({
-      goalkeepers: z.number().int().min(1).max(MAX_PLAYERS_PER_CLUB),
-      defenders: z.number().int().min(1).max(MAX_PLAYERS_PER_CLUB),
-      midfielders: z.number().int().min(1).max(MAX_PLAYERS_PER_CLUB),
-      forwards: z.number().int().min(1).max(MAX_PLAYERS_PER_CLUB),
-    })
-    .refine(
-      (counts) => {
-        const total =
-          counts.goalkeepers +
-          counts.defenders +
-          counts.midfielders +
-          counts.forwards;
-        return total >= MIN_PLAYERS_PER_CLUB && total <= MAX_PLAYERS_PER_CLUB;
-      },
-      { message: "Total de atletas fora da faixa" },
-    )
-    .optional(),
-  selectedClubIds: z.array(z.string()).optional(),
-  selectedPlayerIds: z.array(z.string()).optional(),
-  overallRules: z
-    .array(
-      z
-        .object({
-          id: z.string().min(1),
-          range: z.object({
-            min: z.number().int().min(MIN_OVR).max(MAX_OVR),
-            max: z.number().int().min(MIN_OVR).max(MAX_OVR),
-          }),
-          quantity: z.number().int().min(1).max(MAX_PLAYERS_PER_CLUB),
-        })
-        .refine((rule) => rule.range.min <= rule.range.max),
-    )
-    .optional(),
-  preAllocatedPlayers: z
-    .array(
-      z.object({
-        id: z.string().min(1),
-        playerId: z.string().min(1),
-        name: z.string().min(1),
-        positions: z.array(z.string()),
-        allocatedClubId: z.string().min(1),
-        allocatedAt: z.string().min(1),
-        overall: z.number().int().min(1).max(99),
-      }),
-    )
-    .optional(),
-});
 
 const tiebreakerCriterionSchema = z.object({
   id: z.string().min(1),
@@ -1013,10 +953,9 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
         WIZARD_STORAGE_KEYS.step1Setup,
       );
       if (rawStep1) {
-        const parsed = step1StorageSchema.safeParse(JSON.parse(rawStep1));
-        if (parsed.success) {
+        const data = parseStep1SetupStorage(JSON.parse(rawStep1));
+        if (data) {
           snapshot.persistedSteps.step1 = true;
-          const data = parsed.data;
           snapshot.step1.optSnapshotId = catalog.snapshot?.id ?? null;
           if (data.optStatus) snapshot.step1.optStatus = data.optStatus;
           if (data.optFileName !== undefined) {
@@ -1435,6 +1374,7 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
         window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.step4Market);
         window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.step5Draft);
         window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.step6Review);
+        window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.stepStatuses);
         window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.deployedFederation);
       } catch {
         // Ignora storage indisponível

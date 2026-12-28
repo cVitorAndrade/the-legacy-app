@@ -1,6 +1,5 @@
-import Link from "next/link";
-import { cn } from "@repo/ui/lib/utils";
 import { WIZARD_STEPS } from "./wizard-steps";
+import { WizardStepNav } from "./wizard-step-nav";
 
 interface WizardStepHeaderProps {
   currentStep: number;
@@ -56,85 +55,7 @@ export function WizardStepHeader({
         </p>
       </div>
 
-      <nav
-        aria-label="Etapas de criação da federação"
-        className="flex flex-col border-l-2 border-border/30 pl-5 py-1 relative shrink-0 min-w-[270px]"
-      >
-        <div
-          aria-hidden="true"
-          className="absolute -left-0.5 top-0 w-0.5 bg-primary shadow-[0_0_8px_var(--primary)] transition-all motion-reduce:transition-none duration-700 ease-out"
-          style={{ height: `${(currentStep / totalSteps) * 100}%` }}
-        />
-
-        <ol className="space-y-3 font-mono text-[10px] tracking-widest uppercase">
-          {WIZARD_STEPS.map((step) => {
-            const isActive = currentStep === step.id;
-            const isCompleted = currentStep > step.id;
-            const canNavigate = step.implemented && !isActive;
-
-            const stepContent = (
-              <>
-                {isActive ? (
-                  <span
-                    aria-hidden="true"
-                    className="w-1.5 h-1.5 rounded-full bg-primary shadow-[0_0_8px_var(--primary)] shrink-0"
-                  />
-                ) : isCompleted ? (
-                  <span
-                    aria-hidden="true"
-                    className="w-1.5 h-1.5 rounded-full bg-foreground/70 shrink-0"
-                  />
-                ) : (
-                  <span
-                    aria-hidden="true"
-                    className="w-1.5 h-1.5 rounded-full border border-muted-foreground/75 shrink-0"
-                  />
-                )}
-
-                <span className="flex items-center">
-                  SEQ_0{step.id}: {step.label}
-                  {isActive && (
-                    <span
-                      aria-hidden="true"
-                      className="ml-2 motion-safe:animate-pulse text-primary text-base leading-none mb-1"
-                    >
-                      _
-                    </span>
-                  )}
-                </span>
-              </>
-            );
-
-            return (
-              <li
-                key={step.id}
-                aria-current={isActive ? "step" : undefined}
-                className={cn(
-                  "flex items-center gap-3 transition-colors duration-300",
-                  isActive
-                    ? "text-primary font-bold"
-                    : isCompleted
-                      ? "text-foreground/80"
-                      : step.implemented
-                        ? "text-muted-foreground"
-                        : "text-muted-foreground/55",
-                )}
-              >
-                {canNavigate ? (
-                  <Link
-                    href={step.href}
-                    className="flex items-center gap-3 hover:text-primary transition-colors rounded-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    {stepContent}
-                  </Link>
-                ) : (
-                  <span className="flex items-center gap-3">{stepContent}</span>
-                )}
-              </li>
-            );
-          })}
-        </ol>
-      </nav>
+      <WizardStepNav currentStep={currentStep} />
     </header>
   );
 }

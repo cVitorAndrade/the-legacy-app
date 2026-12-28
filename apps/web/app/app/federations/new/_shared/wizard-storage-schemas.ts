@@ -1,0 +1,853 @@
+import {
+  MAX_OVR,
+  MAX_SQUAD_SIZE,
+  MIN_CLUBS_PER_LEAGUE,
+  MIN_OVR,
+} from "@repo/contracts";
+import z from "zod";
+import { WIZARD_STORAGE_KEYS } from "./wizard-steps";
+
+/**
+ * Fonte única de schemas Zod versionados do `sessionStorage` para todos os 6 passos
+ * do Wizard de criação de federação (`T05-06`, `A04-01`, `A04-03`, `ADR 0008`).
+ */
+export const WIZARD_STORAGE_SCHEMA_VERSION = 1;
+
+export const WIZARD_STEP_STATUS_EVENT = "the-legacy:wizard-step-status-changed";
+
+function deduplicateStrings(values: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const result: string[] = [];
+  for (const item of values) {
+    if (!seen.has(item)) {
+      seen.add(item);
+      result.push(item);
+    }
+  }
+  return result;
+}
+
+// =============================================================================
+// Passo 01 — Setup de Base & Regras (escala integral 1..99, sem piso 60/70)
+// =============================================================================
+
+export const step1PositionCountsSchema = z.object({
+  goalkeepers: z.number().int().min(1).max(MAX_SQUAD_SIZE),
+  defenders: z.number().int().min(1).max(MAX_SQUAD_SIZE),
+  midfielders: z.number().int().min(1).max(MAX_SQUAD_SIZE),
+  forwards: z.number().int().min(1).max(MAX_SQUAD_SIZE),
+});
+
+/**
+ * Aceita propositalmente `min > max` no parse de storage para que `validateDraftSetup`
+ * exiba o bloqueio explícito `DRAFT_OVERALL_RULE_INVALID` na UI em vez de descartar
+ * silenciosamente a regra corrompida durante a hidratação (`DRF-OVR-01`, `A04-07`).
+ */
+export const step1OverallRuleSchema = z.object({
+  id: z.string().min(1),
+  range: z.object({
+    min: z.number().int().min(MIN_OVR).max(MAX_OVR),
+    max: z.number().int().min(MIN_OVR).max(MAX_OVR),
+  }),
+  quantity: z.number().int().min(1).max(MAX_SQUAD_SIZE),
+});
+
+export const step1PreAllocatedPlayerSchema = z.object({
+  id: z.string().min(1),
+  playerId: z.string().min(1),
+  name: z.string().min(1),
+  positions: z.array(z.string()),
+  allocatedClubId: z.string().min(1),
+  allocatedAt: z.string().min(1),
+  overall: z.number().int().min(MIN_OVR).max(MAX_OVR),
+});
+
+/**
+ * Status persistível do Option File: estados transitórios (`uploading`, `ready`, `error`)
+ * são sanitizados para `"idle"` tanto na gravação quanto na leitura (`A04-01`, `A04-10`).
+ */
+export const step1PersistedOptStatusSchema = z
+  .enum(["idle", "ready", "uploading", "completed", "error"])
+  .transform((value): "idle" | "completed" =>
+    value === "completed" ? "completed" : "idle",
+  );
+
+export const step1SetupStorageSchema = z.object({
+  schemaVersion: z
+    .number()
+    .int()
+    .min(1)
+    .default(WIZARD_STORAGE_SCHEMA_VERSION),
+  optSnapshotId: z.string().nullable().optional(),
+  optStatus: step1PersistedOptStatusSchema.optional(),
+  optFileName: z.string().nullable().optional(),
+  positionCounts: step1PositionCountsSchema.optional(),
+  selectedClubIds: z
+    .array(z.string().min(1))
+    .transform((ids) => deduplicateStrings(ids))
+    .optional(),
+  selectedPlayerIds: z
+    .array(z.string().min(1))
+    .transform((ids) => deduplicateStrings(ids))
+    .optional(),
+  overallRules: z.array(step1OverallRuleSchema).optional(),
+  preAllocatedPlayers: z.array(step1PreAllocatedPlayerSchema).optional(),
+});
+
+export type Step1SetupStoragePayload = z.output<typeof step1SetupStorageSchema>;
+
+export interface Step1SetupStorageInput {
+  schemaVersion?: number;
+  optSnapshotId: string | null;
+  optStatus: "idle" | "ready" | "uploading" | "completed" | "error";
+  optFileName: string | null;
+  positionCounts: z.output<typeof step1PositionCountsSchema>;
+  selectedClubIds: string[];
+  selectedPlayerIds: string[];
+  overallRules: Array<z.output<typeof step1OverallRuleSchema>>;
+  preAllocatedPlayers: Array<z.output<typeof step1PreAllocatedPlayerSchema>>;
+}
+
+/**
+ * Parsing resiliente por subcampo para `step1Setup`: garante que um único subcampo
+ * inválido/legado nunca descarte silenciosamente clubes, pool ou pré-alocações válidos (`T05-06`).
+ */
+export function parseStep1SetupStorage(
+  raw: unknown,
+): Step1SetupStoragePayload | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+
+  const direct = step1SetupStorageSchema.safeParse(raw);
+  if (direct.success) {
+    return direct.data;
+  }
+
+  const record = raw as Record<string, unknown>;
+  const recovered: Step1SetupStoragePayload = {
+    schemaVersion: WIZARD_STORAGE_SCHEMA_VERSION,
+  };
+  let hasAnyValidField = false;
+
+  const optSnapshotIdRes = z.string().nullable().safeParse(record.optSnapshotId);
+  if (optSnapshotIdRes.success) {
+    recovered.optSnapshotId = optSnapshotIdRes.data;
+    hasAnyValidField = true;
+  }
+
+  const optStatusRes = step1PersistedOptStatusSchema.safeParse(record.optStatus);
+  if (optStatusRes.success) {
+    recovered.optStatus = optStatusRes.data;
+    hasAnyValidField = true;
+  }
+
+  const optFileNameRes = z.string().nullable().safeParse(record.optFileName);
+  if (optFileNameRes.success) {
+    recovered.optFileName = optFileNameRes.data;
+    hasAnyValidField = true;
+  }
+
+  const positionCountsRes = step1PositionCountsSchema.safeParse(
+    record.positionCounts,
+  );
+  if (positionCountsRes.success) {
+    recovered.positionCounts = positionCountsRes.data;
+    hasAnyValidField = true;
+  }
+
+  const selectedClubIdsRes = z
+    .array(z.string().min(1))
+    .safeParse(record.selectedClubIds);
+  if (selectedClubIdsRes.success) {
+    recovered.selectedClubIds = deduplicateStrings(selectedClubIdsRes.data);
+    hasAnyValidField = true;
+  }
+
+  const selectedPlayerIdsRes = z
+    .array(z.string().min(1))
+    .safeParse(record.selectedPlayerIds);
+  if (selectedPlayerIdsRes.success) {
+    recovered.selectedPlayerIds = deduplicateStrings(selectedPlayerIdsRes.data);
+    hasAnyValidField = true;
+  }
+
+  if (Array.isArray(record.overallRules)) {
+    const validRules: Array<z.output<typeof step1OverallRuleSchema>> = [];
+    for (const item of record.overallRules) {
+      const parsedItem = step1OverallRuleSchema.safeParse(item);
+      if (parsedItem.success) {
+        validRules.push(parsedItem.data);
+      }
+    }
+    if (validRules.length > 0 || record.overallRules.length === 0) {
+      recovered.overallRules = validRules;
+      hasAnyValidField = true;
+    }
+  }
+
+  if (Array.isArray(record.preAllocatedPlayers)) {
+    const validAllocations: Array<
+      z.output<typeof step1PreAllocatedPlayerSchema>
+    > = [];
+    for (const item of record.preAllocatedPlayers) {
+      const parsedItem = step1PreAllocatedPlayerSchema.safeParse(item);
+      if (parsedItem.success) {
+        validAllocations.push(parsedItem.data);
+      }
+    }
+    if (
+      validAllocations.length > 0 ||
+      record.preAllocatedPlayers.length === 0
+    ) {
+      recovered.preAllocatedPlayers = validAllocations;
+      hasAnyValidField = true;
+    }
+  }
+
+  return hasAnyValidField ? recovered : null;
+}
+
+export function sanitizeStep1SetupForStorage(
+  input: Step1SetupStorageInput,
+): Step1SetupStoragePayload {
+  const persistedOptStatus: "idle" | "completed" =
+    input.optStatus === "completed" ? "completed" : "idle";
+
+  return {
+    schemaVersion: input.schemaVersion ?? WIZARD_STORAGE_SCHEMA_VERSION,
+    optSnapshotId: input.optSnapshotId,
+    optStatus: persistedOptStatus,
+    optFileName: persistedOptStatus === "completed" ? input.optFileName : null,
+    positionCounts: { ...input.positionCounts },
+    selectedClubIds: deduplicateStrings(input.selectedClubIds),
+    selectedPlayerIds: deduplicateStrings(input.selectedPlayerIds),
+    overallRules: input.overallRules.map((rule) => ({
+      id: rule.id,
+      range: { min: rule.range.min, max: rule.range.max },
+      quantity: rule.quantity,
+    })),
+    preAllocatedPlayers: input.preAllocatedPlayers.map((item) => ({
+      ...item,
+      positions: [...item.positions],
+    })),
+  };
+}
+
+export function readStep1SetupStorage(): Step1SetupStoragePayload | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(WIZARD_STORAGE_KEYS.step1Setup);
+    if (!raw) return null;
+    return parseStep1SetupStorage(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+export function writeStep1SetupStorage(input: Step1SetupStorageInput): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const sanitized = sanitizeStep1SetupForStorage(input);
+    window.sessionStorage.setItem(
+      WIZARD_STORAGE_KEYS.step1Setup,
+      JSON.stringify(sanitized),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// =============================================================================
+// Passo 02 — Competições & Formatos (schema canônico compartilhado — T05-06)
+// =============================================================================
+
+export const step2TiebreakerCriterionSchema = z.object({
+  id: z.string().min(1),
+  title: z.string().default(""),
+  description: z.string().default(""),
+  enabled: z.boolean().optional(),
+});
+
+export const step2ScheduleSettingsSchema = z.object({
+  startTrigger: z
+    .enum(["date", "after_round", "after_competition", "manual"])
+    .default("manual"),
+  startDateTime: z.string().default(""),
+  startReferenceCompetitionId: z.string().default("none"),
+  startReferenceCompetitionIds: z.array(z.string()).optional(),
+  startAfterRound: z.number().int().default(1),
+  roundDateModel: z
+    .enum(["manual", "fixed", "recurrent", "none"])
+    .default("recurrent"),
+  roundDurationDays: z.number().int().min(1).default(7),
+  roundOpeningWeekday: z.string().default("mon"),
+  roundOpeningWeekdays: z.array(z.string()).optional(),
+  autoOpenNextRound: z.boolean().default(false),
+});
+
+export const step2LeagueStorageSchema = step2ScheduleSettingsSchema.extend({
+  id: z.string().min(1),
+  name: z.string().default(""),
+  acronym: z.string().default(""),
+  divisionLevel: z.number().int().min(1).default(1),
+  clubsCount: z.number().int().min(MIN_CLUBS_PER_LEAGUE).default(16),
+  clubIds: z.array(z.string()).optional(),
+  color: z.string().default("#9cff93"),
+  leagueFormat: z.enum(["points", "points_knockout"]).default("points"),
+  format: z.enum(["single", "round_trip"]).default("round_trip"),
+  playoffQualifiers: z.number().int().min(0).default(0),
+  playoffLegs: z.enum(["single_leg", "two_legs"]).default("two_legs"),
+  playoffFinalLegs: z.enum(["single_leg", "two_legs"]).default("two_legs"),
+  playoffTiebreak: z
+    .enum(["extra_time_penalties", "penalties_direct"])
+    .optional(),
+  playoffAwayGoalsRule: z.boolean().optional(),
+  playoffThirdPlaceMatch: z.boolean().optional(),
+  pointsWin: z.number().int().default(3),
+  pointsDraw: z.number().int().default(1),
+  pointsLoss: z.number().int().default(0),
+  calendarMode: z.enum(["auto", "manual"]).default("auto"),
+  alternateHomeAway: z.boolean().default(true),
+  tiebreakers: z.array(step2TiebreakerCriterionSchema).default([]),
+  promotionSlots: z.number().int().min(0).default(0),
+  promotionDestinationId: z.string().default("none"),
+  relegationSlots: z.number().int().min(0).default(0),
+  relegationDestinationId: z.string().default("none"),
+  promotionPlayoffSlots: z.number().int().min(0).default(0).optional(),
+  promotionPlayoffTarget: z.string().default("none").optional(),
+  relegationPlayoffSlots: z.number().int().min(0).default(0).optional(),
+});
+
+export const step2CupQualificationRuleSchema = z.object({
+  id: z.string().min(1),
+  sourceType: z.enum([
+    "league_positions",
+    "league_all",
+    "cup_champion",
+    "all_federation",
+    "manual_invite",
+  ]),
+  sourceCompetitionId: z.string().default("none"),
+  positionFrom: z.number().int().min(1).default(1),
+  slotsCount: z.number().int().min(1).default(1),
+  entryStage: z.enum(["initial", "knockout_bye"]).default("initial"),
+});
+
+export const step2CupStorageSchema = step2ScheduleSettingsSchema.extend({
+  id: z.string().min(1),
+  name: z.string().default(""),
+  acronym: z.string().default(""),
+  category: z
+    .enum(["main", "secondary", "supercup", "special"])
+    .default("main"),
+  color: z.string().default("#00e3fd"),
+  totalSlots: z.number().int().min(MIN_CLUBS_PER_LEAGUE).default(16),
+  cupFormat: z
+    .enum(["knockout", "groups_knockout", "league_knockout"])
+    .default("knockout"),
+  groupsCount: z.number().int().min(1).default(4),
+  advancePerGroup: z.number().int().min(1).default(2),
+  groupStageMatchFormat: z.enum(["single", "round_trip"]).default("round_trip"),
+  leagueStageQualifiers: z.number().int().min(0).default(8),
+  pointsWin: z.number().int().default(3),
+  pointsDraw: z.number().int().default(1),
+  pointsLoss: z.number().int().default(0),
+  knockoutLegs: z.enum(["single_leg", "two_legs"]).default("two_legs"),
+  finalLegs: z.enum(["single_leg", "two_legs"]).default("single_leg"),
+  knockoutTiebreak: z
+    .enum(["extra_time_penalties", "penalties_direct"])
+    .default("extra_time_penalties"),
+  awayGoalsRule: z.boolean().default(false),
+  seedingMode: z
+    .enum(["random", "seeded_ranking", "fixed_bracket"])
+    .default("seeded_ranking"),
+  thirdPlaceMatch: z.boolean().default(false),
+  missingOriginContingency: z.enum(["SKIP", "MANUAL", "RANDOM"]).optional(),
+  tiebreakers: z.array(step2TiebreakerCriterionSchema).default([]),
+  qualificationRules: z.array(step2CupQualificationRuleSchema).default([]),
+});
+
+export const step2CompetitionsStorageSchema = z.object({
+  schemaVersion: z
+    .number()
+    .int()
+    .min(1)
+    .default(WIZARD_STORAGE_SCHEMA_VERSION),
+  timezone: z.string().min(1).optional(),
+  hasManualDivisionsCustomization: z.boolean().optional(),
+  leagues: z.array(step2LeagueStorageSchema).min(1),
+  cups: z.array(step2CupStorageSchema).default([]),
+});
+
+export type Step2CompetitionsStoragePayload = z.output<
+  typeof step2CompetitionsStorageSchema
+>;
+
+// =============================================================================
+// Passo 03 — Orçamento & Premiações (schema canônico compartilhado — T05-06)
+// =============================================================================
+
+export const step3MatchBonusOverrideSchema = z.object({
+  mode: z.enum(["inherit", "custom", "disabled"]),
+  winBonusEnabled: z.boolean(),
+  winBonusAmount: z.number().int().min(0),
+  drawBonusEnabled: z.boolean(),
+  drawBonusAmount: z.number().int().min(0),
+  goalScoredBonusEnabled: z.boolean(),
+  goalScoredBonusAmount: z.number().int().min(0),
+  cleanSheetBonusEnabled: z.boolean(),
+  cleanSheetBonusAmount: z.number().int().min(0),
+  lossPenaltyEnabled: z.boolean(),
+  lossPenaltyAmount: z.number().int().min(0),
+});
+
+export const step3CupPrizeSchema = z.object({
+  enabled: z.boolean(),
+  championAmount: z.number().int().min(0),
+  runnerUpAmount: z.number().int().min(0).nullable(),
+  semifinalistAmount: z.number().int().min(0).nullable(),
+});
+
+export const step3FinancesStorageSchema = z.object({
+  schemaVersion: z
+    .number()
+    .int()
+    .min(1)
+    .default(WIZARD_STORAGE_SCHEMA_VERSION),
+  config: z
+    .object({
+      budgetMode: z
+        .enum(["platform_default", "single_value", "by_division", "by_club"])
+        .optional(),
+      singleBudget: z.number().int().min(0).optional(),
+      divisionBudgets: z.record(z.string(), z.number().int().min(0)).optional(),
+      clubBudgets: z.record(z.string(), z.number().int().min(0)).optional(),
+      currencyPreset: z
+        .enum(["EUR", "BRL", "USD", "GBP", "LC", "CUSTOM"])
+        .optional(),
+      currencySymbol: z.string().max(10).optional(),
+      seasonRolloverMode: z
+        .enum(["accumulate", "reset"])
+        .transform((): "accumulate" => "accumulate")
+        .optional(),
+      seasonInjection: z.number().int().min(0).nullable().optional(),
+      balanceCap: z.number().int().min(0).nullable().optional(),
+      divisionMovementAdjustmentEnabled: z.boolean().optional(),
+      promotionBonus: z.number().int().min(0).optional(),
+      relegationPenalty: z.number().int().min(0).optional(),
+      reserveBalanceOnBid: z.boolean().optional(),
+      negativeBalanceMode: z.enum(["block", "allow_up_to_limit"]).optional(),
+      negativeBalanceLimit: z.number().int().min(0).optional(),
+      salariesEnabled: z.boolean().optional(),
+      ovrSalaryTiers: z
+        .array(
+          z.object({
+            id: z.string().min(1),
+            minOverall: z.number().int().min(MIN_OVR).max(MAX_OVR),
+            maxOverall: z.number().int().min(MIN_OVR).max(MAX_OVR),
+            salaryPerRound: z.number().int().min(0),
+          }),
+        )
+        .optional(),
+      salaryBillingCycle: z
+        .enum(["per_closed_round", "season_upfront"])
+        .transform((): "per_closed_round" => "per_closed_round")
+        .optional(),
+      loanSalaryPayer: z.enum(["receiving_club", "origin_club"]).optional(),
+      salaryCapEnabled: z.boolean().optional(),
+      salaryCapAmount: z.number().int().min(0).optional(),
+      salaryCapExceedAction: z
+        .enum(["block_signings", "fine", "points_deduction"])
+        .optional(),
+      salaryCapFineAmount: z.number().int().min(0).optional(),
+      salaryCapPointsDeduction: z.number().int().min(1).max(30).optional(),
+      winBonusEnabled: z.boolean().optional(),
+      winBonusAmount: z.number().int().min(0).optional(),
+      drawBonusEnabled: z.boolean().optional(),
+      drawBonusAmount: z.number().int().min(0).optional(),
+      goalScoredBonusEnabled: z.boolean().optional(),
+      goalScoredBonusAmount: z.number().int().min(0).optional(),
+      cleanSheetBonusEnabled: z.boolean().optional(),
+      cleanSheetBonusAmount: z.number().int().min(0).optional(),
+      lossPenaltyEnabled: z.boolean().optional(),
+      lossPenaltyAmount: z.number().int().min(0).optional(),
+      matchBonusAppliesTo: z
+        .object({
+          leagues: z.boolean(),
+          cups: z.boolean(),
+        })
+        .optional(),
+      matchBonusOverridesByCompetition: z
+        .record(z.string(), step3MatchBonusOverrideSchema)
+        .optional(),
+      positionPrizesEnabled: z.boolean().optional(),
+      positionPrizesByDivision: z
+        .record(
+          z.string(),
+          z.array(
+            z.object({
+              id: z.string().min(1),
+              positionFrom: z.number().int(),
+              positionTo: z.number().int(),
+              amount: z.number().int().min(0),
+            }),
+          ),
+        )
+        .optional(),
+      cupPrizesEnabled: z.boolean().optional(),
+      cupPrizesByCup: z.record(z.string(), step3CupPrizeSchema).optional(),
+      topScorerPrizeEnabled: z.boolean().optional(),
+      topScorerPrizeAmount: z.number().int().min(0).optional(),
+      bestGoalkeeperPrizeEnabled: z.boolean().optional(),
+      bestGoalkeeperPrizeAmount: z.number().int().min(0).optional(),
+      fairPlayPrizeEnabled: z.boolean().optional(),
+      fairPlayPrizeAmount: z.number().int().min(0).optional(),
+      assistLeaderPrizeEnabled: z.boolean().optional(),
+      assistLeaderPrizeAmount: z.number().int().min(0).optional(),
+      motmLeaderPrizeEnabled: z.boolean().optional(),
+      motmLeaderPrizeAmount: z.number().int().min(0).optional(),
+      highestAvgRatingPrizeEnabled: z.boolean().optional(),
+      highestAvgRatingPrizeAmount: z.number().int().min(0).optional(),
+      prizePayoutTiming: z
+        .enum(["on_competition_end", "on_season_close"])
+        .optional(),
+      balanceVisibility: z.enum(["public", "club_and_admins"]).optional(),
+      manualAdminAdjustmentEnabled: z.boolean().optional(),
+      marketPurchaseTaxEnabled: z.boolean().optional(),
+      marketPurchaseTaxPct: z.number().int().min(0).max(50).optional(),
+      playerReleaseRefundMode: z.enum(["none", "percentage"]).optional(),
+      playerReleaseRefundPct: z.number().int().min(0).max(100).optional(),
+      ovrReferenceValueEnabled: z.boolean().optional(),
+      ovrReferenceValueTiers: z
+        .array(
+          z.object({
+            id: z.string().min(1),
+            minOverall: z.number().int().min(MIN_OVR).max(MAX_OVR),
+            maxOverall: z.number().int().min(MIN_OVR).max(MAX_OVR),
+            referenceValue: z.number().int().min(0),
+          }),
+        )
+        .optional(),
+      fixedRoundRevenueEnabled: z.boolean().optional(),
+      fixedRoundRevenueAmount: z.number().int().min(0).optional(),
+      negativeBalanceRoundFineEnabled: z.boolean().optional(),
+      negativeBalanceRoundFineAmount: z.number().int().min(0).optional(),
+    })
+    .optional(),
+});
+
+export type Step3FinancesStoragePayload = z.output<
+  typeof step3FinancesStorageSchema
+>;
+
+// =============================================================================
+// Passo 04 — Operação & Mercado (schema canônico compartilhado — T05-06)
+// =============================================================================
+
+export const step4TransferWindowItemSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().default(""),
+  openType: z.enum(["date", "competition_round", "manual"]),
+  openDateTime: z.string().default(""),
+  openCompetitionId: z.string().default("none"),
+  openRound: z.number().int().min(1).default(1),
+  closeType: z.enum(["date", "competition_round", "manual"]),
+  closeDateTime: z.string().default(""),
+  closeCompetitionId: z.string().default("none"),
+  closeRound: z.number().int().min(1).default(1),
+});
+
+export const step4MarketStorageSchema = z.object({
+  schemaVersion: z
+    .number()
+    .int()
+    .min(1)
+    .default(WIZARD_STORAGE_SCHEMA_VERSION),
+  loansEnabled: z.boolean().optional(),
+  config: z
+    .object({
+      registerMode: z.enum(["any", "winner", "admin"]).optional(),
+      autoConfirmMatchingScore: z.boolean().optional(),
+      resultDetailLevel: z
+        .enum([
+          "score_only",
+          "score_and_scorers",
+          "score_goals_assists",
+          "full_with_cards",
+        ])
+        .transform(
+          (value): "score_only" | "score_and_scorers" | "full_with_cards" =>
+            value === "score_goals_assists" ? "score_and_scorers" : value,
+        )
+        .optional(),
+      playerRatingsMode: z.enum(["off", "optional", "required"]).optional(),
+      technicalStatsEnabled: z.boolean().optional(),
+      requireScoreScreenshot: z.boolean().optional(),
+      approvalMode: z
+        .enum(["manual", "auto_timed", "auto_immediate"])
+        .transform((value): "manual" | "auto_timed" =>
+          value === "auto_immediate" ? "auto_timed" : value,
+        )
+        .optional(),
+      autoApprovalHours: z.number().int().optional(),
+      conflictResolver: z
+        .enum(["admin", "admin_or_commissioner", "admin_or_moderator"])
+        .transform((value): "admin" | "admin_or_commissioner" =>
+          value === "admin_or_moderator" ? "admin_or_commissioner" : value,
+        )
+        .optional(),
+      postRoundGraceHours: z.number().int().optional(),
+      expireAction: z
+        .enum(["notify_admin", "auto_wo", "extend_once", "mark_not_played"])
+        .optional(),
+      expireExtendHours: z.number().int().optional(),
+      earlyWarningEnabled: z.boolean().optional(),
+      earlyWarningHours: z.number().int().optional(),
+      woDefaultWinnerGoals: z.number().int().optional(),
+      woFineEnabled: z.boolean().optional(),
+      woFineAmount: z.number().int().optional(),
+      woSeasonLimitEnabled: z.boolean().optional(),
+      woSeasonLimitCount: z.number().int().optional(),
+      cardCountScope: z
+        .enum(["per_competition", "federation_wide"])
+        .optional(),
+      yellowCardSuspensionEnabled: z.boolean().optional(),
+      yellowCardsThreshold: z.number().int().optional(),
+      yellowCardResetMode: z
+        .enum(["never", "each_knockout_phase", "every_x_rounds"])
+        .optional(),
+      yellowCardResetRounds: z.number().int().optional(),
+      redCardSuspensionEnabled: z.boolean().optional(),
+      redCardSuspensionMatches: z.number().int().optional(),
+      trainingEnabled: z.boolean().optional(),
+      trainingProgressBy: z
+        .enum(["closed_round", "calendar_week"])
+        .optional(),
+      trainingAllowStats: z.boolean().optional(),
+      trainingAllowSpecialSkills: z.boolean().optional(),
+      trainingAllowPositions: z.boolean().optional(),
+      trainingDurationMultiplier: z.enum(["0.5", "1", "2"]).optional(),
+      trainingClubSlotLimit: z.number().int().min(1).max(32).nullable().optional(),
+      maxAttributeCap: z.number().int().min(85).max(99).optional(),
+      auctionOpenerRole: z
+        .enum([
+          "admin_only",
+          "members_with_approval",
+          "members_without_approval",
+        ])
+        .optional(),
+      directProposalsEnabled: z.boolean().optional(),
+      directProposalApprovalMode: z
+        .enum([
+          "admin_after_accept",
+          "admin_or_moderator_after_accept",
+          "auto_on_accept",
+        ])
+        .optional(),
+      directProposalResponseHours: z.number().int().optional(),
+      allowCounterProposals: z.boolean().optional(),
+      allowPlayerSwaps: z.boolean().optional(),
+      minTransferPriceMode: z
+        .enum(["none", "fixed_amount", "ovr_reference_pct"])
+        .optional(),
+      minTransferPriceFixedAmount: z.number().int().optional(),
+      minTransferPriceOvrPct: z.number().int().optional(),
+      windowRegime: z
+        .enum(["always_open", "fixed_windows", "closed"])
+        .optional(),
+      transferWindows: z.array(step4TransferWindowItemSchema).optional(),
+      windowTransferLimitsEnabled: z.boolean().optional(),
+      maxIncomingPerWindow: z.number().int().min(0).max(32).optional(),
+      maxOutgoingPerWindow: z.number().int().min(0).max(32).optional(),
+      auctionDefaultDurationHours: z.number().int().optional(),
+      auctionMinIncrementMode: z
+        .enum(["fixed_amount", "percentage"])
+        .optional(),
+      auctionMinIncrementFixedAmount: z.number().int().optional(),
+      auctionMinIncrementPct: z.number().int().optional(),
+      auctionHiddenReserveEnabled: z.boolean().optional(),
+      auctionAntiSnipingEnabled: z.boolean().optional(),
+      auctionAntiSnipingWindowMinutes: z.number().int().optional(),
+      auctionAntiSnipingExtensionMinutes: z.number().int().optional(),
+      loansEnabled: z.boolean().optional(),
+      loanMaxDurationRounds: z.number().int().optional(),
+      loanOriginCanRecall: z.boolean().optional(),
+    })
+    .optional(),
+});
+
+export type Step4MarketStoragePayload = z.output<
+  typeof step4MarketStorageSchema
+>;
+
+// =============================================================================
+// Passo 05 — Sorteio do Draft (schema canônico preservando engineVersion e rosterSnapshot)
+// =============================================================================
+
+export const step5DraftStorageSchema = z.object({
+  schemaVersion: z
+    .number()
+    .int()
+    .min(1)
+    .default(WIZARD_STORAGE_SCHEMA_VERSION),
+  engineVersion: z.string().optional(),
+  lockedFingerprint: z.string().nullable().optional(),
+  isDrawLocked: z.boolean().optional(),
+  hasExecutedDraw: z.boolean().optional(),
+  rosterSnapshot: z.unknown().nullable().optional(),
+  config: z
+    .object({
+      configVersion: z.number().int().min(1).optional(),
+      draftMode: z
+        .enum(["balanced_auto", "snake", "position_snake", "opening_auction"])
+        .optional(),
+      executionTiming: z.enum(["pre_deploy", "post_deploy"]).optional(),
+      allowPostDeployReroll: z.boolean().optional(),
+      maxPostDeployRerolls: z.number().int().min(0).max(10).optional(),
+      balanceOvrEnabled: z.boolean().optional(),
+      maxOvrSpreadTenths: z.number().int().min(5).max(50).optional(),
+      clubOrderMode: z.enum(["random_seed", "manual", "by_division"]).optional(),
+      divisionPriority: z.enum(["lower_first", "top_first"]).optional(),
+      manualClubOrder: z.array(z.string()).optional(),
+      surplusPolicy: z
+        .enum(["free_agents", "admin_pool", "auction_pool", "excluded"])
+        .transform((value): "free_agents" | "admin_pool" =>
+          value === "free_agents" ? "free_agents" : "admin_pool",
+        )
+        .optional(),
+      seed: z.string().max(40).optional(),
+      pickTimerSeconds: z.number().int().min(30).max(600).optional(),
+      timeoutPolicy: z
+        .enum(["auto_pick_best_fit", "auto_pick_random_fit", "skip_turn"])
+        .transform((value): "auto_pick_best_fit" | "auto_pick_random_fit" =>
+          value === "auto_pick_random_fit"
+            ? "auto_pick_random_fit"
+            : "auto_pick_best_fit",
+        )
+        .optional(),
+      openingBidByOvrReference: z.boolean().optional(),
+      openingBidMode: z.enum(["fixed", "ovr_reference_pct"]).optional(),
+      fixedOpeningBid: z.number().int().min(1).optional(),
+      openingBidOvrPercent: z.number().int().min(10).max(100).optional(),
+      minBidIncrement: z.number().int().min(1).optional(),
+      auctionLotTimerSeconds: z.number().int().min(10).max(300).optional(),
+      auctionAntiSnipingWindowSec: z.number().int().min(0).max(120).optional(),
+      auctionAntiSnipingExtensionSec: z.number().int().min(0).max(120).optional(),
+    })
+    .optional(),
+});
+
+export type Step5DraftStoragePayload = z.output<typeof step5DraftStorageSchema>;
+
+// =============================================================================
+// Passo 06 — Revisão & Deploy (schema canônico compartilhado — T05-06)
+// =============================================================================
+
+export const step6ClubAssignmentPolicySchema = z.object({
+  mode: z.enum(["self_pick", "admin_assign", "club_draw"]).optional(),
+  drawMode: z
+    .enum(["random_all", "top_down_divisions", "division_pots"])
+    .optional(),
+  allowPreferenceList: z.boolean().optional(),
+  hidePreDrawnRoster: z.boolean().optional(),
+  respectDivisionsOnDraw: z.boolean().optional(),
+  allowWaitlistWhenFull: z.boolean().optional(),
+  allowSpectatorOrAdminWithoutClub: z.boolean().optional(),
+});
+
+export const step6ReviewStorageSchema = z.object({
+  schemaVersion: z
+    .number()
+    .int()
+    .min(1)
+    .default(WIZARD_STORAGE_SCHEMA_VERSION),
+  federationName: z.string().max(80).optional(),
+  slug: z.string().max(68).optional(),
+  slugTouched: z.boolean().optional(),
+  seasonName: z.string().max(70).optional(),
+  patchLabel: z.string().max(68).optional(),
+  connectionType: z.string().max(60).nullable().optional(),
+  description: z.string().max(320).optional(),
+  visibility: z.enum(["public", "request", "private"]).optional(),
+  launchMode: z
+    .enum(["open_registrations", "draft_only", "active_season"])
+    .transform((value): "open_registrations" | "active_season" =>
+      value === "draft_only" ? "open_registrations" : value,
+    )
+    .optional(),
+  clubAssignment: step6ClubAssignmentPolicySchema.optional(),
+});
+
+export type Step6ReviewStoragePayload = z.output<
+  typeof step6ReviewStorageSchema
+>;
+
+// =============================================================================
+// Status reativo de validação por etapa (consumido por WizardStepHeader — T04-07)
+// =============================================================================
+
+export const wizardStepStatusEntrySchema = z.object({
+  isValid: z.boolean(),
+  blockingErrorsCount: z.number().int().min(0),
+  warningsCount: z.number().int().min(0).default(0),
+  updatedAt: z.number().int().min(0).optional(),
+});
+
+export const wizardStepStatusMapSchema = z.record(
+  z.string(),
+  wizardStepStatusEntrySchema,
+);
+
+export type WizardStepStatusEntry = z.output<typeof wizardStepStatusEntrySchema>;
+export type WizardStepStatusMap = Record<string, WizardStepStatusEntry>;
+
+export function readWizardStepStatuses(): WizardStepStatusMap {
+  if (typeof window === "undefined") return {};
+  try {
+    const raw = window.sessionStorage.getItem(WIZARD_STORAGE_KEYS.stepStatuses);
+    if (!raw) return {};
+    const parsed = wizardStepStatusMapSchema.safeParse(JSON.parse(raw));
+    return parsed.success ? parsed.data : {};
+  } catch {
+    return {};
+  }
+}
+
+export function publishWizardStepStatus(
+  stepId: number,
+  status: Omit<WizardStepStatusEntry, "updatedAt">,
+): void {
+  if (typeof window === "undefined") return;
+  try {
+    const current = readWizardStepStatuses();
+    const key = String(stepId);
+    const prev = current[key];
+    if (
+      prev &&
+      prev.isValid === status.isValid &&
+      prev.blockingErrorsCount === status.blockingErrorsCount &&
+      prev.warningsCount === status.warningsCount
+    ) {
+      return;
+    }
+
+    const next: WizardStepStatusMap = {
+      ...current,
+      [key]: {
+        isValid: status.isValid,
+        blockingErrorsCount: Math.max(0, status.blockingErrorsCount),
+        warningsCount: Math.max(0, status.warningsCount),
+        updatedAt: Date.now(),
+      },
+    };
+    window.sessionStorage.setItem(
+      WIZARD_STORAGE_KEYS.stepStatuses,
+      JSON.stringify(next),
+    );
+    window.dispatchEvent(new CustomEvent(WIZARD_STEP_STATUS_EVENT));
+  } catch {
+    // Ignora indisponibilidade de sessionStorage
+  }
+}

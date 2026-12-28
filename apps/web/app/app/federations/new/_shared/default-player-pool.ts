@@ -1,8 +1,8 @@
-import { resolvePes6PositionCategory } from "@repo/contracts";
+import { MAX_OVR, MIN_OVR, resolvePes6PositionCategory } from "@repo/contracts";
 import type { PositionCategory } from "../../../../../types/players";
 
-export const DEFAULT_INITIAL_CLUBS_COUNT = 6;
-const LARGE_OPT_CATALOG_THRESHOLD = 300;
+// Regra: A04-05 (Decisão #3) — padrão inicial de 16 clubes no Passo 01 (mínimo editável = 2)
+export const DEFAULT_INITIAL_CLUBS_COUNT = 16;
 
 interface DefaultPoolCandidate {
   id: string;
@@ -10,6 +10,11 @@ interface DefaultPoolCandidate {
   overall: number;
 }
 
+/**
+ * Cotas de seleção inicial calibradas para cobrir confortavelmente o padrão de
+ * 16 clubes × 20 atletas (320 vagas = 32 GK, 96 DEF, 128 MID, 64 FWD) + 40 extras
+ * para leilão/mercado (`>= 20` recomendado) alinhadas às faixas `1..99` (`SQD-OVR-01`, `A04-03`, `A04-05`).
+ */
 const DEFAULT_TIER_QUOTAS: ReadonlyArray<{
   min: number;
   max: number;
@@ -17,34 +22,34 @@ const DEFAULT_TIER_QUOTAS: ReadonlyArray<{
 }> = [
   {
     min: 90,
-    max: 99,
-    byCategory: { GK: 4, DEF: 6, MID: 8, FWD: 6 },
-  },
-  {
-    min: 85,
-    max: 89,
-    byCategory: { GK: 6, DEF: 14, MID: 18, FWD: 10 },
+    max: MAX_OVR,
+    byCategory: { GK: 4, DEF: 10, MID: 14, FWD: 12 }, // 40 (mín. 32)
   },
   {
     min: 80,
-    max: 84,
-    byCategory: { GK: 6, DEF: 18, MID: 24, FWD: 12 },
+    max: 89,
+    byCategory: { GK: 12, DEF: 38, MID: 48, FWD: 24 }, // 122 (mín. 96)
   },
   {
-    min: 70,
+    min: 75,
     max: 79,
-    byCategory: { GK: 8, DEF: 22, MID: 26, FWD: 12 },
+    byCategory: { GK: 10, DEF: 32, MID: 42, FWD: 20 }, // 104 (mín. 64)
+  },
+  {
+    min: MIN_OVR,
+    max: 74,
+    byCategory: { GK: 10, DEF: 28, MID: 40, FWD: 16 }, // 94 (mín. 64)
   },
 ];
 
-const TARGET_TOTAL_BY_CATEGORY: Readonly<Record<PositionCategory, number>> = {
-  GK: 24,
-  DEF: 60,
-  MID: 76,
-  FWD: 40,
+export const TARGET_TOTAL_BY_CATEGORY: Readonly<Record<PositionCategory, number>> = {
+  GK: 36,
+  DEF: 108,
+  MID: 144,
+  FWD: 72,
 };
 
-const TARGET_LARGE_POOL_SIZE =
+export const TARGET_LARGE_POOL_SIZE =
   TARGET_TOTAL_BY_CATEGORY.GK +
   TARGET_TOTAL_BY_CATEGORY.DEF +
   TARGET_TOTAL_BY_CATEGORY.MID +
@@ -62,17 +67,17 @@ export function selectDefaultCatalogClubIds(
 
 /**
  * Seleciona uma fatia inicial balanceada e determinística de jogadores a partir
- * de um catálogo OPT completo na faixa integral `1..99` (`SQD-OVR-01`, Premissa #10, `A03-11`).
- * Preenche primeiro as faixas superiores (`70..99`) e completa automaticamente
- * com os melhores OVRs disponíveis por categoria (`GK/DEF/MID/FWD`) mesmo quando
- * o patch possuir atletas abaixo de 70 OVR.
+ * de um catálogo OPT completo na faixa integral `1..99` (`SQD-OVR-01`, Premissa #10, `A03-11`, `A04-05`).
+ * Em catálogos compactos (`<= TARGET_LARGE_POOL_SIZE`), seleciona toda a base disponível;
+ * em catálogos grandes, preenche as faixas de OVR e completa automaticamente por setor
+ * (`GK/DEF/MID/FWD`) na faixa integral `1..99`.
  */
 export function selectDefaultCatalogPlayerIds<T extends DefaultPoolCandidate>(
   allPlayers: readonly T[],
 ): string[] {
   if (allPlayers.length === 0) return [];
 
-  if (allPlayers.length <= LARGE_OPT_CATALOG_THRESHOLD) {
+  if (allPlayers.length <= TARGET_LARGE_POOL_SIZE) {
     return allPlayers.map((player) => player.id);
   }
 
