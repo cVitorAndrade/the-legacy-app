@@ -22,7 +22,7 @@ describe('Federation, FederationMember & FederationInvite Entities', () => {
         name: '  Liga Legacy PES 6  ',
         slug: 'LIGA-LEGACY-PES-6',
         visibility: 'public',
-        status: deriveFederationStatus('public', 'open_registrations'),
+        status: deriveFederationStatus('public'),
         clubAssignmentMode: 'self_pick',
         clubAssignmentPolicy: DEFAULT_POLICY,
       },
@@ -39,14 +39,14 @@ describe('Federation, FederationMember & FederationInvite Entities', () => {
       name: 'Liga Privada',
       slug: 'liga-privada',
       visibility: 'private',
-      status: deriveFederationStatus('private', 'open_registrations'),
+      status: deriveFederationStatus('private'),
       clubAssignmentMode: 'club_draw',
       clubAssignmentPolicy: { ...DEFAULT_POLICY, mode: 'club_draw' },
     });
     expect(priv.isPublic).toBe(false);
     expect(priv.status).toBe('closed');
-    expect(deriveFederationStatus('public', 'open_registrations')).toBe('open');
-    expect(deriveFederationStatus('request', 'active_season')).toBe('request');
+    expect(deriveFederationStatus('public')).toBe('open');
+    expect(deriveFederationStatus('request')).toBe('request');
 
     expect(
       () =>

@@ -18,7 +18,6 @@ import {
   CLUB_BINDING_ORIGINS,
   ClubBindingOrigin,
 } from 'src/shared/domain/enums/club-binding-origin.enum';
-import { FederationLaunchMode } from 'src/shared/domain/enums/federation-launch-mode.enum';
 
 export {
   CLUB_ASSIGNMENT_MODES,
@@ -52,11 +51,9 @@ export interface ClubAssignmentPolicy {
   drawMode?: ClubDrawMode;
 }
 
-// Regra: FED-CAD-01 / T05-09 — status canônicos: open | request | closed (sem 'pending' órfão)
+// Regra: FED-CAD-01 / T05-09 — status canônicos: open | request | closed (sem 'pending' órfão nem draft_only)
 export function deriveFederationStatus(
   visibility: FederationVisibility,
-  // eslint-disable-next-line @typescript-eslint/no-unused-vars -- parâmetro preservado até remoção de draft_only no Bloco 3B
-  _launchMode: FederationLaunchMode,
 ): FederationStatus {
   if (visibility === 'private') {
     return 'closed';

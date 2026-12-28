@@ -1,16 +1,19 @@
-import { Season as PrismaSeason } from '@repo/database';
+import { Prisma, Season as PrismaSeason } from '@repo/database';
 import { SeasonConflictError } from 'src/modules/season/application/errors/season-conflict.error';
 import { Season } from 'src/modules/season/domain/entities/season.entity';
+import { DomainError } from 'src/shared/domain/errors/domain.error';
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
 import { PrismaSeasonRepository } from './prisma-season.repository';
 
 describe('PrismaSeasonRepository', () => {
   const createMock = jest.fn();
+  const updateManyMock = jest.fn();
   const findManyMock = jest.fn();
 
   const prismaService = {
     season: {
       create: createMock,
+      updateMany: updateManyMock,
       findMany: findManyMock,
     },
   } as unknown as PrismaService;
@@ -101,5 +104,48 @@ describe('PrismaSeasonRepository', () => {
     await expect(repository.create(season)).rejects.toBeInstanceOf(
       SeasonConflictError,
     );
+  });
+
+  it('PLT-TEN-01 / A11-05: updateConfigs filtra por (id, federationId), aplica Prisma.DbNull e falha quando count !== 1', async () => {
+    updateManyMock.mockResolvedValueOnce({ count: 1 });
+    await repository.updateConfigs({
+      id: 'season-1',
+      federationId: 'fed-1',
+      setupConfig: { selectedClubIds: ['club-1'] },
+      financesConfig: { salariesEnabled: true },
+      operationsConfig: { windowRegime: 'always_open' },
+      draftConfig: { isDrawLocked: true },
+      manifestSnapshot: null,
+      manifestFingerprint: 'a'.repeat(64),
+      updatedAt: now,
+    });
+
+    expect(updateManyMock).toHaveBeenCalledTimes(1);
+    const updateCall = (
+      updateManyMock.mock.calls[0] as [
+        {
+          where: { id: string; federationId: string };
+          data: { manifestSnapshot: unknown; manifestFingerprint: string };
+        },
+      ]
+    )[0];
+    expect(updateCall.where).toEqual({ id: 'season-1', federationId: 'fed-1' });
+    expect(updateCall.data.manifestSnapshot).toBe(Prisma.DbNull);
+    expect(updateCall.data.manifestFingerprint).toBe('a'.repeat(64));
+
+    updateManyMock.mockResolvedValueOnce({ count: 0 });
+    await expect(
+      repository.updateConfigs({
+        id: 'season-1',
+        federationId: 'other-fed',
+        setupConfig: {},
+        financesConfig: {},
+        operationsConfig: {},
+        draftConfig: {},
+        manifestSnapshot: { manifestVersion: 2 },
+        manifestFingerprint: null,
+        updatedAt: now,
+      }),
+    ).rejects.toBeInstanceOf(DomainError);
   });
 });

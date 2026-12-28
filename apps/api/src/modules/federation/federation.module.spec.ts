@@ -31,12 +31,14 @@ import {
 import { ClubChangeRequestRepository } from './domain/repositories/club-change-request.repository';
 import { ClubDrawSessionRepository } from './domain/repositories/club-draw-session.repository';
 import { ClubPreferenceRequestRepository } from './domain/repositories/club-preference-request.repository';
+import { DeployIdempotencyRepository } from './domain/repositories/deploy-idempotency.repository';
 import { FederationJoinRequestRepository } from './domain/repositories/federation-join-request.repository';
 import { FederationRepository } from './domain/repositories/federation.repository';
 import { FederationModule } from './federation.module';
 import { PrismaClubChangeRequestRepository } from './infrastructure/database/prisma/repositories/prisma-club-change-request.repository';
 import { PrismaClubDrawSessionRepository } from './infrastructure/database/prisma/repositories/prisma-club-draw-session.repository';
 import { PrismaClubPreferenceRequestRepository } from './infrastructure/database/prisma/repositories/prisma-club-preference-request.repository';
+import { PrismaDeployIdempotencyRepository } from './infrastructure/database/prisma/repositories/prisma-deploy-idempotency.repository';
 import { PrismaFederationJoinRequestRepository } from './infrastructure/database/prisma/repositories/prisma-federation-join-request.repository';
 import { PrismaFederationRepository } from './infrastructure/database/prisma/repositories/prisma-federation.repository';
 import {
@@ -92,6 +94,9 @@ describe('FederationModule', () => {
 
     expect(moduleRef.get(FederationRepository)).toBeInstanceOf(
       PrismaFederationRepository,
+    );
+    expect(moduleRef.get(DeployIdempotencyRepository)).toBeInstanceOf(
+      PrismaDeployIdempotencyRepository,
     );
     expect(moduleRef.get(DeployFederationUseCase)).toBeInstanceOf(
       DeployFederationUseCase,

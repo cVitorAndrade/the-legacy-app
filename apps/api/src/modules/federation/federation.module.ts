@@ -32,6 +32,7 @@ import {
 import { ClubChangeRequestRepository } from './domain/repositories/club-change-request.repository';
 import { ClubDrawSessionRepository } from './domain/repositories/club-draw-session.repository';
 import { ClubPreferenceRequestRepository } from './domain/repositories/club-preference-request.repository';
+import { DeployIdempotencyRepository } from './domain/repositories/deploy-idempotency.repository';
 import { FederationInviteRepository } from './domain/repositories/federation-invite.repository';
 import { FederationJoinRequestRepository } from './domain/repositories/federation-join-request.repository';
 import { FederationMemberRepository } from './domain/repositories/federation-member.repository';
@@ -39,6 +40,7 @@ import { FederationRepository } from './domain/repositories/federation.repositor
 import { PrismaClubChangeRequestRepository } from './infrastructure/database/prisma/repositories/prisma-club-change-request.repository';
 import { PrismaClubDrawSessionRepository } from './infrastructure/database/prisma/repositories/prisma-club-draw-session.repository';
 import { PrismaClubPreferenceRequestRepository } from './infrastructure/database/prisma/repositories/prisma-club-preference-request.repository';
+import { PrismaDeployIdempotencyRepository } from './infrastructure/database/prisma/repositories/prisma-deploy-idempotency.repository';
 import { PrismaFederationInviteRepository } from './infrastructure/database/prisma/repositories/prisma-federation-invite.repository';
 import { PrismaFederationJoinRequestRepository } from './infrastructure/database/prisma/repositories/prisma-federation-join-request.repository';
 import { PrismaFederationMemberRepository } from './infrastructure/database/prisma/repositories/prisma-federation-member.repository';
@@ -83,6 +85,10 @@ import { MeFederationsController } from './infrastructure/http/controllers/me-fe
       useClass: PrismaFederationInviteRepository,
     },
     {
+      provide: DeployIdempotencyRepository,
+      useClass: PrismaDeployIdempotencyRepository,
+    },
+    {
       provide: FederationJoinRequestRepository,
       useClass: PrismaFederationJoinRequestRepository,
     },
@@ -121,6 +127,7 @@ import { MeFederationsController } from './infrastructure/http/controllers/me-fe
     FederationRepository,
     FederationMemberRepository,
     FederationInviteRepository,
+    DeployIdempotencyRepository,
     FederationJoinRequestRepository,
     ClubPreferenceRequestRepository,
     ClubChangeRequestRepository,

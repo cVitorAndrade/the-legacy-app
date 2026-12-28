@@ -2,12 +2,14 @@ import {
   Body,
   Controller,
   Get,
+  Headers,
   HttpCode,
   HttpStatus,
   Ip,
   Post,
   Query,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { DeployFederationUseCase } from 'src/modules/federation/application/use-cases/deploy-federation/deploy-federation.use-case';
 import { GetFederationDashboardUseCase } from 'src/modules/federation/application/use-cases/get-federation-dashboard/get-federation-dashboard.use-case';
 import { ListPublicFederationsUseCase } from 'src/modules/federation/application/use-cases/list-public-federations/list-public-federations.use-case';
@@ -36,16 +38,20 @@ export class FederationController {
     return { federations };
   }
 
+  // Regra: A11-06, seguranca-de-aplicacao — rate limit dedicado + suporte a Idempotency-Key
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
   @Post('deploy')
   @HttpCode(HttpStatus.CREATED)
   async deploy(
     @Body() body: DeployFederationRequestDto,
     @CurrentUser() user: AuthenticatedUser,
     @Ip() ipAddress: string,
+    @Headers('idempotency-key') idempotencyKey?: string,
   ) {
     const receipt = await this.deployFederationUseCase.execute({
       ownerUserId: user.id,
       ipAddress,
+      idempotencyKey,
       identity: body.identity,
       clubAssignment: body.clubAssignment,
       setup: body.setup,
@@ -53,7 +59,7 @@ export class FederationController {
       finances: body.finances,
       operations: body.operations,
       draft: body.draft,
-      manifestFingerprint: body.manifestFingerprint,
+      manifestFingerprint: body.manifestFingerprint ?? null,
       manifestSnapshot: body.manifestSnapshot ?? null,
     });
 
