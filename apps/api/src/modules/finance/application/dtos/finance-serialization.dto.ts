@@ -117,6 +117,7 @@ export interface SerializedFederationFinancePolicyDto {
   woFineEnabled: boolean;
   woFineAmount: number;
   woFineLedgerCategory: typeof WO_FINE_LEDGER_CATEGORY;
+  loansEnabled: boolean;
   fixedRoundRevenueEnabled: boolean;
   fixedRoundRevenueAmount: number;
   marketPurchaseTaxEnabled: boolean;
@@ -436,6 +437,7 @@ export function serializeFinancePolicy(
     woFineEnabled: policy.woFineEnabled,
     woFineAmount: bigIntToSafeMonetaryNumber(policy.woFineAmount),
     woFineLedgerCategory: policy.woFineLedgerCategory,
+    loansEnabled: policy.loansEnabled,
     fixedRoundRevenueEnabled: policy.fixedRoundRevenueEnabled,
     fixedRoundRevenueAmount: bigIntToSafeMonetaryNumber(
       policy.fixedRoundRevenueAmount,

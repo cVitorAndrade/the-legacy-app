@@ -1,4 +1,5 @@
 import { Suspense } from "react";
+import FederationFinancesLoading from "./loading";
 import { FinancesPageShell } from "./_components/finances-page-shell";
 
 interface FederationFinancesPageProps {
@@ -11,17 +12,7 @@ export default async function FederationFinancesPage({
   const { federationId } = await params;
 
   return (
-    <Suspense
-      fallback={
-        <div
-          aria-busy="true"
-          aria-label="Carregando Gestão Financeira"
-          className="flex flex-col gap-5 pb-10 pt-4"
-        >
-          <div className="h-44 rounded-2xl border border-border/60 bg-bento-card/80 motion-safe:animate-pulse" />
-        </div>
-      }
-    >
+    <Suspense fallback={<FederationFinancesLoading />}>
       <FinancesPageShell key={federationId} federationId={federationId} />
     </Suspense>
   );

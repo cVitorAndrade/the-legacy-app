@@ -1,3 +1,8 @@
+/**
+ * @deprecated Store legado em `sessionStorage` — não utilizado pela rota `/finances`
+ * (que opera 100% via API real). Mantido temporariamente apenas até a migração do
+ * Header HUD, Dashboard (`/app`) e protótipo `/market` nos Blocos `7B`/`7C` (`A15-09`).
+ */
 import z from "zod";
 import { WIZARD_STORAGE_KEYS } from "../../../new/_shared/wizard-steps";
 import { parseStep3FinancesStorage } from "../../../new/_shared/wizard-storage-schemas";

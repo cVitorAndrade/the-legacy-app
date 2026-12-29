@@ -25,6 +25,7 @@ import {
   formatLedgerTimestampBr,
   formatSignedFinanceCurrency,
   getLedgerCategoryMeta,
+  resolvePolicySalaryCapAmount,
   type CategoryBreakdownItem,
   type ClubFinanceState,
   type ClubPayrollSummary,
@@ -39,6 +40,7 @@ import {
 
 interface FinancesOverviewViewProps {
   financeState: ClubFinanceState;
+  recentEntries?: FinancialLedgerEntry[];
   policy: FederationFinancePolicy;
   balances: LedgerBalanceSummary;
   payroll: ClubPayrollSummary;
@@ -46,6 +48,7 @@ interface FinancesOverviewViewProps {
   categoryBreakdown: CategoryBreakdownItem[];
   healthAlerts: FinanceHealthAlert[];
   seasonProjection: SeasonProjectionResult | null;
+  federationTimezone: string;
   onSelectTab: (tab: FinanceViewTab) => void;
   onInspectEntry: (entryId: string) => void;
 }
@@ -85,9 +88,14 @@ function CashflowEvolutionChart({
     p.accountingBalance,
     p.availableBalance,
   ]);
-  const rawMin = Math.min(...allValues, negativeFloor < 0 ? negativeFloor : allValues[0]!);
+  const rawMin = Math.min(
+    ...allValues,
+    negativeFloor < 0 ? negativeFloor : allValues[0]!,
+  );
   const rawMax = Math.max(...allValues);
-  const span = Math.max(1_000_000, rawMax - rawMin);
+  // Regra: A15-13 — escala proporcional à magnitude real (evita achatar moedas de baixa escala como 0..10.000)
+  const magnitude = Math.max(Math.abs(rawMax), Math.abs(rawMin));
+  const span = Math.max(1, rawMax - rawMin, magnitude * 0.05);
   const minVal = rawMin - span * 0.12;
   const maxVal = rawMax + span * 0.12;
   const range = Math.max(1, maxVal - minVal);
@@ -134,19 +142,28 @@ function CashflowEvolutionChart({
         aria-live="polite"
         className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-border/75 bg-background/65 px-3.5 py-2.5 text-xs tabular-nums"
       >
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="rounded-sm border border-primary/40 bg-primary/12 px-2 py-0.5 font-heading text-[10px] font-black uppercase tracking-widest text-primary">
-            {activePoint.roundNumber === 0
-              ? "Abertura"
-              : `Rodada ${String(activePoint.roundNumber).padStart(2, "0")}`}
+            {activePoint.isOffRound
+              ? `${activePoint.label} (Avulso)`
+              : activePoint.roundNumber === 0
+                ? "Abertura"
+                : `Rodada ${String(activePoint.roundNumber).padStart(2, "0")}`}
           </span>
           <span className="font-heading text-sm font-black text-foreground">
             {formatFinanceCurrency(activePoint.accountingBalance, currencySymbol)}
           </span>
-          {activePoint.accountingBalance !== activePoint.availableBalance && (
+          {(activePoint.runningEscrow > 0 ||
+            activePoint.accountingBalance !== activePoint.availableBalance) && (
             <span className="font-mono text-[10px] text-quaternary">
               (Livre:{" "}
-              {formatFinanceCompact(activePoint.availableBalance, currencySymbol)}
+              {formatFinanceCompact(
+                activePoint.availableBalance,
+                currencySymbol,
+              )}
+              {activePoint.runningEscrow > 0
+                ? ` • Escrow: ${formatFinanceCompact(activePoint.runningEscrow, currencySymbol)}`
+                : ""}
               )
             </span>
           )}
@@ -165,7 +182,8 @@ function CashflowEvolutionChart({
               activePoint.netDelta >= 0 ? "text-secondary" : "text-tertiary",
             )}
           >
-            Líq. {formatSignedFinanceCurrency(activePoint.netDelta, currencySymbol)}
+            Líq.{" "}
+            {formatSignedFinanceCurrency(activePoint.netDelta, currencySymbol)}
           </span>
         </div>
       </div>
@@ -174,20 +192,18 @@ function CashflowEvolutionChart({
       <div className="overflow-x-auto scrollbar-thin">
         <svg
           viewBox={`0 0 ${width} ${height}`}
-          role="img"
-          aria-label={`Evolução do saldo contábil do clube da abertura até a rodada ${timeline[timeline.length - 1]?.roundNumber ?? 0}`}
+          role="group"
+          aria-label={`Evolução do saldo contábil do clube (${timeline[0]?.label ?? "Início"} até ${timeline[timeline.length - 1]?.label ?? "atual"})`}
           className="h-56 w-full min-w-[480px] select-none"
         >
           <defs>
-            <linearGradient
-              id={gradientId}
-              x1="0"
-              y1="0"
-              x2="0"
-              y2="1"
-            >
+            <linearGradient id={gradientId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="var(--primary)" stopOpacity="0.28" />
-              <stop offset="100%" stopColor="var(--primary)" stopOpacity="0.01" />
+              <stop
+                offset="100%"
+                stopColor="var(--primary)"
+                stopOpacity="0.01"
+              />
             </linearGradient>
           </defs>
 
@@ -276,7 +292,9 @@ function CashflowEvolutionChart({
               idx % 2 === 0;
 
             return (
-              <g key={pt.roundNumber}>
+              <g
+                key={`${pt.roundNumber}-${pt.isOffRound ? "off" : "r"}-${idx}`}
+              >
                 {focusedIndex === idx && (
                   <circle
                     cx={cx}
@@ -295,7 +313,6 @@ function CashflowEvolutionChart({
                   stroke="var(--primary)"
                   strokeWidth={isSelected ? 2 : 1.75}
                 />
-                {/* Alvo clicável/focável acessível com anel de foco visível */}
                 <circle
                   cx={cx}
                   cy={cy}
@@ -343,7 +360,10 @@ function CashflowEvolutionChart({
       {/* Legenda */}
       <div className="flex flex-wrap items-center gap-4 font-mono text-[10px] text-muted-foreground">
         <span className="inline-flex items-center gap-1.5">
-          <span className="h-0.5 w-4 rounded-full bg-primary" aria-hidden="true" />
+          <span
+            className="h-0.5 w-4 rounded-full bg-primary"
+            aria-hidden="true"
+          />
           <span>Saldo Contábil</span>
         </span>
         <span className="inline-flex items-center gap-1.5">
@@ -360,6 +380,7 @@ function CashflowEvolutionChart({
 
 export function FinancesOverviewView({
   financeState,
+  recentEntries: recentEntriesProp,
   policy,
   balances,
   payroll,
@@ -367,6 +388,7 @@ export function FinancesOverviewView({
   categoryBreakdown,
   healthAlerts,
   seasonProjection,
+  federationTimezone,
   onSelectTab,
   onInspectEntry,
 }: FinancesOverviewViewProps) {
@@ -375,13 +397,16 @@ export function FinancesOverviewView({
     0,
     policy.totalSeasonRounds - financeState.currentRoundNumber,
   );
-  const recentEntries: FinancialLedgerEntry[] = [...financeState.entries]
-    .reverse()
-    .slice(0, 6);
+  const recentEntries: FinancialLedgerEntry[] =
+    recentEntriesProp !== undefined
+      ? recentEntriesProp.slice(0, 6)
+      : [...financeState.entries].reverse().slice(0, 6);
 
-  const capScale = policy.salaryCapEnabled
-    ? Math.min(1, payroll.salaryCapUsagePercent / 100)
-    : 0;
+  const effectiveSalaryCap = resolvePolicySalaryCapAmount(policy);
+  const capScale =
+    effectiveSalaryCap !== null
+      ? Math.min(1, payroll.salaryCapUsagePercent / 100)
+      : 0;
 
   const maxCategoryMagnitude = Math.max(
     1,
@@ -393,11 +418,15 @@ export function FinancesOverviewView({
       ? -policy.negativeBalanceLimit
       : 0;
 
+  const resolvedSquadValue =
+    payroll.resolvedTotalMarketValue ??
+    (payroll.totalMarketValue > 0 ? payroll.totalMarketValue : null);
+
   return (
     <div className="flex flex-col gap-5">
       {/* Faixa de 4 KPIs principais */}
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4 md:group-data-[state=expanded]/sidebar-wrapper:grid-cols-2 2xl:group-data-[state=expanded]/sidebar-wrapper:grid-cols-4">
-        {/* KPI 1: Caixa Livre & Poder de Lance */}
+        {/* KPI 1: Caixa Livre, Escrow & Poder de Lance simultâneos (A15-15) */}
         <div className="relative overflow-hidden rounded-2xl border border-primary/40 bg-bento-card p-4 shadow-lg">
           <div className="flex items-center justify-between gap-2">
             <span className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
@@ -414,24 +443,26 @@ export function FinancesOverviewView({
           >
             {formatFinanceCompact(balances.availableBalance, symbol)}
           </p>
-          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-1 font-mono text-[10px] text-muted-foreground tabular-nums">
+          <div className="mt-2.5 flex flex-wrap items-center justify-between gap-x-2 gap-y-1 font-mono text-[10px] text-muted-foreground tabular-nums">
             <span>
               Contábil:{" "}
               <strong className="text-foreground">
                 {formatFinanceCompact(balances.accountingBalance, symbol)}
               </strong>
             </span>
-            {balances.escrowReserved > 0 ? (
+            <span>
+              Lance máx.:{" "}
+              <strong className="text-secondary">
+                {formatFinanceCompact(balances.maxBidPower, symbol)}
+              </strong>
+            </span>
+            {balances.escrowReserved > 0 && (
               <span className="inline-flex items-center gap-0.5 text-quaternary">
                 <Lock className="size-2.5" aria-hidden="true" />
-                {formatFinanceCompact(balances.escrowReserved, symbol)}
-              </span>
-            ) : (
-              <span>
-                Lance máx.:{" "}
-                <strong className="text-secondary">
-                  {formatFinanceCompact(balances.maxBidPower, symbol)}
-                </strong>
+                <span>
+                  Escrow:{" "}
+                  {formatFinanceCompact(balances.escrowReserved, symbol)}
+                </span>
               </span>
             )}
           </div>
@@ -462,7 +493,7 @@ export function FinancesOverviewView({
                 ? formatFinanceCompact(payroll.totalRoundSalary, symbol)
                 : "Desligada"}
             </span>
-            {policy.salaryCapEnabled && (
+            {effectiveSalaryCap !== null && (
               <span
                 className={cn(
                   "font-mono text-xs font-bold",
@@ -477,7 +508,7 @@ export function FinancesOverviewView({
               </span>
             )}
           </div>
-          {policy.salaryCapEnabled ? (
+          {effectiveSalaryCap !== null ? (
             <div
               aria-hidden="true"
               className="mt-2.5 h-1.5 w-full overflow-hidden rounded-full bg-card"
@@ -540,7 +571,7 @@ export function FinancesOverviewView({
           </div>
         </div>
 
-        {/* KPI 4: Patrimônio & Projeção */}
+        {/* KPI 4: Patrimônio & Projeção (FIN-VAL-01 híbrido) */}
         <div className="rounded-2xl border border-border/80 bg-bento-card p-4">
           <div className="flex items-center justify-between gap-2">
             <span className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
@@ -564,10 +595,32 @@ export function FinancesOverviewView({
               : "—"}
           </p>
           <p className="mt-2.5 font-mono text-[10px] text-muted-foreground tabular-nums">
-            Elenco avaliado em{" "}
-            <strong className="text-foreground">
-              {formatFinanceCompact(payroll.totalMarketValue, symbol)}
-            </strong>
+            {payroll.marketValueBasis === "disabled" ||
+            resolvedSquadValue === null ? (
+              <>
+                Valor do elenco: <strong className="text-foreground">—</strong>{" "}
+                • Tabela OVR desativada
+              </>
+            ) : payroll.marketValueBasis === "acquisition_cost" ? (
+              <>
+                Elenco:{" "}
+                <strong className="text-foreground">
+                  {formatFinanceCompact(resolvedSquadValue, symbol)}
+                </strong>{" "}
+                • Base: custo de aquisição
+              </>
+            ) : payroll.marketValueBasis === "ovr_reference" ? (
+              <>
+                Elenco avaliado em{" "}
+                <strong className="text-foreground">
+                  {formatFinanceCompact(resolvedSquadValue, symbol)}
+                </strong>
+              </>
+            ) : (
+              <>
+                Valor do elenco: <strong className="text-foreground">—</strong>
+              </>
+            )}
           </p>
         </div>
       </div>
@@ -615,8 +668,8 @@ export function FinancesOverviewView({
                   Receitas &amp; Despesas por Origem
                 </h2>
                 <p className="mt-0.5 font-sans text-xs text-muted-foreground">
-                  Distribuição acumulada de créditos e débitos operacionais na
-                  temporada.
+                  Distribuição acumulada de créditos e débitos operacionais no
+                  período selecionado.
                 </p>
               </div>
               <span className="font-mono text-[10px] font-bold text-muted-foreground tabular-nums">
@@ -739,14 +792,11 @@ export function FinancesOverviewView({
             <ul className="space-y-2.5 p-5">
               {healthAlerts.map((alert) => {
                 const styleMap = {
-                  error:
-                    "border-tertiary/50 bg-tertiary/10 text-tertiary",
+                  error: "border-tertiary/50 bg-tertiary/10 text-tertiary",
                   warning:
                     "border-quaternary/50 bg-quaternary/10 text-quaternary",
-                  info:
-                    "border-secondary/45 bg-secondary/10 text-secondary",
-                  success:
-                    "border-primary/45 bg-primary/10 text-primary",
+                  info: "border-secondary/45 bg-secondary/10 text-secondary",
+                  success: "border-primary/45 bg-primary/10 text-primary",
                 };
                 const AlertIcon =
                   alert.severity === "error" || alert.severity === "warning"
@@ -813,7 +863,9 @@ export function FinancesOverviewView({
               <ul className="divide-y divide-border/55">
                 {recentEntries.map((entry) => {
                   const meta = getLedgerCategoryMeta(entry.category);
-                  const isReversed = balances.reversedEntryIds.has(entry.id);
+                  const isReversed =
+                    Boolean(entry.isReversed) ||
+                    balances.reversedEntryIds.has(entry.id);
                   return (
                     <li key={entry.id}>
                       <button
@@ -837,25 +889,31 @@ export function FinancesOverviewView({
                           </div>
                           <p
                             className={cn(
-                              "truncate font-sans text-xs font-medium text-foreground",
-                              isReversed && "line-through opacity-60",
+                              "truncate font-sans text-xs font-medium",
+                              isReversed
+                                ? "line-through text-muted-foreground"
+                                : "text-foreground",
                             )}
                           >
                             {entry.description}
                           </p>
                           <p className="font-mono text-[10px] text-muted-foreground">
-                            {formatLedgerTimestampBr(entry.createdAtIso)} •{" "}
-                            {entry.counterpartyLabel}
+                            {formatLedgerTimestampBr(
+                              entry.createdAtIso,
+                              federationTimezone,
+                            )}{" "}
+                            • {entry.counterpartyLabel}
                           </p>
                         </div>
 
                         <span
                           className={cn(
                             "shrink-0 font-mono text-xs font-bold tabular-nums",
-                            entry.signedAmount >= 0
-                              ? "text-primary"
-                              : "text-tertiary",
-                            isReversed && "line-through opacity-60",
+                            isReversed
+                              ? "line-through text-muted-foreground"
+                              : entry.signedAmount >= 0
+                                ? "text-primary"
+                                : "text-tertiary",
                           )}
                         >
                           {formatSignedFinanceCurrency(

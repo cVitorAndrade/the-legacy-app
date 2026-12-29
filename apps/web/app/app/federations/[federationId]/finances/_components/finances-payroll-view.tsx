@@ -4,9 +4,11 @@ import { useMemo, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
+  ArrowDownRight,
   ArrowUpRight,
   Banknote,
   Crown,
+  EyeOff,
   Layers,
   Search,
   ShieldAlert,
@@ -26,6 +28,7 @@ import type { PositionCategory } from "../../../../../../types/players";
 import {
   formatFinanceCompact,
   formatFinanceCurrency,
+  resolvePolicySalaryCapAmount,
   SALARY_CAP_ACTION_LABELS,
   type ClubPayrollSummary,
   type FederationFinancePolicy,
@@ -33,9 +36,12 @@ import {
 
 interface FinancesPayrollViewProps {
   federationId: string;
+  clubId: string;
   policy: FederationFinancePolicy;
   payroll: ClubPayrollSummary;
   currentRoundNumber: number;
+  isRosterMasked?: boolean;
+  participatedInSeason?: boolean;
 }
 
 type PayrollFilter = "ALL" | PositionCategory;
@@ -67,9 +73,12 @@ const CONTRACT_ORIGIN_META: Record<
 
 export function FinancesPayrollView({
   federationId,
+  clubId,
   policy,
   payroll,
   currentRoundNumber,
+  isRosterMasked = false,
+  participatedInSeason = true,
 }: FinancesPayrollViewProps) {
   const [search, setSearch] = useState("");
   const [filter, setFilter] = useState<PayrollFilter>("ALL");
@@ -79,9 +88,15 @@ export function FinancesPayrollView({
     0,
     policy.totalSeasonRounds - currentRoundNumber,
   );
-  const capScale = policy.salaryCapEnabled
-    ? Math.min(1, payroll.salaryCapUsagePercent / 100)
-    : 0;
+  const effectiveSalaryCap = resolvePolicySalaryCapAmount(policy);
+  const capScale =
+    effectiveSalaryCap !== null
+      ? Math.min(1, payroll.salaryCapUsagePercent / 100)
+      : 0;
+
+  const resolvedSquadValue =
+    payroll.resolvedTotalMarketValue ??
+    (payroll.totalMarketValue > 0 ? payroll.totalMarketValue : null);
 
   const filteredRows = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -93,16 +108,49 @@ export function FinancesPayrollView({
       return (
         row.name.toLowerCase().includes(query) ||
         row.position.toLowerCase().includes(query) ||
-        row.tierLabel.toLowerCase().includes(query) ||
+        row.contractTierLabel.toLowerCase().includes(query) ||
+        row.projectedTierLabel.toLowerCase().includes(query) ||
         String(row.shirtNumber) === query
       );
     });
   }, [payroll.players, search, filter]);
 
   const hasActiveFilters = search.trim() !== "" || filter !== "ALL";
+  const manageClubSquadHref = `/app/federations/${encodeURIComponent(federationId)}/squad?tab=roster&club=${encodeURIComponent(clubId)}`;
 
   return (
     <div className="flex flex-col gap-5">
+      {isRosterMasked && (
+        <div
+          role="status"
+          className="flex items-start gap-3 rounded-xl border border-secondary/45 bg-secondary/10 px-4 py-3 text-xs text-foreground"
+        >
+          <EyeOff
+            className="mt-0.5 size-4 shrink-0 text-secondary"
+            aria-hidden="true"
+          />
+          <div className="space-y-0.5">
+            <p className="font-heading font-black uppercase tracking-wider text-secondary">
+              Elenco pré-sorteado mascarado (sigilo de escolha)
+            </p>
+            <p className="font-sans text-muted-foreground">
+              A composição e a folha detalhada deste clube vago permanecem
+              ocultas até que um técnico assuma o clube.
+            </p>
+          </div>
+        </div>
+      )}
+
+      {!participatedInSeason && !isRosterMasked && (
+        <div
+          role="status"
+          className="rounded-xl border border-border/80 bg-bento-card px-4 py-3 text-xs text-muted-foreground"
+        >
+          Este clube não participou da temporada selecionada; não há contratos
+          ativos vinculados à folha neste período histórico.
+        </div>
+      )}
+
       {/* Faixa de KPIs de Folha Salarial */}
       <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 xl:grid-cols-4 md:group-data-[state=expanded]/sidebar-wrapper:grid-cols-2 2xl:group-data-[state=expanded]/sidebar-wrapper:grid-cols-4">
         <div className="rounded-2xl border border-border/80 bg-bento-card p-4">
@@ -113,13 +161,12 @@ export function FinancesPayrollView({
             <Banknote className="size-4 text-quaternary" aria-hidden="true" />
           </div>
           <p className="mt-2 font-heading text-2xl font-black leading-none text-foreground tabular-nums">
-            {formatFinanceCurrency(payroll.totalRoundSalary, symbol)}
+            {policy.salariesEnabled
+              ? formatFinanceCurrency(payroll.totalRoundSalary, symbol)
+              : "Desligada"}
           </p>
           <p className="mt-2 font-mono text-[10px] text-muted-foreground tabular-nums">
-            {policy.salaryBillingCycle === "per_closed_round"
-              ? "Cobrança por rodada fechada"
-              : "Parcela única por temporada"}{" "}
-            • {payroll.totalPlayersCount} atletas
+            Cobrança por rodada fechada • {payroll.totalPlayersCount} atletas
           </p>
         </div>
 
@@ -130,8 +177,9 @@ export function FinancesPayrollView({
           )}
         >
           <div className="flex items-center justify-between gap-2">
+            {/* Regra: FIN-CAP-01 / A15 Decisão #6 — teto salarial único global da federação */}
             <span className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-              Teto Salarial da Divisão
+              Teto Salarial da Federação
             </span>
             <ShieldAlert
               className={cn(
@@ -141,7 +189,7 @@ export function FinancesPayrollView({
               aria-hidden="true"
             />
           </div>
-          {policy.salaryCapEnabled ? (
+          {effectiveSalaryCap !== null ? (
             <>
               <div className="mt-2 flex items-baseline justify-between gap-2 tabular-nums">
                 <span className="font-heading text-2xl font-black leading-none text-foreground">
@@ -179,8 +227,7 @@ export function FinancesPayrollView({
                 />
               </div>
               <p className="mt-1.5 font-mono text-[10px] text-muted-foreground tabular-nums">
-                Limite: {formatFinanceCurrency(payroll.salaryCapAmount, symbol)}
-                /rod.
+                Limite: {formatFinanceCurrency(effectiveSalaryCap, symbol)}/rod.
               </p>
             </>
           ) : (
@@ -211,20 +258,37 @@ export function FinancesPayrollView({
           </p>
         </div>
 
+        {/* Regra: FIN-VAL-01 (A15-05, Decisão #5) — KPI híbrido Valor do Elenco */}
         <div className="rounded-2xl border border-border/80 bg-bento-card p-4">
           <div className="flex items-center justify-between gap-2">
             <span className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-              Valor Estimado do Elenco
+              Valor do Elenco
             </span>
             <TrendingUp className="size-4 text-primary" aria-hidden="true" />
           </div>
-          <p className="mt-2 font-heading text-2xl font-black leading-none text-primary tabular-nums">
-            {formatFinanceCompact(payroll.totalMarketValue, symbol)}
+          <p
+            className={cn(
+              "mt-2 font-heading text-2xl font-black leading-none tabular-nums",
+              payroll.marketValueBasis === "disabled" ||
+                resolvedSquadValue === null
+                ? "text-muted-foreground"
+                : "text-primary",
+            )}
+          >
+            {payroll.marketValueBasis === "disabled" ||
+            resolvedSquadValue === null
+              ? "—"
+              : formatFinanceCompact(resolvedSquadValue, symbol)}
           </p>
           <p className="mt-2 font-mono text-[10px] text-muted-foreground tabular-nums">
-            {payroll.totalPlayersCount}{" "}
-            {payroll.totalPlayersCount === 1 ? "atleta" : "atletas"} •
-            referência OVR
+            {payroll.marketValueBasis === "disabled" ||
+            resolvedSquadValue === null
+              ? "Tabela OVR desativada"
+              : payroll.marketValueBasis === "acquisition_cost"
+                ? "Base: custo de aquisição"
+                : payroll.marketValueBasis === "ovr_reference"
+                  ? `${payroll.totalPlayersCount} ${payroll.totalPlayersCount === 1 ? "atleta" : "atletas"} • Tabela OVR ativa`
+                  : "—"}
           </p>
         </div>
       </div>
@@ -241,10 +305,10 @@ export function FinancesPayrollView({
           />
           <div className="space-y-0.5">
             <p className="font-heading font-black uppercase tracking-wider text-tertiary">
-              Folha acima do teto salarial da divisão
+              Folha acima do teto salarial da federação
             </p>
             <p className="font-sans text-muted-foreground">
-              Consequência ativa nesta liga:{" "}
+              Consequência ativa nesta federação:{" "}
               <strong className="text-foreground">
                 {SALARY_CAP_ACTION_LABELS[policy.salaryCapExceedAction]}
               </strong>
@@ -304,7 +368,9 @@ export function FinancesPayrollView({
                       "h-full w-full origin-left rounded-full",
                       SECTOR_BAR_COLORS[sector.category],
                     )}
-                    style={{ transform: `scaleX(${sector.sharePercent / 100})` }}
+                    style={{
+                      transform: `scaleX(${sector.sharePercent / 100})`,
+                    }}
                   />
                 </div>
 
@@ -363,6 +429,7 @@ export function FinancesPayrollView({
                         </p>
                         <p className="font-mono text-[10px] text-muted-foreground">
                           OVR {player.overall} • {player.payrollSharePercent}%
+                          {player.isLoanedOut ? " • Cedido" : ""}
                         </p>
                       </div>
                     </div>
@@ -386,7 +453,7 @@ export function FinancesPayrollView({
               </h2>
             </div>
             <span className="font-mono text-[10px] text-muted-foreground">
-              por rodada
+              assinatura / virada
             </span>
           </div>
 
@@ -416,6 +483,10 @@ export function FinancesPayrollView({
                 </div>
               );
             })}
+            <p className="pt-1 font-sans text-[11px] leading-relaxed text-muted-foreground">
+              Contratos mantêm o salário vigente na temporada e são recalculados
+              simetricamente na virada ou em transferências.
+            </p>
           </div>
         </section>
       </div>
@@ -428,8 +499,8 @@ export function FinancesPayrollView({
               Detalhamento Salarial do Elenco ({filteredRows.length})
             </h2>
             <p className="mt-0.5 font-sans text-xs text-muted-foreground">
-              Impacto de cada atleta na folha por rodada, custo restante e valor
-              de mercado.
+              Contrato vigente por atleta, projeção de renovação na próxima
+              temporada e referência de mercado.
             </p>
           </div>
 
@@ -494,7 +565,7 @@ export function FinancesPayrollView({
         <div className="overflow-x-auto scrollbar-thin">
           <table
             aria-label="Folha salarial detalhada por atleta"
-            className="w-full min-w-[860px] border-collapse text-left"
+            className="w-full min-w-[920px] border-collapse text-left"
           >
             <thead>
               <tr className="border-b border-border/75 bg-background/70 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
@@ -502,7 +573,7 @@ export function FinancesPayrollView({
                   Atleta
                 </th>
                 <th scope="col" className="px-3 py-3 text-center">
-                  OVR / Faixa
+                  OVR / Contrato
                 </th>
                 <th scope="col" className="px-3 py-3 text-right">
                   Salário / Rod.
@@ -517,7 +588,7 @@ export function FinancesPayrollView({
                   Valor Mercado
                 </th>
                 <th scope="col" className="px-3 py-3">
-                  Origem
+                  Origem / Vínculo
                 </th>
                 <th scope="col" className="px-4 py-3 text-right">
                   Elenco
@@ -530,6 +601,9 @@ export function FinancesPayrollView({
                 const originMeta =
                   CONTRACT_ORIGIN_META[row.contractOrigin] ??
                   CONTRACT_ORIGIN_META.pre_allocated;
+                const renewalDelta =
+                  row.projectedNextSeasonSalary - row.roundSalary;
+                const isRenewalIncrease = renewalDelta > 0;
 
                 return (
                   <tr
@@ -556,12 +630,16 @@ export function FinancesPayrollView({
                             {row.name}
                           </p>
                           <p className="font-mono text-[10px] text-muted-foreground">
-                            {row.age} anos • {originMeta.label}
+                            {row.age} anos •{" "}
+                            {row.isLoanedOut
+                              ? "Cedido (folha na origem)"
+                              : originMeta.label}
                           </p>
                         </div>
                       </div>
                     </td>
 
+                    {/* Regra: FIN-SAL-01 / T03-02 — contrato vigente + projeção discreta de renovação */}
                     <td className="px-3 py-3 text-center">
                       <span
                         className={cn(
@@ -572,8 +650,39 @@ export function FinancesPayrollView({
                         {row.overall}
                       </span>
                       <div className="font-mono text-[9px] text-muted-foreground">
-                        {row.tierLabel}
+                        {row.contractTierLabel}
                       </div>
+                      {policy.salariesEnabled && row.hasRenewalSalaryChange && (
+                        <div
+                          title={`Na virada de temporada o salário será reajustado pela faixa ${row.projectedTierLabel} (${formatFinanceCurrency(row.projectedNextSeasonSalary, symbol)}/rod.)`}
+                          className={cn(
+                            "mt-1 inline-flex items-center gap-0.5 rounded-sm border px-1.5 py-0.5 font-mono text-[9px] font-bold",
+                            isRenewalIncrease
+                              ? "border-quaternary/45 bg-quaternary/12 text-quaternary"
+                              : "border-primary/40 bg-primary/12 text-primary",
+                          )}
+                        >
+                          {isRenewalIncrease ? (
+                            <ArrowUpRight
+                              className="size-2.5"
+                              aria-hidden="true"
+                            />
+                          ) : (
+                            <ArrowDownRight
+                              className="size-2.5"
+                              aria-hidden="true"
+                            />
+                          )}
+                          <span>
+                            Próx. temp.: {row.projectedTierLabel} (
+                            {formatFinanceCompact(
+                              row.projectedNextSeasonSalary,
+                              symbol,
+                            )}
+                            )
+                          </span>
+                        </div>
+                      )}
                     </td>
 
                     <td className="px-3 py-3 text-right font-mono font-bold text-quaternary">
@@ -588,24 +697,45 @@ export function FinancesPayrollView({
                       {row.payrollSharePercent}%
                     </td>
 
-                    <td className="px-3 py-3 text-right font-mono text-secondary">
-                      {formatFinanceCompact(row.marketValue, symbol)}
+                    {/* Regra: FIN-VAL-01 / A15-05 — "—" ("Livre") quando tabela OVR desligada e acquiredPrice === 0 */}
+                    <td className="px-3 py-3 text-right font-mono">
+                      {row.resolvedMarketValue === null ? (
+                        <div className="inline-flex flex-col items-end">
+                          <span className="text-muted-foreground">—</span>
+                          <span className="text-[9px] uppercase text-muted-foreground/80">
+                            Livre
+                          </span>
+                        </div>
+                      ) : (
+                        <span className="text-secondary">
+                          {formatFinanceCompact(
+                            row.resolvedMarketValue,
+                            symbol,
+                          )}
+                        </span>
+                      )}
                     </td>
 
                     <td className="px-3 py-3">
-                      <span
-                        className={cn(
-                          "inline-block rounded-sm border px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider",
-                          originMeta.className,
-                        )}
-                      >
-                        {originMeta.label}
-                      </span>
+                      {row.isLoanedOut ? (
+                        <span className="inline-block rounded-sm border border-quaternary/50 bg-quaternary/12 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider text-quaternary">
+                          Cedido • Salário pago pela origem
+                        </span>
+                      ) : (
+                        <span
+                          className={cn(
+                            "inline-block rounded-sm border px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider",
+                            originMeta.className,
+                          )}
+                        >
+                          {originMeta.label}
+                        </span>
+                      )}
                     </td>
 
                     <td className="px-4 py-3 text-right">
                       <Link
-                        href={`/app/federations/${federationId}/squad?tab=roster`}
+                        href={manageClubSquadHref}
                         aria-label={`Gerir ${row.name} no elenco`}
                         className="inline-flex items-center gap-1 rounded-md border border-border/80 bg-card px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider text-foreground transition-colors hover:border-primary/55 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                       >

@@ -7,11 +7,13 @@ import {
   Eye,
   Loader2,
   Lock,
+  RefreshCw,
   RotateCcw,
   Search,
   ShieldCheck,
   X,
 } from "lucide-react";
+import { FINANCE_MAX_LEDGER_SEARCH_LENGTH } from "@repo/contracts";
 import { Button } from "@repo/ui/components/ui/button";
 import { Input } from "@repo/ui/components/ui/input";
 import {
@@ -42,6 +44,7 @@ interface FinancesLedgerViewProps {
   policy: FederationFinancePolicy;
   balances: LedgerBalanceSummary;
   entries: FinancialLedgerEntry[];
+  federationTimezone: string;
   search: string;
   onSearchChange: (value: string) => void;
   directionFilter: LedgerDirectionFilter;
@@ -52,12 +55,17 @@ interface FinancesLedgerViewProps {
   onRoundFilterChange: (value: string) => void;
   availableRounds: number[];
   totalFilteredCount: number;
+  hasActiveFilters: boolean;
   hasMoreEntries: boolean;
+  isLoadingEntries?: boolean;
   isLoadingMoreEntries: boolean;
+  isExportingCsv?: boolean;
+  filterError?: string | null;
+  onRetry?: () => void;
   onLoadMoreEntries: () => Promise<void>;
   onResetFilters: () => void;
   onInspectEntry: (entryId: string) => void;
-  onExportCsv: () => void;
+  onExportCsv: () => void | Promise<void>;
 }
 
 const GROUP_FILTER_OPTIONS: ReadonlyArray<{
@@ -93,6 +101,7 @@ export function FinancesLedgerView({
   policy,
   balances,
   entries,
+  federationTimezone,
   search,
   onSearchChange,
   directionFilter,
@@ -103,21 +112,20 @@ export function FinancesLedgerView({
   onRoundFilterChange,
   availableRounds,
   totalFilteredCount,
+  hasActiveFilters,
   hasMoreEntries,
+  isLoadingEntries = false,
   isLoadingMoreEntries,
+  isExportingCsv = false,
+  filterError = null,
+  onRetry,
   onLoadMoreEntries,
   onResetFilters,
   onInspectEntry,
   onExportCsv,
 }: FinancesLedgerViewProps) {
   const symbol = policy.currencySymbol;
-  const hasActiveFilters =
-    search.trim() !== "" ||
-    directionFilter !== "all" ||
-    groupFilter !== "all" ||
-    roundFilter !== "all";
-
-  const filteredNet = entries.reduce((acc, e) => acc + e.signedAmount, 0);
+  const loadedNet = entries.reduce((acc, e) => acc + e.signedAmount, 0);
 
   return (
     <div className="flex flex-col gap-5">
@@ -173,6 +181,16 @@ export function FinancesLedgerView({
             <p className="font-sans text-xs text-muted-foreground">
               Nenhum lançamento pode ser editado ou apagado. Correções geram um
               novo lançamento de estorno vinculado ao original.
+              {balances.carryOverBalance !== 0 && (
+                <>
+                  {" "}
+                  Saldo transportado da temporada anterior:{" "}
+                  <strong className="font-mono text-foreground">
+                    {formatFinanceCurrency(balances.carryOverBalance, symbol)}
+                  </strong>
+                  .
+                </>
+              )}
             </p>
           </div>
         </div>
@@ -186,19 +204,26 @@ export function FinancesLedgerView({
             type="button"
             variant="outline"
             size="sm"
-            onClick={onExportCsv}
-            disabled={entries.length === 0}
+            onClick={() => void onExportCsv()}
+            disabled={isExportingCsv || totalFilteredCount === 0}
             className="h-8 cursor-pointer gap-1.5 border-secondary/45 bg-secondary/10 px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-secondary hover:bg-secondary/20 hover:text-secondary"
           >
-            <Download className="size-3.5" aria-hidden="true" />
-            <span>Exportar CSV</span>
+            {isExportingCsv ? (
+              <Loader2
+                className="size-3.5 motion-safe:animate-spin"
+                aria-hidden="true"
+              />
+            ) : (
+              <Download className="size-3.5" aria-hidden="true" />
+            )}
+            <span>{isExportingCsv ? "Exportando..." : "Exportar CSV"}</span>
           </Button>
         </div>
       </section>
 
       {/* Tabela do Ledger */}
       <section className="overflow-hidden rounded-2xl border border-border/85 bg-bento-card shadow-2xl">
-        {/* Barra de Filtros */}
+        {/* Barra de Filtros Server-Side */}
         <div className="flex flex-col gap-3 border-b border-border/75 bg-card/65 px-5 py-4">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <div className="flex flex-wrap items-center gap-2">
@@ -209,6 +234,7 @@ export function FinancesLedgerView({
                 />
                 <Input
                   value={search}
+                  maxLength={FINANCE_MAX_LEDGER_SEARCH_LENGTH}
                   onChange={(e) => onSearchChange(e.target.value)}
                   placeholder="Buscar descrição, atleta, #seq..."
                   aria-label="Filtrar lançamentos do ledger"
@@ -300,27 +326,87 @@ export function FinancesLedgerView({
                   ))}
                 </SelectContent>
               </Select>
+
+              {hasActiveFilters && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={onResetFilters}
+                  className="h-8 cursor-pointer border-border/80 bg-background/80 px-2.5 font-heading text-[10px] font-bold uppercase tracking-wider text-muted-foreground hover:text-foreground"
+                >
+                  Limpar
+                </Button>
+              )}
             </div>
           </div>
 
           <div className="flex flex-wrap items-center justify-between gap-2 font-mono text-[11px] text-muted-foreground tabular-nums">
-            <span>
-              Exibindo{" "}
-              <strong className="text-foreground">{entries.length}</strong> de{" "}
-              {totalFilteredCount > 0 ? totalFilteredCount : balances.entriesCount}{" "}
-              lançamentos • {balances.reversalsCount} estorno(s)
+            <span className="inline-flex items-center gap-2">
+              <span>
+                Exibindo{" "}
+                <strong className="text-foreground">{entries.length}</strong> de{" "}
+                <strong className="text-foreground">
+                  {totalFilteredCount}
+                </strong>{" "}
+                lançamento(s) • {balances.reversalsCount} estorno(s) no período
+              </span>
+              {isLoadingEntries && (
+                <Loader2
+                  aria-label="Atualizando extrato"
+                  className="size-3.5 text-secondary motion-safe:animate-spin"
+                />
+              )}
             </span>
             <span>
-              Resultado do filtro:{" "}
+              Resultado carregado:{" "}
               <strong
-                className={
-                  filteredNet >= 0 ? "text-primary" : "text-tertiary"
-                }
+                className={loadedNet >= 0 ? "text-primary" : "text-tertiary"}
               >
-                {formatSignedFinanceCurrency(filteredNet, symbol)}
+                {formatSignedFinanceCurrency(loadedNet, symbol)}
               </strong>
             </span>
           </div>
+
+          {filterError && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-tertiary/55 bg-tertiary/12 px-3.5 py-2.5 text-xs text-foreground"
+            >
+              <div className="flex items-center gap-2">
+                <AlertTriangle
+                  className="size-4 shrink-0 text-tertiary"
+                  aria-hidden="true"
+                />
+                <span>{filterError}</span>
+              </div>
+              <div className="flex items-center gap-2">
+                {hasActiveFilters && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={onResetFilters}
+                    className="h-7 cursor-pointer border-border/80 bg-card px-2.5 font-heading text-[10px] font-bold uppercase tracking-wider text-foreground"
+                  >
+                    Limpar Filtros
+                  </Button>
+                )}
+                {onRetry && (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={onRetry}
+                    className="h-7 cursor-pointer gap-1 border-tertiary/55 bg-card px-2.5 font-heading text-[10px] font-bold uppercase tracking-wider text-tertiary"
+                  >
+                    <RefreshCw className="size-3" aria-hidden="true" />
+                    <span>Tentar Novamente</span>
+                  </Button>
+                )}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Tabela Responsiva */}
@@ -357,17 +443,21 @@ export function FinancesLedgerView({
             <tbody className="divide-y divide-border/55 text-xs">
               {entries.map((entry) => {
                 const meta = getLedgerCategoryMeta(entry.category);
-                const isReversed = balances.reversedEntryIds.has(entry.id);
+                const isReversed =
+                  Boolean(entry.isReversed) ||
+                  balances.reversedEntryIds.has(entry.id);
                 const isReversal = entry.category === "reversal";
                 const runningBalance =
-                  balances.runningBalanceById.get(entry.id) ?? 0;
+                  entry.runningBalance ??
+                  balances.runningBalanceById.get(entry.id) ??
+                  0;
 
                 return (
                   <tr
                     key={entry.id}
                     className={cn(
                       "transition-colors hover:bg-card/70",
-                      isReversed && "opacity-65",
+                      isReversed && "bg-muted/15",
                     )}
                   >
                     <td className="px-4 py-3 font-mono text-xs font-bold text-muted-foreground tabular-nums">
@@ -375,10 +465,15 @@ export function FinancesLedgerView({
                     </td>
 
                     <td className="px-3 py-3 font-mono text-[11px] text-muted-foreground tabular-nums">
-                      <div>{formatLedgerTimestampBr(entry.createdAtIso)}</div>
+                      <div>
+                        {formatLedgerTimestampBr(
+                          entry.createdAtIso,
+                          federationTimezone,
+                        )}
+                      </div>
                       <div className="text-[10px] text-foreground/75">
                         {entry.roundNumber === null
-                          ? "—"
+                          ? "Avulso"
                           : entry.roundNumber === 0
                             ? "Abertura"
                             : `Rodada ${String(entry.roundNumber).padStart(2, "0")}`}
@@ -412,8 +507,10 @@ export function FinancesLedgerView({
                     <td className="px-3 py-3">
                       <p
                         className={cn(
-                          "font-sans text-xs font-medium text-foreground",
-                          isReversed && "line-through",
+                          "font-sans text-xs font-medium",
+                          isReversed
+                            ? "line-through text-muted-foreground"
+                            : "text-foreground",
                         )}
                       >
                         {entry.description}
@@ -426,10 +523,11 @@ export function FinancesLedgerView({
                     <td
                       className={cn(
                         "px-3 py-3 text-right font-mono text-xs font-bold tabular-nums",
-                        entry.signedAmount >= 0
-                          ? "text-primary"
-                          : "text-tertiary",
-                        isReversed && "line-through",
+                        isReversed
+                          ? "line-through text-muted-foreground"
+                          : entry.signedAmount >= 0
+                            ? "text-primary"
+                            : "text-tertiary",
                       )}
                     >
                       {formatSignedFinanceCurrency(entry.signedAmount, symbol)}

@@ -1,13 +1,23 @@
 import type {
+  AllowedAdminAdjustmentCategory,
   BalanceVisibility,
   BudgetMode,
+  CanonicalSalaryBillingCycle,
+  CanonicalUnassignedClubBehavior,
+  ClubMarketValueBasis,
+  CompetitionIndividualPrizeOverride,
+  CompetitionMatchBonusOverride,
   CupPrizeConfig,
   DivisionPositionPrizeTier,
+  IndividualPrizeOverrideMode,
   LedgerCategory,
   LedgerCategoryGroup,
   LedgerDirection,
   LoanSalaryPayer,
+  ManuallyReversibleLedgerCategory,
+  MatchBonusOverrideMode,
   NegativeBalanceMode,
+  OvrReferenceValueTier,
   OvrSalaryTier,
   PlayerReleaseRefundMode,
   PrizePayoutTiming,
@@ -15,17 +25,23 @@ import type {
   SeasonRolloverMode,
 } from "@repo/contracts";
 import {
+  DEFAULT_FEDERATION_TIMEZONE,
+  FINANCE_DEFAULT_LEDGER_PAGE_LIMIT,
   FINANCE_MAX_CAUSE_REF_LENGTH,
   FINANCE_MAX_DESCRIPTION_LENGTH,
+  FINANCE_MAX_LEDGER_SEARCH_LENGTH,
   FINANCE_MAX_ROUND_NUMBER,
   FINANCE_MIN_DESCRIPTION_LENGTH,
   FINANCE_MIN_ROUND_NUMBER,
+  MANUALLY_REVERSIBLE_LEDGER_CATEGORIES,
+  MAX_MONETARY_ENTRY_AMOUNT_NUMBER,
+  WO_FINE_LEDGER_CATEGORY,
 } from "@repo/contracts";
 import type { PositionCategory } from "./players";
 
-// Transitório até remoção de `season_upfront` e `normal` nos blocos 3D-1 / 5B / 5C
-export type SalaryBillingCycle = "per_closed_round" | "season_upfront";
-export type UnassignedClubBehavior = "frozen_economy" | "normal";
+// Regra: FIN-SAL-01 / FED-MEM-07 (A15-04) — tipos canônicos sem season_upfront nem unassigned 'normal'
+export type SalaryBillingCycle = CanonicalSalaryBillingCycle;
+export type UnassignedClubBehavior = CanonicalUnassignedClubBehavior;
 
 export type FinanceRole = "owner" | "admin" | "commissioner" | "member";
 
@@ -37,7 +53,24 @@ export type FinanceViewTab =
   | "league";
 
 export type LedgerEntryCategory = LedgerCategory;
-export type { LedgerCategoryGroup, LedgerDirection };
+export type {
+  AllowedAdminAdjustmentCategory,
+  ClubMarketValueBasis,
+  CompetitionIndividualPrizeOverride,
+  CompetitionMatchBonusOverride,
+  IndividualPrizeOverrideMode,
+  LedgerCategoryGroup,
+  LedgerDirection,
+  ManuallyReversibleLedgerCategory,
+  MatchBonusOverrideMode,
+  OvrReferenceValueTier,
+};
+
+export type CupProjectionStage =
+  | "none"
+  | "semifinalist"
+  | "runner_up"
+  | "champion";
 
 export interface FinancialLedgerEntry {
   id: string;
@@ -71,6 +104,7 @@ export interface CupPrizePolicyItem {
   cupId: string;
   cupName: string;
   acronym: string;
+  hasSemifinals: boolean;
   config: CupPrizeConfig;
 }
 
@@ -83,7 +117,11 @@ export interface FederationFinancePolicy {
   budgetMode: BudgetMode;
   initialClubBudget: number;
   seasonRolloverMode: SeasonRolloverMode;
+  seasonInjection: number | null;
   balanceCap: number | null;
+  divisionMovementAdjustmentEnabled: boolean;
+  promotionBonus: number;
+  relegationPenalty: number;
   reserveBalanceOnBid: boolean;
   negativeBalanceMode: NegativeBalanceMode;
   negativeBalanceLimit: number;
@@ -95,6 +133,7 @@ export interface FederationFinancePolicy {
   ovrSalaryTiers: OvrSalaryTier[];
   salaryCapEnabled: boolean;
   salaryCapAmount: number;
+  resolvedSalaryCapAmount: number | null;
   salaryCapExceedAction: SalaryCapExceedAction;
   salaryCapFineAmount: number;
   salaryCapPointsDeduction: number;
@@ -108,12 +147,28 @@ export interface FederationFinancePolicy {
   cleanSheetBonusAmount: number;
   lossPenaltyEnabled: boolean;
   lossPenaltyAmount: number;
+  matchBonusAppliesTo: {
+    leagues: boolean;
+    cups: boolean;
+  };
+  matchBonusOverridesByCompetition: Record<
+    string,
+    CompetitionMatchBonusOverride
+  >;
+  woFineEnabled: boolean;
+  woFineAmount: number;
+  woFineLedgerCategory: LedgerCategory;
+  loansEnabled: boolean;
   fixedRoundRevenueEnabled: boolean;
   fixedRoundRevenueAmount: number;
   marketPurchaseTaxEnabled: boolean;
+  marketPurchaseTaxPercent: number;
   marketPurchaseTaxPct: number;
   playerReleaseRefundMode: PlayerReleaseRefundMode;
+  playerReleaseRefundPercent: number;
   playerReleaseRefundPct: number;
+  ovrReferenceValueEnabled: boolean;
+  ovrReferenceValueTiers: OvrReferenceValueTier[];
   positionPrizesEnabled: boolean;
   divisionPositionPrizes: DivisionPositionPrizeTier[];
   cupPrizesEnabled: boolean;
@@ -124,6 +179,16 @@ export interface FederationFinancePolicy {
   bestGoalkeeperPrizeAmount: number;
   fairPlayPrizeEnabled: boolean;
   fairPlayPrizeAmount: number;
+  topAssisterPrizeEnabled: boolean;
+  topAssisterPrizeAmount: number;
+  mostMotmsPrizeEnabled: boolean;
+  mostMotmsPrizeAmount: number;
+  highestAvgRatingPrizeEnabled: boolean;
+  highestAvgRatingPrizeAmount: number;
+  individualPrizeOverridesByCompetition: Record<
+    string,
+    CompetitionIndividualPrizeOverride
+  >;
   prizePayoutTiming: PrizePayoutTiming;
   balanceVisibility: BalanceVisibility;
   manualAdminAdjustmentEnabled: boolean;
@@ -156,6 +221,7 @@ export interface LedgerBalanceSummary {
   accountingBalance: number;
   maxBidPower: number;
   openingBalance: number;
+  carryOverBalance: number;
   totalOperationalCredits: number;
   totalOperationalDebits: number;
   netSeasonFlow: number;
@@ -182,10 +248,16 @@ export interface PayrollPlayerRow {
   remainingSeasonSalary: number;
   payrollSharePercent: number;
   marketValue: number;
+  resolvedMarketValue: number | null;
   contractOrigin: PayrollContractOrigin;
   isOnLoan: boolean;
+  isLoanedOut: boolean;
   loanFromClubId: string | null;
   tierLabel: string;
+  contractTierLabel: string;
+  projectedNextSeasonSalary: number;
+  projectedTierLabel: string;
+  hasRenewalSalaryChange: boolean;
 }
 
 export interface PayrollSectorBreakdown {
@@ -204,11 +276,15 @@ export interface ClubPayrollSummary {
   totalSeasonSalary: number;
   remainingSeasonSalary: number;
   salaryCapAmount: number;
+  resolvedSalaryCapAmount: number | null;
   salaryCapUsagePercent: number;
   salaryCapHeadroom: number;
+  resolvedSalaryCapHeadroom: number | null;
   isOverSalaryCap: boolean;
   payrollCoverageRounds: number | null;
   totalMarketValue: number;
+  resolvedTotalMarketValue: number | null;
+  marketValueBasis: ClubMarketValueBasis;
   sectorBreakdown: PayrollSectorBreakdown[];
   topEarners: PayrollPlayerRow[];
 }
@@ -218,9 +294,11 @@ export interface RoundCashflowPoint {
   label: string;
   accountingBalance: number;
   availableBalance: number;
+  runningEscrow: number;
   credits: number;
   debits: number;
   netDelta: number;
+  isOffRound: boolean;
 }
 
 export interface CategoryBreakdownItem {
@@ -254,6 +332,7 @@ export interface SeasonProjectionResult {
   projectedFixedRevenue: number;
   projectedPositionPrize: number;
   projectedCupPrize: number;
+  projectedSalaryCapFines: number;
   projectedNegativeFines: number;
   projectedEndBalance: number;
   projectedNetDelta: number;
@@ -265,6 +344,7 @@ export type TransferAcquisitionType = "buy" | "loan_in";
 export type DepartureActionType = "sell" | "release";
 
 export interface TransferSimulationInput {
+  includeIncomingPlayer?: boolean;
   purchasePrice: number;
   targetOverall: number;
   acquisitionType: TransferAcquisitionType;
@@ -289,6 +369,7 @@ export interface TransferSimulationResult {
   projectedRoundSalary: number;
   projectedSalaryCapUsagePercent: number;
   projectedPayrollCoverageRounds: number | null;
+  projectedSquadCount: number;
   verdict: "viable" | "caution" | "blocked";
   reasons: string[];
 }
@@ -305,6 +386,7 @@ export interface LeagueClubFinanceRow {
   isCurrentUserClub: boolean;
   isEconomyFrozen: boolean;
   isMasked: boolean;
+  isRosterMasked: boolean;
   canInspect: boolean;
   accountingBalance: number | null;
   availableBalance: number | null;
@@ -313,13 +395,20 @@ export interface LeagueClubFinanceRow {
   transferMargin: number | null;
   salaryCapUsagePercent: number | null;
   averageOvr: number | null;
+  squadCount: number;
   standingPosition: number | null;
 }
 
 export {
+  DEFAULT_FEDERATION_TIMEZONE,
+  FINANCE_DEFAULT_LEDGER_PAGE_LIMIT,
   FINANCE_MIN_DESCRIPTION_LENGTH,
   FINANCE_MAX_DESCRIPTION_LENGTH,
   FINANCE_MAX_CAUSE_REF_LENGTH,
+  FINANCE_MAX_LEDGER_SEARCH_LENGTH,
   FINANCE_MIN_ROUND_NUMBER,
   FINANCE_MAX_ROUND_NUMBER,
+  MANUALLY_REVERSIBLE_LEDGER_CATEGORIES,
+  MAX_MONETARY_ENTRY_AMOUNT_NUMBER,
+  WO_FINE_LEDGER_CATEGORY,
 };

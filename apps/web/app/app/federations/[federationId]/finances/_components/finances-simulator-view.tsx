@@ -12,9 +12,11 @@ import {
   UserMinus,
   UserPlus,
 } from "lucide-react";
+import { MAX_OVR, MAX_SQUAD_SIZE, MIN_OVR, MIN_SQUAD_SIZE } from "@repo/contracts";
 import { Button } from "@repo/ui/components/ui/button";
 import { Checkbox } from "@repo/ui/components/ui/checkbox";
 import { Label } from "@repo/ui/components/ui/label";
+import { MonetaryInput } from "@repo/ui/components/ui/monetary-input";
 import {
   Select,
   SelectContent,
@@ -24,13 +26,16 @@ import {
 } from "@repo/ui/components/ui/select";
 import { cn } from "@repo/ui/lib/utils";
 import { getPlayerPositionStyle } from "../../../../../../lib/utils";
-import { CurrencyAmountInput } from "../../../new/_shared/currency-amount-input";
 import {
   formatFinanceCompact,
   formatFinanceCurrency,
   formatSignedFinanceCurrency,
   PROJECTION_SCENARIO_META,
+  resolveEffectiveDivisionIndividualPrizes,
+  resolveEffectiveDivisionMatchBonuses,
+  resolvePolicySalaryCapAmount,
   type ClubPayrollSummary,
+  type CupProjectionStage,
   type DepartureActionType,
   type FederationFinancePolicy,
   type LedgerBalanceSummary,
@@ -44,15 +49,20 @@ interface FinancesSimulatorViewProps {
   policy: FederationFinancePolicy;
   balances: LedgerBalanceSummary;
   payroll: ClubPayrollSummary;
+  activeDivisionId: string | null;
+  divisionClubsCount: number;
   projectionScenario: ProjectionScenarioId;
   onProjectionScenarioChange: (scenario: ProjectionScenarioId) => void;
   projectedFinalPosition: number;
   onProjectedFinalPositionChange: (pos: number) => void;
-  projectedCupStage: "none" | "semifinalist" | "runner_up" | "champion";
-  onProjectedCupStageChange: (
-    stage: "none" | "semifinalist" | "runner_up" | "champion",
+  projectedCupStagesByCupId: Record<string, CupProjectionStage>;
+  onProjectedCupStageForCupChange: (
+    cupId: string,
+    stage: CupProjectionStage,
   ) => void;
   seasonProjection: SeasonProjectionResult;
+  simIncludeIncomingPlayer: boolean;
+  onSimIncludeIncomingPlayerChange: (include: boolean) => void;
   simPurchasePrice: number;
   onSimPurchasePriceChange: (amount: number) => void;
   simTargetOverall: number;
@@ -76,13 +86,17 @@ export function FinancesSimulatorView({
   policy,
   balances,
   payroll,
+  activeDivisionId,
+  divisionClubsCount,
   projectionScenario,
   onProjectionScenarioChange,
   projectedFinalPosition,
   onProjectedFinalPositionChange,
-  projectedCupStage,
-  onProjectedCupStageChange,
+  projectedCupStagesByCupId,
+  onProjectedCupStageForCupChange,
   seasonProjection,
+  simIncludeIncomingPlayer,
+  onSimIncludeIncomingPlayerChange,
   simPurchasePrice,
   onSimPurchasePriceChange,
   simTargetOverall,
@@ -100,6 +114,50 @@ export function FinancesSimulatorView({
 }: FinancesSimulatorViewProps) {
   const symbol = policy.currencySymbol;
   const departingSet = new Set(simDepartingIds);
+  const loansEnabled = policy.loansEnabled ?? true;
+  const effectiveSalaryCap = resolvePolicySalaryCapAmount(policy);
+  const taxPercent =
+    typeof policy.marketPurchaseTaxPercent === "number"
+      ? policy.marketPurchaseTaxPercent
+      : policy.marketPurchaseTaxPct;
+  const refundPercent =
+    typeof policy.playerReleaseRefundPercent === "number"
+      ? policy.playerReleaseRefundPercent
+      : policy.playerReleaseRefundPct;
+
+  const effectiveDivisionBonuses = resolveEffectiveDivisionMatchBonuses(
+    policy,
+    activeDivisionId,
+  );
+  const divisionBonusOverride = activeDivisionId
+    ? policy.matchBonusOverridesByCompetition?.[activeDivisionId]
+    : undefined;
+
+  const effectiveIndividualPrizes = resolveEffectiveDivisionIndividualPrizes(
+    policy,
+    activeDivisionId,
+  );
+  const divisionIndividualPrizeOverride = activeDivisionId
+    ? policy.individualPrizeOverridesByCompetition?.[activeDivisionId]
+    : undefined;
+
+  const hasAnyMatchOrRoundRule =
+    effectiveDivisionBonuses.winBonusEnabled ||
+    effectiveDivisionBonuses.drawBonusEnabled ||
+    effectiveDivisionBonuses.goalScoredBonusEnabled ||
+    effectiveDivisionBonuses.cleanSheetBonusEnabled ||
+    effectiveDivisionBonuses.lossPenaltyEnabled ||
+    (policy.woFineEnabled && policy.woFineAmount > 0) ||
+    policy.fixedRoundRevenueEnabled;
+
+  const enabledCups = policy.cupPrizesEnabled
+    ? policy.cupPrizes.filter((cup) => cup.config.enabled)
+    : [];
+
+  const positionOptions = Array.from(
+    { length: Math.max(2, divisionClubsCount) },
+    (_, idx) => idx + 1,
+  );
 
   const verdictStyle =
     transferSimulation.verdict === "viable"
@@ -125,6 +183,62 @@ export function FinancesSimulatorView({
 
   const VerdictIcon = verdictStyle.Icon;
 
+  const activeIndividualPrizes: Array<{
+    key: string;
+    label: string;
+    amount: number;
+    tone: string;
+  }> = [
+    effectiveIndividualPrizes.topScorerPrizeEnabled
+      ? {
+          key: "top-scorer",
+          label: "Artilheiro da Temporada",
+          amount: effectiveIndividualPrizes.topScorerPrizeAmount,
+          tone: "text-quaternary",
+        }
+      : null,
+    effectiveIndividualPrizes.bestGoalkeeperPrizeEnabled
+      ? {
+          key: "best-gk",
+          label: "Luva de Ouro (Melhor Goleiro)",
+          amount: effectiveIndividualPrizes.bestGoalkeeperPrizeAmount,
+          tone: "text-secondary",
+        }
+      : null,
+    effectiveIndividualPrizes.fairPlayPrizeEnabled
+      ? {
+          key: "fair-play",
+          label: "Prêmio Fair Play",
+          amount: effectiveIndividualPrizes.fairPlayPrizeAmount,
+          tone: "text-primary",
+        }
+      : null,
+    effectiveIndividualPrizes.topAssisterPrizeEnabled
+      ? {
+          key: "top-assister",
+          label: "Líder de Assistências",
+          amount: effectiveIndividualPrizes.topAssisterPrizeAmount,
+          tone: "text-secondary",
+        }
+      : null,
+    effectiveIndividualPrizes.mostMotmsPrizeEnabled
+      ? {
+          key: "most-motms",
+          label: "Mais MOTMs (Craque da Partida)",
+          amount: effectiveIndividualPrizes.mostMotmsPrizeAmount,
+          tone: "text-quaternary",
+        }
+      : null,
+    effectiveIndividualPrizes.highestAvgRatingPrizeEnabled
+      ? {
+          key: "highest-rating",
+          label: "Maior Nota Média",
+          amount: effectiveIndividualPrizes.highestAvgRatingPrizeAmount,
+          tone: "text-primary",
+        }
+      : null,
+  ].filter((item): item is NonNullable<typeof item> => item !== null);
+
   return (
     <div className="flex flex-col gap-5">
       {/* Bloco 1: Simulador Interativo "E se?" de Mercado & Teto */}
@@ -140,8 +254,9 @@ export function FinancesSimulatorView({
                 Simulador &ldquo;Posso Contratar?&rdquo; (Sem Alterar o Ledger)
               </h2>
               <p className="mt-0.5 font-sans text-xs text-muted-foreground">
-                Simule lances em leilão, contratações, vendas ou dispensas e
-                valide todas as regras da federação antes de operar no mercado.
+                Simule lances em leilão, contratações (incluindo agente livre
+                por 0), vendas ou dispensas e valide todas as regras antes de
+                operar no mercado.
               </p>
             </div>
           </div>
@@ -163,14 +278,29 @@ export function FinancesSimulatorView({
           <div className="space-y-5">
             {/* Chegada de Reforço */}
             <div className="space-y-4 rounded-xl border border-border/75 bg-background/60 p-4">
-              <div className="flex items-center gap-2">
-                <UserPlus
-                  className="size-4 text-primary"
-                  aria-hidden="true"
-                />
-                <h3 className="font-heading text-xs font-black uppercase tracking-widest text-foreground">
-                  1. Simular Chegada / Lance de Reforço
-                </h3>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <UserPlus
+                    className="size-4 text-primary"
+                    aria-hidden="true"
+                  />
+                  <h3 className="font-heading text-xs font-black uppercase tracking-widest text-foreground">
+                    1. Simular Chegada / Lance de Reforço
+                  </h3>
+                </div>
+
+                <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-muted-foreground">
+                  <Checkbox
+                    checked={simIncludeIncomingPlayer}
+                    onCheckedChange={(checked) =>
+                      onSimIncludeIncomingPlayerChange(checked === true)
+                    }
+                    aria-label="Incluir chegada de reforço ou agente livre na simulação"
+                  />
+                  <span className="font-sans text-[11px] font-medium text-foreground">
+                    Incluir reforço (aceita valor 0 / agente livre)
+                  </span>
+                </label>
               </div>
 
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -179,15 +309,16 @@ export function FinancesSimulatorView({
                     htmlFor="sim-purchase-price"
                     className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground"
                   >
-                    Valor da Compra / Lance
+                    Valor da Compra / Lance (0 = Agente Livre)
                   </Label>
-                  <CurrencyAmountInput
+                  <MonetaryInput
                     id="sim-purchase-price"
                     currencySymbol={symbol}
                     value={simPurchasePrice}
                     onChange={onSimPurchasePriceChange}
+                    disabled={!simIncludeIncomingPlayer}
                     tone="primary"
-                    ariaLabel="Valor simulado da compra ou lance"
+                    aria-label="Valor simulado da compra ou lance"
                   />
                 </div>
 
@@ -199,7 +330,8 @@ export function FinancesSimulatorView({
                     Modalidade
                   </Label>
                   <Select
-                    value={simAcquisitionType}
+                    disabled={!simIncludeIncomingPlayer}
+                    value={loansEnabled ? simAcquisitionType : "buy"}
                     onValueChange={(val) =>
                       onSimAcquisitionTypeChange(val as TransferAcquisitionType)
                     }
@@ -211,20 +343,30 @@ export function FinancesSimulatorView({
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="border-border/85 bg-popover text-popover-foreground">
-                      <SelectItem value="buy">Definitivo / Leilão</SelectItem>
-                      <SelectItem value="loan_in">Empréstimo</SelectItem>
+                      <SelectItem value="buy">
+                        Definitivo / Leilão / Livre
+                      </SelectItem>
+                      {loansEnabled && (
+                        <SelectItem value="loan_in">Empréstimo</SelectItem>
+                      )}
                     </SelectContent>
                   </Select>
+                  {!loansEnabled && (
+                    <p className="font-mono text-[10px] text-muted-foreground">
+                      Empréstimos desativados na federação.
+                    </p>
+                  )}
                 </div>
               </div>
 
+              {/* Regra: Premissa #10 / A15-05 — escala OVR completa 1..99 sem piso 60 */}
               <div className="space-y-2">
                 <div className="flex items-center justify-between text-xs tabular-nums">
                   <Label
                     htmlFor="sim-target-ovr"
                     className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground"
                   >
-                    Overall (OVR) do Alvo PES 6
+                    Overall (OVR) do Alvo PES 6 ({MIN_OVR}–{MAX_OVR})
                   </Label>
                   <span className="font-mono text-xs font-bold text-primary">
                     OVR {simTargetOverall} →{" "}
@@ -238,20 +380,22 @@ export function FinancesSimulatorView({
                 <input
                   id="sim-target-ovr"
                   type="range"
-                  min={60}
-                  max={99}
+                  min={MIN_OVR}
+                  max={MAX_OVR}
                   step={1}
+                  disabled={!simIncludeIncomingPlayer}
                   value={simTargetOverall}
                   onChange={(e) =>
                     onSimTargetOverallChange(Number.parseInt(e.target.value, 10))
                   }
-                  className="h-2 w-full cursor-pointer rounded-md accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  className="h-2 w-full cursor-pointer rounded-md accent-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
                 />
                 <div className="flex justify-between font-mono text-[10px] text-muted-foreground">
-                  <span>60 (Base)</span>
-                  <span>80 (Titular)</span>
+                  <span>{MIN_OVR} (Mín.)</span>
+                  <span>50 (Base)</span>
+                  <span>75 (Titular)</span>
                   <span>90 (Craque)</span>
-                  <span>99 (Lenda)</span>
+                  <span>{MAX_OVR} (Lenda)</span>
                 </div>
               </div>
             </div>
@@ -265,12 +409,13 @@ export function FinancesSimulatorView({
                     aria-hidden="true"
                   />
                   <h3 className="font-heading text-xs font-black uppercase tracking-widest text-foreground">
-                    2. Simular Venda ou Dispensa de Atletas ({simDepartingIds.length})
+                    2. Simular Venda ou Dispensa de Atletas (
+                    {simDepartingIds.length})
                   </h3>
                 </div>
                 {policy.playerReleaseRefundMode === "percentage" && (
                   <span className="font-mono text-[10px] text-muted-foreground">
-                    Dispensa devolve {policy.playerReleaseRefundPct}% do valor
+                    Dispensa devolve {refundPercent}% da base válida
                   </span>
                 )}
               </div>
@@ -283,102 +428,140 @@ export function FinancesSimulatorView({
                   </p>
                 ) : (
                   payroll.players.map((player) => {
-                  const isChecked = departingSet.has(player.playerId);
-                  const posStyle = getPlayerPositionStyle(player.position);
-                  const action =
-                    simDepartureActionById[player.playerId] ?? "sell";
-                  const salePrice =
-                    simCustomSalePriceById[player.playerId] ??
-                    player.marketValue;
+                    const isRestrictedLoan =
+                      player.isOnLoan || player.isLoanedOut;
+                    const isChecked =
+                      !isRestrictedLoan && departingSet.has(player.playerId);
+                    const posStyle = getPlayerPositionStyle(player.position);
+                    const action =
+                      simDepartureActionById[player.playerId] ?? "sell";
+                    // Regra: FIN-VAL-01 / A15-05 — inicia venda em 0 quando tabela OVR desligada e sem custo de aquisição
+                    const defaultSalePrice = player.resolvedMarketValue ?? 0;
+                    const salePrice =
+                      simCustomSalePriceById[player.playerId] ??
+                      defaultSalePrice;
 
-                  return (
-                    <div
-                      key={player.playerId}
-                      className={cn(
-                        "rounded-lg border p-2.5 transition-colors",
-                        isChecked
-                          ? "border-secondary/55 bg-secondary/10"
-                          : "border-border/65 bg-card/45",
-                      )}
-                    >
-                      <div className="flex flex-wrap items-center justify-between gap-2">
-                        <label className="flex min-w-0 cursor-pointer items-center gap-2.5">
-                          <Checkbox
-                            checked={isChecked}
-                            onCheckedChange={() =>
-                              onToggleSimDepartingPlayer(player.playerId)
-                            }
-                            aria-label={`Simular saída de ${player.name}`}
-                          />
-                          <span
+                    return (
+                      <div
+                        key={player.playerId}
+                        className={cn(
+                          "rounded-lg border p-2.5 transition-colors",
+                          isRestrictedLoan
+                            ? "border-border/55 bg-background/40 opacity-70"
+                            : isChecked
+                              ? "border-secondary/55 bg-secondary/10"
+                              : "border-border/65 bg-card/45",
+                        )}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <label
                             className={cn(
-                              "rounded-sm border px-1.5 py-0.5 font-heading text-[9px] font-bold uppercase",
-                              posStyle.bg,
-                              posStyle.border,
-                              posStyle.text,
+                              "flex min-w-0 items-center gap-2.5",
+                              isRestrictedLoan
+                                ? "cursor-not-allowed"
+                                : "cursor-pointer",
                             )}
                           >
-                            {player.position}
-                          </span>
-                          <span className="truncate font-heading text-xs font-black uppercase text-foreground">
-                            {player.name}
-                          </span>
-                          <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                            OVR {player.overall} •{" "}
-                            {formatFinanceCompact(player.roundSalary, symbol)}
-                            /rod.
-                          </span>
-                        </label>
-
-                        {isChecked && (
-                          <div className="flex flex-wrap items-center gap-2">
-                            <div className="flex items-center gap-1">
-                              {(
-                                [
-                                  { id: "sell", label: "Vender" },
-                                  { id: "release", label: "Dispensar" },
-                                ] as const
-                              ).map((mode) => (
-                                <button
-                                  key={mode.id}
-                                  type="button"
-                                  aria-pressed={action === mode.id}
-                                  onClick={() =>
-                                    onSetSimDepartureAction(
-                                      player.playerId,
-                                      mode.id,
-                                    )
-                                  }
-                                  className={cn(
-                                    "cursor-pointer rounded-sm border px-2 py-0.5 font-heading text-[9px] font-bold uppercase tracking-wider focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                                    action === mode.id
-                                      ? "border-secondary/60 bg-secondary/15 text-secondary"
-                                      : "border-border/75 bg-background/70 text-muted-foreground",
-                                  )}
-                                >
-                                  {mode.label}
-                                </button>
-                              ))}
-                            </div>
-
-                            {action === "sell" && (
-                              <CurrencyAmountInput
-                                compact
-                                currencySymbol={symbol}
-                                value={salePrice}
-                                onChange={(val) =>
-                                  onSetSimCustomSalePrice(player.playerId, val)
+                            <Checkbox
+                              checked={isChecked}
+                              disabled={isRestrictedLoan}
+                              onCheckedChange={() => {
+                                if (!isRestrictedLoan) {
+                                  onToggleSimDepartingPlayer(player.playerId);
                                 }
-                                ariaLabel={`Preço simulado de venda de ${player.name}`}
-                                className="w-36"
-                              />
-                            )}
-                          </div>
-                        )}
+                              }}
+                              aria-label={`Simular saída de ${player.name}`}
+                            />
+                            <span
+                              className={cn(
+                                "rounded-sm border px-1.5 py-0.5 font-heading text-[9px] font-bold uppercase",
+                                posStyle.bg,
+                                posStyle.border,
+                                posStyle.text,
+                              )}
+                            >
+                              {player.position}
+                            </span>
+                            <span className="truncate font-heading text-xs font-black uppercase text-foreground">
+                              {player.name}
+                            </span>
+                            <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+                              OVR {player.overall} •{" "}
+                              {formatFinanceCompact(player.roundSalary, symbol)}
+                              /rod.
+                            </span>
+                          </label>
+
+                          {isRestrictedLoan ? (
+                            <span className="rounded-sm border border-quaternary/45 bg-quaternary/10 px-2 py-0.5 font-heading text-[9px] font-bold uppercase tracking-wider text-quaternary">
+                              {player.isLoanedOut
+                                ? "Cedido • Inegociável"
+                                : "Emprestado • Inegociável"}
+                            </span>
+                          ) : (
+                            isChecked && (
+                              <div className="flex flex-wrap items-center gap-2">
+                                <div
+                                  role="group"
+                                  aria-label={`Ação de saída para ${player.name}`}
+                                  className="flex items-center gap-1"
+                                >
+                                  {(
+                                    [
+                                      { id: "sell", label: "Vender" },
+                                      { id: "release", label: "Dispensar" },
+                                    ] as const
+                                  ).map((mode) => (
+                                    <button
+                                      key={mode.id}
+                                      type="button"
+                                      aria-pressed={action === mode.id}
+                                      onClick={() =>
+                                        onSetSimDepartureAction(
+                                          player.playerId,
+                                          mode.id,
+                                        )
+                                      }
+                                      className={cn(
+                                        "cursor-pointer rounded-sm border px-2 py-0.5 font-heading text-[9px] font-bold uppercase tracking-wider focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                                        action === mode.id
+                                          ? "border-secondary/60 bg-secondary/15 text-secondary"
+                                          : "border-border/75 bg-background/70 text-muted-foreground",
+                                      )}
+                                    >
+                                      {mode.label}
+                                    </button>
+                                  ))}
+                                </div>
+
+                                {action === "sell" ? (
+                                  <MonetaryInput
+                                    compact
+                                    currencySymbol={symbol}
+                                    value={salePrice}
+                                    onChange={(val) =>
+                                      onSetSimCustomSalePrice(
+                                        player.playerId,
+                                        val,
+                                      )
+                                    }
+                                    aria-label={`Preço simulado de venda de ${player.name}`}
+                                    className="w-36"
+                                  />
+                                ) : (
+                                  player.resolvedMarketValue === null && (
+                                    <span className="font-mono text-[10px] text-muted-foreground">
+                                      Reembolso: 0 (Livre)
+                                    </span>
+                                  )
+                                )}
+                              </div>
+                            )
+                          )}
+                        </div>
                       </div>
-                    </div>
-                  );
-                })
+                    );
+                  })
                 )}
               </div>
             </div>
@@ -413,11 +596,15 @@ export function FinancesSimulatorView({
                   <dt className="text-muted-foreground">
                     Custo compra{" "}
                     {transferSimulation.marketTaxAmount > 0
-                      ? `(+ ${policy.marketPurchaseTaxPct}% taxa)`
+                      ? `(+ ${taxPercent}% taxa)`
                       : ""}
                   </dt>
                   <dd className="font-mono font-bold text-tertiary">
-                    -{formatFinanceCurrency(transferSimulation.purchaseTotalCost, symbol)}
+                    -
+                    {formatFinanceCurrency(
+                      transferSimulation.purchaseTotalCost,
+                      symbol,
+                    )}
                   </dd>
                 </div>
 
@@ -427,7 +614,11 @@ export function FinancesSimulatorView({
                       Receita de vendas / dispensas
                     </dt>
                     <dd className="font-mono font-bold text-primary">
-                      +{formatFinanceCurrency(transferSimulation.totalInflow, symbol)}
+                      +
+                      {formatFinanceCurrency(
+                        transferSimulation.totalInflow,
+                        symbol,
+                      )}
                     </dd>
                   </div>
                 )}
@@ -460,16 +651,14 @@ export function FinancesSimulatorView({
                       transferSimulation.projectedRoundSalary,
                       symbol,
                     )}
-                    {policy.salaryCapEnabled
+                    {effectiveSalaryCap !== null
                       ? ` (${transferSimulation.projectedSalaryCapUsagePercent}% teto)`
                       : ""}
                   </dd>
                 </div>
 
                 <div className="flex items-center justify-between gap-2">
-                  <dt className="text-muted-foreground">
-                    Variação na Folha
-                  </dt>
+                  <dt className="text-muted-foreground">Variação na Folha</dt>
                   <dd
                     className={cn(
                       "font-mono font-bold",
@@ -483,6 +672,26 @@ export function FinancesSimulatorView({
                       symbol,
                     )}
                     /rod.
+                  </dd>
+                </div>
+
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-muted-foreground">
+                    Elenco Projetado (PES 6)
+                  </dt>
+                  <dd
+                    className={cn(
+                      "font-mono font-bold",
+                      transferSimulation.projectedSquadCount > MAX_SQUAD_SIZE
+                        ? "text-tertiary"
+                        : transferSimulation.projectedSquadCount <
+                            MIN_SQUAD_SIZE
+                          ? "text-quaternary"
+                          : "text-foreground",
+                    )}
+                  >
+                    {transferSimulation.projectedSquadCount} / {MAX_SQUAD_SIZE}{" "}
+                    atletas
                   </dd>
                 </div>
 
@@ -572,14 +781,15 @@ export function FinancesSimulatorView({
               })}
             </div>
 
-            {/* Meta de Posição + Copa */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            {/* Meta de Posição (1..division.clubsCount) + Todas as Copas Reais */}
+            <div className="space-y-3">
               <div className="space-y-1.5">
                 <Label
                   htmlFor="proj-position-select"
                   className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground"
                 >
-                  Colocação Projetada na Divisão
+                  Colocação Projetada na Divisão (1º ao {positionOptions.length}
+                  º)
                 </Label>
                 <Select
                   value={String(projectedFinalPosition)}
@@ -594,7 +804,7 @@ export function FinancesSimulatorView({
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent className="border-border/85 bg-popover text-popover-foreground">
-                    {[1, 2, 3, 4, 5, 6, 8, 10, 12].map((pos) => (
+                    {positionOptions.map((pos) => (
                       <SelectItem key={pos} value={String(pos)}>
                         {pos}º lugar na divisão
                       </SelectItem>
@@ -603,35 +813,83 @@ export function FinancesSimulatorView({
                 </Select>
               </div>
 
-              <div className="space-y-1.5">
-                <Label
-                  htmlFor="proj-cup-select"
-                  className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground"
-                >
-                  Campanha na Copa
-                </Label>
-                <Select
-                  value={projectedCupStage}
-                  onValueChange={(val) =>
-                    onProjectedCupStageChange(
-                      val as "none" | "semifinalist" | "runner_up" | "champion",
-                    )
-                  }
-                >
-                  <SelectTrigger
-                    id="proj-cup-select"
-                    className="h-9 border-border/80 bg-background/85 text-xs"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="border-border/85 bg-popover text-popover-foreground">
-                    <SelectItem value="none">Eliminação precoce</SelectItem>
-                    <SelectItem value="semifinalist">Semifinalista</SelectItem>
-                    <SelectItem value="runner_up">Vice-Campeão</SelectItem>
-                    <SelectItem value="champion">Campeão da Copa</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
+              {enabledCups.length > 0 ? (
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  {enabledCups.map((cup) => {
+                    const currentStage =
+                      projectedCupStagesByCupId[cup.cupId] ?? "none";
+                    const canPickSemi =
+                      cup.hasSemifinals &&
+                      cup.config.semifinalistAmount !== null;
+                    const canPickRunnerUp = cup.config.runnerUpAmount !== null;
+                    const selectId = `proj-cup-select-${cup.cupId}`;
+
+                    return (
+                      <div key={cup.cupId} className="space-y-1.5">
+                        <Label
+                          htmlFor={selectId}
+                          className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground"
+                        >
+                          Campanha — {cup.cupName}
+                        </Label>
+                        <Select
+                          value={currentStage}
+                          onValueChange={(val) =>
+                            onProjectedCupStageForCupChange(
+                              cup.cupId,
+                              val as CupProjectionStage,
+                            )
+                          }
+                        >
+                          <SelectTrigger
+                            id={selectId}
+                            className="h-9 border-border/80 bg-background/85 text-xs"
+                          >
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent className="border-border/85 bg-popover text-popover-foreground">
+                            <SelectItem value="none">
+                              Sem premiação / eliminação precoce
+                            </SelectItem>
+                            {canPickSemi && (
+                              <SelectItem value="semifinalist">
+                                Semifinalista (
+                                {formatFinanceCompact(
+                                  cup.config.semifinalistAmount ?? 0,
+                                  symbol,
+                                )}
+                                )
+                              </SelectItem>
+                            )}
+                            {canPickRunnerUp && (
+                              <SelectItem value="runner_up">
+                                Vice-Campeão (
+                                {formatFinanceCompact(
+                                  cup.config.runnerUpAmount ?? 0,
+                                  symbol,
+                                )}
+                                )
+                              </SelectItem>
+                            )}
+                            <SelectItem value="champion">
+                              Campeão (
+                              {formatFinanceCompact(
+                                cup.config.championAmount,
+                                symbol,
+                              )}
+                              )
+                            </SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="rounded-lg border border-dashed border-border/75 bg-background/50 px-3 py-2 font-sans text-[11px] text-muted-foreground">
+                  Nenhuma copa com premiação financeira ativa nesta temporada.
+                </p>
+              )}
             </div>
 
             {/* DRE Projetado */}
@@ -644,10 +902,20 @@ export function FinancesSimulatorView({
               </div>
               <div className="flex items-center justify-between gap-2">
                 <dt className="text-muted-foreground">
-                  (+) Bônus estimados de partidas
+                  Bônus / penalidades de partidas
                 </dt>
-                <dd className="font-mono font-bold text-primary">
-                  +{formatFinanceCurrency(seasonProjection.projectedMatchBonuses, symbol)}
+                <dd
+                  className={cn(
+                    "font-mono font-bold",
+                    seasonProjection.projectedMatchBonuses >= 0
+                      ? "text-primary"
+                      : "text-tertiary",
+                  )}
+                >
+                  {formatSignedFinanceCurrency(
+                    seasonProjection.projectedMatchBonuses,
+                    symbol,
+                  )}
                 </dd>
               </div>
               {seasonProjection.projectedFixedRevenue > 0 && (
@@ -656,7 +924,11 @@ export function FinancesSimulatorView({
                     (+) Receita fixa ({seasonProjection.remainingRounds} rod.)
                   </dt>
                   <dd className="font-mono font-bold text-primary">
-                    +{formatFinanceCurrency(seasonProjection.projectedFixedRevenue, symbol)}
+                    +
+                    {formatFinanceCurrency(
+                      seasonProjection.projectedFixedRevenue,
+                      symbol,
+                    )}
                   </dd>
                 </div>
               )}
@@ -666,17 +938,25 @@ export function FinancesSimulatorView({
                     (+) Prêmio por {projectedFinalPosition}º na Liga
                   </dt>
                   <dd className="font-mono font-bold text-secondary">
-                    +{formatFinanceCurrency(seasonProjection.projectedPositionPrize, symbol)}
+                    +
+                    {formatFinanceCurrency(
+                      seasonProjection.projectedPositionPrize,
+                      symbol,
+                    )}
                   </dd>
                 </div>
               )}
               {seasonProjection.projectedCupPrize > 0 && (
                 <div className="flex items-center justify-between gap-2">
                   <dt className="text-muted-foreground">
-                    (+) Premiação de Copa
+                    (+) Premiação de Copas
                   </dt>
                   <dd className="font-mono font-bold text-secondary">
-                    +{formatFinanceCurrency(seasonProjection.projectedCupPrize, symbol)}
+                    +
+                    {formatFinanceCurrency(
+                      seasonProjection.projectedCupPrize,
+                      symbol,
+                    )}
                   </dd>
                 </div>
               )}
@@ -685,16 +965,39 @@ export function FinancesSimulatorView({
                   (-) Folha salarial restante
                 </dt>
                 <dd className="font-mono font-bold text-tertiary">
-                  -{formatFinanceCurrency(seasonProjection.projectedPayrollCost, symbol)}
+                  -
+                  {formatFinanceCurrency(
+                    seasonProjection.projectedPayrollCost,
+                    symbol,
+                  )}
                 </dd>
               </div>
+              {seasonProjection.projectedSalaryCapFines > 0 && (
+                <div className="flex items-center justify-between gap-2">
+                  <dt className="text-muted-foreground">
+                    (-) Multas por excesso de teto salarial (
+                    {seasonProjection.remainingRounds} rod.)
+                  </dt>
+                  <dd className="font-mono font-bold text-tertiary">
+                    -
+                    {formatFinanceCurrency(
+                      seasonProjection.projectedSalaryCapFines,
+                      symbol,
+                    )}
+                  </dd>
+                </div>
+              )}
               {seasonProjection.projectedNegativeFines > 0 && (
                 <div className="flex items-center justify-between gap-2">
                   <dt className="text-muted-foreground">
-                    (-) Multas estimadas por saldo negativo
+                    (-) Multas por saldo contábil negativo (rodada a rodada)
                   </dt>
                   <dd className="font-mono font-bold text-tertiary">
-                    -{formatFinanceCurrency(seasonProjection.projectedNegativeFines, symbol)}
+                    -
+                    {formatFinanceCurrency(
+                      seasonProjection.projectedNegativeFines,
+                      symbol,
+                    )}
                   </dd>
                 </div>
               )}
@@ -738,49 +1041,102 @@ export function FinancesSimulatorView({
           </div>
 
           <div className="space-y-4 p-5 text-xs tabular-nums">
-            {/* Bônus por Partida */}
+            {/* Bônus por Partida (respeitando overrides da divisão + lossPenalty + woFine) */}
             <div className="space-y-2">
-              <h3 className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-                Por Partida &amp; Rodada
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <h3 className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                  Por Partida &amp; Rodada
+                </h3>
+                {divisionBonusOverride?.mode === "custom" && (
+                  <span className="rounded-sm border border-secondary/45 bg-secondary/12 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-secondary">
+                    Override da Divisão
+                  </span>
+                )}
+                {divisionBonusOverride?.mode === "disabled" && (
+                  <span className="rounded-sm border border-border/80 bg-muted/60 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-muted-foreground">
+                    Bônus desativados nesta divisão
+                  </span>
+                )}
+              </div>
+
               <div className="grid grid-cols-2 gap-2">
-                {policy.winBonusEnabled && (
+                {effectiveDivisionBonuses.winBonusEnabled && (
                   <div className="rounded-lg border border-border/65 bg-background/60 px-3 py-2">
                     <span className="text-[10px] text-muted-foreground">
                       Vitória
                     </span>
                     <p className="font-mono font-bold text-primary">
-                      +{formatFinanceCompact(policy.winBonusAmount, symbol)}
+                      +
+                      {formatFinanceCompact(
+                        effectiveDivisionBonuses.winBonusAmount,
+                        symbol,
+                      )}
                     </p>
                   </div>
                 )}
-                {policy.drawBonusEnabled && (
+                {effectiveDivisionBonuses.drawBonusEnabled && (
                   <div className="rounded-lg border border-border/65 bg-background/60 px-3 py-2">
                     <span className="text-[10px] text-muted-foreground">
                       Empate
                     </span>
                     <p className="font-mono font-bold text-secondary">
-                      +{formatFinanceCompact(policy.drawBonusAmount, symbol)}
+                      +
+                      {formatFinanceCompact(
+                        effectiveDivisionBonuses.drawBonusAmount,
+                        symbol,
+                      )}
                     </p>
                   </div>
                 )}
-                {policy.goalScoredBonusEnabled && (
+                {effectiveDivisionBonuses.goalScoredBonusEnabled && (
                   <div className="rounded-lg border border-border/65 bg-background/60 px-3 py-2">
                     <span className="text-[10px] text-muted-foreground">
                       Por Gol Marcado
                     </span>
                     <p className="font-mono font-bold text-primary">
-                      +{formatFinanceCompact(policy.goalScoredBonusAmount, symbol)}
+                      +
+                      {formatFinanceCompact(
+                        effectiveDivisionBonuses.goalScoredBonusAmount,
+                        symbol,
+                      )}
                     </p>
                   </div>
                 )}
-                {policy.cleanSheetBonusEnabled && (
+                {effectiveDivisionBonuses.cleanSheetBonusEnabled && (
                   <div className="rounded-lg border border-border/65 bg-background/60 px-3 py-2">
                     <span className="text-[10px] text-muted-foreground">
                       Clean Sheet (0 gols)
                     </span>
                     <p className="font-mono font-bold text-secondary">
-                      +{formatFinanceCompact(policy.cleanSheetBonusAmount, symbol)}
+                      +
+                      {formatFinanceCompact(
+                        effectiveDivisionBonuses.cleanSheetBonusAmount,
+                        symbol,
+                      )}
+                    </p>
+                  </div>
+                )}
+                {effectiveDivisionBonuses.lossPenaltyEnabled && (
+                  <div className="rounded-lg border border-tertiary/40 bg-tertiary/8 px-3 py-2">
+                    <span className="text-[10px] text-muted-foreground">
+                      Penalidade por Derrota
+                    </span>
+                    <p className="font-mono font-bold text-tertiary">
+                      -
+                      {formatFinanceCompact(
+                        effectiveDivisionBonuses.lossPenaltyAmount,
+                        symbol,
+                      )}
+                    </p>
+                  </div>
+                )}
+                {policy.woFineEnabled && policy.woFineAmount > 0 && (
+                  <div className="rounded-lg border border-tertiary/40 bg-tertiary/8 px-3 py-2">
+                    <span className="text-[10px] text-muted-foreground">
+                      Multa por W.O. (compulsória)
+                    </span>
+                    <p className="font-mono font-bold text-tertiary">
+                      -{formatFinanceCompact(policy.woFineAmount, symbol)}
                     </p>
                   </div>
                 )}
@@ -790,9 +1146,19 @@ export function FinancesSimulatorView({
                       Receita Fixa / Cota de TV por Rodada
                     </span>
                     <span className="font-mono font-bold text-primary">
-                      +{formatFinanceCurrency(policy.fixedRoundRevenueAmount, symbol)}
+                      +
+                      {formatFinanceCurrency(
+                        policy.fixedRoundRevenueAmount,
+                        symbol,
+                      )}
                     </span>
                   </div>
+                )}
+                {!hasAnyMatchOrRoundRule && (
+                  <p className="col-span-2 rounded-lg border border-dashed border-border/75 bg-background/50 px-3 py-2 font-sans text-[11px] text-muted-foreground">
+                    Nenhum bônus, penalidade ou cota fixa por partida ativo
+                    nesta divisão.
+                  </p>
                 )}
               </div>
             </div>
@@ -824,67 +1190,89 @@ export function FinancesSimulatorView({
                 </div>
               )}
 
-            {/* Copas e Individuais */}
+            {/* Copas (todas as fases reais) e Todos os 6 Prêmios Individuais (respeitando overrides por divisão) */}
             <div className="space-y-2">
-              <h3 className="flex items-center gap-1.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-                <Award className="size-3 text-quaternary" aria-hidden="true" />
-                <span>Copas &amp; Prêmios Individuais</span>
-              </h3>
+              <div className="flex flex-wrap items-center justify-between gap-1">
+                <h3 className="flex items-center gap-1.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                  <Award className="size-3 text-quaternary" aria-hidden="true" />
+                  <span>Copas &amp; Prêmios Individuais</span>
+                </h3>
+                {divisionIndividualPrizeOverride?.mode === "custom" && (
+                  <span className="rounded-sm border border-secondary/45 bg-secondary/12 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-secondary">
+                    Override da Divisão
+                  </span>
+                )}
+                {divisionIndividualPrizeOverride?.mode === "disabled" && (
+                  <span className="rounded-sm border border-border/80 bg-muted/60 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-muted-foreground">
+                    Prêmios individuais desativados nesta divisão
+                  </span>
+                )}
+              </div>
               <div className="space-y-1.5">
-                {policy.cupPrizesEnabled &&
-                  policy.cupPrizes
-                    .filter((c) => c.config.enabled)
-                    .map((cup) => (
-                      <div
-                        key={cup.cupId}
-                        className="flex items-center justify-between rounded-lg border border-border/65 bg-background/60 px-3 py-2"
-                      >
-                        <span className="font-sans text-foreground">
-                          Campeão {cup.cupName}
-                        </span>
-                        <span className="font-mono font-bold text-primary">
+                {enabledCups.map((cup) => (
+                  <div
+                    key={cup.cupId}
+                    className="space-y-1 rounded-lg border border-border/65 bg-background/60 px-3 py-2"
+                  >
+                    <div className="flex items-center justify-between">
+                      <span className="font-sans font-medium text-foreground">
+                        Campeão {cup.cupName}
+                      </span>
+                      <span className="font-mono font-bold text-primary">
+                        +
+                        {formatFinanceCompact(
+                          cup.config.championAmount,
+                          symbol,
+                        )}
+                      </span>
+                    </div>
+                    {cup.config.runnerUpAmount !== null && (
+                      <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                        <span>Vice-Campeão {cup.cupName}</span>
+                        <span className="font-mono font-semibold text-secondary">
                           +
                           {formatFinanceCompact(
-                            cup.config.championAmount,
+                            cup.config.runnerUpAmount,
                             symbol,
                           )}
                         </span>
                       </div>
-                    ))}
-                {policy.topScorerPrizeEnabled && (
-                  <div className="flex items-center justify-between rounded-lg border border-border/65 bg-background/60 px-3 py-2">
-                    <span className="text-muted-foreground">
-                      Artilheiro da Temporada
-                    </span>
-                    <span className="font-mono font-bold text-quaternary">
-                      +{formatFinanceCompact(policy.topScorerPrizeAmount, symbol)}
-                    </span>
-                  </div>
-                )}
-                {policy.bestGoalkeeperPrizeEnabled && (
-                  <div className="flex items-center justify-between rounded-lg border border-border/65 bg-background/60 px-3 py-2">
-                    <span className="text-muted-foreground">
-                      Luva de Ouro (Melhor Goleiro)
-                    </span>
-                    <span className="font-mono font-bold text-secondary">
-                      +
-                      {formatFinanceCompact(
-                        policy.bestGoalkeeperPrizeAmount,
-                        symbol,
+                    )}
+                    {cup.hasSemifinals &&
+                      cup.config.semifinalistAmount !== null && (
+                        <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                          <span>Semifinalista {cup.cupName}</span>
+                          <span className="font-mono font-semibold text-quaternary">
+                            +
+                            {formatFinanceCompact(
+                              cup.config.semifinalistAmount,
+                              symbol,
+                            )}
+                          </span>
+                        </div>
                       )}
+                  </div>
+                ))}
+
+                {activeIndividualPrizes.map((prize) => (
+                  <div
+                    key={prize.key}
+                    className="flex items-center justify-between rounded-lg border border-border/65 bg-background/60 px-3 py-2"
+                  >
+                    <span className="text-muted-foreground">{prize.label}</span>
+                    <span className={cn("font-mono font-bold", prize.tone)}>
+                      +{formatFinanceCompact(prize.amount, symbol)}
                     </span>
                   </div>
-                )}
-                {policy.fairPlayPrizeEnabled && (
-                  <div className="flex items-center justify-between rounded-lg border border-border/65 bg-background/60 px-3 py-2">
-                    <span className="text-muted-foreground">
-                      Prêmio Fair Play
-                    </span>
-                    <span className="font-mono font-bold text-primary">
-                      +{formatFinanceCompact(policy.fairPlayPrizeAmount, symbol)}
-                    </span>
-                  </div>
-                )}
+                ))}
+
+                {enabledCups.length === 0 &&
+                  activeIndividualPrizes.length === 0 && (
+                    <p className="font-sans text-[11px] text-muted-foreground">
+                      Nenhuma premiação de copa ou prêmio individual ativo nesta
+                      temporada.
+                    </p>
+                  )}
               </div>
             </div>
           </div>

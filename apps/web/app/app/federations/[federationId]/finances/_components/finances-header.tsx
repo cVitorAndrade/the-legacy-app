@@ -49,6 +49,7 @@ import type { FinanceRole } from "../../../../../../types/finances";
 import {
   FINANCE_VIEW_DESCRIPTORS,
   formatFinanceCompact,
+  resolvePolicySalaryCapAmount,
   type ClubFinanceState,
   type ClubPayrollSummary,
   type FederationFinancePolicy,
@@ -71,6 +72,7 @@ interface FinancesHeaderProps {
   selectedSeasonId: string | null;
   onSelectSeason: (seasonId: string | null) => void;
   activeSeasonName: string;
+  isSeasonFinished?: boolean;
   inspectableClubs: LeagueClubFinanceRowApi[];
   totalClubsCount: number;
   activeClub: ActiveInspectedClubInfo | null;
@@ -83,6 +85,8 @@ interface FinancesHeaderProps {
   financeState: ClubFinanceState | null;
   balances: LedgerBalanceSummary | null;
   payroll: ClubPayrollSummary | null;
+  totalFilteredCount?: number;
+  hasActiveLedgerFilters?: boolean;
   activeTab: FinanceViewTab;
   onSelectTab: (tab: FinanceViewTab) => void;
   hasLedgerError?: boolean;
@@ -100,6 +104,7 @@ export function FinancesHeader({
   selectedSeasonId,
   onSelectSeason,
   activeSeasonName,
+  isSeasonFinished = false,
   inspectableClubs,
   totalClubsCount,
   activeClub,
@@ -112,6 +117,8 @@ export function FinancesHeader({
   financeState,
   balances,
   payroll,
+  totalFilteredCount = 0,
+  hasActiveLedgerFilters = false,
   activeTab,
   onSelectTab,
   hasLedgerError = false,
@@ -128,6 +135,7 @@ export function FinancesHeader({
   const safeAvatarUrl = getSafeImageUrl(
     activeClub?.logoUrl || federation.logoUrl || undefined,
   );
+  const effectiveSalaryCap = resolvePolicySalaryCapAmount(policy);
   const avatarFallback = activeClub
     ? activeClub.abbreviation
     : getFederationInitials(federation.name);
@@ -137,6 +145,7 @@ export function FinancesHeader({
     policy.economyEnabled &&
     policy.manualAdminAdjustmentEnabled &&
     !isDraftLocked &&
+    !isSeasonFinished &&
     !isEconomyFrozen &&
     Boolean(activeClub && financeState);
 
@@ -144,12 +153,18 @@ export function FinancesHeader({
     canWriteTreasury &&
     policy.economyEnabled &&
     !isDraftLocked &&
+    !isSeasonFinished &&
     (policy.salariesEnabled ||
       policy.fixedRoundRevenueEnabled ||
       policy.negativeBalanceRoundFineEnabled);
 
   const showClubSelector = inspectableClubs.length > 1;
   const showSeasonSelector = seasons.length > 1;
+
+  const squadHref =
+    activeClub && isViewingOtherClub
+      ? `/app/federations/${federation.id}/squad?club=${encodeURIComponent(activeClub.id)}`
+      : `/app/federations/${federation.id}/squad`;
 
   const handleTabKeyDown = (
     event: KeyboardEvent<HTMLButtonElement>,
@@ -220,7 +235,7 @@ export function FinancesHeader({
             size="sm"
             className="h-8 gap-1.5 border-border/80 bg-bento-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:bg-card hover:text-primary"
           >
-            <Link href={`/app/federations/${federation.id}/squad`}>
+            <Link href={squadHref}>
               <Shirt className="size-3.5 text-primary" aria-hidden="true" />
               <span>Elenco</span>
             </Link>
@@ -293,18 +308,20 @@ export function FinancesHeader({
                       "inline-flex items-center gap-1.5 rounded-sm border px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest tabular-nums",
                       !policy.economyEnabled
                         ? "border-border/80 bg-muted/70 text-muted-foreground"
-                        : isEconomyFrozen
-                          ? "border-quaternary/45 bg-quaternary/12 text-quaternary"
-                          : isDraftLocked
-                            ? "border-secondary/45 bg-secondary/12 text-secondary"
-                            : "border-primary/40 bg-primary/12 text-primary",
+                        : isSeasonFinished
+                          ? "border-border/80 bg-muted/70 text-muted-foreground"
+                          : isEconomyFrozen
+                            ? "border-quaternary/45 bg-quaternary/12 text-quaternary"
+                            : isDraftLocked
+                              ? "border-secondary/45 bg-secondary/12 text-secondary"
+                              : "border-primary/40 bg-primary/12 text-primary",
                     )}
                   >
                     <span
                       aria-hidden="true"
                       className={cn(
                         "size-1.5 rounded-full motion-safe:animate-pulse",
-                        !policy.economyEnabled
+                        !policy.economyEnabled || isSeasonFinished
                           ? "bg-muted-foreground"
                           : isEconomyFrozen
                             ? "bg-quaternary"
@@ -316,11 +333,13 @@ export function FinancesHeader({
                     <span>
                       {!policy.economyEnabled
                         ? "Sem Economia Ativa"
-                        : isEconomyFrozen
-                          ? "Economia Congelada"
-                          : isDraftLocked
-                            ? "Pré-Temporada • Draft Pendente"
-                            : `Ledger Ativo • Rodada ${financeState?.currentRoundNumber ?? 0}/${policy.totalSeasonRounds}`}
+                        : isSeasonFinished
+                          ? "Temporada Encerrada • Leitura"
+                          : isEconomyFrozen
+                            ? "Economia Congelada"
+                            : isDraftLocked
+                              ? "Pré-Temporada • Draft Pendente"
+                              : `Ledger Ativo • Rodada ${financeState?.currentRoundNumber ?? 0}/${policy.totalSeasonRounds}`}
                     </span>
                   </span>
 
@@ -346,7 +365,12 @@ export function FinancesHeader({
                   {viewerRole === "commissioner" && (
                     <span className="inline-flex items-center gap-1 rounded-sm border border-secondary/40 bg-secondary/12 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider text-secondary">
                       <Eye className="size-2.5" aria-hidden="true" />
-                      <span>Comissário • Leitura</span>
+                      <span>
+                        Comissário •{" "}
+                        {policy.balanceVisibility === "club_and_admins"
+                          ? "Somente Próprio Clube"
+                          : "Somente Leitura"}
+                      </span>
                     </span>
                   )}
                 </div>
@@ -436,7 +460,7 @@ export function FinancesHeader({
                           policy.currencySymbol,
                         )}
                         /rod.
-                        {policy.salaryCapEnabled
+                        {effectiveSalaryCap !== null
                           ? ` (${payroll.salaryCapUsagePercent}%)`
                           : ""}
                       </span>
@@ -565,98 +589,102 @@ export function FinancesHeader({
             !isDraftLocked &&
             !hasLedgerError &&
             activeClub && (
-            <div className="flex flex-col gap-3 border-t border-border/70 pt-3.5 sm:flex-row sm:items-center sm:justify-between">
-              <div
-                role="tablist"
-                aria-label="Visões da Gestão Financeira"
-                className="flex flex-wrap items-center gap-2"
-              >
-                {FINANCE_VIEW_DESCRIPTORS.map((item, idx) => {
-                  const Icon = TAB_ICONS[item.key];
-                  const isActive = activeTab === item.key;
-                  const badgeValue =
-                    item.key === "ledger"
-                      ? String(balances?.entriesCount ?? 0)
-                      : item.key === "payroll"
-                        ? `${payroll?.totalPlayersCount ?? 0}`
-                        : item.key === "league"
-                          ? String(totalClubsCount)
-                          : null;
+              <div className="flex flex-col gap-3 border-t border-border/70 pt-3.5 sm:flex-row sm:items-center sm:justify-between">
+                <div
+                  role="tablist"
+                  aria-label="Visões da Gestão Financeira"
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  {FINANCE_VIEW_DESCRIPTORS.map((item, idx) => {
+                    const Icon = TAB_ICONS[item.key];
+                    const isActive = activeTab === item.key;
+                    // Regra: A15-15 — badge do Extrato reflete exatamente o escopo filtrado/temporada selecionada
+                    const periodEntriesCount = balances?.entriesCount ?? 0;
+                    const badgeValue =
+                      item.key === "ledger"
+                        ? hasActiveLedgerFilters
+                          ? `${totalFilteredCount}/${periodEntriesCount}`
+                          : String(periodEntriesCount)
+                        : item.key === "payroll"
+                          ? `${payroll?.totalPlayersCount ?? 0}`
+                          : item.key === "league"
+                            ? String(totalClubsCount)
+                            : null;
 
-                  return (
-                    <button
-                      key={item.key}
-                      ref={(el) => {
-                        tabRefs.current[idx] = el;
-                      }}
-                      id={`finances-tab-${item.key}`}
-                      type="button"
-                      role="tab"
-                      aria-selected={isActive}
-                      aria-controls={`finances-tabpanel-${item.key}`}
-                      tabIndex={isActive ? 0 : -1}
-                      onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                      onClick={() => onSelectTab(item.key)}
-                      className={cn(
-                        "inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                        isActive
-                          ? item.key === "overview"
-                            ? "border-primary/65 bg-primary/14 text-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_18%,transparent)]"
-                            : item.key === "ledger"
-                              ? "border-secondary/65 bg-secondary/14 text-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--secondary)_18%,transparent)]"
-                              : item.key === "payroll"
-                                ? "border-quaternary/65 bg-quaternary/14 text-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--quaternary)_18%,transparent)]"
-                                : item.key === "simulator"
-                                  ? "border-primary/65 bg-primary/14 text-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_18%,transparent)]"
-                                  : "border-secondary/65 bg-secondary/14 text-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--secondary)_18%,transparent)]"
-                          : "border-border/75 bg-background/65 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground",
-                      )}
-                    >
-                      <Icon
+                    return (
+                      <button
+                        key={item.key}
+                        ref={(el) => {
+                          tabRefs.current[idx] = el;
+                        }}
+                        id={`finances-tab-${item.key}`}
+                        type="button"
+                        role="tab"
+                        aria-selected={isActive}
+                        aria-controls={`finances-tabpanel-${item.key}`}
+                        tabIndex={isActive ? 0 : -1}
+                        onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                        onClick={() => onSelectTab(item.key)}
                         className={cn(
-                          "size-4",
+                          "inline-flex cursor-pointer items-center gap-2 rounded-xl border px-3 py-2 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                           isActive
-                            ? item.key === "payroll"
-                              ? "text-quaternary"
-                              : item.key === "ledger" || item.key === "league"
-                                ? "text-secondary"
-                                : "text-primary"
-                            : "text-muted-foreground",
+                            ? item.key === "overview"
+                              ? "border-primary/65 bg-primary/14 text-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_18%,transparent)]"
+                              : item.key === "ledger"
+                                ? "border-secondary/65 bg-secondary/14 text-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--secondary)_18%,transparent)]"
+                                : item.key === "payroll"
+                                  ? "border-quaternary/65 bg-quaternary/14 text-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--quaternary)_18%,transparent)]"
+                                  : item.key === "simulator"
+                                    ? "border-primary/65 bg-primary/14 text-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_18%,transparent)]"
+                                    : "border-secondary/65 bg-secondary/14 text-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--secondary)_18%,transparent)]"
+                            : "border-border/75 bg-background/65 text-muted-foreground hover:border-border hover:bg-card hover:text-foreground",
                         )}
-                        aria-hidden="true"
-                      />
-                      <span className="font-heading text-[11px] font-black uppercase tracking-wider">
-                        {item.label}
-                      </span>
-                      {badgeValue && (
-                        <span
+                      >
+                        <Icon
                           className={cn(
-                            "rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums",
+                            "size-4",
                             isActive
                               ? item.key === "payroll"
-                                ? "border-quaternary/45 bg-quaternary/18 text-quaternary"
-                                : "border-secondary/45 bg-secondary/18 text-secondary"
-                              : "border-border/80 bg-card text-muted-foreground",
+                                ? "text-quaternary"
+                                : item.key === "ledger" || item.key === "league"
+                                  ? "text-secondary"
+                                  : "text-primary"
+                              : "text-muted-foreground",
                           )}
-                        >
-                          {badgeValue}
+                          aria-hidden="true"
+                        />
+                        <span className="font-heading text-[11px] font-black uppercase tracking-wider">
+                          {item.label}
                         </span>
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-
-              {balances && (
-                <div className="hidden items-center gap-2 font-mono text-[10px] font-bold text-muted-foreground xl:flex tabular-nums">
-                  <span>Checksum</span>
-                  <span className="rounded-sm border border-border/75 bg-background/75 px-2 py-0.5 text-primary">
-                    {balances.ledgerChecksum}
-                  </span>
+                        {badgeValue && (
+                          <span
+                            className={cn(
+                              "rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-bold tabular-nums",
+                              isActive
+                                ? item.key === "payroll"
+                                  ? "border-quaternary/45 bg-quaternary/18 text-quaternary"
+                                  : "border-secondary/45 bg-secondary/18 text-secondary"
+                                : "border-border/80 bg-card text-muted-foreground",
+                            )}
+                          >
+                            {badgeValue}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
                 </div>
-              )}
-            </div>
-          )}
+
+                {balances && (
+                  <div className="hidden items-center gap-2 font-mono text-[10px] font-bold text-muted-foreground xl:flex tabular-nums">
+                    <span>Checksum</span>
+                    <span className="rounded-sm border border-border/75 bg-background/75 px-2 py-0.5 text-primary">
+                      {balances.ledgerChecksum}
+                    </span>
+                  </div>
+                )}
+              </div>
+            )}
         </div>
       </header>
     </div>

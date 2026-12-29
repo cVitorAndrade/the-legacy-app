@@ -17,10 +17,10 @@ import {
   serializeReconciliationDiff,
 } from './finance-serialization.dto';
 
-describe('Finance Serialization DTOs (FIN-CAP-01, FIN-VAL-01, FIN-SAL-01, FIN-PRZ-01, FIN-LED-03)', () => {
+describe('Finance Serialization DTOs (FIN-CAP-01, FIN-VAL-01, FIN-SAL-01, FIN-PRZ-01, FIN-LED-03, MKT-LOA-01)', () => {
   const now = new Date('2026-12-14T12:00:00.000Z');
 
-  it('FIN-CAP-01 / FIN-PRZ-01 / MAT-WO-01 / FIN-ROL-01: serializeFinancePolicy preserva compatibilidade aditiva (salaryCapAmount = 0) e expõe campos canônicos resolvidos', () => {
+  it('FIN-CAP-01 / FIN-PRZ-01 / MAT-WO-01 / FIN-ROL-01 / MKT-LOA-01: serializeFinancePolicy preserva compatibilidade aditiva (salaryCapAmount = 0) e expõe campos canônicos resolvidos (incluindo loansEnabled)', () => {
     const disabledCapPolicy = parseFederationFinancePolicy({
       federationId: 'fed-1',
       currencySymbol: '€',
@@ -106,6 +106,8 @@ describe('Finance Serialization DTOs (FIN-CAP-01, FIN-VAL-01, FIN-SAL-01, FIN-PR
       operationsConfig: {
         woFineEnabled: true,
         woFineAmount: 750_000,
+        directProposalsEnabled: true,
+        loansEnabled: false,
       },
       targetDivision: {
         id: 'div-1',
@@ -143,6 +145,7 @@ describe('Finance Serialization DTOs (FIN-CAP-01, FIN-VAL-01, FIN-SAL-01, FIN-PR
     expect(dto.woFineEnabled).toBe(true);
     expect(dto.woFineAmount).toBe(750_000);
     expect(dto.woFineLedgerCategory).toBe('fine');
+    expect(dto.loansEnabled).toBe(false);
     expect(dto.matchBonusAppliesTo).toEqual({ leagues: true, cups: false });
     expect(dto.matchBonusOverridesByCompetition['cup-1']?.winBonusAmount).toBe(
       900_000,

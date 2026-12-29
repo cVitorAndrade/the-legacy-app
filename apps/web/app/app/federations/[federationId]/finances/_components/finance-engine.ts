@@ -1,16 +1,28 @@
 import {
+  ALLOWED_DIRECTIONS_BY_ADMIN_ADJUSTMENT_CATEGORY,
+  DEFAULT_FEDERATION_TIMEZONE,
+  MANUALLY_REVERSIBLE_LEDGER_CATEGORIES,
+  MAX_OVR,
+  MAX_SQUAD_SIZE,
+  MIN_OVR,
+  MIN_SQUAD_SIZE,
   applyPercentHalfUpNumber,
   formatCompactCurrency as formatCompactCurrencyAmount,
   formatExactCurrency as formatCurrencyAmount,
+  isAllowedAdminAdjustmentDirection,
   type DivisionPositionPrizeTier,
+  type IndividualPrizeValues,
+  type MatchBonusValues,
   type OvrSalaryTier,
   type SalaryCapExceedAction,
 } from "@repo/contracts";
 import type {
+  AllowedAdminAdjustmentCategory,
   CategoryBreakdownItem,
   ClubFinanceState,
   ClubPayrollSummary,
   CupPrizePolicyItem,
+  CupProjectionStage,
   DepartureActionType,
   FederationFinancePolicy,
   FinanceAuditEntry,
@@ -33,10 +45,12 @@ import type {
 } from "../../../../../../types/finances";
 
 export type {
+  AllowedAdminAdjustmentCategory,
   CategoryBreakdownItem,
   ClubFinanceState,
   ClubPayrollSummary,
   CupPrizePolicyItem,
+  CupProjectionStage,
   DepartureActionType,
   FederationFinancePolicy,
   FinanceAuditEntry,
@@ -95,6 +109,23 @@ export const FINANCE_VIEW_DESCRIPTORS: ReadonlyArray<{
     description: "Ranking financeiro da divisão, regras e ações da administração",
   },
 ];
+
+// Regra: FIN-LED-02 (A15-02) — conjunto canônico das 10 categorias unilaterais permitidas para estorno manual
+const MANUALLY_REVERSIBLE_CATEGORY_SET = new Set<string>(
+  MANUALLY_REVERSIBLE_LEDGER_CATEGORIES,
+);
+
+export function isManuallyReversibleLedgerCategory(
+  category: LedgerEntryCategory | string,
+): boolean {
+  return MANUALLY_REVERSIBLE_CATEGORY_SET.has(category);
+}
+
+// Regra: FIN-LED-03 (A15-06) — re-exporta fonte única de @repo/contracts (sem duplicação)
+export {
+  ALLOWED_DIRECTIONS_BY_ADMIN_ADJUSTMENT_CATEGORY,
+  isAllowedAdminAdjustmentDirection,
+};
 
 export interface LedgerCategoryMeta {
   label: string;
@@ -198,7 +229,7 @@ export const LEDGER_CATEGORY_META: Record<
     tone: "secondary",
   },
   fine: {
-    label: "Multa Disciplinar / Teto",
+    label: "Multa Disciplinar / W.O. / Teto",
     shortLabel: "Multa",
     group: "taxes_fines",
     tone: "tertiary",
@@ -330,33 +361,53 @@ export function formatSignedFinanceCurrency(
   return formatCurrencyAmount(intVal, symbol);
 }
 
-export function formatLedgerTimestampBr(iso: string): string {
+/**
+ * Regra: PLT-TIM-01 / A15-11 — formata timestamps usando `Federation.timezone`
+ * e inclui o ano (`dd/MM/yy HH:mm`) para evitar ambiguidade no histórico multi-temporada.
+ */
+export function formatLedgerTimestampBr(
+  iso: string,
+  timeZone: string = DEFAULT_FEDERATION_TIMEZONE,
+): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "—";
-  const parts = new Intl.DateTimeFormat("pt-BR", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    timeZone: "America/Sao_Paulo",
-  }).formatToParts(date);
 
-  const day = parts.find((p) => p.type === "day")?.value ?? "00";
-  const month = parts.find((p) => p.type === "month")?.value ?? "00";
-  const hour = parts.find((p) => p.type === "hour")?.value ?? "00";
-  const minute = parts.find((p) => p.type === "minute")?.value ?? "00";
-  return `${day}/${month} ${hour}:${minute}`;
+  const resolvedTz = timeZone?.trim() || DEFAULT_FEDERATION_TIMEZONE;
+  const formatWithTz = (tz: string) => {
+    const parts = new Intl.DateTimeFormat("pt-BR", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      timeZone: tz,
+    }).formatToParts(date);
+
+    const day = parts.find((p) => p.type === "day")?.value ?? "00";
+    const month = parts.find((p) => p.type === "month")?.value ?? "00";
+    const year = parts.find((p) => p.type === "year")?.value ?? "00";
+    const hour = parts.find((p) => p.type === "hour")?.value ?? "00";
+    const minute = parts.find((p) => p.type === "minute")?.value ?? "00";
+    return `${day}/${month}/${year} ${hour}:${minute}`;
+  };
+
+  try {
+    return formatWithTz(resolvedTz);
+  } catch {
+    return formatWithTz(DEFAULT_FEDERATION_TIMEZONE);
+  }
 }
 
+// TODO(fonte-unica): espelha resolveSalaryByOverall de apps/api/src/modules/finance/domain/services/finance-policy.service.ts — mover para @repo/contracts quando consolidar helpers de simulação
 export function resolvePlayerRoundSalary(
   overall: number,
   tiers: readonly OvrSalaryTier[],
 ): { salaryPerRound: number; tierLabel: string } {
-  const intOvr = Math.trunc(overall);
+  const safeOverall = Number.isFinite(overall) ? Math.trunc(overall) : MIN_OVR;
+  const clampedOvr = Math.max(MIN_OVR, Math.min(MAX_OVR, safeOverall));
   for (const tier of tiers) {
-    if (intOvr >= tier.minOverall && intOvr <= tier.maxOverall) {
+    if (clampedOvr >= tier.minOverall && clampedOvr <= tier.maxOverall) {
       return {
         salaryPerRound: Math.max(0, Math.trunc(tier.salaryPerRound)),
         tierLabel: `OVR ${tier.minOverall}–${tier.maxOverall}`,
@@ -375,8 +426,202 @@ export function resolvePlayerRoundSalary(
 }
 
 /**
- * Agrupa o fluxo de caixa por rodada ancorado no `runningBalance` autoritativo vindo do servidor
- * (preserva continuidade FIN-ROL-01 mesmo ao filtrar por temporada T2+ ou em janelas paginadas).
+ * Regra: T04-02 — resolve os bônus/penalidades de partida efetivos para uma liga/divisão,
+ * respeitando `matchBonusOverridesByCompetition` (`disabled | custom | inherit`) e `matchBonusAppliesTo.leagues`.
+ * TODO(fonte-unica): espelha resolveCompetitionMatchBonuses do backend (mantido em sync até migrar para @repo/contracts).
+ */
+export function resolveEffectiveDivisionMatchBonuses(
+  policy: FederationFinancePolicy,
+  divisionId?: string | null,
+): MatchBonusValues {
+  const zeroed: MatchBonusValues = {
+    winBonusEnabled: false,
+    winBonusAmount: 0,
+    drawBonusEnabled: false,
+    drawBonusAmount: 0,
+    goalScoredBonusEnabled: false,
+    goalScoredBonusAmount: 0,
+    cleanSheetBonusEnabled: false,
+    cleanSheetBonusAmount: 0,
+    lossPenaltyEnabled: false,
+    lossPenaltyAmount: 0,
+  };
+
+  const override =
+    divisionId &&
+    policy.matchBonusOverridesByCompetition &&
+    Object.prototype.hasOwnProperty.call(
+      policy.matchBonusOverridesByCompetition,
+      divisionId,
+    )
+      ? policy.matchBonusOverridesByCompetition[divisionId]
+      : undefined;
+
+  if (override) {
+    if (override.mode === "disabled") {
+      return zeroed;
+    }
+    if (override.mode === "custom") {
+      return {
+        winBonusEnabled: override.winBonusEnabled,
+        winBonusAmount: override.winBonusEnabled ? override.winBonusAmount : 0,
+        drawBonusEnabled: override.drawBonusEnabled,
+        drawBonusAmount: override.drawBonusEnabled
+          ? override.drawBonusAmount
+          : 0,
+        goalScoredBonusEnabled: override.goalScoredBonusEnabled,
+        goalScoredBonusAmount: override.goalScoredBonusEnabled
+          ? override.goalScoredBonusAmount
+          : 0,
+        cleanSheetBonusEnabled: override.cleanSheetBonusEnabled,
+        cleanSheetBonusAmount: override.cleanSheetBonusEnabled
+          ? override.cleanSheetBonusAmount
+          : 0,
+        lossPenaltyEnabled: override.lossPenaltyEnabled,
+        lossPenaltyAmount: override.lossPenaltyEnabled
+          ? override.lossPenaltyAmount
+          : 0,
+      };
+    }
+  }
+
+  const appliesToLeagues = policy.matchBonusAppliesTo?.leagues ?? true;
+  if (!appliesToLeagues) {
+    return zeroed;
+  }
+
+  return {
+    winBonusEnabled: policy.winBonusEnabled,
+    winBonusAmount: policy.winBonusEnabled ? policy.winBonusAmount : 0,
+    drawBonusEnabled: policy.drawBonusEnabled,
+    drawBonusAmount: policy.drawBonusEnabled ? policy.drawBonusAmount : 0,
+    goalScoredBonusEnabled: policy.goalScoredBonusEnabled,
+    goalScoredBonusAmount: policy.goalScoredBonusEnabled
+      ? policy.goalScoredBonusAmount
+      : 0,
+    cleanSheetBonusEnabled: policy.cleanSheetBonusEnabled,
+    cleanSheetBonusAmount: policy.cleanSheetBonusEnabled
+      ? policy.cleanSheetBonusAmount
+      : 0,
+    lossPenaltyEnabled: policy.lossPenaltyEnabled,
+    lossPenaltyAmount: policy.lossPenaltyEnabled ? policy.lossPenaltyAmount : 0,
+  };
+}
+
+/**
+ * Regra: FIN-PRZ-01 (T04-02) — resolve os 6 prêmios individuais efetivos para uma liga/divisão,
+ * respeitando `individualPrizeOverridesByCompetition` (`disabled | custom | inherit`).
+ * TODO(fonte-unica): espelha resolveCompetitionIndividualPrizes do backend (mantido em sync até migrar para @repo/contracts).
+ */
+export function resolveEffectiveDivisionIndividualPrizes(
+  policy: FederationFinancePolicy,
+  divisionId?: string | null,
+): IndividualPrizeValues {
+  const zeroed: IndividualPrizeValues = {
+    topScorerPrizeEnabled: false,
+    topScorerPrizeAmount: 0,
+    bestGoalkeeperPrizeEnabled: false,
+    bestGoalkeeperPrizeAmount: 0,
+    fairPlayPrizeEnabled: false,
+    fairPlayPrizeAmount: 0,
+    topAssisterPrizeEnabled: false,
+    topAssisterPrizeAmount: 0,
+    mostMotmsPrizeEnabled: false,
+    mostMotmsPrizeAmount: 0,
+    highestAvgRatingPrizeEnabled: false,
+    highestAvgRatingPrizeAmount: 0,
+  };
+
+  const override =
+    divisionId &&
+    policy.individualPrizeOverridesByCompetition &&
+    Object.prototype.hasOwnProperty.call(
+      policy.individualPrizeOverridesByCompetition,
+      divisionId,
+    )
+      ? policy.individualPrizeOverridesByCompetition[divisionId]
+      : undefined;
+
+  if (override?.mode === "disabled") {
+    return zeroed;
+  }
+
+  if (override?.mode === "custom") {
+    return {
+      topScorerPrizeEnabled: override.topScorerPrizeEnabled,
+      topScorerPrizeAmount: override.topScorerPrizeEnabled
+        ? override.topScorerPrizeAmount
+        : 0,
+      bestGoalkeeperPrizeEnabled: override.bestGoalkeeperPrizeEnabled,
+      bestGoalkeeperPrizeAmount: override.bestGoalkeeperPrizeEnabled
+        ? override.bestGoalkeeperPrizeAmount
+        : 0,
+      fairPlayPrizeEnabled: override.fairPlayPrizeEnabled,
+      fairPlayPrizeAmount: override.fairPlayPrizeEnabled
+        ? override.fairPlayPrizeAmount
+        : 0,
+      topAssisterPrizeEnabled: override.topAssisterPrizeEnabled,
+      topAssisterPrizeAmount: override.topAssisterPrizeEnabled
+        ? override.topAssisterPrizeAmount
+        : 0,
+      mostMotmsPrizeEnabled: override.mostMotmsPrizeEnabled,
+      mostMotmsPrizeAmount: override.mostMotmsPrizeEnabled
+        ? override.mostMotmsPrizeAmount
+        : 0,
+      highestAvgRatingPrizeEnabled: override.highestAvgRatingPrizeEnabled,
+      highestAvgRatingPrizeAmount: override.highestAvgRatingPrizeEnabled
+        ? override.highestAvgRatingPrizeAmount
+        : 0,
+    };
+  }
+
+  return {
+    topScorerPrizeEnabled: policy.topScorerPrizeEnabled,
+    topScorerPrizeAmount: policy.topScorerPrizeEnabled
+      ? policy.topScorerPrizeAmount
+      : 0,
+    bestGoalkeeperPrizeEnabled: policy.bestGoalkeeperPrizeEnabled,
+    bestGoalkeeperPrizeAmount: policy.bestGoalkeeperPrizeEnabled
+      ? policy.bestGoalkeeperPrizeAmount
+      : 0,
+    fairPlayPrizeEnabled: policy.fairPlayPrizeEnabled,
+    fairPlayPrizeAmount: policy.fairPlayPrizeEnabled
+      ? policy.fairPlayPrizeAmount
+      : 0,
+    topAssisterPrizeEnabled: policy.topAssisterPrizeEnabled,
+    topAssisterPrizeAmount: policy.topAssisterPrizeEnabled
+      ? policy.topAssisterPrizeAmount
+      : 0,
+    mostMotmsPrizeEnabled: policy.mostMotmsPrizeEnabled,
+    mostMotmsPrizeAmount: policy.mostMotmsPrizeEnabled
+      ? policy.mostMotmsPrizeAmount
+      : 0,
+    highestAvgRatingPrizeEnabled: policy.highestAvgRatingPrizeEnabled,
+    highestAvgRatingPrizeAmount: policy.highestAvgRatingPrizeEnabled
+      ? policy.highestAvgRatingPrizeAmount
+      : 0,
+  };
+}
+
+export function resolvePolicySalaryCapAmount(
+  policy: Pick<
+    FederationFinancePolicy,
+    "salaryCapEnabled" | "salaryCapAmount" | "resolvedSalaryCapAmount"
+  >,
+): number | null {
+  if (!policy.salaryCapEnabled) return null;
+  if (
+    typeof policy.resolvedSalaryCapAmount === "number" &&
+    policy.resolvedSalaryCapAmount > 0
+  ) {
+    return policy.resolvedSalaryCapAmount;
+  }
+  return policy.salaryCapAmount > 0 ? policy.salaryCapAmount : null;
+}
+
+/**
+ * Fallback offline puro para agrupar o fluxo de caixa por rodada (preferir sempre `cashflowTimeline` vindo do servidor).
+ * Desconta pares `(original + estorno)` quando ambos ocorrem na janela para espelhar `computeClubPeriodAnalyticsFromEntries`.
  */
 export function computeCashflowTimeline(
   entries: readonly FinancialLedgerEntry[],
@@ -385,7 +630,19 @@ export function computeCashflowTimeline(
   const ordered = [...entries].sort((a, b) => a.sequence - b.sequence);
   if (ordered.length === 0) return [];
 
-  // Deriva saldo base anterior ao primeiro lançamento da janela para preservar continuidade FIN-ROL-01
+  const entryIds = new Set(ordered.map((entry) => entry.id));
+  const canceledInWindow = new Set<string>();
+  for (const entry of ordered) {
+    if (
+      entry.category === "reversal" &&
+      entry.reversedEntryId &&
+      entryIds.has(entry.reversedEntryId)
+    ) {
+      canceledInWindow.add(entry.reversedEntryId);
+      canceledInWindow.add(entry.id);
+    }
+  }
+
   const firstEntry = ordered[0]!;
   let runningAvailable =
     typeof firstEntry.runningBalance === "number"
@@ -406,6 +663,7 @@ export function computeCashflowTimeline(
       signedNet: number;
       escrowNet: number;
       lastRunningBalance: number | null;
+      hasOffRound: boolean;
     }
   >();
 
@@ -427,15 +685,20 @@ export function computeCashflowTimeline(
       signedNet: 0,
       escrowNet: 0,
       lastRunningBalance: null,
+      hasOffRound: false,
     };
 
     current.signedNet += entry.signedAmount;
     current.escrowNet += entry.escrowDelta;
+    if (entry.roundNumber === null) {
+      current.hasOffRound = true;
+    }
     if (typeof entry.runningBalance === "number") {
       current.lastRunningBalance = entry.runningBalance;
     }
 
     const isOperational =
+      !canceledInWindow.has(entry.id) &&
       entry.category !== "opening_balance" &&
       entry.category !== "escrow_hold" &&
       entry.category !== "escrow_release" &&
@@ -458,9 +721,11 @@ export function computeCashflowTimeline(
         label: r === 0 ? "Início" : `R${String(r).padStart(2, "0")}`,
         accountingBalance: runningAvailable + runningEscrow,
         availableBalance: runningAvailable,
+        runningEscrow,
         credits: 0,
         debits: 0,
         netDelta: 0,
+        isOffRound: false,
       });
       continue;
     }
@@ -477,9 +742,11 @@ export function computeCashflowTimeline(
       label: r === 0 ? "Início" : `R${String(r).padStart(2, "0")}`,
       accountingBalance: runningAvailable + runningEscrow,
       availableBalance: runningAvailable,
+      runningEscrow,
       credits: bucket.credits,
       debits: bucket.debits,
       netDelta: bucket.credits - bucket.debits,
+      isOffRound: bucket.hasOffRound && r === 0,
     });
   }
 
@@ -487,17 +754,34 @@ export function computeCashflowTimeline(
 }
 
 /**
- * Agrupa receitas e despesas operacionais por categoria de domínio.
+ * Fallback offline puro para quebra por categoria (preferir sempre `categoryBreakdown` vindo do servidor).
+ * Desconta pares `(original + estorno)` quando ambos ocorrem na janela para espelhar `computeClubPeriodAnalyticsFromEntries`.
  */
 export function computeCategoryBreakdown(
   entries: readonly FinancialLedgerEntry[],
 ): CategoryBreakdownItem[] {
+  const entryIds = new Set(entries.map((entry) => entry.id));
+  const canceledInWindow = new Set<string>();
+  for (const entry of entries) {
+    if (
+      entry.category === "reversal" &&
+      entry.reversedEntryId &&
+      entryIds.has(entry.reversedEntryId)
+    ) {
+      canceledInWindow.add(entry.reversedEntryId);
+      canceledInWindow.add(entry.id);
+    }
+  }
+
   const groups = new Map<
     LedgerCategoryGroup,
     { credits: number; debits: number; entriesCount: number }
   >();
 
   for (const entry of entries) {
+    if (canceledInWindow.has(entry.id)) {
+      continue;
+    }
     const meta = getLedgerCategoryMeta(entry.category);
     if (
       meta.group === "opening" ||
@@ -560,6 +844,7 @@ export function computeFinanceHealthAlerts(params: {
     0,
     policy.totalSeasonRounds - currentRoundNumber,
   );
+  const effectiveSalaryCap = resolvePolicySalaryCapAmount(policy);
 
   if (!balances.integrityVerified) {
     alerts.push({
@@ -581,8 +866,8 @@ export function computeFinanceHealthAlerts(params: {
     });
   }
 
-  if (payroll.isOverSalaryCap) {
-    const excess = payroll.totalRoundSalary - payroll.salaryCapAmount;
+  if (payroll.isOverSalaryCap && effectiveSalaryCap !== null) {
+    const excess = payroll.totalRoundSalary - effectiveSalaryCap;
     alerts.push({
       id: "salary-cap-exceeded",
       severity: "error",
@@ -590,7 +875,7 @@ export function computeFinanceHealthAlerts(params: {
       description: `Regra ativa da federação: ${SALARY_CAP_ACTION_LABELS[policy.salaryCapExceedAction]}.`,
     });
   } else if (
-    policy.salaryCapEnabled &&
+    effectiveSalaryCap !== null &&
     payroll.salaryCapUsagePercent >= 88
   ) {
     alerts.push({
@@ -601,14 +886,23 @@ export function computeFinanceHealthAlerts(params: {
     });
   }
 
-  if (balances.availableBalance < 0) {
+  // Regra: FIN-CAP-01 (A15-04) — multa por saldo negativo incide exclusivamente sobre accountingBalance < 0
+  if (balances.accountingBalance < 0) {
     alerts.push({
       id: "negative-balance",
       severity: "error",
-      title: "Caixa disponível em saldo negativo",
+      title: "Saldo contábil em território negativo",
       description: policy.negativeBalanceRoundFineEnabled
-        ? `Saldo abaixo de zero aciona multa automática de ${formatFinanceCompact(policy.negativeBalanceRoundFineAmount, symbol)} a cada rodada cobrada.`
+        ? `Saldo contábil abaixo de zero aciona multa automática de ${formatFinanceCompact(policy.negativeBalanceRoundFineAmount, symbol)} a cada rodada cobrada.`
         : "Regularize o fluxo de caixa com vendas ou premiações antes de entrar em novos leilões.",
+    });
+  } else if (balances.availableBalance < 0) {
+    alerts.push({
+      id: "negative-available-escrow",
+      severity: "warning",
+      title: "Caixa livre temporariamente negativo devido a Escrow",
+      description:
+        "Seu saldo contábil segue positivo (sem multa automática de saldo negativo), mas a margem livre para novos gastos está comprometida até o desfecho das reservas.",
     });
   }
 
@@ -643,7 +937,7 @@ export function computeFinanceHealthAlerts(params: {
       severity: "success",
       title: "Tesouraria equilibrada e em conformidade",
       description:
-        "Caixa positivo, folha sob controle dentro das regras da divisão e ledger 100% íntegro.",
+        "Caixa positivo, folha sob controle dentro das regras da federação e ledger 100% íntegro.",
     });
   }
 
@@ -662,8 +956,29 @@ export function resolveDivisionPrizeForPosition(
   return 0;
 }
 
+export function resolveCupPrizeForStage(
+  cup: CupPrizePolicyItem,
+  stage: CupProjectionStage,
+): number {
+  if (!cup.config.enabled || stage === "none") return 0;
+  if (stage === "champion") {
+    return Math.max(0, Math.trunc(cup.config.championAmount));
+  }
+  if (stage === "runner_up") {
+    return Math.max(0, Math.trunc(cup.config.runnerUpAmount ?? 0));
+  }
+  if (stage === "semifinalist") {
+    if (!cup.hasSemifinals) return 0;
+    return Math.max(0, Math.trunc(cup.config.semifinalistAmount ?? 0));
+  }
+  return 0;
+}
+
 /**
- * Calcula projeção de fechamento financeiro da temporada por cenário esportivo.
+ * Calcula projeção de fechamento financeiro da temporada por cenário esportivo,
+ * respeitando overrides de bônus da divisão, todas as copas reais e simulação
+ * rodada a rodada de multas por saldo contábil negativo (`accountingBalance < 0`).
+ * Regras: A15-10, T04-02, FIN-CAP-01, FIN-SAL-01.
  */
 export function computeSeasonProjection(params: {
   balances: LedgerBalanceSummary;
@@ -672,7 +987,10 @@ export function computeSeasonProjection(params: {
   currentRoundNumber: number;
   scenarioId: ProjectionScenarioId;
   projectedFinalPosition: number;
-  projectedCupStage: "none" | "semifinalist" | "runner_up" | "champion";
+  activeDivisionId?: string | null;
+  projectedCupStagesByCupId?: Readonly<Record<string, CupProjectionStage>>;
+  /** @deprecated Prefira `projectedCupStagesByCupId` para suportar múltiplas copas. */
+  projectedCupStage?: CupProjectionStage;
   clubWinRatePct?: number | null;
 }): SeasonProjectionResult {
   const {
@@ -682,6 +1000,8 @@ export function computeSeasonProjection(params: {
     currentRoundNumber,
     scenarioId,
     projectedFinalPosition,
+    activeDivisionId = null,
+    projectedCupStagesByCupId,
     projectedCupStage,
     clubWinRatePct = null,
   } = params;
@@ -720,32 +1040,41 @@ export function computeSeasonProjection(params: {
     (remainingRounds * preset.cleanSheetPct) / 100,
   );
 
+  const effectiveBonuses = resolveEffectiveDivisionMatchBonuses(
+    policy,
+    activeDivisionId,
+  );
+
   let projectedMatchBonuses = 0;
-  if (policy.winBonusEnabled) {
-    projectedMatchBonuses += expectedWins * policy.winBonusAmount;
+  if (effectiveBonuses.winBonusEnabled) {
+    projectedMatchBonuses += expectedWins * effectiveBonuses.winBonusAmount;
   }
-  if (policy.drawBonusEnabled) {
-    projectedMatchBonuses += expectedDraws * policy.drawBonusAmount;
+  if (effectiveBonuses.drawBonusEnabled) {
+    projectedMatchBonuses += expectedDraws * effectiveBonuses.drawBonusAmount;
   }
-  if (policy.goalScoredBonusEnabled) {
-    projectedMatchBonuses += expectedGoals * policy.goalScoredBonusAmount;
+  if (effectiveBonuses.goalScoredBonusEnabled) {
+    projectedMatchBonuses +=
+      expectedGoals * effectiveBonuses.goalScoredBonusAmount;
   }
-  if (policy.cleanSheetBonusEnabled) {
-    projectedMatchBonuses += expectedCleanSheets * policy.cleanSheetBonusAmount;
+  if (effectiveBonuses.cleanSheetBonusEnabled) {
+    projectedMatchBonuses +=
+      expectedCleanSheets * effectiveBonuses.cleanSheetBonusAmount;
   }
-  if (policy.lossPenaltyEnabled) {
-    projectedMatchBonuses -= expectedLosses * policy.lossPenaltyAmount;
+  if (effectiveBonuses.lossPenaltyEnabled) {
+    projectedMatchBonuses -=
+      expectedLosses * effectiveBonuses.lossPenaltyAmount;
   }
 
-  const projectedFixedRevenue = policy.fixedRoundRevenueEnabled
-    ? remainingRounds * policy.fixedRoundRevenueAmount
+  const roundFixedRevenue = policy.fixedRoundRevenueEnabled
+    ? Math.max(0, Math.trunc(policy.fixedRoundRevenueAmount))
     : 0;
+  const projectedFixedRevenue = remainingRounds * roundFixedRevenue;
 
-  const projectedPayrollCost =
-    policy.salariesEnabled &&
-    !(policy.salaryBillingCycle === "season_upfront" && currentRoundNumber > 0)
-      ? remainingRounds * payroll.totalRoundSalary
-      : 0;
+  // Regra: FIN-SAL-01 (A15-04) — folha exclusivamente per_closed_round
+  const roundPayroll = policy.salariesEnabled
+    ? Math.max(0, Math.trunc(payroll.totalRoundSalary))
+    : 0;
+  const projectedPayrollCost = remainingRounds * roundPayroll;
 
   const projectedPositionPrize = policy.positionPrizesEnabled
     ? resolveDivisionPrizeForPosition(
@@ -755,38 +1084,71 @@ export function computeSeasonProjection(params: {
     : 0;
 
   let projectedCupPrize = 0;
-  if (
-    policy.cupPrizesEnabled &&
-    policy.cupPrizes.length > 0 &&
-    projectedCupStage !== "none"
-  ) {
-    const primaryCup = policy.cupPrizes.find((c) => c.config.enabled);
-    if (primaryCup) {
-      if (projectedCupStage === "champion") {
-        projectedCupPrize = primaryCup.config.championAmount;
-      } else if (projectedCupStage === "runner_up") {
-        projectedCupPrize = primaryCup.config.runnerUpAmount ?? 0;
-      } else if (projectedCupStage === "semifinalist") {
-        projectedCupPrize = primaryCup.config.semifinalistAmount ?? 0;
+  if (policy.cupPrizesEnabled && policy.cupPrizes.length > 0) {
+    const enabledCups = policy.cupPrizes.filter((c) => c.config.enabled);
+    if (projectedCupStagesByCupId) {
+      for (const cup of enabledCups) {
+        const stage = projectedCupStagesByCupId[cup.cupId] ?? "none";
+        projectedCupPrize += resolveCupPrizeForStage(cup, stage);
+      }
+    } else if (projectedCupStage && projectedCupStage !== "none") {
+      for (const cup of enabledCups) {
+        projectedCupPrize += resolveCupPrizeForStage(cup, projectedCupStage);
       }
     }
   }
 
-  const preliminaryEndBalance =
+  // Regra: A15-10 / FIN-CAP-01 — multa recorrente por teto salarial + multa rodada a rodada em accountingBalance < 0
+  const effectiveSalaryCap = resolvePolicySalaryCapAmount(policy);
+  const roundSalaryCapFine =
+    effectiveSalaryCap !== null &&
+    policy.salaryCapExceedAction === "fine" &&
+    payroll.isOverSalaryCap &&
+    policy.salaryCapFineAmount > 0
+      ? Math.max(0, Math.trunc(policy.salaryCapFineAmount))
+      : 0;
+  const projectedSalaryCapFines = remainingRounds * roundSalaryCapFine;
+
+  let projectedNegativeFines = 0;
+  if (
+    remainingRounds > 0 &&
+    policy.negativeBalanceRoundFineEnabled &&
+    policy.negativeBalanceRoundFineAmount > 0
+  ) {
+    const fineAmount = Math.max(
+      0,
+      Math.trunc(policy.negativeBalanceRoundFineAmount),
+    );
+    const baseBonusPerRound = Math.trunc(
+      projectedMatchBonuses / remainingRounds,
+    );
+    const bonusRemainder =
+      projectedMatchBonuses - baseBonusPerRound * remainingRounds;
+    const remainderStep = bonusRemainder >= 0 ? 1 : -1;
+    const remainderAbs = Math.abs(bonusRemainder);
+
+    let simulatedAccountingBalance = balances.accountingBalance;
+    for (let r = 0; r < remainingRounds; r += 1) {
+      const roundBonus =
+        baseBonusPerRound + (r < remainderAbs ? remainderStep : 0);
+      simulatedAccountingBalance +=
+        roundBonus + roundFixedRevenue - roundPayroll - roundSalaryCapFine;
+      if (simulatedAccountingBalance < 0) {
+        projectedNegativeFines += fineAmount;
+        simulatedAccountingBalance -= fineAmount;
+      }
+    }
+  }
+
+  const projectedEndBalance =
     balances.availableBalance +
     projectedMatchBonuses +
     projectedFixedRevenue +
     projectedPositionPrize +
     projectedCupPrize -
-    projectedPayrollCost;
-
-  const projectedNegativeFines =
-    preliminaryEndBalance < 0 && policy.negativeBalanceRoundFineEnabled
-      ? Math.max(1, Math.ceil(remainingRounds / 3)) *
-        policy.negativeBalanceRoundFineAmount
-      : 0;
-
-  const projectedEndBalance = preliminaryEndBalance - projectedNegativeFines;
+    projectedPayrollCost -
+    projectedSalaryCapFines -
+    projectedNegativeFines;
   const projectedNetDelta = projectedEndBalance - balances.availableBalance;
 
   return {
@@ -799,6 +1161,7 @@ export function computeSeasonProjection(params: {
     projectedFixedRevenue,
     projectedPositionPrize,
     projectedCupPrize,
+    projectedSalaryCapFines,
     projectedNegativeFines,
     projectedEndBalance,
     projectedNetDelta,
@@ -823,8 +1186,27 @@ function safePercentHalfUp(amount: number, pct: number): number {
   return applyPercentHalfUpNumber(safeAmount, safePercent);
 }
 
+function resolveRowMarketValueForSimulation(
+  row: PayrollPlayerRow,
+): number | null {
+  if (row.resolvedMarketValue !== undefined) {
+    if (
+      row.resolvedMarketValue === null ||
+      !Number.isFinite(row.resolvedMarketValue)
+    ) {
+      return null;
+    }
+    return Math.max(0, Math.trunc(row.resolvedMarketValue));
+  }
+  if (!Number.isFinite(row.marketValue) || row.marketValue <= 0) {
+    return null;
+  }
+  return Math.trunc(row.marketValue);
+}
+
 /**
- * Simulador puro "E se?" de impacto financeiro no mercado (compra/leilão + venda/dispensa).
+ * Simulador puro "E se?" de impacto financeiro no mercado (compra/leilão/agente livre + venda/dispensa).
+ * Regras: FIN-LED-03, FIN-VAL-01, FIN-CAP-01, FIN-ROL-01, MKT-LOA-01, SQD-ELE-01, T03-05, A15-10.
  */
 export function simulateTransferImpact(params: {
   input: TransferSimulationInput;
@@ -839,25 +1221,47 @@ export function simulateTransferImpact(params: {
     0,
     policy.totalSeasonRounds - currentRoundNumber,
   );
+  const effectiveSalaryCap = resolvePolicySalaryCapAmount(policy);
 
-  const safePurchasePrice = Math.max(0, Math.trunc(input.purchasePrice));
+  const rawPurchasePrice = Number.isFinite(input.purchasePrice)
+    ? Math.max(0, Math.trunc(input.purchasePrice))
+    : 0;
+  const hasIncomingPlayer =
+    input.includeIncomingPlayer !== undefined
+      ? input.includeIncomingPlayer
+      : rawPurchasePrice > 0 || input.acquisitionType === "loan_in";
+  const safePurchasePrice = hasIncomingPlayer ? rawPurchasePrice : 0;
+
+  const loansAllowed = policy.loansEnabled ?? true;
+  const isBlockedLoanAttempt =
+    hasIncomingPlayer && input.acquisitionType === "loan_in" && !loansAllowed;
+
+  const taxPercent =
+    typeof policy.marketPurchaseTaxPercent === "number"
+      ? policy.marketPurchaseTaxPercent
+      : policy.marketPurchaseTaxPct;
+  const refundPercent =
+    typeof policy.playerReleaseRefundPercent === "number"
+      ? policy.playerReleaseRefundPercent
+      : policy.playerReleaseRefundPct;
+
   // Regra: FIN-LED-03 / T03-05 — cálculo exato em BigInt half_up (espelho do Money.applyBasisPoints)
   const marketTaxAmount =
+    hasIncomingPlayer &&
     safePurchasePrice > 0 &&
     input.acquisitionType === "buy" &&
     policy.marketPurchaseTaxEnabled &&
-    policy.marketPurchaseTaxPct > 0
-      ? safePercentHalfUp(safePurchasePrice, policy.marketPurchaseTaxPct)
+    taxPercent > 0
+      ? safePercentHalfUp(safePurchasePrice, taxPercent)
       : 0;
   const purchaseTotalCost = safePurchasePrice + marketTaxAmount;
 
-  const hasIncomingPlayer =
-    safePurchasePrice > 0 || input.acquisitionType === "loan_in";
   const targetSalaryInfo =
     hasIncomingPlayer &&
     policy.salariesEnabled &&
     !(
       input.acquisitionType === "loan_in" &&
+      loansAllowed &&
       policy.loanSalaryPayer === "origin_club"
     )
       ? resolvePlayerRoundSalary(input.targetOverall, policy.ovrSalaryTiers)
@@ -868,24 +1272,41 @@ export function simulateTransferImpact(params: {
   let saleIncome = 0;
   let releaseRefundIncome = 0;
   let releasedRoundSalary = 0;
+  let departingOwnedCount = 0;
 
+  // Regra: A15-10 / MKT-LOA-01 — atletas emprestados (`isOnLoan`) ou cedidos (`isLoanedOut`) não podem ser vendidos/dispensados
   for (const row of payroll.players) {
     if (!departingSet.has(row.playerId)) continue;
+    if (row.isOnLoan || row.isLoanedOut) continue;
+
+    departingOwnedCount += 1;
     releasedRoundSalary += row.roundSalary;
     const action = input.departureActionByPlayerId[row.playerId] ?? "sell";
+    const resolvedVal = resolveRowMarketValueForSimulation(row);
+
     if (action === "sell") {
       const custom = input.customSalePriceByPlayerId[row.playerId];
-      saleIncome += Math.max(
-        0,
-        Math.trunc(custom !== undefined ? custom : row.marketValue),
-      );
-    } else if (policy.playerReleaseRefundMode === "percentage") {
-      releaseRefundIncome += safePercentHalfUp(
-        row.marketValue,
-        policy.playerReleaseRefundPct,
-      );
+      const saleValue =
+        custom !== undefined && Number.isFinite(custom)
+          ? Math.max(0, Math.trunc(custom))
+          : (resolvedVal ?? 0);
+      saleIncome += saleValue;
+    } else if (
+      policy.playerReleaseRefundMode === "percentage" &&
+      resolvedVal !== null &&
+      resolvedVal > 0
+    ) {
+      releaseRefundIncome += safePercentHalfUp(resolvedVal, refundPercent);
     }
   }
+
+  const currentSquadCount = payroll.players.filter(
+    (row) => !row.isLoanedOut,
+  ).length;
+  const projectedSquadCount = Math.max(
+    0,
+    currentSquadCount - departingOwnedCount + (hasIncomingPlayer ? 1 : 0),
+  );
 
   const totalInflow = saleIncome + releaseRefundIncome;
   const netCashDelta = totalInflow - purchaseTotalCost;
@@ -905,8 +1326,12 @@ export function simulateTransferImpact(params: {
     payroll.totalRoundSalary + netRoundSalaryDelta,
   );
   const projectedSalaryCapUsagePercent =
-    policy.salaryCapEnabled && policy.salaryCapAmount > 0
-      ? Math.round((projectedRoundSalary / policy.salaryCapAmount) * 100)
+    effectiveSalaryCap !== null && effectiveSalaryCap > 0
+      ? Number(
+          (BigInt(projectedRoundSalary) * 1000n +
+            BigInt(effectiveSalaryCap) / 2n) /
+            BigInt(effectiveSalaryCap),
+        ) / 10
       : 0;
 
   const projectedPayrollCoverageRounds =
@@ -914,37 +1339,66 @@ export function simulateTransferImpact(params: {
       ? null
       : projectedAvailableBalance <= 0
         ? 0
-        : Math.floor(projectedAvailableBalance / projectedRoundSalary);
+        : Math.min(999, Math.floor(projectedAvailableBalance / projectedRoundSalary));
 
   const blockingReasons: string[] = [];
   const cautionReasons: string[] = [];
 
-  if (projectedAvailableBalance < negativeFloor) {
+  if (isBlockedLoanAttempt) {
     blockingReasons.push(
-      `Operação ultrapassa o limite de caixa permitido (${formatFinanceCurrency(negativeFloor, symbol)}). Faltam ${formatFinanceCurrency(negativeFloor - projectedAvailableBalance, symbol)}.`,
+      "Empréstimos estão desativados no regulamento desta federação.",
     );
+  }
+
+  if (projectedSquadCount > MAX_SQUAD_SIZE) {
+    blockingReasons.push(
+      `Elenco projetado (${projectedSquadCount} atletas) ultrapassa o limite máximo de ${MAX_SQUAD_SIZE} jogadores do PES 6.`,
+    );
+  } else if (departingOwnedCount > 0 && projectedSquadCount < MIN_SQUAD_SIZE) {
+    cautionReasons.push(
+      `Elenco projetado ficará com ${projectedSquadCount} atleta(s), abaixo do mínimo recomendado de ${MIN_SQUAD_SIZE} titulares.`,
+    );
+  }
+
+  // Regra: FIN-CAP-01 — limite de saldo negativo bloqueia apenas gastos voluntários (contratações/compras), nunca vendas/dispensas puras
+  const isVoluntaryOutflowOperation =
+    hasIncomingPlayer && purchaseTotalCost > 0;
+  if (projectedAvailableBalance < negativeFloor) {
+    if (isVoluntaryOutflowOperation) {
+      blockingReasons.push(
+        `Operação ultrapassa o limite de caixa permitido (${formatFinanceCurrency(negativeFloor, symbol)}). Faltam ${formatFinanceCurrency(negativeFloor - projectedAvailableBalance, symbol)}.`,
+      );
+    } else {
+      cautionReasons.push(
+        `O clube permanece abaixo do limite de caixa (${formatFinanceCurrency(negativeFloor, symbol)}); vendas e dispensas seguem permitidas para regularização, mas novos gastos voluntários permanecem bloqueados.`,
+      );
+    }
   } else if (projectedAvailableBalance < 0) {
     cautionReasons.push(
       `O clube entrará em saldo negativo (${formatFinanceCurrency(projectedAvailableBalance, symbol)}), dentro da tolerância da federação.`,
     );
   }
 
+  // Regra: FIN-CAP-01 — `block_signings` bloqueia apenas novas contratações (hasIncomingPlayer === true), nunca vendas/dispensas puras
   if (
-    policy.salaryCapEnabled &&
-    projectedRoundSalary > policy.salaryCapAmount
+    effectiveSalaryCap !== null &&
+    projectedRoundSalary > effectiveSalaryCap
   ) {
-    const excess = projectedRoundSalary - policy.salaryCapAmount;
-    if (policy.salaryCapExceedAction === "block_signings") {
+    const excess = projectedRoundSalary - effectiveSalaryCap;
+    if (
+      hasIncomingPlayer &&
+      policy.salaryCapExceedAction === "block_signings"
+    ) {
       blockingReasons.push(
-        `Folha projetada (${formatFinanceCompact(projectedRoundSalary, symbol)}/rod.) excede o teto salarial em ${formatFinanceCompact(excess, symbol)} — novas contratações são bloqueadas.`,
+        `Folha projetada (${formatFinanceCompact(projectedRoundSalary, symbol)}/rod.) excede o teto salarial da federação em ${formatFinanceCompact(excess, symbol)} — novas contratações são bloqueadas.`,
       );
     } else {
       cautionReasons.push(
-        `Folha projetada excede o teto salarial em ${formatFinanceCompact(excess, symbol)}/rod. (${SALARY_CAP_ACTION_LABELS[policy.salaryCapExceedAction]}).`,
+        `Folha projetada ainda excede o teto salarial da federação em ${formatFinanceCompact(excess, symbol)}/rod. (${SALARY_CAP_ACTION_LABELS[policy.salaryCapExceedAction]}).`,
       );
     }
   } else if (
-    policy.salaryCapEnabled &&
+    effectiveSalaryCap !== null &&
     projectedSalaryCapUsagePercent >= 90
   ) {
     cautionReasons.push(
@@ -963,12 +1417,13 @@ export function simulateTransferImpact(params: {
     );
   }
 
+  // Regra: FIN-ROL-01 (A15-10) — balanceCap atua somente na virada de temporada
   if (
     policy.balanceCap !== null &&
     projectedAvailableBalance > policy.balanceCap
   ) {
     cautionReasons.push(
-      `Saldo projetado excede o teto de acúmulo de caixa da liga (${formatFinanceCompact(policy.balanceCap, symbol)}).`,
+      `Saldo projetado acima do teto de acúmulo (${formatFinanceCompact(policy.balanceCap, symbol)}): não trava vendas durante a temporada, mas eventual excedente será ajustado apenas na virada de temporada (balance_cap_adjustment).`,
     );
   }
 
@@ -983,7 +1438,7 @@ export function simulateTransferImpact(params: {
     blockingReasons.length > 0 || cautionReasons.length > 0
       ? [...blockingReasons, ...cautionReasons]
       : [
-          "Movimentação totalmente viável: respeita saldo disponível, teto salarial e cobertura da folha.",
+          "Movimentação totalmente viável: respeita saldo disponível, limite de elenco, teto salarial e cobertura da folha.",
         ];
 
   return {
@@ -1002,14 +1457,15 @@ export function simulateTransferImpact(params: {
     projectedRoundSalary,
     projectedSalaryCapUsagePercent,
     projectedPayrollCoverageRounds,
+    projectedSquadCount,
     verdict,
     reasons,
   };
 }
 
 function escapeCsvTextCell(raw: string): string {
-  // Neutraliza injeção de fórmulas em planilhas (Excel/Sheets) para campos textuais
-  const neutralized = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+  // Neutraliza injeção de fórmulas em planilhas (Excel/Sheets — OWASP CSV Injection), alinhado ao backend
+  const neutralized = /^[\t\r\n]|^\s*[=+\-@]/.test(raw) ? `'${raw}` : raw;
   if (/[",;\n\r]/.test(neutralized)) {
     return `"${neutralized.replace(/"/g, '""')}"`;
   }
@@ -1017,7 +1473,8 @@ function escapeCsvTextCell(raw: string): string {
 }
 
 /**
- * Serializa lançamentos do ledger em CSV UTF-8 seguro para auditoria externa.
+ * Serializa lançamentos do ledger em CSV UTF-8 com BOM (`\uFEFF`) seguro para Excel/Sheets.
+ * Regra: A15-17.
  */
 export function exportLedgerToCsv(params: {
   entries: readonly FinancialLedgerEntry[];
@@ -1063,5 +1520,5 @@ export function exportLedgerToCsv(params: {
     ].join(",");
   });
 
-  return [header, ...rows].join("\n");
+  return `\uFEFF${[header, ...rows].join("\n")}`;
 }

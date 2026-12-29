@@ -2,9 +2,18 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import {
+  DEFAULT_FEDERATION_TIMEZONE,
+  FINANCE_DEFAULT_LEDGER_PAGE_LIMIT,
+  FINANCE_MAX_LEDGER_SEARCH_LENGTH,
+  LEDGER_CATEGORY_GROUPS,
+  MAX_OVR,
+  MIN_OVR,
+} from "@repo/contracts";
 import { useActiveFederation } from "../../../../../../components/active-federation-provider";
 import {
   billPayrollRoundClient,
+  exportClubFinanceLedgerCsvClient,
   extractFinanceApiError,
   getClubFinanceLedgerClient,
   getFederationFinancesOverviewClient,
@@ -18,19 +27,22 @@ import {
   type BillPayrollRoundApiResponse,
   type ClubFinanceLedgerApiResponse,
   type FederationFinancesOverviewApiResponse,
+  type FinanceDivisionApi,
   type FinanceSeasonOptionApi,
   type LeagueClubFinanceRowApi,
   type ReconcileClubAccountApiResponse,
 } from "../../../../../../lib/finances.api";
 import { useAuthStore } from "../../../../../../store/auth.store";
-import type { FinanceRole } from "../../../../../../types/finances";
+import type {
+  AllowedAdminAdjustmentCategory,
+  CupProjectionStage,
+  FinanceRole,
+} from "../../../../../../types/finances";
 import {
   computeCashflowTimeline,
   computeCategoryBreakdown,
   computeFinanceHealthAlerts,
   computeSeasonProjection,
-  exportLedgerToCsv,
-  getLedgerCategoryMeta,
   isFinanceViewTab,
   simulateTransferImpact,
   type CategoryBreakdownItem,
@@ -54,6 +66,7 @@ import {
 
 export type LedgerDirectionFilter = "all" | LedgerDirection;
 export type LedgerGroupFilter = "all" | LedgerCategoryGroup;
+export type PayrollBillingScope = "single_club" | "division" | "all_active";
 
 export interface FinanceFeedbackBanner {
   id: number;
@@ -81,21 +94,47 @@ export interface ActiveInspectedClubInfo {
   managerUsername: string | null;
 }
 
-const LEDGER_PAGE_SIZE = 200;
+const LEDGER_PAGE_SIZE = FINANCE_DEFAULT_LEDGER_PAGE_LIMIT;
+const LEDGER_SEARCH_DEBOUNCE_MS = 300;
+const VALID_LEDGER_GROUPS = new Set<string>(LEDGER_CATEGORY_GROUPS);
+
+function parseUrlDirectionFilter(raw: string | null): LedgerDirectionFilter {
+  if (raw === "credit" || raw === "debit") return raw;
+  return "all";
+}
+
+function parseUrlGroupFilter(raw: string | null): LedgerGroupFilter {
+  if (raw && VALID_LEDGER_GROUPS.has(raw)) {
+    return raw as LedgerCategoryGroup;
+  }
+  return "all";
+}
+
+function parseUrlRoundFilter(raw: string | null): string {
+  if (raw && /^\d+$/.test(raw)) return raw;
+  return "all";
+}
 
 export interface UseFederationFinancesState {
   isLoadingOverview: boolean;
   isLoadingLedger: boolean;
   isLoadingMoreEntries: boolean;
+  isExportingCsv: boolean;
   isMutating: boolean;
   overviewError: string | null;
   overviewErrorCode: string | null;
   ledgerError: string | null;
   ledgerErrorCode: string | null;
+  ledgerFilterError: string | null;
+  ledgerFilterErrorCode: string | null;
   overview: FederationFinancesOverviewApiResponse | null;
+  federationTimezone: string;
   seasons: FinanceSeasonOptionApi[];
   selectedSeasonId: string | null;
+  selectedSeasonStatus: string | null;
+  isSeasonFinished: boolean;
   setSelectedSeasonId: (seasonId: string | null) => void;
+  activeDivision: FinanceDivisionApi | null;
   inspectableClubs: LeagueClubFinanceRowApi[];
   selectedClubId: string | null;
   setSelectedClubId: (clubId: string) => void;
@@ -103,6 +142,8 @@ export interface UseFederationFinancesState {
   activeClub: ActiveInspectedClubInfo | null;
   isViewingOwnClub: boolean;
   isViewingOtherClub: boolean;
+  isRosterMasked: boolean;
+  participatedInSeason: boolean;
   policy: FederationFinancePolicy | null;
   isDraftLocked: boolean;
   canWriteTreasury: boolean;
@@ -111,6 +152,7 @@ export interface UseFederationFinancesState {
   viewerRole: FinanceRole;
   viewerClubId: string | null;
   financeState: ClubFinanceState | null;
+  recentEntries: FinancialLedgerEntry[];
   balances: LedgerBalanceSummary | null;
   payroll: ClubPayrollSummary | null;
   cashflowTimeline: RoundCashflowPoint[];
@@ -120,7 +162,7 @@ export interface UseFederationFinancesState {
   lastReconciliation: ReconcileClubAccountApiResponse | null;
   activeTab: FinanceViewTab;
   setActiveTab: (tab: FinanceViewTab) => void;
-  // Filtros e paginação do Ledger
+  // Filtros e paginação do Ledger (server-side)
   ledgerSearch: string;
   setLedgerSearch: (value: string) => void;
   ledgerDirectionFilter: LedgerDirectionFilter;
@@ -129,6 +171,7 @@ export interface UseFederationFinancesState {
   setLedgerGroupFilter: (value: LedgerGroupFilter) => void;
   ledgerRoundFilter: string;
   setLedgerRoundFilter: (value: string) => void;
+  hasActiveLedgerFilters: boolean;
   resetLedgerFilters: () => void;
   availableLedgerRounds: number[];
   filteredLedgerEntries: FinancialLedgerEntry[];
@@ -144,12 +187,16 @@ export interface UseFederationFinancesState {
   setProjectionScenario: (scenario: ProjectionScenarioId) => void;
   projectedFinalPosition: number;
   setProjectedFinalPosition: (pos: number) => void;
-  projectedCupStage: "none" | "semifinalist" | "runner_up" | "champion";
-  setProjectedCupStage: (
-    stage: "none" | "semifinalist" | "runner_up" | "champion",
+  divisionClubsCount: number;
+  projectedCupStagesByCupId: Record<string, CupProjectionStage>;
+  setProjectedCupStageForCup: (
+    cupId: string,
+    stage: CupProjectionStage,
   ) => void;
   seasonProjection: SeasonProjectionResult | null;
   // Simulador de transferências "E se?"
+  simIncludeIncomingPlayer: boolean;
+  setSimIncludeIncomingPlayer: (include: boolean) => void;
   simPurchasePrice: number;
   setSimPurchasePrice: (amount: number) => void;
   simTargetOverall: number;
@@ -172,12 +219,7 @@ export interface UseFederationFinancesState {
   // Mutações assíncronas reais na API
   handlePostAdminAdjustment: (params: {
     direction: LedgerDirection;
-    category:
-      | "admin_adjustment"
-      | "fine"
-      | "match_bonus"
-      | "season_prize"
-      | "cup_prize";
+    category: AllowedAdminAdjustmentCategory;
     amount: number;
     description: string;
     causeRef?: string;
@@ -191,14 +233,15 @@ export interface UseFederationFinancesState {
   ) => Promise<FinanceAsyncActionOutcome>;
   handleBillPayrollRound: (params: {
     roundNumber: number;
-    scope: "single_club" | "all_active";
+    scope: PayrollBillingScope;
+    divisionCompetitionId?: string;
     idempotencyKey?: string;
   }) => Promise<
     FinanceAsyncActionOutcome & { data?: BillPayrollRoundApiResponse }
   >;
   handleReconcileAccount: (repair?: boolean) => Promise<void>;
   handleReload: () => void;
-  handleExportCsv: () => void;
+  handleExportCsv: () => Promise<void>;
   // Feedback acessível
   feedback: FinanceFeedbackBanner | null;
   dismissFeedback: () => void;
@@ -216,14 +259,26 @@ export function useFederationFinances(params: {
   const accessToken = useAuthStore((s) => s.accessToken);
   const { refreshMemberships } = useActiveFederation();
 
+  const searchParamsKey = searchParams.toString();
   const liveQueryTab = searchParams.get("tab");
   const liveQueryClubId = searchParams.get("club");
   const liveQuerySeasonId = searchParams.get("season");
+  const liveQuerySearch = (searchParams.get("q") ?? "").slice(
+    0,
+    FINANCE_MAX_LEDGER_SEARCH_LENGTH,
+  );
+  const liveQueryDirection = parseUrlDirectionFilter(searchParams.get("dir"));
+  const liveQueryGroup = parseUrlGroupFilter(searchParams.get("group"));
+  const liveQueryRound = parseUrlRoundFilter(searchParams.get("round"));
 
   const isMountedRef = useRef(true);
   const overviewSeqRef = useRef(0);
   const ledgerSeqRef = useRef(0);
+  const recentSeqRef = useRef(0);
+  const loadedLedgerContextRef = useRef<string | null>(null);
+  const recentEntriesContextRef = useRef<string | null>(null);
   const isMutatingRef = useRef(false);
+  const isExportingCsvRef = useRef(false);
   const feedbackSeqRef = useRef(0);
 
   useEffect(() => {
@@ -243,42 +298,43 @@ export function useFederationFinances(params: {
 
   const [clubLedger, setClubLedger] =
     useState<ClubFinanceLedgerApiResponse | null>(null);
+  const [recentEntries, setRecentEntries] = useState<FinancialLedgerEntry[]>(
+    [],
+  );
   const [isLoadingLedger, setIsLoadingLedger] = useState(false);
   const [isLoadingMoreEntries, setIsLoadingMoreEntries] = useState(false);
+  const [isExportingCsv, setIsExportingCsv] = useState(false);
   const [ledgerError, setLedgerError] = useState<string | null>(null);
   const [ledgerErrorCode, setLedgerErrorCode] = useState<string | null>(null);
+  const [ledgerFilterError, setLedgerFilterError] = useState<string | null>(
+    null,
+  );
+  const [ledgerFilterErrorCode, setLedgerFilterErrorCode] = useState<
+    string | null
+  >(null);
   const [isMutating, setIsMutating] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
 
-  // Sincronização otimista com URL que preserva Back/Forward do navegador
-  const [pendingSeason, setPendingSeason] = useState<{
-    federationId: string;
-    value: string | null;
-    previousQuery: string | null;
-  } | null>(null);
-  const [pendingClub, setPendingClub] = useState<{
-    federationId: string;
-    value: string | null;
-    previousQuery: string | null;
-  } | null>(null);
-  const [lastReconciliation, setLastReconciliation] =
-    useState<ReconcileClubAccountApiResponse | null>(null);
+  // Filtros server-side do Extrato / Ledger (hidratados e sincronizados com URL — estados-de-interface.md)
+  const [ledgerSearch, setLedgerSearchState] = useState(liveQuerySearch);
+  const [debouncedLedgerSearch, setDebouncedLedgerSearch] = useState(
+    liveQuerySearch.trim(),
+  );
+  const [ledgerDirectionFilter, setLedgerDirectionFilterState] =
+    useState<LedgerDirectionFilter>(liveQueryDirection);
+  const [ledgerGroupFilter, setLedgerGroupFilterState] =
+    useState<LedgerGroupFilter>(liveQueryGroup);
+  const [ledgerRoundFilter, setLedgerRoundFilterState] =
+    useState<string>(liveQueryRound);
+  const [inspectedEntryId, setInspectedEntryId] = useState<string | null>(null);
 
-  const selectedSeasonId: string | null = useMemo(() => {
-    if (
-      pendingSeason &&
-      pendingSeason.federationId === federationId &&
-      liveQuerySeasonId === pendingSeason.previousQuery
-    ) {
-      return pendingSeason.value;
-    }
-    return liveQuerySeasonId ?? null;
-  }, [pendingSeason, federationId, liveQuerySeasonId]);
+  const latestQueryRef = useRef<string>(searchParamsKey);
+  const lastPushedSearchKeyRef = useRef<string | null>(null);
 
   const updateUrlParams = useCallback(
     (updates: Record<string, string | null>) => {
       const cleanPath = pathname.split(/[?#]/)[0] ?? pathname;
-      const query = new URLSearchParams(searchParams.toString());
+      const query = new URLSearchParams(latestQueryRef.current);
       for (const [key, value] of Object.entries(updates)) {
         if (value === null || value === "") {
           query.delete(key);
@@ -287,10 +343,208 @@ export function useFederationFinances(params: {
         }
       }
       const qs = query.toString();
+      if (qs === latestQueryRef.current) return;
+      latestQueryRef.current = qs;
+      lastPushedSearchKeyRef.current = qs;
       router.replace(qs ? `${cleanPath}?${qs}` : cleanPath, { scroll: false });
     },
-    [pathname, router, searchParams],
+    [pathname, router],
   );
+
+  // Debounce da busca textual e sincronização opcional com ?q= na URL
+  useEffect(() => {
+    const trimmed = ledgerSearch.trim();
+    if (trimmed === "") {
+      setDebouncedLedgerSearch("");
+      return;
+    }
+    const timer = setTimeout(() => {
+      setDebouncedLedgerSearch(trimmed);
+    }, LEDGER_SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timer);
+  }, [ledgerSearch]);
+
+  const setLedgerSearch = useCallback(
+    (value: string) => {
+      const bounded = value.slice(0, FINANCE_MAX_LEDGER_SEARCH_LENGTH);
+      setLedgerSearchState(bounded);
+      setLedgerFilterError(null);
+      setLedgerFilterErrorCode(null);
+      if (
+        bounded.trim() === "" &&
+        (new URLSearchParams(latestQueryRef.current).get("q") ?? "") !== ""
+      ) {
+        updateUrlParams({ q: null });
+      }
+    },
+    [updateUrlParams],
+  );
+
+  useEffect(() => {
+    const currentUrlQ = (
+      new URLSearchParams(latestQueryRef.current).get("q") ?? ""
+    ).trim();
+    if (debouncedLedgerSearch !== currentUrlQ) {
+      updateUrlParams({ q: debouncedLedgerSearch || null });
+    }
+  }, [debouncedLedgerSearch, updateUrlParams]);
+
+  const setLedgerDirectionFilter = useCallback(
+    (value: LedgerDirectionFilter) => {
+      setLedgerDirectionFilterState(value);
+      setLedgerFilterError(null);
+      setLedgerFilterErrorCode(null);
+      updateUrlParams({ dir: value === "all" ? null : value });
+    },
+    [updateUrlParams],
+  );
+
+  const setLedgerGroupFilter = useCallback(
+    (value: LedgerGroupFilter) => {
+      setLedgerGroupFilterState(value);
+      setLedgerFilterError(null);
+      setLedgerFilterErrorCode(null);
+      updateUrlParams({ group: value === "all" ? null : value });
+    },
+    [updateUrlParams],
+  );
+
+  const setLedgerRoundFilter = useCallback(
+    (value: string) => {
+      setLedgerRoundFilterState(value);
+      setLedgerFilterError(null);
+      setLedgerFilterErrorCode(null);
+      updateUrlParams({ round: value === "all" ? null : value });
+    },
+    [updateUrlParams],
+  );
+
+  // Estado da Projeção de Temporada
+  const [projectionScenario, setProjectionScenario] =
+    useState<ProjectionScenarioId>("current_pace");
+  const [positionOverride, setPositionOverride] = useState<{
+    clubId: string;
+    position: number;
+  } | null>(null);
+  const [projectedCupStagesByCupId, setProjectedCupStagesByCupId] = useState<
+    Record<string, CupProjectionStage>
+  >({});
+
+  // Simulador "E se?" de Mercado (A15-05: preço inicial em 0 quando tabela OVR desligada / livre)
+  const [simIncludeIncomingPlayer, setSimIncludeIncomingPlayer] =
+    useState(true);
+  const [simPurchasePrice, setSimPurchasePrice] = useState(0);
+  const [simTargetOverall, setSimTargetOverall] = useState(85);
+  const [simAcquisitionType, setSimAcquisitionType] =
+    useState<TransferAcquisitionType>("buy");
+  const [simDepartingIds, setSimDepartingIds] = useState<string[]>([]);
+  const [simDepartureActionById, setSimDepartureActionById] = useState<
+    Record<string, DepartureActionType>
+  >({});
+  const [simCustomSalePriceById, setSimCustomSalePriceById] = useState<
+    Record<string, number>
+  >({});
+
+  const resetLedgerFiltersLocal = useCallback(() => {
+    setLedgerSearchState("");
+    setDebouncedLedgerSearch("");
+    setLedgerDirectionFilterState("all");
+    setLedgerGroupFilterState("all");
+    setLedgerRoundFilterState("all");
+    setLedgerFilterError(null);
+    setLedgerFilterErrorCode(null);
+  }, []);
+
+  const resetLedgerFilters = useCallback(() => {
+    resetLedgerFiltersLocal();
+    updateUrlParams({ q: null, dir: null, group: null, round: null });
+  }, [resetLedgerFiltersLocal, updateUrlParams]);
+
+  const resetTransferSimulator = useCallback(() => {
+    setSimIncludeIncomingPlayer(true);
+    setSimPurchasePrice(0);
+    setSimTargetOverall(85);
+    setSimAcquisitionType("buy");
+    setSimDepartingIds([]);
+    setSimDepartureActionById({});
+    setSimCustomSalePriceById({});
+  }, []);
+
+  const resetContextScopedState = useCallback(() => {
+    resetLedgerFiltersLocal();
+    setInspectedEntryId(null);
+    resetTransferSimulator();
+    setPositionOverride(null);
+    setProjectedCupStagesByCupId({});
+    setRecentEntries([]);
+    recentEntriesContextRef.current = null;
+  }, [resetLedgerFiltersLocal, resetTransferSimulator]);
+
+  // Sincronização otimista com URL acoplada ao snapshot `searchParamsKey` (evita prender Back/Forward ou <Link>)
+  const [pendingSeason, setPendingSeason] = useState<{
+    federationId: string;
+    value: string | null;
+    atSearchKey: string;
+  } | null>(null);
+  const [pendingClub, setPendingClub] = useState<{
+    federationId: string;
+    value: string | null;
+    atSearchKey: string;
+  } | null>(null);
+  const [pendingTab, setPendingTab] = useState<{
+    federationId: string;
+    tab: FinanceViewTab;
+    atSearchKey: string;
+  } | null>(null);
+  const [lastReconciliation, setLastReconciliation] =
+    useState<ReconcileClubAccountApiResponse | null>(null);
+
+  // Limpa estados otimistas e sincroniza filtros em navegação externa (Back/Forward ou <Link>)
+  const prevSearchParamsKeyRef = useRef(searchParamsKey);
+  useEffect(() => {
+    if (prevSearchParamsKeyRef.current === searchParamsKey) return;
+    prevSearchParamsKeyRef.current = searchParamsKey;
+
+    const isSelfTriggeredNavigation =
+      lastPushedSearchKeyRef.current !== null &&
+      searchParamsKey === lastPushedSearchKeyRef.current;
+
+    if (isSelfTriggeredNavigation) {
+      lastPushedSearchKeyRef.current = null;
+      setPendingSeason(null);
+      setPendingClub(null);
+      setPendingTab(null);
+      return;
+    }
+
+    latestQueryRef.current = searchParamsKey;
+    lastPushedSearchKeyRef.current = null;
+    setPendingSeason(null);
+    setPendingClub(null);
+    setPendingTab(null);
+    setLedgerSearchState(liveQuerySearch);
+    setDebouncedLedgerSearch(liveQuerySearch.trim());
+    setLedgerDirectionFilterState(liveQueryDirection);
+    setLedgerGroupFilterState(liveQueryGroup);
+    setLedgerRoundFilterState(liveQueryRound);
+  }, [
+    searchParamsKey,
+    liveQuerySearch,
+    liveQueryDirection,
+    liveQueryGroup,
+    liveQueryRound,
+  ]);
+
+  const selectedSeasonId: string | null = useMemo(() => {
+    if (
+      pendingSeason &&
+      pendingSeason.federationId === federationId &&
+      pendingSeason.atSearchKey === searchParamsKey
+    ) {
+      return pendingSeason.value;
+    }
+    return liveQuerySeasonId ?? null;
+  }, [pendingSeason, federationId, searchParamsKey, liveQuerySeasonId]);
 
   // Carrega overview somente após AuthProvider hidratar sessão (evita refresh duplicado sob IDN-SES-01)
   useEffect(() => {
@@ -298,7 +552,9 @@ export function useFederationFinances(params: {
 
     if (!accessToken) {
       setOverview(null);
-      setOverviewError("Faça login para acessar a Gestão Financeira desta federação.");
+      setOverviewError(
+        "Faça login para acessar a Gestão Financeira desta federação.",
+      );
       setOverviewErrorCode("UNAUTHENTICATED");
       setIsLoadingOverview(false);
       return;
@@ -340,7 +596,7 @@ export function useFederationFinances(params: {
     if (
       pendingClub &&
       pendingClub.federationId === federationId &&
-      liveQueryClubId === pendingClub.previousQuery
+      pendingClub.atSearchKey === searchParamsKey
     ) {
       return pendingClub.value ?? defaultInspectClubId;
     }
@@ -348,19 +604,26 @@ export function useFederationFinances(params: {
       return liveQueryClubId.trim();
     }
     return defaultInspectClubId;
-  }, [pendingClub, federationId, liveQueryClubId, defaultInspectClubId]);
+  }, [pendingClub, federationId, searchParamsKey, liveQueryClubId, defaultInspectClubId]);
 
   const setSelectedSeasonId = useCallback(
     (nextSeasonId: string | null) => {
       setPendingSeason({
         federationId,
         value: nextSeasonId,
-        previousQuery: liveQuerySeasonId,
+        atSearchKey: searchParamsKey,
       });
       setLastReconciliation(null);
-      updateUrlParams({ season: nextSeasonId });
+      resetContextScopedState();
+      updateUrlParams({
+        season: nextSeasonId,
+        q: null,
+        dir: null,
+        group: null,
+        round: null,
+      });
     },
-    [federationId, liveQuerySeasonId, updateUrlParams],
+    [federationId, searchParamsKey, resetContextScopedState, updateUrlParams],
   );
 
   const setSelectedClubId = useCallback(
@@ -368,54 +631,136 @@ export function useFederationFinances(params: {
       setPendingClub({
         federationId,
         value: nextClubId,
-        previousQuery: liveQueryClubId,
+        atSearchKey: searchParamsKey,
       });
       setLastReconciliation(null);
+      // Regra: A15-11 — resetar filtros do extrato, recibo aberto e simulador ao trocar clube
+      resetContextScopedState();
       setClubLedger((prev) => (prev?.club.id === nextClubId ? prev : null));
-      updateUrlParams({ club: nextClubId });
+      updateUrlParams({
+        club: nextClubId,
+        q: null,
+        dir: null,
+        group: null,
+        round: null,
+      });
     },
-    [federationId, liveQueryClubId, updateUrlParams],
+    [federationId, searchParamsKey, resetContextScopedState, updateUrlParams],
   );
 
   const clearSelectedClub = useCallback(() => {
     setPendingClub({
       federationId,
       value: null,
-      previousQuery: liveQueryClubId,
+      atSearchKey: searchParamsKey,
     });
     setLastReconciliation(null);
+    resetContextScopedState();
     setClubLedger(null);
+    loadedLedgerContextRef.current = null;
     setLedgerError(null);
     setLedgerErrorCode(null);
-    updateUrlParams({ club: null });
-  }, [federationId, liveQueryClubId, updateUrlParams]);
+    updateUrlParams({
+      club: null,
+      q: null,
+      dir: null,
+      group: null,
+      round: null,
+    });
+  }, [federationId, searchParamsKey, resetContextScopedState, updateUrlParams]);
 
-  // Carrega extrato real, conta reconciliada e folha salarial do clube selecionado (dependendo apenas de primitivas estáveis)
+  const parsedRoundFilter = useMemo<number | undefined>(() => {
+    if (ledgerRoundFilter === "all") return undefined;
+    const parsed = Number.parseInt(ledgerRoundFilter, 10);
+    return Number.isInteger(parsed) && parsed >= 0 ? parsed : undefined;
+  }, [ledgerRoundFilter]);
+
+  const currentServerLedgerFilters = useMemo(
+    () => ({
+      seasonId: selectedSeasonId,
+      direction:
+        ledgerDirectionFilter !== "all" ? ledgerDirectionFilter : undefined,
+      group: ledgerGroupFilter !== "all" ? ledgerGroupFilter : undefined,
+      roundNumber: parsedRoundFilter,
+      search: debouncedLedgerSearch || undefined,
+    }),
+    [
+      selectedSeasonId,
+      ledgerDirectionFilter,
+      ledgerGroupFilter,
+      parsedRoundFilter,
+      debouncedLedgerSearch,
+    ],
+  );
+
+  const hasActiveLedgerFilters =
+    ledgerSearch.trim() !== "" ||
+    ledgerDirectionFilter !== "all" ||
+    ledgerGroupFilter !== "all" ||
+    ledgerRoundFilter !== "all";
+
+  const hasActiveServerLedgerFilters =
+    debouncedLedgerSearch !== "" ||
+    ledgerDirectionFilter !== "all" ||
+    ledgerGroupFilter !== "all" ||
+    parsedRoundFilter !== undefined;
+
+  // Regra: A15-07 / A15-15 — busca livro-razão com filtros server-side (paraleliza quando ?club= já está na URL)
+  const canFetchClubLedger =
+    isAuthHydrated &&
+    Boolean(accessToken) &&
+    Boolean(selectedClubId) &&
+    (Boolean(overviewReadyFedId) || Boolean(liveQueryClubId?.trim()));
+
+  const ledgerContextKey = selectedClubId
+    ? `${federationId}:${selectedSeasonId ?? "all"}:${selectedClubId}`
+    : null;
+
   useEffect(() => {
-    if (!isAuthHydrated || !accessToken || !overviewReadyFedId) {
+    if (!isAuthHydrated || !accessToken) {
       return;
     }
-    if (!selectedClubId) {
+    if (!selectedClubId || !ledgerContextKey) {
       setClubLedger(null);
+      setRecentEntries([]);
+      loadedLedgerContextRef.current = null;
+      recentEntriesContextRef.current = null;
       setLedgerError(null);
       setLedgerErrorCode(null);
+      setLedgerFilterError(null);
+      setLedgerFilterErrorCode(null);
       setIsLoadingLedger(false);
+      return;
+    }
+    if (!canFetchClubLedger) {
       return;
     }
 
     const seq = ++ledgerSeqRef.current;
+    const isSameLoadedContext =
+      loadedLedgerContextRef.current === ledgerContextKey;
     setIsLoadingLedger(true);
     setLedgerError(null);
     setLedgerErrorCode(null);
-    setClubLedger((prev) => (prev?.club.id === selectedClubId ? prev : null));
+    setLedgerFilterError(null);
+    setLedgerFilterErrorCode(null);
+    if (!isSameLoadedContext) {
+      setClubLedger((prev) => (prev?.club.id === selectedClubId ? prev : null));
+    }
 
     getClubFinanceLedgerClient(federationId, selectedClubId, {
-      seasonId: selectedSeasonId,
+      ...currentServerLedgerFilters,
       limit: LEDGER_PAGE_SIZE,
     })
       .then((data) => {
         if (!isMountedRef.current || ledgerSeqRef.current !== seq) return;
+        loadedLedgerContextRef.current = ledgerContextKey;
         setClubLedger(data);
+        if (!hasActiveServerLedgerFilters) {
+          const mapped = mapApiLedgerToClubFinanceState(data);
+          setRecentEntries([...mapped.entries].reverse().slice(0, 6));
+          recentEntriesContextRef.current = `${ledgerContextKey}:${reloadNonce}`;
+        }
         setIsLoadingLedger(false);
       })
       .catch((error: unknown) => {
@@ -424,18 +769,26 @@ export function useFederationFinances(params: {
           error,
           "Não foi possível carregar o livro-razão deste clube.",
         );
-        setLedgerError(parsed.message);
-        setLedgerErrorCode(parsed.code);
-        setClubLedger(null);
+        if (hasActiveServerLedgerFilters && isSameLoadedContext) {
+          setLedgerFilterError(parsed.message);
+          setLedgerFilterErrorCode(parsed.code);
+        } else {
+          loadedLedgerContextRef.current = null;
+          setLedgerError(parsed.message);
+          setLedgerErrorCode(parsed.code);
+          setClubLedger(null);
+        }
         setIsLoadingLedger(false);
       });
   }, [
     isAuthHydrated,
     accessToken,
-    overviewReadyFedId,
+    canFetchClubLedger,
     federationId,
     selectedClubId,
-    selectedSeasonId,
+    ledgerContextKey,
+    currentServerLedgerFilters,
+    hasActiveServerLedgerFilters,
     reloadNonce,
   ]);
 
@@ -456,7 +809,7 @@ export function useFederationFinances(params: {
         federationId,
         selectedClubId,
         {
-          seasonId: selectedSeasonId,
+          ...currentServerLedgerFilters,
           limit: LEDGER_PAGE_SIZE,
           cursorSequence: clubLedger.nextCursorSequence,
         },
@@ -499,55 +852,90 @@ export function useFederationFinances(params: {
     selectedClubId,
     isLoadingMoreEntries,
     federationId,
-    selectedSeasonId,
+    currentServerLedgerFilters,
   ]);
 
   const handleReload = useCallback(() => {
     setReloadNonce((prev) => prev + 1);
   }, []);
 
-  // Abas com sincronização de URL (?tab=...)
-  const [pendingTab, setPendingTab] = useState<{
-    federationId: string;
-    tab: FinanceViewTab;
-    previousQueryTab: string | null;
-  } | null>(null);
-
   const activeTab: FinanceViewTab = useMemo(() => {
     if (
       pendingTab &&
       pendingTab.federationId === federationId &&
-      liveQueryTab === pendingTab.previousQueryTab
+      pendingTab.atSearchKey === searchParamsKey
     ) {
       return pendingTab.tab;
     }
     if (liveQueryTab && isFinanceViewTab(liveQueryTab)) {
       return liveQueryTab;
     }
-    if (pendingTab && pendingTab.federationId === federationId) {
-      return pendingTab.tab;
-    }
     return "overview";
-  }, [liveQueryTab, pendingTab, federationId]);
+  }, [liveQueryTab, pendingTab, federationId, searchParamsKey]);
 
   const setActiveTab = useCallback(
     (nextTab: FinanceViewTab) => {
       setPendingTab({
         federationId,
         tab: nextTab,
-        previousQueryTab: liveQueryTab,
+        atSearchKey: searchParamsKey,
       });
       updateUrlParams({ tab: nextTab });
     },
-    [federationId, liveQueryTab, updateUrlParams],
+    [federationId, searchParamsKey, updateUrlParams],
   );
+
+  // Garante `recentEntries` não-filtrados na aba Visão Geral mesmo em deep-link com filtros ativos ou pós-mutação
+  useEffect(() => {
+    if (
+      !canFetchClubLedger ||
+      !selectedClubId ||
+      !ledgerContextKey ||
+      activeTab !== "overview" ||
+      !hasActiveServerLedgerFilters
+    ) {
+      return;
+    }
+    const desiredStamp = `${ledgerContextKey}:${reloadNonce}`;
+    if (recentEntriesContextRef.current === desiredStamp) {
+      return;
+    }
+    const seq = ++recentSeqRef.current;
+    getClubFinanceLedgerClient(federationId, selectedClubId, {
+      seasonId: selectedSeasonId,
+      limit: 6,
+    })
+      .then((data) => {
+        if (!isMountedRef.current || recentSeqRef.current !== seq) return;
+        const mapped = mapApiLedgerToClubFinanceState(data);
+        setRecentEntries([...mapped.entries].reverse().slice(0, 6));
+        recentEntriesContextRef.current = desiredStamp;
+      })
+      .catch(() => {
+        // Fallback silencioso: erro principal já é tratado no fetch do ledger
+      });
+  }, [
+    canFetchClubLedger,
+    federationId,
+    selectedClubId,
+    selectedSeasonId,
+    ledgerContextKey,
+    activeTab,
+    hasActiveServerLedgerFilters,
+    reloadNonce,
+  ]);
 
   // Projeções de domínio para os gráficos e sub-visões
   const policy = clubLedger?.policy ?? overview?.policy ?? null;
+  const federationTimezone =
+    overview?.federation.timezone?.trim() || DEFAULT_FEDERATION_TIMEZONE;
   const viewerRole: FinanceRole = overview?.viewer.role ?? "member";
   const viewerClubId = overview?.viewer.clubId ?? null;
   const canWriteTreasury = Boolean(overview?.viewer.canWriteTreasury);
   const canInspectAllClubs = Boolean(overview?.viewer.canInspectAllClubs);
+  const selectedSeasonStatus =
+    overview?.selectedSeason?.status ?? overview?.activeSeason?.status ?? null;
+  const isSeasonFinished = selectedSeasonStatus === "finished";
   const isDraftLocked = Boolean(overview?.selectedSeason?.isLiveDraftPending);
 
   const activeClub = useMemo<ActiveInspectedClubInfo | null>(() => {
@@ -571,11 +959,26 @@ export function useFederationFinances(params: {
     };
   }, [clubLedger, selectedClubId, overview]);
 
+  const activeDivision = useMemo<FinanceDivisionApi | null>(() => {
+    if (!overview?.divisions.length) return null;
+    if (activeClub?.divisionId) {
+      const matched = overview.divisions.find(
+        (div) => div.id === activeClub.divisionId,
+      );
+      if (matched) return matched;
+    }
+    return overview.divisions[0] ?? null;
+  }, [overview?.divisions, activeClub?.divisionId]);
+
   const isEconomyFrozen = Boolean(activeClub?.isEconomyFrozen);
   const isViewingOwnClub =
-    viewerClubId !== null && activeClub !== null && viewerClubId === activeClub.id;
+    viewerClubId !== null &&
+    activeClub !== null &&
+    viewerClubId === activeClub.id;
   const isViewingOtherClub =
     activeClub !== null && viewerClubId !== activeClub.id;
+  const isRosterMasked = Boolean(clubLedger?.isRosterMasked);
+  const participatedInSeason = clubLedger?.participatedInSeason ?? true;
 
   const financeState = useMemo<ClubFinanceState | null>(
     () => (clubLedger ? mapApiLedgerToClubFinanceState(clubLedger) : null),
@@ -593,21 +996,25 @@ export function useFederationFinances(params: {
     [clubLedger],
   );
 
-  const cashflowTimeline = useMemo(
-    () =>
-      financeState
-        ? computeCashflowTimeline(
-            financeState.entries,
-            balances?.escrowReserved ?? 0,
-          )
-        : [],
-    [financeState, balances?.escrowReserved],
-  );
+  // Regra: A15-13 / A15-14 — usa analytics completos do servidor (sem truncamento na 1ª página)
+  const cashflowTimeline = useMemo<RoundCashflowPoint[]>(() => {
+    if (clubLedger?.cashflowTimeline) {
+      return clubLedger.cashflowTimeline;
+    }
+    return financeState
+      ? computeCashflowTimeline(
+          financeState.entries,
+          balances?.escrowReserved ?? 0,
+        )
+      : [];
+  }, [clubLedger?.cashflowTimeline, financeState, balances?.escrowReserved]);
 
-  const categoryBreakdown = useMemo(
-    () => (financeState ? computeCategoryBreakdown(financeState.entries) : []),
-    [financeState],
-  );
+  const categoryBreakdown = useMemo<CategoryBreakdownItem[]>(() => {
+    if (clubLedger?.categoryBreakdown) {
+      return clubLedger.categoryBreakdown;
+    }
+    return financeState ? computeCategoryBreakdown(financeState.entries) : [];
+  }, [clubLedger?.categoryBreakdown, financeState]);
 
   const healthAlerts = useMemo(
     () =>
@@ -628,109 +1035,91 @@ export function useFederationFinances(params: {
     [overview],
   );
 
-  // Filtros do Extrato / Ledger
-  const [ledgerSearch, setLedgerSearch] = useState("");
-  const [ledgerDirectionFilter, setLedgerDirectionFilter] =
-    useState<LedgerDirectionFilter>("all");
-  const [ledgerGroupFilter, setLedgerGroupFilter] =
-    useState<LedgerGroupFilter>("all");
-  const [ledgerRoundFilter, setLedgerRoundFilter] = useState("all");
-  const [inspectedEntryId, setInspectedEntryId] = useState<string | null>(null);
-
-  const resetLedgerFilters = useCallback(() => {
-    setLedgerSearch("");
-    setLedgerDirectionFilter("all");
-    setLedgerGroupFilter("all");
-    setLedgerRoundFilter("all");
-  }, []);
-
   const availableLedgerRounds = useMemo(() => {
-    if (!financeState) return [];
     const set = new Set<number>();
-    for (const entry of financeState.entries) {
-      if (entry.roundNumber !== null) set.add(entry.roundNumber);
+    if (financeState) {
+      for (const entry of financeState.entries) {
+        if (entry.roundNumber !== null) set.add(entry.roundNumber);
+      }
+      if (financeState.currentRoundNumber > 0) {
+        set.add(0);
+        for (let r = 1; r <= financeState.currentRoundNumber; r += 1) {
+          set.add(r);
+        }
+      }
+    }
+    if (activeDivision && activeDivision.lastBilledRoundNumber > 0) {
+      set.add(0);
+      for (let r = 1; r <= activeDivision.lastBilledRoundNumber; r += 1) {
+        set.add(r);
+      }
+    }
+    if (parsedRoundFilter !== undefined) {
+      set.add(parsedRoundFilter);
     }
     return Array.from(set).sort((a, b) => b - a);
-  }, [financeState]);
+  }, [financeState, activeDivision, parsedRoundFilter]);
 
+  // Lançamentos já filtrados pelo servidor (ordem decrescente de sequência para o extrato)
   const filteredLedgerEntries = useMemo(() => {
     if (!financeState) return [];
-    const query = ledgerSearch.trim().toLowerCase();
+    return [...financeState.entries].reverse();
+  }, [financeState]);
 
-    return [...financeState.entries]
-      .reverse()
-      .filter((entry) => {
-        if (
-          ledgerDirectionFilter !== "all" &&
-          entry.direction !== ledgerDirectionFilter
-        ) {
-          return false;
-        }
-        if (
-          ledgerGroupFilter !== "all" &&
-          getLedgerCategoryMeta(entry.category).group !== ledgerGroupFilter
-        ) {
-          return false;
-        }
-        if (ledgerRoundFilter !== "all") {
-          const targetRound = Number.parseInt(ledgerRoundFilter, 10);
-          if (entry.roundNumber !== targetRound) return false;
-        }
-        if (!query) return true;
-        return (
-          entry.description.toLowerCase().includes(query) ||
-          entry.counterpartyLabel.toLowerCase().includes(query) ||
-          entry.causeRef.toLowerCase().includes(query) ||
-          entry.id.toLowerCase().includes(query) ||
-          entry.idempotencyKey.toLowerCase().includes(query) ||
-          getLedgerCategoryMeta(entry.category)
-            .label.toLowerCase()
-            .includes(query) ||
-          `#${entry.sequence}` === query
-        );
-      });
+  const inspectedEntry = useMemo(() => {
+    if (!inspectedEntryId) return null;
+    if (financeState) {
+      const fromFiltered = financeState.entries.find(
+        (e) => e.id === inspectedEntryId,
+      );
+      if (fromFiltered) return fromFiltered;
+    }
+    return recentEntries.find((e) => e.id === inspectedEntryId) ?? null;
+  }, [inspectedEntryId, financeState, recentEntries]);
+
+  // Regra: A15-10 — posições projetadas estritamente em 1..division.clubsCount
+  const divisionClubsCount = Math.max(2, activeDivision?.clubsCount ?? 12);
+  const defaultProjectedPosition = Math.min(3, divisionClubsCount);
+
+  const projectedFinalPosition = useMemo(() => {
+    const candidate =
+      positionOverride && positionOverride.clubId === activeClub?.id
+        ? positionOverride.position
+        : defaultProjectedPosition;
+    return Math.max(1, Math.min(divisionClubsCount, candidate));
   }, [
-    financeState,
-    ledgerSearch,
-    ledgerDirectionFilter,
-    ledgerGroupFilter,
-    ledgerRoundFilter,
+    positionOverride,
+    activeClub?.id,
+    defaultProjectedPosition,
+    divisionClubsCount,
   ]);
-
-  const inspectedEntry = useMemo(
-    () =>
-      inspectedEntryId && financeState
-        ? (financeState.entries.find((e) => e.id === inspectedEntryId) ?? null)
-        : null,
-    [inspectedEntryId, financeState],
-  );
-
-  // Estado da Projeção de Temporada
-  const [projectionScenario, setProjectionScenario] =
-    useState<ProjectionScenarioId>("current_pace");
-  const [positionOverride, setPositionOverride] = useState<{
-    clubId: string;
-    position: number;
-  } | null>(null);
-  const [projectedCupStage, setProjectedCupStage] = useState<
-    "none" | "semifinalist" | "runner_up" | "champion"
-  >("semifinalist");
-
-  const projectedFinalPosition =
-    positionOverride && positionOverride.clubId === activeClub?.id
-      ? positionOverride.position
-      : 3;
 
   const setProjectedFinalPosition = useCallback(
     (pos: number) => {
       if (!activeClub) return;
       setPositionOverride({
         clubId: activeClub.id,
-        position: Math.max(1, Math.min(20, Math.trunc(pos))),
+        position: Math.max(1, Math.min(divisionClubsCount, Math.trunc(pos))),
       });
     },
-    [activeClub],
+    [activeClub, divisionClubsCount],
   );
+
+  const setProjectedCupStageForCup = useCallback(
+    (cupId: string, stage: CupProjectionStage) => {
+      setProjectedCupStagesByCupId((prev) => ({
+        ...prev,
+        [cupId]: stage,
+      }));
+    },
+    [],
+  );
+
+  // Normaliza modalidade de empréstimo quando loansEnabled = false (MKT-LOA-01 / A15-10)
+  const effectiveSimAcquisitionType: TransferAcquisitionType =
+    policy?.loansEnabled === false && simAcquisitionType === "loan_in"
+      ? "buy"
+      : simAcquisitionType;
 
   const seasonProjection = useMemo(() => {
     if (!balances || !payroll || !policy || !financeState) return null;
@@ -741,7 +1130,8 @@ export function useFederationFinances(params: {
       currentRoundNumber: financeState.currentRoundNumber,
       scenarioId: projectionScenario,
       projectedFinalPosition,
-      projectedCupStage,
+      activeDivisionId: activeDivision?.id ?? activeClub?.divisionId ?? null,
+      projectedCupStagesByCupId,
       clubWinRatePct: null,
     });
   }, [
@@ -751,21 +1141,10 @@ export function useFederationFinances(params: {
     financeState,
     projectionScenario,
     projectedFinalPosition,
-    projectedCupStage,
+    activeDivision?.id,
+    activeClub?.divisionId,
+    projectedCupStagesByCupId,
   ]);
-
-  // Simulador "E se?" de Mercado
-  const [simPurchasePrice, setSimPurchasePrice] = useState(18_000_000);
-  const [simTargetOverall, setSimTargetOverall] = useState(88);
-  const [simAcquisitionType, setSimAcquisitionType] =
-    useState<TransferAcquisitionType>("buy");
-  const [simDepartingIds, setSimDepartingIds] = useState<string[]>([]);
-  const [simDepartureActionById, setSimDepartureActionById] = useState<
-    Record<string, DepartureActionType>
-  >({});
-  const [simCustomSalePriceById, setSimCustomSalePriceById] = useState<
-    Record<string, number>
-  >({});
 
   const toggleSimDepartingPlayer = useCallback((playerId: string) => {
     setSimDepartingIds((prev) =>
@@ -792,22 +1171,21 @@ export function useFederationFinances(params: {
     [],
   );
 
-  const resetTransferSimulator = useCallback(() => {
-    setSimPurchasePrice(0);
-    setSimTargetOverall(85);
-    setSimAcquisitionType("buy");
-    setSimDepartingIds([]);
-    setSimDepartureActionById({});
-    setSimCustomSalePriceById({});
+  const handleSetSimTargetOverall = useCallback((ovr: number) => {
+    const safeOvr = Number.isFinite(ovr)
+      ? Math.max(MIN_OVR, Math.min(MAX_OVR, Math.trunc(ovr)))
+      : 85;
+    setSimTargetOverall(safeOvr);
   }, []);
 
   const transferSimulation = useMemo(() => {
     if (!balances || !payroll || !policy || !financeState) return null;
     return simulateTransferImpact({
       input: {
+        includeIncomingPlayer: simIncludeIncomingPlayer,
         purchasePrice: simPurchasePrice,
         targetOverall: simTargetOverall,
-        acquisitionType: simAcquisitionType,
+        acquisitionType: effectiveSimAcquisitionType,
         departingPlayerIds: simDepartingIds,
         departureActionByPlayerId: simDepartureActionById,
         customSalePriceByPlayerId: simCustomSalePriceById,
@@ -822,9 +1200,10 @@ export function useFederationFinances(params: {
     payroll,
     policy,
     financeState,
+    simIncludeIncomingPlayer,
     simPurchasePrice,
     simTargetOverall,
-    simAcquisitionType,
+    effectiveSimAcquisitionType,
     simDepartingIds,
     simDepartureActionById,
     simCustomSalePriceById,
@@ -853,12 +1232,7 @@ export function useFederationFinances(params: {
   const handlePostAdminAdjustment = useCallback(
     async (input: {
       direction: LedgerDirection;
-      category:
-        | "admin_adjustment"
-        | "fine"
-        | "match_bonus"
-        | "season_prize"
-        | "cup_prize";
+      category: AllowedAdminAdjustmentCategory;
       amount: number;
       description: string;
       causeRef?: string;
@@ -969,7 +1343,8 @@ export function useFederationFinances(params: {
   const handleBillPayrollRound = useCallback(
     async (input: {
       roundNumber: number;
-      scope: "single_club" | "all_active";
+      scope: PayrollBillingScope;
+      divisionCompetitionId?: string;
       idempotencyKey?: string;
     }): Promise<
       FinanceAsyncActionOutcome & { data?: BillPayrollRoundApiResponse }
@@ -986,6 +1361,12 @@ export function useFederationFinances(params: {
           message: "Selecione um clube antes de cobrar a folha individual.",
         };
       }
+      if (input.scope === "division" && !input.divisionCompetitionId) {
+        return {
+          ok: false,
+          message: "Selecione uma divisão antes de cobrar a folha por divisão.",
+        };
+      }
 
       isMutatingRef.current = true;
       setIsMutating(true);
@@ -995,6 +1376,9 @@ export function useFederationFinances(params: {
           ...(input.scope === "single_club" && activeClub
             ? { clubId: activeClub.id }
             : {}),
+          ...(input.scope === "division" && input.divisionCompetitionId
+            ? { divisionCompetitionId: input.divisionCompetitionId }
+            : {}),
           ...(input.idempotencyKey
             ? { idempotencyKey: input.idempotencyKey }
             : {}),
@@ -1002,9 +1386,13 @@ export function useFederationFinances(params: {
         if (!isMountedRef.current) {
           return { ok: true, message: "", data: response };
         }
+        const skippedDivSuffix =
+          response.skippedOutOfRangeDivisionsCount > 0
+            ? ` (${response.skippedOutOfRangeDivisionsCount} divisão(ões) mais curta(s) ignorada(s)).`
+            : ".";
         const message = response.idempotentHit
           ? `Folha da Rodada ${response.roundNumber} já processada (retentativa idempotente).`
-          : `Folha da Rodada ${response.roundNumber} cobrada para ${response.billedClubsCount} clube(s) (${response.totalEntriesPosted} lançamento(s) gravados).`;
+          : `Folha da Rodada ${response.roundNumber} cobrada para ${response.billedClubsCount} clube(s) (${response.totalEntriesPosted} lançamento(s) gravados)${skippedDivSuffix}`;
         pushFeedback("primary", message);
         syncAfterMutation();
         return {
@@ -1048,8 +1436,8 @@ export function useFederationFinances(params: {
         setLastReconciliation(result);
         if (result.repaired) {
           pushFeedback(
-            "quaternary",
-            `Projeção financeira de ${activeClub.name} reparada a partir da soma autoritativa do ledger.`,
+            "primary",
+            `Projeção financeira de ${activeClub.name} reparada e sincronizada com a soma autoritativa do ledger.`,
           );
           syncAfterMutation();
         } else if (result.diff.isConsistent) {
@@ -1081,45 +1469,73 @@ export function useFederationFinances(params: {
     [activeClub, federationId, pushFeedback, syncAfterMutation],
   );
 
-  const handleExportCsv = useCallback(() => {
-    if (!financeState || !balances || !policy) return;
-    const csv = exportLedgerToCsv({
-      entries: filteredLedgerEntries,
-      runningBalanceById: balances.runningBalanceById,
-      currencySymbol: policy.currencySymbol,
-    });
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    const slug = financeState.clubName
-      .toLowerCase()
-      .replace(/[^a-z0-9]+/g, "-")
-      .replace(/^-|-$/g, "");
-    link.href = url;
-    link.download = `ledger-${slug || "clube"}-r${financeState.currentRoundNumber}.csv`;
-    document.body.appendChild(link);
-    link.click();
-    link.remove();
-    URL.revokeObjectURL(url);
-    pushFeedback(
-      "secondary",
-      `Extrato CSV exportado (${filteredLedgerEntries.length} lançamentos).`,
-    );
-  }, [financeState, balances, policy, filteredLedgerEntries, pushFeedback]);
+  // Regra: A15-07 / A15-17 — exporta CSV UTF-8 com BOM completo no servidor respeitando todos os filtros ativos
+  const handleExportCsv = useCallback(async () => {
+    if (!selectedClubId || isExportingCsvRef.current) return;
+
+    isExportingCsvRef.current = true;
+    setIsExportingCsv(true);
+    try {
+      const exported = await exportClubFinanceLedgerCsvClient(
+        federationId,
+        selectedClubId,
+        currentServerLedgerFilters,
+      );
+      if (!isMountedRef.current) return;
+
+      const blob = new Blob([exported.csvContent], {
+        type: "text/csv;charset=utf-8;",
+      });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = exported.filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+
+      pushFeedback(
+        exported.truncated ? "quaternary" : "secondary",
+        exported.truncated
+          ? "Extrato CSV UTF-8 exportado (limitado aos primeiros 10.000 lançamentos do filtro aplicado)."
+          : "Extrato CSV UTF-8 exportado diretamente do servidor com todos os filtros aplicados.",
+      );
+    } catch (error: unknown) {
+      if (!isMountedRef.current) return;
+      const parsed = extractFinanceApiError(
+        error,
+        "Não foi possível exportar o extrato CSV no servidor.",
+      );
+      pushFeedback("tertiary", parsed.message);
+    } finally {
+      isExportingCsvRef.current = false;
+      if (isMountedRef.current) {
+        setIsExportingCsv(false);
+      }
+    }
+  }, [federationId, selectedClubId, currentServerLedgerFilters, pushFeedback]);
 
   return {
     isLoadingOverview: !isAuthHydrated || isLoadingOverview,
     isLoadingLedger,
     isLoadingMoreEntries,
+    isExportingCsv,
     isMutating,
     overviewError,
     overviewErrorCode,
     ledgerError,
     ledgerErrorCode,
+    ledgerFilterError,
+    ledgerFilterErrorCode,
     overview,
+    federationTimezone,
     seasons: overview?.seasons ?? [],
     selectedSeasonId,
+    selectedSeasonStatus,
+    isSeasonFinished,
     setSelectedSeasonId,
+    activeDivision,
     inspectableClubs,
     selectedClubId,
     setSelectedClubId,
@@ -1127,6 +1543,8 @@ export function useFederationFinances(params: {
     activeClub,
     isViewingOwnClub,
     isViewingOtherClub,
+    isRosterMasked,
+    participatedInSeason,
     policy,
     isDraftLocked,
     canWriteTreasury,
@@ -1135,6 +1553,7 @@ export function useFederationFinances(params: {
     viewerRole,
     viewerClubId,
     financeState,
+    recentEntries,
     balances,
     payroll,
     cashflowTimeline,
@@ -1152,11 +1571,13 @@ export function useFederationFinances(params: {
     setLedgerGroupFilter,
     ledgerRoundFilter,
     setLedgerRoundFilter,
+    hasActiveLedgerFilters,
     resetLedgerFilters,
     availableLedgerRounds,
     filteredLedgerEntries,
     totalFilteredCount: clubLedger?.totalFilteredCount ?? 0,
-    hasMoreEntries: clubLedger?.nextCursorSequence !== null && clubLedger !== null,
+    hasMoreEntries:
+      clubLedger?.nextCursorSequence !== null && clubLedger !== null,
     handleLoadMoreEntries,
     inspectedEntry,
     openEntryInspector: setInspectedEntryId,
@@ -1165,14 +1586,17 @@ export function useFederationFinances(params: {
     setProjectionScenario,
     projectedFinalPosition,
     setProjectedFinalPosition,
-    projectedCupStage,
-    setProjectedCupStage,
+    divisionClubsCount,
+    projectedCupStagesByCupId,
+    setProjectedCupStageForCup,
     seasonProjection,
+    simIncludeIncomingPlayer,
+    setSimIncludeIncomingPlayer,
     simPurchasePrice,
     setSimPurchasePrice,
     simTargetOverall,
-    setSimTargetOverall,
-    simAcquisitionType,
+    setSimTargetOverall: handleSetSimTargetOverall,
+    simAcquisitionType: effectiveSimAcquisitionType,
     setSimAcquisitionType,
     simDepartingIds,
     simDepartureActionById,
