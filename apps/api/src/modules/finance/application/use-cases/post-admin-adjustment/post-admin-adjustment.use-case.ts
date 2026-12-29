@@ -142,6 +142,7 @@ export class PostAdminAdjustmentUseCase {
       currencySymbol: meta.currencySymbol,
       economyModel: meta.economyModel,
       financesConfig: activeSeason.financesConfig,
+      operationsConfig: activeSeason.operationsConfig,
       clubInitialBudget: club.initialBudget,
       targetDivision: division
         ? {
@@ -149,6 +150,8 @@ export class PostAdminAdjustmentUseCase {
             divisionLevel: division.divisionLevel ?? 1,
             clubsCount: division.clubsCount,
             format: division.format,
+            matchFormat: division.matchFormat,
+            totalRounds: division.totalRounds,
           }
         : null,
     });

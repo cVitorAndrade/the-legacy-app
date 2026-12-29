@@ -8,6 +8,26 @@ export interface SharedOvrSalaryTier {
   salaryPerRound: bigint;
 }
 
+export interface SharedOvrReferenceValueTier {
+  id: string;
+  minOverall: number;
+  maxOverall: number;
+  referenceValue: bigint;
+}
+
+export interface ContractSalaryResolution {
+  /** Salário vigente cobrado durante a temporada atual (`club_players.salary` ou fallback da tabela quando 0n). */
+  readonly contractSalaryPerRound: bigint;
+  /** Faixa correspondente ao salário vigente do contrato atual. */
+  readonly contractTierLabel: string;
+  /** Salário projetado para a próxima temporada com base no OVR atual na tabela OvrSalaryTier. */
+  readonly projectedNextSeasonSalary: bigint;
+  /** Faixa salarial projetada para a próxima temporada com base no OVR atual. */
+  readonly projectedTierLabel: string;
+  /** Indica se o OVR atual já projeta alteração salarial na renovação da próxima temporada. */
+  readonly hasRenewalSalaryChange: boolean;
+}
+
 // Regra: FIN-SAL-01, SQD-OVR-01 (Premissa #10, T01-11) — cobertura contínua 1..99 sem piso fixo 40/60
 export const DEFAULT_SHARED_OVR_SALARY_TIERS: readonly SharedOvrSalaryTier[] = [
   {
@@ -65,8 +85,26 @@ function readNonNegativeBigInt(
   return fallback;
 }
 
+function formatOverallTierLabel(
+  minOverall: number,
+  maxOverall: number,
+): string {
+  return `OVR ${minOverall}–${maxOverall}`;
+}
+
+function distanceToOverallRange(
+  overall: number,
+  minOverall: number,
+  maxOverall: number,
+): number {
+  if (overall >= minOverall && overall <= maxOverall) {
+    return 0;
+  }
+  return overall < minOverall ? minOverall - overall : overall - maxOverall;
+}
+
 /**
- * Regra: FIN-SAL-01 — fonte única compartilhada para parsear faixas salariais por OVR.
+ * Regra: FIN-SAL-01, SQD-OVR-01 — fonte única compartilhada para parsear faixas salariais por OVR (escala 1..99).
  */
 export function parseSharedOvrSalaryTiers(
   rawConfig: JsonObject | null | undefined,
@@ -112,7 +150,7 @@ export function parseSharedOvrSalaryTiers(
 }
 
 /**
- * Regra: FIN-SAL-01 — calcula salário por rodada pela tabela `OvrSalaryTier` configurada na federação.
+ * Regra: FIN-SAL-01, SQD-OVR-01 — calcula salário por rodada pela tabela `OvrSalaryTier` configurada na federação.
  */
 export function resolveSharedSalaryPerRoundByOverall(
   overall: number,
@@ -123,7 +161,7 @@ export function resolveSharedSalaryPerRoundByOverall(
     if (intOvr >= tier.minOverall && intOvr <= tier.maxOverall) {
       return {
         salaryPerRound: tier.salaryPerRound >= 0n ? tier.salaryPerRound : 0n,
-        tierLabel: `OVR ${tier.minOverall}–${tier.maxOverall}`,
+        tierLabel: formatOverallTierLabel(tier.minOverall, tier.maxOverall),
       };
     }
   }
@@ -134,8 +172,152 @@ export function resolveSharedSalaryPerRoundByOverall(
     return {
       salaryPerRound:
         fallback.salaryPerRound >= 0n ? fallback.salaryPerRound : 0n,
-      tierLabel: `OVR ${fallback.minOverall}–${fallback.maxOverall}`,
+      tierLabel: formatOverallTierLabel(
+        fallback.minOverall,
+        fallback.maxOverall,
+      ),
     };
   }
   return { salaryPerRound: 20_000n, tierLabel: 'Base' };
+}
+
+/**
+ * Regra: FIN-SAL-01 (T03-02) — separa estritamente o contrato salarial vigente na temporada
+ * (`club_players.salary`) da projeção de renovação para a próxima temporada pelo OVR atual.
+ * Preserva contrato gratuito (`0n`) quando a tabela configurada possui faixa legítima com `salaryPerRound === 0n`.
+ */
+export function resolveContractSalaryAndRenewalProjection(params: {
+  overall: number;
+  currentContractSalary: bigint | null;
+  tiers: readonly SharedOvrSalaryTier[];
+}): ContractSalaryResolution {
+  const intOvr = Math.trunc(params.overall);
+  const projected = resolveSharedSalaryPerRoundByOverall(intOvr, params.tiers);
+  const hasLegitimateZeroTier = params.tiers.some(
+    (tier) => tier.salaryPerRound === 0n,
+  );
+  const effectiveContractSalary: bigint =
+    params.currentContractSalary === null ||
+    params.currentContractSalary < 0n ||
+    (params.currentContractSalary === 0n && !hasLegitimateZeroTier)
+      ? projected.salaryPerRound
+      : params.currentContractSalary;
+
+  if (effectiveContractSalary === projected.salaryPerRound) {
+    return {
+      contractSalaryPerRound: effectiveContractSalary,
+      contractTierLabel: projected.tierLabel,
+      projectedNextSeasonSalary: projected.salaryPerRound,
+      projectedTierLabel: projected.tierLabel,
+      hasRenewalSalaryChange: false,
+    };
+  }
+
+  const matchingTiers = params.tiers.filter(
+    (tier) =>
+      (tier.salaryPerRound >= 0n ? tier.salaryPerRound : 0n) ===
+      effectiveContractSalary,
+  );
+
+  let contractTierLabel = 'Contrato vigente';
+  if (matchingTiers.length > 0) {
+    const closest = [...matchingTiers].sort((a, b) => {
+      const distA = distanceToOverallRange(intOvr, a.minOverall, a.maxOverall);
+      const distB = distanceToOverallRange(intOvr, b.minOverall, b.maxOverall);
+      if (distA !== distB) return distA - distB;
+      return b.minOverall - a.minOverall;
+    })[0];
+    if (closest) {
+      contractTierLabel = formatOverallTierLabel(
+        closest.minOverall,
+        closest.maxOverall,
+      );
+    }
+  }
+
+  return {
+    contractSalaryPerRound: effectiveContractSalary,
+    contractTierLabel,
+    projectedNextSeasonSalary: projected.salaryPerRound,
+    projectedTierLabel: projected.tierLabel,
+    hasRenewalSalaryChange: true,
+  };
+}
+
+/**
+ * Regra: FIN-VAL-01, SQD-OVR-01 (A15-05) — parseia a tabela opcional `ovrReferenceValueTiers` (1..99, valor > 0).
+ * Nunca fabrica tabela hardcoded quando ausente ou desativada.
+ */
+export function parseSharedOvrReferenceValueTiers(
+  rawConfig: JsonObject | null | undefined,
+): SharedOvrReferenceValueTier[] {
+  const rawTiers = rawConfig?.['ovrReferenceValueTiers'];
+  if (!Array.isArray(rawTiers) || rawTiers.length === 0) {
+    return [];
+  }
+
+  const parsed: SharedOvrReferenceValueTier[] = [];
+  for (let index = 0; index < rawTiers.length; index += 1) {
+    const item = rawTiers[index];
+    if (!isRecord(item)) continue;
+
+    const rawMin = item['minOverall'];
+    const rawMax = item['maxOverall'];
+    if (
+      typeof rawMin !== 'number' ||
+      !Number.isSafeInteger(rawMin) ||
+      rawMin < MIN_OVR ||
+      rawMin > MAX_OVR ||
+      typeof rawMax !== 'number' ||
+      !Number.isSafeInteger(rawMax) ||
+      rawMax < rawMin ||
+      rawMax > MAX_OVR
+    ) {
+      continue;
+    }
+
+    const referenceValue = readNonNegativeBigInt(item, 'referenceValue', 0n);
+    if (referenceValue <= 0n) {
+      continue;
+    }
+
+    const id =
+      typeof item['id'] === 'string' && item['id'].trim().length > 0
+        ? item['id'].trim()
+        : `ovr-ref-tier-${index + 1}`;
+    parsed.push({
+      id,
+      minOverall: rawMin,
+      maxOverall: rawMax,
+      referenceValue,
+    });
+  }
+
+  return parsed;
+}
+
+/**
+ * Regra: FIN-VAL-01 (A15-05) — resolve o valor de referência por OVR apenas quando a tabela está ativa.
+ * Quando desativada (`enabled = false`) ou sem faixa válida, retorna estritamente `null`.
+ */
+export function resolveSharedReferenceValueByOverall(
+  overall: number,
+  enabled: boolean,
+  tiers: readonly SharedOvrReferenceValueTier[],
+): bigint | null {
+  if (!enabled || tiers.length === 0) {
+    return null;
+  }
+
+  const intOvr = Math.trunc(overall);
+  for (const tier of tiers) {
+    if (
+      intOvr >= tier.minOverall &&
+      intOvr <= tier.maxOverall &&
+      tier.referenceValue > 0n
+    ) {
+      return tier.referenceValue;
+    }
+  }
+  return null;
 }

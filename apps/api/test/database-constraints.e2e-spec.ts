@@ -3,7 +3,9 @@ import { Test, TestingModule } from '@nestjs/testing';
 import { AppModule } from './../src/app.module';
 import { RedeemFederationInviteUseCase } from './../src/modules/federation/application/use-cases/invites/redeem-federation-invite.use-case';
 import { ClaimClubUseCase } from './../src/modules/federation/application/use-cases/onboarding/claim-and-waitlist.use-case';
+import { InvalidFinanceOperationError } from './../src/modules/finance/application/errors/finance.errors';
 import { ClubFinancialAccountRepository } from './../src/modules/finance/domain/repositories/club-financial-account.repository';
+import { FinancialLedgerRepository } from './../src/modules/finance/domain/repositories/financial-ledger.repository';
 import { OutboxEventRepository } from './../src/modules/outbox/domain/repositories/outbox-event.repository';
 import { SquadGamePlanRepository } from './../src/modules/squad/domain/repositories/squad-game-plan.repository';
 import { TransactionManagerService } from './../src/shared/application/database/protocols/transaction-manager.protocol';
@@ -5512,6 +5514,726 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
           },
         },
       });
+    }
+  });
+
+  it('FIN-LED-02 / FIN-LED-04 / FIN-SAL-01 / PLT-TEN-01 (M7 — A15-03, A15-04, A15-12): idempotência financeira isolada por tenant, FK composta de estorno e rastreamento por (seasonId, divisionCompetitionId)', async () => {
+    class ExpectedRollbackSentinel extends Error {
+      constructor() {
+        super('EXPECTED_ROLLBACK');
+      }
+    }
+
+    const otherFedId = `m7-other-fed-${suffix}`;
+    const otherSeasonId = `m7-other-season-${suffix}`;
+    const otherClubId = `m7-other-club-${suffix}`;
+    const otherSeriesId = `m7-other-series-${suffix}`;
+    const otherCompId = `m7-other-comp-${suffix}`;
+    const billing1Id = `m7-bill-1-${suffix}`;
+    const billing2Id = `m7-bill-2-${suffix}`;
+    const sharedIdemKey = `m7-shared-idem-${suffix}`;
+    const sharedCmdKey = `m7-shared-cmd-${suffix}`;
+    const fed1EntryId = `m7-fed1-e1-${suffix}`;
+    const fed2EntryId = `m7-fed2-e1-${suffix}`;
+
+    const runInSavepoint = async (
+      tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
+      spName: string,
+      work: () => Promise<unknown>,
+    ): Promise<Error | null> => {
+      await tx.$executeRawUnsafe(`SAVEPOINT ${spName}`);
+      try {
+        await work();
+        await tx.$executeRawUnsafe(`RELEASE SAVEPOINT ${spName}`);
+        return null;
+      } catch (err) {
+        await tx.$executeRawUnsafe(`ROLLBACK TO SAVEPOINT ${spName}`);
+        return err instanceof Error ? err : new Error(String(err));
+      }
+    };
+
+    // Provisiona segunda federação isolada fora da tx de rollback para testar cross-tenant e repositório real
+    await prisma.federation.create({
+      data: {
+        id: otherFedId,
+        ownerId,
+        name: `M7 Other Fed ${suffix}`,
+        slug: `m7-other-fed-${suffix}`,
+        visibility: 'private',
+        isPublic: false,
+        status: 'closed',
+        clubAssignmentMode: 'self_pick',
+        clubAssignmentPolicy: {
+          mode: 'self_pick',
+          allowPreferenceList: false,
+          hidePreDrawnRoster: false,
+          respectDivisionsOnDraw: true,
+          allowWaitlistWhenFull: false,
+          allowSpectatorOrAdminWithoutClub: true,
+        },
+        patchUsed: 'PES 6 Vanilla',
+        currencySymbol: '€',
+        currencyPreset: 'EUR',
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    await prisma.season.create({
+      data: {
+        id: otherSeasonId,
+        federationId: otherFedId,
+        number: 1,
+        name: 'T1 Outro Tenant',
+        status: 'active',
+        launchMode: 'active_season',
+        rulesVersion: 1,
+        setupConfig: {},
+        financesConfig: {},
+        operationsConfig: {},
+        draftConfig: {},
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    await prisma.club.create({
+      data: {
+        id: otherClubId,
+        federationId: otherFedId,
+        optClubIndex: 1,
+        name: 'Outro Tenant FC',
+        abbreviation: 'OTF',
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    await prisma.competitionSeries.create({
+      data: {
+        id: otherSeriesId,
+        federationId: otherFedId,
+        kind: 'league',
+        name: 'Série A Outro',
+        acronym: 'SAO',
+        color: '#9cff93',
+        divisionLevel: 1,
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+    await prisma.competition.create({
+      data: {
+        id: otherCompId,
+        federationId: otherFedId,
+        seasonId: otherSeasonId,
+        seriesId: otherSeriesId,
+        kind: 'league',
+        name: 'Série A Outro',
+        acronym: 'SAO',
+        color: '#9cff93',
+        divisionLevel: 1,
+        clubsCount: 8,
+        format: 'points',
+        scheduleConfig: {},
+        createdAt: now,
+        updatedAt: now,
+      },
+    });
+
+    try {
+      // 1. Testes em transação com rollback garantido para financial_ledger_entries (append-only) e finance_idempotency_records
+      let rolledBack = false;
+      try {
+        await prisma.$transaction(async (tx) => {
+          // 1a. Mesma idempotencyKey em duas federações distintas -> ACEITA (FIN-LED-04, PLT-TEN-01, A15-03)
+          await tx.financialLedgerEntry.create({
+            data: {
+              id: fed1EntryId,
+              federationId,
+              clubId: club1Id,
+              seasonId: season1Id,
+              sequence: 1,
+              direction: 'debit',
+              amount: 1_000_000n,
+              signedAmount: -1_000_000n,
+              escrowDelta: 0n,
+              category: 'fine',
+              description: 'Multa Fed 1',
+              causeRef: 'fine:fed1',
+              counterpartyLabel: 'Federação 1',
+              actorUserId: ownerId,
+              actorRole: 'owner',
+              idempotencyKey: sharedIdemKey,
+              requestPayloadHash: 'a'.repeat(64),
+              roundNumber: 1,
+              metadata: {},
+              createdAt: now,
+            },
+          });
+
+          await tx.financialLedgerEntry.create({
+            data: {
+              id: fed2EntryId,
+              federationId: otherFedId,
+              clubId: otherClubId,
+              seasonId: otherSeasonId,
+              sequence: 1,
+              direction: 'debit',
+              amount: 2_000_000n,
+              signedAmount: -2_000_000n,
+              escrowDelta: 0n,
+              category: 'fine',
+              description: 'Multa Fed 2 com mesma chave',
+              causeRef: 'fine:fed2',
+              counterpartyLabel: 'Federação 2',
+              actorUserId: ownerId,
+              actorRole: 'owner',
+              idempotencyKey: sharedIdemKey,
+              requestPayloadHash: 'b'.repeat(64),
+              roundNumber: 1,
+              metadata: {},
+              createdAt: now,
+            },
+          });
+
+          // Mesma idempotencyKey dentro da MESMA federação -> P2002
+          const sameTenantDupEntry = await runInSavepoint(
+            tx,
+            'sp_m7_dup_entry',
+            () =>
+              tx.financialLedgerEntry.create({
+                data: {
+                  id: `m7-fed1-dup-${suffix}`,
+                  federationId,
+                  clubId: club2Id,
+                  seasonId: season1Id,
+                  sequence: 1,
+                  direction: 'credit',
+                  amount: 500_000n,
+                  signedAmount: 500_000n,
+                  escrowDelta: 0n,
+                  category: 'admin_adjustment',
+                  description: 'Chave duplicada no mesmo tenant',
+                  causeRef: 'adj:dup',
+                  counterpartyLabel: 'Admin',
+                  actorRole: 'owner',
+                  idempotencyKey: sharedIdemKey,
+                  requestPayloadHash: 'c'.repeat(64),
+                  metadata: {},
+                  createdAt: now,
+                },
+              }),
+          );
+          expect((sameTenantDupEntry as { code?: string })?.code).toBe('P2002');
+
+          // 1b. finance_idempotency_records PK composta (federationId, idempotencyKey) -> aceita cross-tenant, rejeita duplicata no mesmo tenant
+          await tx.financeIdempotencyRecord.create({
+            data: {
+              federationId,
+              idempotencyKey: sharedCmdKey,
+              operation: 'bill_payroll_round',
+              requestPayloadHash: 'a'.repeat(64),
+              responseJson: { billedClubsCount: 1 },
+              createdAt: now,
+            },
+          });
+          await tx.financeIdempotencyRecord.create({
+            data: {
+              federationId: otherFedId,
+              idempotencyKey: sharedCmdKey,
+              operation: 'bill_payroll_round',
+              requestPayloadHash: 'b'.repeat(64),
+              responseJson: { billedClubsCount: 2 },
+              createdAt: now,
+            },
+          });
+          const sameTenantDupCmd = await runInSavepoint(
+            tx,
+            'sp_m7_dup_cmd',
+            () =>
+              tx.financeIdempotencyRecord.create({
+                data: {
+                  federationId,
+                  idempotencyKey: sharedCmdKey,
+                  operation: 'bill_payroll_round',
+                  requestPayloadHash: 'c'.repeat(64),
+                  responseJson: {},
+                  createdAt: now,
+                },
+              }),
+          );
+          expect((sameTenantDupCmd as { code?: string })?.code).toBe('P2002');
+
+          // 1c. FK composta (federationId, clubId, reversedEntryId) (FIN-LED-02, PLT-TEN-01, A15-12)
+          // Estorno no club2Id apontando para lançamento do club1Id -> REJEITADO pela FK composta
+          const crossClubReversalErr = await runInSavepoint(
+            tx,
+            'sp_m7_xclub_rev',
+            () =>
+              tx.financialLedgerEntry.create({
+                data: {
+                  id: `m7-xclub-rev-${suffix}`,
+                  federationId,
+                  clubId: club2Id,
+                  seasonId: season1Id,
+                  sequence: 1,
+                  direction: 'credit',
+                  amount: 1_000_000n,
+                  signedAmount: 1_000_000n,
+                  escrowDelta: 0n,
+                  category: 'reversal',
+                  description: 'Estorno cross-club proibido',
+                  causeRef: `reversal:${fed1EntryId}`,
+                  counterpartyLabel: 'Tesouraria',
+                  actorRole: 'owner',
+                  idempotencyKey: `m7-xclub-rev-key-${suffix}`,
+                  requestPayloadHash: 'd'.repeat(64),
+                  reversedEntryId: fed1EntryId,
+                  metadata: {},
+                  createdAt: now,
+                },
+              }),
+          );
+          expect(crossClubReversalErr?.message).toMatch(
+            /financial_ledger_entries_federationId_clubId_reversedEntry_fkey/,
+          );
+
+          // Estorno em otherFedId apontando para lançamento de federationId -> REJEITADO pela FK composta
+          const crossTenantReversalErr = await runInSavepoint(
+            tx,
+            'sp_m7_xtenant_rev',
+            () =>
+              tx.financialLedgerEntry.create({
+                data: {
+                  id: `m7-xtenant-rev-${suffix}`,
+                  federationId: otherFedId,
+                  clubId: otherClubId,
+                  seasonId: otherSeasonId,
+                  sequence: 2,
+                  direction: 'credit',
+                  amount: 1_000_000n,
+                  signedAmount: 1_000_000n,
+                  escrowDelta: 0n,
+                  category: 'reversal',
+                  description: 'Estorno cross-tenant proibido',
+                  causeRef: `reversal:${fed1EntryId}`,
+                  counterpartyLabel: 'Tesouraria',
+                  actorRole: 'owner',
+                  idempotencyKey: `m7-xtenant-rev-key-${suffix}`,
+                  requestPayloadHash: 'e'.repeat(64),
+                  reversedEntryId: fed1EntryId,
+                  metadata: {},
+                  createdAt: now,
+                },
+              }),
+          );
+          expect(crossTenantReversalErr?.message).toMatch(
+            /financial_ledger_entries_federationId_clubId_reversedEntry_fkey/,
+          );
+
+          // Estorno legítimo no mesmo (federationId, clubId) -> ACEITO
+          await tx.financialLedgerEntry.create({
+            data: {
+              id: `m7-ok-rev-${suffix}`,
+              federationId,
+              clubId: club1Id,
+              seasonId: season1Id,
+              sequence: 2,
+              direction: 'credit',
+              amount: 1_000_000n,
+              signedAmount: 1_000_000n,
+              escrowDelta: 0n,
+              category: 'reversal',
+              description: 'Estorno legítimo mesmo clube e tenant',
+              causeRef: `reversal:${fed1EntryId}`,
+              counterpartyLabel: 'Tesouraria',
+              actorRole: 'owner',
+              idempotencyKey: `m7-ok-rev-key-${suffix}`,
+              requestPayloadHash: 'f'.repeat(64),
+              reversedEntryId: fed1EntryId,
+              metadata: {},
+              createdAt: now,
+            },
+          });
+
+          throw new ExpectedRollbackSentinel();
+        });
+      } catch (err) {
+        if (err instanceof ExpectedRollbackSentinel) {
+          rolledBack = true;
+        } else {
+          throw err;
+        }
+      }
+      expect(rolledBack).toBe(true);
+
+      // 2. season_division_payroll_billings: CHECKs, FKs compostas, unicidade e repositório real (FIN-SAL-01, A15-04)
+      await expect(
+        prisma.seasonDivisionPayrollBilling.create({
+          data: {
+            id: `m7-bad-r0-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            divisionCompetitionId: comp1Id,
+            roundNumber: 0,
+            billedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/season_division_payroll_billings_round_bounds_check/);
+
+      await expect(
+        prisma.seasonDivisionPayrollBilling.create({
+          data: {
+            id: `m7-bad-r63-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            divisionCompetitionId: comp1Id,
+            roundNumber: 63,
+            billedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/season_division_payroll_billings_round_bounds_check/);
+
+      await expect(
+        prisma.seasonDivisionPayrollBilling.create({
+          data: {
+            id: `m7-bad-src-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            divisionCompetitionId: comp1Id,
+            roundNumber: 1,
+            source: 'invalid_source',
+            billedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/season_division_payroll_billings_source_check/);
+
+      await expect(
+        prisma.seasonDivisionPayrollBilling.create({
+          data: {
+            id: `m7-bad-neg-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            divisionCompetitionId: comp1Id,
+            roundNumber: 1,
+            billedClubsCount: -1,
+            billedAt: now,
+          },
+        }),
+      ).rejects.toThrow(
+        /season_division_payroll_billings_counts_non_negative_check/,
+      );
+
+      // FKs compostas multi-tenant e cross-season rejeitam seasonId/divisionCompetitionId inconsistentes
+      await expect(
+        prisma.seasonDivisionPayrollBilling.create({
+          data: {
+            id: `m7-xt-season-${suffix}`,
+            federationId,
+            seasonId: otherSeasonId,
+            divisionCompetitionId: comp1Id,
+            roundNumber: 1,
+            billedAt: now,
+          },
+        }),
+      ).rejects.toThrow(
+        /season_division_payroll_billings_federationId_seasonId_fkey|sdpr_tenant_season_div_fkey/,
+      );
+
+      await expect(
+        prisma.seasonDivisionPayrollBilling.create({
+          data: {
+            id: `m7-xt-div-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            divisionCompetitionId: otherCompId,
+            roundNumber: 1,
+            billedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/sdpr_tenant_season_div_fkey/);
+
+      // Mesma federação, mas comp1Id pertence a season1Id e não a season2Id -> FK composta rejeita cross-season!
+      await expect(
+        prisma.seasonDivisionPayrollBilling.create({
+          data: {
+            id: `m7-xseason-div-${suffix}`,
+            federationId,
+            seasonId: season2Id,
+            divisionCompetitionId: comp1Id,
+            roundNumber: 1,
+            billedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/sdpr_tenant_season_div_fkey/);
+
+      // Repositório traduz P2003 cross-season em InvalidFinanceOperationError('INVALID_DIVISION_SCOPE')
+      const ledgerRepo = moduleFixture.get(FinancialLedgerRepository);
+      const txManager = moduleFixture.get(TransactionManagerService);
+      await expect(
+        ledgerRepo.recordDivisionPayrollBilling({
+          id: `m7-repo-xseason-${suffix}`,
+          federationId,
+          seasonId: season2Id,
+          divisionCompetitionId: comp1Id,
+          roundNumber: 1,
+          billedClubsCount: 1,
+          skippedFrozenCount: 0,
+          totalEntriesPosted: 1,
+          source: 'manual_admin',
+          billedByUserId: ownerId,
+          billedAt: now,
+        }),
+      ).rejects.toThrow(InvalidFinanceOperationError);
+
+      // Gravação válida nos limites exatos (1 e 62) + consulta via FinancialLedgerRepository real
+      await ledgerRepo.recordDivisionPayrollBilling({
+        id: billing1Id,
+        federationId,
+        seasonId: season1Id,
+        divisionCompetitionId: comp1Id,
+        roundNumber: 1,
+        billedClubsCount: 2,
+        skippedFrozenCount: 0,
+        totalEntriesPosted: 4,
+        source: 'auto_round_close',
+        billedByUserId: ownerId,
+        billedAt: now,
+      });
+
+      // Duplicata direta via Prisma dispara P2002 na chave composta por tenant/temporada/divisão/rodada
+      await expect(
+        prisma.seasonDivisionPayrollBilling.create({
+          data: {
+            id: `m7-dup-div-round-${suffix}`,
+            federationId,
+            seasonId: season1Id,
+            divisionCompetitionId: comp1Id,
+            roundNumber: 1,
+            billedAt: now,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      // Retry em recordDivisionPayrollBilling é estritamente idempotente (skipDuplicates: true; não infla contadores)
+      await ledgerRepo.recordDivisionPayrollBilling({
+        id: `m7-ignored-id-${suffix}`,
+        federationId,
+        seasonId: season1Id,
+        divisionCompetitionId: comp1Id,
+        roundNumber: 1,
+        billedClubsCount: 1,
+        skippedFrozenCount: 3,
+        totalEntriesPosted: 2,
+        source: 'manual_admin',
+        billedByUserId: ownerId,
+        billedAt: now,
+      });
+      const preservedBilling =
+        await prisma.seasonDivisionPayrollBilling.findUnique({
+          where: { id: billing1Id },
+        });
+      expect(preservedBilling?.billedClubsCount).toBe(2);
+      expect(preservedBilling?.skippedFrozenCount).toBe(0);
+      expect(preservedBilling?.totalEntriesPosted).toBe(4);
+      expect(preservedBilling?.source).toBe('auto_round_close');
+
+      // Limite superior exato roundNumber = 62 + isolamento de temporada (season2Id permanece sem cobrança!)
+      await ledgerRepo.recordDivisionPayrollBilling({
+        id: billing2Id,
+        federationId,
+        seasonId: season1Id,
+        divisionCompetitionId: comp1Id,
+        roundNumber: 62,
+        billedClubsCount: 2,
+        skippedFrozenCount: 0,
+        totalEntriesPosted: 4,
+        source: 'manual_admin',
+        billedByUserId: ownerId,
+        billedAt: now,
+      });
+
+      const lastByDivS1 = await ledgerRepo.findLastBilledRoundByDivision(
+        federationId,
+        season1Id,
+      );
+      const lastByDivS2 = await ledgerRepo.findLastBilledRoundByDivision(
+        federationId,
+        season2Id,
+      );
+      expect(lastByDivS1.get(comp1Id)).toBe(62);
+      expect(lastByDivS2.size).toBe(0);
+
+      // 3. findClubLastBilledRoundBySeason no PostgreSQL real (alinhado ao índice parcial de folha)
+      // Ignora opening_balance (round 0), fine (round 9) e match_bonus (round 8); considera apenas salary_payroll e metadata.source = payroll_round_billing
+      let payrollQueryRolledBack = false;
+      try {
+        await txManager.execute(async () => {
+          await prisma.financialLedgerEntry.createMany({
+            data: [
+              {
+                id: `m7-pr-open-${suffix}`,
+                federationId,
+                clubId: club1Id,
+                seasonId: season1Id,
+                sequence: 101,
+                direction: 'credit',
+                amount: 10_000_000n,
+                signedAmount: 10_000_000n,
+                escrowDelta: 0n,
+                category: 'opening_balance',
+                description: 'Abertura',
+                causeRef: 'opening:m7',
+                counterpartyLabel: 'Tesouraria',
+                actorRole: 'system',
+                idempotencyKey: `m7-pr-open-${suffix}`,
+                requestPayloadHash: 'a'.repeat(64),
+                roundNumber: 0,
+                metadata: {},
+                createdAt: now,
+              },
+              {
+                id: `m7-pr-sal3-${suffix}`,
+                federationId,
+                clubId: club1Id,
+                seasonId: season1Id,
+                sequence: 102,
+                direction: 'debit',
+                amount: 300_000n,
+                signedAmount: -300_000n,
+                escrowDelta: 0n,
+                category: 'salary_payroll',
+                description: 'Folha rodada 3',
+                causeRef: 'payroll:3',
+                counterpartyLabel: 'Folha',
+                actorRole: 'owner',
+                idempotencyKey: `m7-pr-sal3-${suffix}`,
+                requestPayloadHash: 'b'.repeat(64),
+                roundNumber: 3,
+                metadata: {},
+                createdAt: now,
+              },
+              {
+                id: `m7-pr-rev4-${suffix}`,
+                federationId,
+                clubId: club1Id,
+                seasonId: season1Id,
+                sequence: 103,
+                direction: 'credit',
+                amount: 200_000n,
+                signedAmount: 200_000n,
+                escrowDelta: 0n,
+                category: 'fixed_revenue',
+                description: 'Receita fixa rodada 4',
+                causeRef: 'payroll:4',
+                counterpartyLabel: 'Federação',
+                actorRole: 'owner',
+                idempotencyKey: `m7-pr-rev4-${suffix}`,
+                requestPayloadHash: 'c'.repeat(64),
+                roundNumber: 4,
+                metadata: { source: 'payroll_round_billing' },
+                createdAt: now,
+              },
+              {
+                id: `m7-pr-bonus8-${suffix}`,
+                federationId,
+                clubId: club1Id,
+                seasonId: season1Id,
+                sequence: 104,
+                direction: 'credit',
+                amount: 500_000n,
+                signedAmount: 500_000n,
+                escrowDelta: 0n,
+                category: 'match_bonus',
+                description: 'Bônus vitória rodada 8',
+                causeRef: 'match:8',
+                counterpartyLabel: 'Federação',
+                actorRole: 'system',
+                idempotencyKey: `m7-pr-bonus8-${suffix}`,
+                requestPayloadHash: 'd'.repeat(64),
+                roundNumber: 8,
+                metadata: {},
+                createdAt: now,
+              },
+              {
+                id: `m7-pr-fine9-${suffix}`,
+                federationId,
+                clubId: club1Id,
+                seasonId: season1Id,
+                sequence: 105,
+                direction: 'debit',
+                amount: 400_000n,
+                signedAmount: -400_000n,
+                escrowDelta: 0n,
+                category: 'fine',
+                description: 'Multa W.O. rodada 9',
+                causeRef: 'wo:9',
+                counterpartyLabel: 'Federação',
+                actorRole: 'owner',
+                idempotencyKey: `m7-pr-fine9-${suffix}`,
+                requestPayloadHash: 'e'.repeat(64),
+                roundNumber: 9,
+                metadata: { source: 'wo_penalty' },
+                createdAt: now,
+              },
+              {
+                id: `m7-pr-c2-fine7-${suffix}`,
+                federationId,
+                clubId: club2Id,
+                seasonId: season1Id,
+                sequence: 101,
+                direction: 'debit',
+                amount: 400_000n,
+                signedAmount: -400_000n,
+                escrowDelta: 0n,
+                category: 'fine',
+                description: 'Multa isolada club2 rodada 7',
+                causeRef: 'wo:7',
+                counterpartyLabel: 'Federação',
+                actorRole: 'owner',
+                idempotencyKey: `m7-pr-c2-fine7-${suffix}`,
+                requestPayloadHash: 'f'.repeat(64),
+                roundNumber: 7,
+                metadata: {},
+                createdAt: now,
+              },
+            ],
+          });
+
+          const lastByClubS1 = await ledgerRepo.findClubLastBilledRoundBySeason(
+            federationId,
+            season1Id,
+            [club1Id, club2Id],
+          );
+          expect(lastByClubS1.get(club1Id)).toBe(4);
+          expect(lastByClubS1.has(club2Id)).toBe(false);
+
+          const lastByClubS2 = await ledgerRepo.findClubLastBilledRoundBySeason(
+            federationId,
+            season2Id,
+            [club1Id, club2Id],
+          );
+          expect(lastByClubS2.size).toBe(0);
+
+          throw new ExpectedRollbackSentinel();
+        });
+      } catch (err) {
+        if (err instanceof ExpectedRollbackSentinel) {
+          payrollQueryRolledBack = true;
+        } else {
+          throw err;
+        }
+      }
+      expect(payrollQueryRolledBack).toBe(true);
+    } finally {
+      await prisma.seasonDivisionPayrollBilling.deleteMany({
+        where: { id: { in: [billing1Id, billing2Id] } },
+      });
+      await prisma.competition.deleteMany({ where: { id: otherCompId } });
+      await prisma.competitionSeries.deleteMany({
+        where: { id: otherSeriesId },
+      });
+      await prisma.club.deleteMany({ where: { id: otherClubId } });
+      await prisma.season.deleteMany({ where: { id: otherSeasonId } });
+      await prisma.federation.deleteMany({ where: { id: otherFedId } });
     }
   });
 });

@@ -73,6 +73,18 @@ describe('ListSeasonCompetitionsUseCase', () => {
         matchFormat: 'single',
         initialStageSlots: 12,
         groupsCount: 4,
+        advancePerGroup: 2,
+      },
+    });
+    const cupGroupsStage2 = new CompetitionStage({
+      federationId: 'fed-1',
+      competitionId: 'comp-cup',
+      order: 2,
+      name: 'Fase Eliminatória',
+      type: 'KNOCKOUT',
+      config: {
+        totalKnockoutClubs: 8,
+        byeSlotsCount: 0,
       },
     });
 
@@ -109,7 +121,7 @@ describe('ListSeasonCompetitionsUseCase', () => {
       },
       {
         competition: cupGroups,
-        stages: [cupGroupsStage1],
+        stages: [cupGroupsStage1, cupGroupsStage2],
         qualificationRules: [],
       },
       {
@@ -141,18 +153,20 @@ describe('ListSeasonCompetitionsUseCase', () => {
       },
     });
 
-    // 12 clubes / 4 grupos = 3 clubes/grupo, turno único = 3 rodadas
+    // 12 clubes / 4 grupos = 3 clubes/grupo, turno único = 3 rodadas, 8 no mata-mata (knockoutSlots = 8)
     expect(result[1]).toMatchObject({
       id: 'comp-cup',
       matchFormat: 'single',
       totalRounds: 3,
+      knockoutSlots: 8,
     });
 
-    // Copa knockout direto não tem rodadas de pontos corridos
+    // Copa knockout direto não tem rodadas de pontos corridos; Supercopa tem knockoutSlots = 2 (sem semifinal)
     expect(result[2]).toMatchObject({
       id: 'comp-sc',
       matchFormat: null,
       totalRounds: null,
+      knockoutSlots: 2,
     });
 
     // Copa league_knockout com knockout_bye (initialStageSlots = 6, turno único -> 5 rodadas) e competição sem stages (null)
@@ -215,11 +229,92 @@ describe('ListSeasonCompetitionsUseCase', () => {
       id: 'comp-lk',
       matchFormat: 'single',
       totalRounds: 5,
+      knockoutSlots: null,
     });
     expect(extra[1]).toMatchObject({
       id: 'comp-empty',
       matchFormat: null,
       totalRounds: null,
+      knockoutSlots: null,
     });
+
+    // T02-06: copa groups_knockout com 2 grupos avançando 1 cada (final direta: knockoutSlots = 2) e liga points_knockout
+    const cupFinalOnly = new Competition(
+      {
+        federationId: 'fed-1',
+        seasonId: 'season-1',
+        seriesId: 'series-fo',
+        kind: 'cup',
+        category: 'main',
+        name: 'Copa Final Direta',
+        acronym: 'CFD',
+        color: '#f59e0b',
+        clubsCount: 8,
+        format: 'groups_knockout',
+        scheduleConfig: {},
+      },
+      'comp-fo',
+    );
+    const cupFinalOnlyStage1 = new CompetitionStage({
+      federationId: 'fed-1',
+      competitionId: 'comp-fo',
+      order: 1,
+      name: 'Grupos',
+      type: 'GROUP_STAGE',
+      config: {
+        matchFormat: 'single',
+        initialStageSlots: 8,
+        groupsCount: 2,
+        advancePerGroup: 1,
+      },
+    });
+    const leaguePk = new Competition(
+      {
+        federationId: 'fed-1',
+        seasonId: 'season-1',
+        seriesId: 'series-pk',
+        kind: 'league',
+        name: 'Série A Final',
+        acronym: 'SAF',
+        color: '#22c55e',
+        divisionLevel: 1,
+        clubsCount: 8,
+        format: 'points_knockout',
+        scheduleConfig: {},
+      },
+      'comp-pk',
+    );
+    const leaguePkStage1 = new CompetitionStage({
+      federationId: 'fed-1',
+      competitionId: 'comp-pk',
+      order: 1,
+      name: 'Classificatória',
+      type: 'LEAGUE',
+      config: { matchFormat: 'single' },
+    });
+    const leaguePkStage2 = new CompetitionStage({
+      federationId: 'fed-1',
+      competitionId: 'comp-pk',
+      order: 2,
+      name: 'Mata-Mata Final',
+      type: 'KNOCKOUT',
+      config: { qualifiersCount: 4 },
+    });
+
+    findManyBySeason.mockResolvedValueOnce([
+      {
+        competition: cupFinalOnly,
+        stages: [cupFinalOnlyStage1],
+        qualificationRules: [],
+      },
+      {
+        competition: leaguePk,
+        stages: [leaguePkStage1, leaguePkStage2],
+        qualificationRules: [],
+      },
+    ]);
+    const koResult = await useCase.execute('fed-1', 'season-1');
+    expect(koResult[0].knockoutSlots).toBe(2);
+    expect(koResult[1].knockoutSlots).toBe(4);
   });
 });

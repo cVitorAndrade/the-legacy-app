@@ -10,6 +10,7 @@ import { ClubFinancialAccountRepository } from 'src/modules/finance/domain/repos
 import {
   FinanceCommandIdempotencyRecord,
   FinancialLedgerRepository,
+  SeasonDivisionPayrollBillingRecord,
 } from 'src/modules/finance/domain/repositories/financial-ledger.repository';
 import { EnqueueOutboxEventUseCase } from 'src/modules/outbox/application/use-cases/enqueue-outbox-event/enqueue-outbox-event.use-case';
 import { FindActiveSeasonByFederationUseCase } from 'src/modules/season/application/use-cases/find-active-season-by-federation/find-active-season-by-federation.use-case';
@@ -63,6 +64,7 @@ function createInMemoryFinanceHarness() {
   const accounts = new Map<string, ClubFinancialAccount>();
   const entries: FinancialLedgerEntry[] = [];
   const commandIdempotency = new Map<string, FinanceCommandIdempotencyRecord>();
+  const divisionPayrollBillings: SeasonDivisionPayrollBillingRecord[] = [];
   const lockOrderCalls: string[][] = [];
 
   const accountRepository: ClubFinancialAccountRepository = {
@@ -124,15 +126,19 @@ function createInMemoryFinanceHarness() {
         ) ?? null,
       ),
     ),
-    findByIdempotencyKey: jest.fn((key: string) =>
+    findByIdempotencyKey: jest.fn((fedId: string, key: string) =>
       Promise.resolve(
-        entries.find((item) => item.idempotencyKey === key) ?? null,
+        entries.find(
+          (item) => item.federationId === fedId && item.idempotencyKey === key,
+        ) ?? null,
       ),
     ),
-    findByIdempotencyKeys: jest.fn((keys: string[]) => {
+    findByIdempotencyKeys: jest.fn((fedId: string, keys: string[]) => {
       const set = new Set(keys);
       return Promise.resolve(
-        entries.filter((item) => set.has(item.idempotencyKey)),
+        entries.filter(
+          (item) => item.federationId === fedId && set.has(item.idempotencyKey),
+        ),
       );
     }),
     findReversalOf: jest.fn((fedId: string, originalEntryId: string) =>
@@ -175,18 +181,59 @@ function createInMemoryFinanceHarness() {
         entriesCount: clubEntries.length,
       });
     }),
-    findCommandIdempotency: jest.fn((key: string) =>
-      Promise.resolve(commandIdempotency.get(key) ?? null),
+    findCommandIdempotency: jest.fn((fedId: string, key: string) =>
+      Promise.resolve(commandIdempotency.get(`${fedId}:${key}`) ?? null),
     ),
     recordCommandIdempotency: jest.fn(
       (record: FinanceCommandIdempotencyRecord) => {
-        if (commandIdempotency.has(record.idempotencyKey)) {
+        const compositeKey = `${record.federationId}:${record.idempotencyKey}`;
+        if (commandIdempotency.has(compositeKey)) {
           return Promise.reject(
             new IdempotencyKeyConflictError(record.idempotencyKey),
           );
         }
-        commandIdempotency.set(record.idempotencyKey, record);
+        commandIdempotency.set(compositeKey, record);
         return Promise.resolve();
+      },
+    ),
+    recordDivisionPayrollBilling: jest.fn(
+      (record: SeasonDivisionPayrollBillingRecord) => {
+        divisionPayrollBillings.push(record);
+        return Promise.resolve();
+      },
+    ),
+    findLastBilledRoundByDivision: jest.fn(
+      (fedId: string, seasonId: string) => {
+        const result = new Map<string, number>();
+        for (const item of divisionPayrollBillings) {
+          if (item.federationId === fedId && item.seasonId === seasonId) {
+            const prev = result.get(item.divisionCompetitionId) ?? 0;
+            if (item.roundNumber > prev) {
+              result.set(item.divisionCompetitionId, item.roundNumber);
+            }
+          }
+        }
+        return Promise.resolve(result);
+      },
+    ),
+    findClubLastBilledRoundBySeason: jest.fn(
+      (fedId: string, seasonId: string, clubIds?: string[]) => {
+        const clubSet = clubIds ? new Set(clubIds) : null;
+        const result = new Map<string, number>();
+        for (const entry of entries) {
+          if (
+            entry.federationId === fedId &&
+            entry.seasonId === seasonId &&
+            entry.roundNumber !== null &&
+            (!clubSet || clubSet.has(entry.clubId))
+          ) {
+            const prev = result.get(entry.clubId) ?? 0;
+            if (entry.roundNumber > prev) {
+              result.set(entry.clubId, entry.roundNumber);
+            }
+          }
+        }
+        return Promise.resolve(result);
       },
     ),
   };
@@ -359,7 +406,7 @@ describe('Finance Write Use Cases (FIN-LED-01..07, FIN-ESC-01, FIN-SAL-01)', () 
       }),
     ).rejects.toBeInstanceOf(IdempotencyKeyConflictError);
 
-    // Reuso da mesma chave em outra federação (cross-tenant) -> IDEMPOTENCY_KEY_CONFLICT (PLT-TEN-02 & FIN-LED-04)
+    // FIN-LED-04 / PLT-TEN-01 (A15-03): mesma idempotencyKey em outra federação opera de forma isolada (sem colisão/oráculo cross-tenant)
     h.accounts.set(
       'club-other-fed',
       ClubFinancialAccount.open({
@@ -374,21 +421,21 @@ describe('Finance Write Use Cases (FIN-LED-01..07, FIN-ESC-01, FIN-SAL-01)', () 
         updatedAt: h.now,
       }),
     );
-    await expect(
-      holdUc.execute({
-        federationId: 'fed-2',
-        seasonId: 'season-other',
-        clubId: 'club-other-fed',
-        amount: 15_000_000n,
-        minimumAvailableBalanceAfter: 0n,
-        description: 'Tentativa cross-tenant com mesma chave',
-        causeRef: 'auction:1',
-        counterpartyLabel: 'Escrow',
-        actorUserId: 'u-other',
-        actorRole: 'member',
-        idempotencyKey: 'escrow-hold-1',
-      }),
-    ).rejects.toBeInstanceOf(IdempotencyKeyConflictError);
+    const otherFedHeld = await holdUc.execute({
+      federationId: 'fed-2',
+      seasonId: 'season-other',
+      clubId: 'club-other-fed',
+      amount: 15_000_000n,
+      minimumAvailableBalanceAfter: 0n,
+      description: 'Mesma chave isolada em outro tenant',
+      causeRef: 'auction:1',
+      counterpartyLabel: 'Escrow',
+      actorUserId: 'u-other',
+      actorRole: 'member',
+      idempotencyKey: 'escrow-hold-1',
+    });
+    expect(otherFedHeld.idempotentHit).toBe(false);
+    expect(otherFedHeld.account.escrowReserved).toBe(15_000_000n);
 
     // Hold acima do disponível -> INSUFFICIENT_AVAILABLE_BALANCE
     await expect(
@@ -1191,7 +1238,7 @@ describe('Finance Write Use Cases (FIN-LED-01..07, FIN-ESC-01, FIN-SAL-01)', () 
       ).rejects.toBeInstanceOf(TreasuryRoleForbiddenError);
     }
 
-    // Limites de roundNumber (0, 101) e modo clube único congelado
+    // Limites de roundNumber (0, 63) e modo clube único congelado (MAX_ROUND_NUMBER = 62)
     await expect(
       billUc.execute({
         federationId: 'fed-1',
@@ -1207,7 +1254,7 @@ describe('Finance Write Use Cases (FIN-LED-01..07, FIN-ESC-01, FIN-SAL-01)', () 
         actorUserId: 'u-owner',
         actorName: 'Owner',
         actorRole: FederationMemberRole.OWNER,
-        roundNumber: 101,
+        roundNumber: 63,
       }),
     ).rejects.toBeInstanceOf(InvalidFinanceOperationError);
     await expect(
@@ -1221,8 +1268,8 @@ describe('Finance Write Use Cases (FIN-LED-01..07, FIN-ESC-01, FIN-SAL-01)', () 
       }),
     ).rejects.toBeInstanceOf(ClubEconomyFrozenError);
 
-    // FIN-SAL-01 + FIN-LED-04: season_upfront cobra temporada inteira (250k * 14 = 3.5M) em clube único e trava Idempotency-Key para conflitos
-    const upfront = await billUc.execute({
+    // FIN-SAL-01 (A15-04) + FIN-LED-04: mesmo com config legada 'season_upfront', cobra estritamente 1 rodada (per_closed_round = 250k)
+    const perRoundBilled = await billUc.execute({
       federationId: 'fed-1',
       actorUserId: 'u-owner',
       actorName: 'Owner',
@@ -1231,8 +1278,8 @@ describe('Finance Write Use Cases (FIN-LED-01..07, FIN-ESC-01, FIN-SAL-01)', () 
       clubId: 'club-1',
       clientIdempotencyKey: 'payroll-cmd-key-1',
     });
-    expect(upfront.idempotentHit).toBe(false);
-    expect(upfront.clubs[0].totalDebits).toBe(250_000 * 14);
+    expect(perRoundBilled.idempotentHit).toBe(false);
+    expect(perRoundBilled.clubs[0].totalDebits).toBe(250_000);
 
     // Reutilizar o mesmo clientIdempotencyKey com roundNumber diferente -> 409 IdempotencyKeyConflictError
     await expect(

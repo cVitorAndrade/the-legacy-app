@@ -10,9 +10,11 @@ import {
   DEFAULT_CLUB_DRAW_SEED,
   FEDERATION_MEMBER_STATUSES,
   FEDERATION_STATUSES,
+  FINANCE_MAX_ROUND_NUMBER,
   LAUNCH_MODES,
   LEDGER_CATEGORIES,
   LEDGER_CATEGORY_GROUP_BY_CATEGORY,
+  MANUALLY_REVERSIBLE_LEDGER_CATEGORIES,
   MAX_CLUBS,
   MAX_CLUBS_PER_LEAGUE,
   MAX_CLUB_DRAW_EFFECTIVE_SEED_LENGTH,
@@ -30,6 +32,7 @@ import {
   MIN_SQUAD_SIZE,
   OPT_MAX_UPLOAD_BYTES,
   OPT_PAYLOAD_LENGTH,
+  PAYROLL_BILLING_SOURCES,
   PES6_ATTRIBUTE_8_KEYS,
   PES6_ATTRIBUTE_8_TRAINING_CATALOG,
   PES6_ATTRIBUTE_99_KEYS,
@@ -55,6 +58,7 @@ import {
   verifyClubDrawFingerprint,
   TIEBREAKER_IDS,
   WEEKDAYS,
+  WO_FINE_LEDGER_CATEGORY,
   addDivisionToPyramid,
   applyBasisPointsHalfUp,
   applyPercentHalfUp,
@@ -122,12 +126,13 @@ describe("@repo/contracts — Constantes e Enums Canônicos (ADR 0008)", () => {
     assert.equal(MAX_DIVISIONS, 5);
     assert.equal(MAX_CUPS, 10);
     assert.equal(MAX_LEAGUE_ROUNDS, 62);
+    assert.equal(FINANCE_MAX_ROUND_NUMBER, 62);
     assert.equal(MAX_MONETARY_ENTRY_AMOUNT, 1_000_000_000_000n);
     assert.equal(OPT_PAYLOAD_LENGTH, 1_191_936);
     assert.equal(OPT_MAX_UPLOAD_BYTES, 5 * 1024 * 1024);
   });
 
-  it("FED-CAD-01 / FED-MEM-09 / CMP-PTS-01 / FIN-ROL-01: mantém enums canônicos sem estados mortos e com balance_cap_adjustment", () => {
+  it("FED-CAD-01 / FED-MEM-09 / CMP-PTS-01 / FIN-ROL-01 / FIN-LED-02 / MAT-WO-01 / FIN-SAL-01: mantém enums canônicos sem estados mortos e com balance_cap_adjustment", () => {
     assert.deepEqual(FEDERATION_STATUSES, ["open", "request", "closed"]);
     assert.deepEqual(FEDERATION_MEMBER_STATUSES, [
       "bound",
@@ -145,6 +150,32 @@ describe("@repo/contracts — Constantes e Enums Canônicos (ADR 0008)", () => {
     for (const category of LEDGER_CATEGORIES) {
       assert.ok(LEDGER_CATEGORY_GROUP_BY_CATEGORY[category]);
     }
+    assert.equal(MANUALLY_REVERSIBLE_LEDGER_CATEGORIES.length, 10);
+    assert.equal(new Set(MANUALLY_REVERSIBLE_LEDGER_CATEGORIES).size, 10);
+    for (const coupled of [
+      "opening_balance",
+      "reversal",
+      "escrow_hold",
+      "escrow_release",
+      "auction_win",
+      "transfer_in",
+      "transfer_out",
+      "market_tax",
+      "release_refund",
+      "salary_payroll",
+    ] as const) {
+      assert.equal(
+        (MANUALLY_REVERSIBLE_LEDGER_CATEGORIES as readonly string[]).includes(
+          coupled,
+        ),
+        false,
+      );
+    }
+    assert.equal(WO_FINE_LEDGER_CATEGORY, "fine");
+    assert.deepEqual(PAYROLL_BILLING_SOURCES, [
+      "auto_round_close",
+      "manual_admin",
+    ]);
   });
 });
 

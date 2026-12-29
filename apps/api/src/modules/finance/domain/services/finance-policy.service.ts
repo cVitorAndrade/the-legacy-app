@@ -1,3 +1,16 @@
+import {
+  MAX_CLUBS_PER_LEAGUE,
+  MAX_MARKET_PURCHASE_TAX_PERCENT,
+  MAX_PLAYER_RELEASE_REFUND_PERCENT,
+  MAX_SALARY_CAP_POINTS_DEDUCTION,
+  MIN_CLUBS_PER_LEAGUE,
+  MIN_MARKET_PURCHASE_TAX_PERCENT,
+  MIN_PLAYER_RELEASE_REFUND_PERCENT,
+  MIN_SALARY_CAP_POINTS_DEDUCTION,
+  calculateLeagueTotalRounds,
+  hasCupSemifinals,
+  type LeagueMatchFormat,
+} from '@repo/contracts';
 import { createHash } from 'crypto';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
 import {
@@ -7,8 +20,12 @@ import {
 } from 'src/shared/domain/pes6/pes6-player.constants';
 import {
   DEFAULT_SHARED_OVR_SALARY_TIERS,
+  SharedOvrReferenceValueTier,
   SharedOvrSalaryTier,
+  parseSharedOvrReferenceValueTiers,
   parseSharedOvrSalaryTiers,
+  resolveContractSalaryAndRenewalProjection,
+  resolveSharedReferenceValueByOverall,
   resolveSharedSalaryPerRoundByOverall,
 } from 'src/shared/domain/pes6/pes6-salary.policy';
 import { JsonObject } from 'src/shared/domain/types/json.type';
@@ -19,24 +36,28 @@ import {
   BUDGET_MODES,
   BalanceVisibility,
   BudgetMode,
+  INDIVIDUAL_PRIZE_OVERRIDE_MODES,
+  IndividualPrizeOverrideMode,
   LOAN_SALARY_PAYERS,
   LoanSalaryPayer,
+  MATCH_BONUS_OVERRIDE_MODES,
+  MatchBonusOverrideMode,
   NEGATIVE_BALANCE_MODES,
   NegativeBalanceMode,
   PLAYER_RELEASE_REFUND_MODES,
   PRIZE_PAYOUT_TIMINGS,
   PlayerReleaseRefundMode,
   PrizePayoutTiming,
-  SALARY_BILLING_CYCLES,
   SALARY_CAP_EXCEED_ACTIONS,
   SalaryBillingCycle,
   SalaryCapExceedAction,
-  UNASSIGNED_CLUB_BEHAVIORS,
   UnassignedClubBehavior,
+  WO_FINE_LEDGER_CATEGORY,
 } from '../enums/finance.enum';
 import { Money, bigIntToSafeMonetaryNumber } from '../value-objects/money.vo';
 
 export type OvrSalaryTierPolicy = SharedOvrSalaryTier;
+export type OvrReferenceValueTierPolicy = SharedOvrReferenceValueTier;
 
 export interface DivisionPositionPrizeTierPolicy {
   id: string;
@@ -56,7 +77,51 @@ export interface CupPrizePolicyItem {
   cupId: string;
   cupName: string;
   acronym: string;
+  hasSemifinals: boolean;
   config: CupPrizeConfigPolicy;
+}
+
+export interface MatchBonusAppliesToPolicy {
+  leagues: boolean;
+  cups: boolean;
+}
+
+export interface MatchBonusValuesPolicy {
+  winBonusEnabled: boolean;
+  winBonusAmount: bigint;
+  drawBonusEnabled: boolean;
+  drawBonusAmount: bigint;
+  goalScoredBonusEnabled: boolean;
+  goalScoredBonusAmount: bigint;
+  cleanSheetBonusEnabled: boolean;
+  cleanSheetBonusAmount: bigint;
+  lossPenaltyEnabled: boolean;
+  lossPenaltyAmount: bigint;
+}
+
+export interface CompetitionMatchBonusOverridePolicy
+  extends MatchBonusValuesPolicy {
+  mode: MatchBonusOverrideMode;
+}
+
+export interface IndividualPrizeValuesPolicy {
+  topScorerPrizeEnabled: boolean;
+  topScorerPrizeAmount: bigint;
+  bestGoalkeeperPrizeEnabled: boolean;
+  bestGoalkeeperPrizeAmount: bigint;
+  fairPlayPrizeEnabled: boolean;
+  fairPlayPrizeAmount: bigint;
+  topAssisterPrizeEnabled: boolean;
+  topAssisterPrizeAmount: bigint;
+  mostMotmsPrizeEnabled: boolean;
+  mostMotmsPrizeAmount: bigint;
+  highestAvgRatingPrizeEnabled: boolean;
+  highestAvgRatingPrizeAmount: bigint;
+}
+
+export interface CompetitionIndividualPrizeOverridePolicy
+  extends IndividualPrizeValuesPolicy {
+  mode: IndividualPrizeOverrideMode;
 }
 
 export interface FederationFinancePolicy {
@@ -68,7 +133,11 @@ export interface FederationFinancePolicy {
   budgetMode: BudgetMode;
   initialClubBudget: bigint;
   seasonRolloverMode: 'accumulate';
+  seasonInjection: bigint | null;
   balanceCap: bigint | null;
+  divisionMovementAdjustmentEnabled: boolean;
+  promotionBonus: bigint;
+  relegationPenalty: bigint;
   reserveBalanceOnBid: boolean;
   negativeBalanceMode: NegativeBalanceMode;
   negativeBalanceLimit: bigint;
@@ -79,7 +148,7 @@ export interface FederationFinancePolicy {
   loanSalaryPayer: LoanSalaryPayer;
   ovrSalaryTiers: OvrSalaryTierPolicy[];
   salaryCapEnabled: boolean;
-  salaryCapAmount: bigint;
+  salaryCapAmount: bigint | null;
   salaryCapExceedAction: SalaryCapExceedAction;
   salaryCapFineAmount: bigint;
   salaryCapPointsDeduction: number;
@@ -93,12 +162,24 @@ export interface FederationFinancePolicy {
   cleanSheetBonusAmount: bigint;
   lossPenaltyEnabled: boolean;
   lossPenaltyAmount: bigint;
+  matchBonusAppliesTo: MatchBonusAppliesToPolicy;
+  matchBonusOverridesByCompetition: Record<
+    string,
+    CompetitionMatchBonusOverridePolicy
+  >;
+  woFineEnabled: boolean;
+  woFineAmount: bigint;
+  woFineLedgerCategory: typeof WO_FINE_LEDGER_CATEGORY;
   fixedRoundRevenueEnabled: boolean;
   fixedRoundRevenueAmount: bigint;
   marketPurchaseTaxEnabled: boolean;
+  marketPurchaseTaxPercent: number;
   marketPurchaseTaxPct: number;
   playerReleaseRefundMode: PlayerReleaseRefundMode;
+  playerReleaseRefundPercent: number;
   playerReleaseRefundPct: number;
+  ovrReferenceValueEnabled: boolean;
+  ovrReferenceValueTiers: OvrReferenceValueTierPolicy[];
   positionPrizesEnabled: boolean;
   divisionPositionPrizes: DivisionPositionPrizeTierPolicy[];
   cupPrizesEnabled: boolean;
@@ -109,6 +190,16 @@ export interface FederationFinancePolicy {
   bestGoalkeeperPrizeAmount: bigint;
   fairPlayPrizeEnabled: boolean;
   fairPlayPrizeAmount: bigint;
+  topAssisterPrizeEnabled: boolean;
+  topAssisterPrizeAmount: bigint;
+  mostMotmsPrizeEnabled: boolean;
+  mostMotmsPrizeAmount: bigint;
+  highestAvgRatingPrizeEnabled: boolean;
+  highestAvgRatingPrizeAmount: bigint;
+  individualPrizeOverridesByCompetition: Record<
+    string,
+    CompetitionIndividualPrizeOverridePolicy
+  >;
   prizePayoutTiming: PrizePayoutTiming;
   balanceVisibility: BalanceVisibility;
   manualAdminAdjustmentEnabled: boolean;
@@ -121,12 +212,15 @@ export interface ParseFederationFinancePolicyInput {
   currencySymbol: string;
   economyModel: string | null;
   financesConfig: JsonObject | null;
+  operationsConfig?: JsonObject | null;
   clubInitialBudget?: bigint;
   targetDivision?: {
     id: string;
     divisionLevel: number;
     clubsCount: number;
     format?: string;
+    matchFormat?: LeagueMatchFormat | null;
+    totalRounds?: number | null;
   } | null;
   cups?: ReadonlyArray<{
     id: string;
@@ -134,6 +228,12 @@ export interface ParseFederationFinancePolicyInput {
     acronym: string;
     category: string | null;
     clubsCount: number;
+    format?: string;
+    knockoutSlots?: number | null;
+    groupsCount?: number;
+    advancePerGroup?: number;
+    leagueStageQualifiers?: number;
+    byeSlots?: number;
   }>;
 }
 
@@ -149,6 +249,11 @@ export interface ClubPayrollPlayerInput {
   isOnLoan: boolean;
   loanFromClubId: string | null;
   isPreAllocated: boolean;
+  /**
+   * Regra: FIN-SAL-01 (A15-04) — verdadeiro quando o atleta pertence ao clube de origem,
+   * mas está cedido por empréstimo a outro clube (cobrado na origem sob `loanSalaryPayer = 'origin_club'`).
+   */
+  isLoanedOutByClub?: boolean;
 }
 
 export interface ComputedPayrollPlayerRow {
@@ -163,11 +268,22 @@ export interface ComputedPayrollPlayerRow {
   seasonSalary: bigint;
   remainingSeasonSalary: bigint;
   payrollSharePercent: number;
-  marketValue: bigint;
+  /** Regra: FIN-VAL-01 (A15-05) — null quando tabela OVR desligada e acquiredPrice === 0. */
+  marketValue: bigint | null;
   contractOrigin: 'draft' | 'pre_allocated' | 'loan';
   isOnLoan: boolean;
+  isLoanedOut: boolean;
   loanFromClubId: string | null;
+  /** Alias coerente de `contractTierLabel` (faixa do contrato vigente). */
   tierLabel: string;
+  /** Regra: FIN-SAL-01 (T03-02) — faixa correspondente ao salário vigente da temporada. */
+  contractTierLabel: string;
+  /** Regra: FIN-SAL-01 (T03-02) — projeção salarial da próxima temporada pelo OVR atual. */
+  projectedNextSeasonSalary: bigint;
+  /** Regra: FIN-SAL-01 (T03-02) — faixa salarial projetada pelo OVR atual. */
+  projectedTierLabel: string;
+  /** Indica se o OVR atual já se encontra em faixa distinta do contrato vigente. */
+  hasRenewalSalaryChange: boolean;
 }
 
 export interface ComputedPayrollSectorBreakdown {
@@ -179,18 +295,25 @@ export interface ComputedPayrollSectorBreakdown {
   averageOverall: number;
 }
 
+export type ClubMarketValueBasis =
+  | 'ovr_reference'
+  | 'acquisition_cost'
+  | 'disabled';
+
 export interface ComputedClubPayrollSummary {
   players: ComputedPayrollPlayerRow[];
   totalPlayersCount: number;
   totalRoundSalary: bigint;
   totalSeasonSalary: bigint;
   remainingSeasonSalary: bigint;
-  salaryCapAmount: bigint;
+  salaryCapAmount: bigint | null;
   salaryCapUsagePercent: number;
-  salaryCapHeadroom: bigint;
+  salaryCapHeadroom: bigint | null;
   isOverSalaryCap: boolean;
   payrollCoverageRounds: number | null;
-  totalMarketValue: bigint;
+  /** Regra: FIN-VAL-01 (A15-05) — abordagem híbrida: null quando tabela OVR desligada e nenhum atleta tem acquiredPrice > 0. */
+  totalMarketValue: bigint | null;
+  marketValueBasis: ClubMarketValueBasis;
   sectorBreakdown: ComputedPayrollSectorBreakdown[];
   topEarners: ComputedPayrollPlayerRow[];
 }
@@ -228,8 +351,18 @@ const SECTOR_LABELS: Record<Pes6PositionCategory, string> = {
   FWD: 'Atacantes',
 };
 
+const FORBIDDEN_RECORD_KEYS = new Set([
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isSafeRecordKey(key: string): boolean {
+  return key.trim().length > 0 && !FORBIDDEN_RECORD_KEYS.has(key);
 }
 
 function readBoolean(
@@ -271,6 +404,14 @@ function readNullableNonNegativeBigInt(
   return fallback;
 }
 
+function readNullablePositiveBigInt(
+  source: Record<string, unknown>,
+  key: string,
+): bigint | null {
+  const value = readNullableNonNegativeBigInt(source, key, null);
+  return value !== null && value > 0n ? value : null;
+}
+
 function readSafeInt(
   source: Record<string, unknown>,
   key: string,
@@ -286,6 +427,23 @@ function readSafeInt(
     raw <= max
   ) {
     return raw;
+  }
+  return fallback;
+}
+
+function readSafeIntWithLegacyKey(
+  source: Record<string, unknown>,
+  canonicalKey: string,
+  legacyKey: string,
+  fallback: number,
+  min: number,
+  max: number,
+): number {
+  if (source[canonicalKey] !== undefined) {
+    return readSafeInt(source, canonicalKey, fallback, min, max);
+  }
+  if (source[legacyKey] !== undefined) {
+    return readSafeInt(source, legacyKey, fallback, min, max);
   }
   return fallback;
 }
@@ -307,6 +465,28 @@ export function parseOvrSalaryTiers(
   rawConfig: JsonObject | null | undefined,
 ): OvrSalaryTierPolicy[] {
   return parseSharedOvrSalaryTiers(rawConfig);
+}
+
+export function parseOvrReferenceValueTiers(
+  rawConfig: JsonObject | null | undefined,
+): OvrReferenceValueTierPolicy[] {
+  return parseSharedOvrReferenceValueTiers(rawConfig);
+}
+
+/**
+ * Regra: FIN-VAL-01 (A15-05) — resolve o valor de referência por OVR apenas quando habilitado.
+ * Retorna `null` quando a tabela OVR estiver desligada (zero valores hardcoded ocultos).
+ */
+export function resolvePlayerReferenceValueByOverall(
+  overall: number,
+  ovrReferenceValueEnabled: boolean,
+  ovrReferenceValueTiers: readonly OvrReferenceValueTierPolicy[],
+): bigint | null {
+  return resolveSharedReferenceValueByOverall(
+    overall,
+    ovrReferenceValueEnabled,
+    ovrReferenceValueTiers,
+  );
 }
 
 function createDefaultDivisionPositionPrizes(
@@ -343,7 +523,7 @@ function createDefaultDivisionPositionPrizes(
 
 function createDefaultCupPrizeConfig(
   category: string | null,
-  totalSlots: number,
+  cupHasSemifinals: boolean,
 ): CupPrizeConfigPolicy {
   switch (category) {
     case 'main':
@@ -351,7 +531,7 @@ function createDefaultCupPrizeConfig(
         enabled: true,
         championAmount: 12_000_000n,
         runnerUpAmount: 6_000_000n,
-        semifinalistAmount: totalSlots >= 4 ? 2_500_000n : null,
+        semifinalistAmount: cupHasSemifinals ? 2_500_000n : null,
       };
     case 'supercup':
       return {
@@ -377,6 +557,392 @@ function createDefaultCupPrizeConfig(
   }
 }
 
+function resolveCupHasSemifinals(
+  cup: NonNullable<ParseFederationFinancePolicyInput['cups']>[number],
+): boolean {
+  // Regra: FIN-PRZ-01, T02-06 — semifinalistas existem somente quando a stage KNOCKOUT efetiva tem >= 4 clubes
+  if (
+    typeof cup.knockoutSlots === 'number' &&
+    Number.isInteger(cup.knockoutSlots)
+  ) {
+    return cup.knockoutSlots >= 4;
+  }
+
+  if (
+    cup.format === 'knockout' ||
+    cup.format === 'groups_knockout' ||
+    cup.format === 'league_knockout'
+  ) {
+    return hasCupSemifinals({
+      cupFormat: cup.format,
+      totalSlots: cup.clubsCount,
+      groupsCount: cup.groupsCount,
+      advancePerGroup: cup.advancePerGroup,
+      leagueStageQualifiers: cup.leagueStageQualifiers,
+      byeSlots: cup.byeSlots,
+    });
+  }
+
+  return false;
+}
+
+function parseMatchBonusOverrides(
+  rawValue: unknown,
+): Record<string, CompetitionMatchBonusOverridePolicy> {
+  const result: Record<string, CompetitionMatchBonusOverridePolicy> = {};
+  if (!isRecord(rawValue)) {
+    return result;
+  }
+
+  for (const [compId, rawOverride] of Object.entries(rawValue)) {
+    if (!isSafeRecordKey(compId) || !isRecord(rawOverride)) {
+      continue;
+    }
+    const mode = readEnumValue(
+      rawOverride,
+      'mode',
+      MATCH_BONUS_OVERRIDE_MODES,
+      'inherit',
+    );
+    const winBonusEnabled = readBoolean(rawOverride, 'winBonusEnabled', false);
+    const drawBonusEnabled = readBoolean(
+      rawOverride,
+      'drawBonusEnabled',
+      false,
+    );
+    const goalScoredBonusEnabled = readBoolean(
+      rawOverride,
+      'goalScoredBonusEnabled',
+      false,
+    );
+    const cleanSheetBonusEnabled = readBoolean(
+      rawOverride,
+      'cleanSheetBonusEnabled',
+      false,
+    );
+    const lossPenaltyEnabled = readBoolean(
+      rawOverride,
+      'lossPenaltyEnabled',
+      false,
+    );
+
+    result[compId] = {
+      mode,
+      winBonusEnabled,
+      winBonusAmount: winBonusEnabled
+        ? readNonNegativeBigInt(rawOverride, 'winBonusAmount', 0n)
+        : 0n,
+      drawBonusEnabled,
+      drawBonusAmount: drawBonusEnabled
+        ? readNonNegativeBigInt(rawOverride, 'drawBonusAmount', 0n)
+        : 0n,
+      goalScoredBonusEnabled,
+      goalScoredBonusAmount: goalScoredBonusEnabled
+        ? readNonNegativeBigInt(rawOverride, 'goalScoredBonusAmount', 0n)
+        : 0n,
+      cleanSheetBonusEnabled,
+      cleanSheetBonusAmount: cleanSheetBonusEnabled
+        ? readNonNegativeBigInt(rawOverride, 'cleanSheetBonusAmount', 0n)
+        : 0n,
+      lossPenaltyEnabled,
+      lossPenaltyAmount: lossPenaltyEnabled
+        ? readNonNegativeBigInt(rawOverride, 'lossPenaltyAmount', 0n)
+        : 0n,
+    };
+  }
+
+  return result;
+}
+
+function parseIndividualPrizeOverrides(
+  rawValue: unknown,
+): Record<string, CompetitionIndividualPrizeOverridePolicy> {
+  const result: Record<string, CompetitionIndividualPrizeOverridePolicy> = {};
+  if (!isRecord(rawValue)) {
+    return result;
+  }
+
+  for (const [compId, rawOverride] of Object.entries(rawValue)) {
+    if (!isSafeRecordKey(compId) || !isRecord(rawOverride)) {
+      continue;
+    }
+    const mode = readEnumValue(
+      rawOverride,
+      'mode',
+      INDIVIDUAL_PRIZE_OVERRIDE_MODES,
+      'inherit',
+    );
+    const topScorerPrizeEnabled = readBoolean(
+      rawOverride,
+      'topScorerPrizeEnabled',
+      false,
+    );
+    const bestGoalkeeperPrizeEnabled = readBoolean(
+      rawOverride,
+      'bestGoalkeeperPrizeEnabled',
+      false,
+    );
+    const fairPlayPrizeEnabled = readBoolean(
+      rawOverride,
+      'fairPlayPrizeEnabled',
+      false,
+    );
+    const topAssisterPrizeEnabled = readBoolean(
+      rawOverride,
+      'topAssisterPrizeEnabled',
+      false,
+    );
+    const mostMotmsPrizeEnabled = readBoolean(
+      rawOverride,
+      'mostMotmsPrizeEnabled',
+      false,
+    );
+    const highestAvgRatingPrizeEnabled = readBoolean(
+      rawOverride,
+      'highestAvgRatingPrizeEnabled',
+      false,
+    );
+
+    result[compId] = {
+      mode,
+      topScorerPrizeEnabled,
+      topScorerPrizeAmount: topScorerPrizeEnabled
+        ? readNonNegativeBigInt(rawOverride, 'topScorerPrizeAmount', 0n)
+        : 0n,
+      bestGoalkeeperPrizeEnabled,
+      bestGoalkeeperPrizeAmount: bestGoalkeeperPrizeEnabled
+        ? readNonNegativeBigInt(rawOverride, 'bestGoalkeeperPrizeAmount', 0n)
+        : 0n,
+      fairPlayPrizeEnabled,
+      fairPlayPrizeAmount: fairPlayPrizeEnabled
+        ? readNonNegativeBigInt(rawOverride, 'fairPlayPrizeAmount', 0n)
+        : 0n,
+      topAssisterPrizeEnabled,
+      topAssisterPrizeAmount: topAssisterPrizeEnabled
+        ? readNonNegativeBigInt(rawOverride, 'topAssisterPrizeAmount', 0n)
+        : 0n,
+      mostMotmsPrizeEnabled,
+      mostMotmsPrizeAmount: mostMotmsPrizeEnabled
+        ? readNonNegativeBigInt(rawOverride, 'mostMotmsPrizeAmount', 0n)
+        : 0n,
+      highestAvgRatingPrizeEnabled,
+      highestAvgRatingPrizeAmount: highestAvgRatingPrizeEnabled
+        ? readNonNegativeBigInt(rawOverride, 'highestAvgRatingPrizeAmount', 0n)
+        : 0n,
+    };
+  }
+
+  return result;
+}
+
+/**
+ * Regra: T04-02, FIN-LED-01 — resolve os bônus/penalidades efetivos por partida de uma competição,
+ * respeitando `matchBonusOverridesByCompetition` (`disabled | custom | inherit`) e `matchBonusAppliesTo`.
+ */
+export function resolveCompetitionMatchBonuses(
+  policy: Pick<
+    FederationFinancePolicy,
+    | 'winBonusEnabled'
+    | 'winBonusAmount'
+    | 'drawBonusEnabled'
+    | 'drawBonusAmount'
+    | 'goalScoredBonusEnabled'
+    | 'goalScoredBonusAmount'
+    | 'cleanSheetBonusEnabled'
+    | 'cleanSheetBonusAmount'
+    | 'lossPenaltyEnabled'
+    | 'lossPenaltyAmount'
+    | 'matchBonusAppliesTo'
+    | 'matchBonusOverridesByCompetition'
+  >,
+  competitionId: string,
+  competitionKind: 'league' | 'cup',
+): MatchBonusValuesPolicy {
+  const zero: MatchBonusValuesPolicy = {
+    winBonusEnabled: false,
+    winBonusAmount: 0n,
+    drawBonusEnabled: false,
+    drawBonusAmount: 0n,
+    goalScoredBonusEnabled: false,
+    goalScoredBonusAmount: 0n,
+    cleanSheetBonusEnabled: false,
+    cleanSheetBonusAmount: 0n,
+    lossPenaltyEnabled: false,
+    lossPenaltyAmount: 0n,
+  };
+
+  const override = Object.prototype.hasOwnProperty.call(
+    policy.matchBonusOverridesByCompetition,
+    competitionId,
+  )
+    ? policy.matchBonusOverridesByCompetition[competitionId]
+    : undefined;
+
+  if (override?.mode === 'disabled') {
+    return zero;
+  }
+
+  if (override?.mode === 'custom') {
+    return {
+      winBonusEnabled: override.winBonusEnabled,
+      winBonusAmount: override.winBonusEnabled ? override.winBonusAmount : 0n,
+      drawBonusEnabled: override.drawBonusEnabled,
+      drawBonusAmount: override.drawBonusEnabled
+        ? override.drawBonusAmount
+        : 0n,
+      goalScoredBonusEnabled: override.goalScoredBonusEnabled,
+      goalScoredBonusAmount: override.goalScoredBonusEnabled
+        ? override.goalScoredBonusAmount
+        : 0n,
+      cleanSheetBonusEnabled: override.cleanSheetBonusEnabled,
+      cleanSheetBonusAmount: override.cleanSheetBonusEnabled
+        ? override.cleanSheetBonusAmount
+        : 0n,
+      lossPenaltyEnabled: override.lossPenaltyEnabled,
+      lossPenaltyAmount: override.lossPenaltyEnabled
+        ? override.lossPenaltyAmount
+        : 0n,
+    };
+  }
+
+  const appliesToKind =
+    competitionKind === 'league'
+      ? policy.matchBonusAppliesTo.leagues
+      : policy.matchBonusAppliesTo.cups;
+  if (!appliesToKind) {
+    return zero;
+  }
+
+  return {
+    winBonusEnabled: policy.winBonusEnabled,
+    winBonusAmount: policy.winBonusEnabled ? policy.winBonusAmount : 0n,
+    drawBonusEnabled: policy.drawBonusEnabled,
+    drawBonusAmount: policy.drawBonusEnabled ? policy.drawBonusAmount : 0n,
+    goalScoredBonusEnabled: policy.goalScoredBonusEnabled,
+    goalScoredBonusAmount: policy.goalScoredBonusEnabled
+      ? policy.goalScoredBonusAmount
+      : 0n,
+    cleanSheetBonusEnabled: policy.cleanSheetBonusEnabled,
+    cleanSheetBonusAmount: policy.cleanSheetBonusEnabled
+      ? policy.cleanSheetBonusAmount
+      : 0n,
+    lossPenaltyEnabled: policy.lossPenaltyEnabled,
+    lossPenaltyAmount: policy.lossPenaltyEnabled
+      ? policy.lossPenaltyAmount
+      : 0n,
+  };
+}
+
+/**
+ * Regra: FIN-PRZ-01 (T04-02) — resolve as 6 premiações individuais efetivas de uma competição.
+ * Sem sobrescrita explícita, ligas herdam o padrão global e copas iniciam desativadas.
+ */
+export function resolveCompetitionIndividualPrizes(
+  policy: Pick<
+    FederationFinancePolicy,
+    | 'topScorerPrizeEnabled'
+    | 'topScorerPrizeAmount'
+    | 'bestGoalkeeperPrizeEnabled'
+    | 'bestGoalkeeperPrizeAmount'
+    | 'fairPlayPrizeEnabled'
+    | 'fairPlayPrizeAmount'
+    | 'topAssisterPrizeEnabled'
+    | 'topAssisterPrizeAmount'
+    | 'mostMotmsPrizeEnabled'
+    | 'mostMotmsPrizeAmount'
+    | 'highestAvgRatingPrizeEnabled'
+    | 'highestAvgRatingPrizeAmount'
+    | 'individualPrizeOverridesByCompetition'
+  >,
+  competitionId: string,
+  competitionKind: 'league' | 'cup',
+): IndividualPrizeValuesPolicy {
+  const zero: IndividualPrizeValuesPolicy = {
+    topScorerPrizeEnabled: false,
+    topScorerPrizeAmount: 0n,
+    bestGoalkeeperPrizeEnabled: false,
+    bestGoalkeeperPrizeAmount: 0n,
+    fairPlayPrizeEnabled: false,
+    fairPlayPrizeAmount: 0n,
+    topAssisterPrizeEnabled: false,
+    topAssisterPrizeAmount: 0n,
+    mostMotmsPrizeEnabled: false,
+    mostMotmsPrizeAmount: 0n,
+    highestAvgRatingPrizeEnabled: false,
+    highestAvgRatingPrizeAmount: 0n,
+  };
+
+  const override = Object.prototype.hasOwnProperty.call(
+    policy.individualPrizeOverridesByCompetition,
+    competitionId,
+  )
+    ? policy.individualPrizeOverridesByCompetition[competitionId]
+    : undefined;
+
+  const effectiveMode: IndividualPrizeOverrideMode =
+    override?.mode ?? (competitionKind === 'league' ? 'inherit' : 'disabled');
+
+  if (effectiveMode === 'disabled') {
+    return zero;
+  }
+
+  if (effectiveMode === 'custom' && override) {
+    return {
+      topScorerPrizeEnabled: override.topScorerPrizeEnabled,
+      topScorerPrizeAmount: override.topScorerPrizeEnabled
+        ? override.topScorerPrizeAmount
+        : 0n,
+      bestGoalkeeperPrizeEnabled: override.bestGoalkeeperPrizeEnabled,
+      bestGoalkeeperPrizeAmount: override.bestGoalkeeperPrizeEnabled
+        ? override.bestGoalkeeperPrizeAmount
+        : 0n,
+      fairPlayPrizeEnabled: override.fairPlayPrizeEnabled,
+      fairPlayPrizeAmount: override.fairPlayPrizeEnabled
+        ? override.fairPlayPrizeAmount
+        : 0n,
+      topAssisterPrizeEnabled: override.topAssisterPrizeEnabled,
+      topAssisterPrizeAmount: override.topAssisterPrizeEnabled
+        ? override.topAssisterPrizeAmount
+        : 0n,
+      mostMotmsPrizeEnabled: override.mostMotmsPrizeEnabled,
+      mostMotmsPrizeAmount: override.mostMotmsPrizeEnabled
+        ? override.mostMotmsPrizeAmount
+        : 0n,
+      highestAvgRatingPrizeEnabled: override.highestAvgRatingPrizeEnabled,
+      highestAvgRatingPrizeAmount: override.highestAvgRatingPrizeEnabled
+        ? override.highestAvgRatingPrizeAmount
+        : 0n,
+    };
+  }
+
+  return {
+    topScorerPrizeEnabled: policy.topScorerPrizeEnabled,
+    topScorerPrizeAmount: policy.topScorerPrizeEnabled
+      ? policy.topScorerPrizeAmount
+      : 0n,
+    bestGoalkeeperPrizeEnabled: policy.bestGoalkeeperPrizeEnabled,
+    bestGoalkeeperPrizeAmount: policy.bestGoalkeeperPrizeEnabled
+      ? policy.bestGoalkeeperPrizeAmount
+      : 0n,
+    fairPlayPrizeEnabled: policy.fairPlayPrizeEnabled,
+    fairPlayPrizeAmount: policy.fairPlayPrizeEnabled
+      ? policy.fairPlayPrizeAmount
+      : 0n,
+    topAssisterPrizeEnabled: policy.topAssisterPrizeEnabled,
+    topAssisterPrizeAmount: policy.topAssisterPrizeEnabled
+      ? policy.topAssisterPrizeAmount
+      : 0n,
+    mostMotmsPrizeEnabled: policy.mostMotmsPrizeEnabled,
+    mostMotmsPrizeAmount: policy.mostMotmsPrizeEnabled
+      ? policy.mostMotmsPrizeAmount
+      : 0n,
+    highestAvgRatingPrizeEnabled: policy.highestAvgRatingPrizeEnabled,
+    highestAvgRatingPrizeAmount: policy.highestAvgRatingPrizeEnabled
+      ? policy.highestAvgRatingPrizeAmount
+      : 0n,
+  };
+}
+
 /**
  * Regra: FIN-SAL-01 — resolve salário base por rodada pela faixa de Overall configurada.
  */
@@ -385,15 +951,6 @@ export function resolveSalaryPerRoundByOverall(
   tiers: readonly OvrSalaryTierPolicy[],
 ): { salaryPerRound: bigint; tierLabel: string } {
   return resolveSharedSalaryPerRoundByOverall(overall, tiers);
-}
-
-export function estimatePlayerReferenceValue(overall: number): bigint {
-  const intOvr = Math.trunc(overall);
-  if (intOvr >= 90) return 25_000_000n;
-  if (intOvr >= 85) return 15_000_000n;
-  if (intOvr >= 80) return 8_000_000n;
-  if (intOvr >= 75) return 4_000_000n;
-  return 1_500_000n;
 }
 
 /**
@@ -406,7 +963,22 @@ export function isTreasuryWriterRole(role: FederationMemberRole): boolean {
 }
 
 /**
- * Regra: PLT-TEN-02 / balanceVisibility — controla visibilidade de saldo/extrato entre clubes.
+ * Regra: FIN-AUT-01, PLT-TEN-02 (A15-01) — indica se o papel pode inspecionar a tesouraria de todos os clubes.
+ * Sob `club_and_admins`, apenas `OWNER` e `ADMIN` têm acesso irrestrito (nunca `COMMISSIONER`).
+ */
+export function canViewerInspectAllClubs(params: {
+  balanceVisibility: BalanceVisibility;
+  viewerRole: FederationMemberRole;
+}): boolean {
+  return (
+    params.balanceVisibility === 'public' ||
+    isTreasuryWriterRole(params.viewerRole)
+  );
+}
+
+/**
+ * Regra: FIN-AUT-01, PLT-TEN-02 (A15-01) — controla visibilidade de saldo/extrato entre clubes.
+ * Sob `club_and_admins`, `COMMISSIONER` e `MEMBER` só visualizam o próprio clube vinculado.
  */
 export function canViewerSeeClubFinance(params: {
   balanceVisibility: BalanceVisibility;
@@ -417,11 +989,7 @@ export function canViewerSeeClubFinance(params: {
   if (params.balanceVisibility === 'public') {
     return true;
   }
-  if (
-    params.viewerRole === FederationMemberRole.OWNER ||
-    params.viewerRole === FederationMemberRole.ADMIN ||
-    params.viewerRole === FederationMemberRole.COMMISSIONER
-  ) {
+  if (isTreasuryWriterRole(params.viewerRole)) {
     return true;
   }
   return (
@@ -430,8 +998,8 @@ export function canViewerSeeClubFinance(params: {
 }
 
 /**
- * Regra: PLT-TEN-02 / balanceVisibility — impede vazamento de logs `FINANCE_*` de clubes rivais
- * quando a federação opera com privacidade restrita (`club_and_admins`).
+ * Regra: FIN-AUT-01, PLT-TEN-02 (A15-01) — impede vazamento de logs `FINANCE_*` de clubes rivais
+ * quando a federação opera com privacidade restrita (`club_and_admins`), inclusive para `COMMISSIONER`.
  */
 export function canViewerSeeFinanceAuditLog(params: {
   action: string;
@@ -447,9 +1015,7 @@ export function canViewerSeeFinanceAuditLog(params: {
   }
   if (
     params.balanceVisibility === 'public' ||
-    params.viewerRole === FederationMemberRole.OWNER ||
-    params.viewerRole === FederationMemberRole.ADMIN ||
-    params.viewerRole === FederationMemberRole.COMMISSIONER
+    isTreasuryWriterRole(params.viewerRole)
   ) {
     return true;
   }
@@ -544,99 +1110,275 @@ export function parseFederationFinancePolicy(
   input: ParseFederationFinancePolicyInput,
 ): FederationFinancePolicy {
   const raw = isRecord(input.financesConfig) ? input.financesConfig : {};
+  const rawOps = isRecord(input.operationsConfig) ? input.operationsConfig : {};
   const economyModelLabel = input.economyModel?.trim() || 'Ledger + Salários';
+
+  // Regra: A15-17 — prioriza booleano explícito `economyEnabled` antes do fallback legado por texto
   const economyEnabled =
-    raw['economyEnabled'] === false
-      ? false
+    typeof raw['economyEnabled'] === 'boolean'
+      ? raw['economyEnabled']
       : !economyModelLabel.toLowerCase().includes('sem economia');
 
   const divisionLevel = input.targetDivision?.divisionLevel ?? 1;
-  const clubsInDivision = Math.max(2, input.targetDivision?.clubsCount ?? 8);
-  const multiplier = input.targetDivision?.format === 'single' ? 1 : 2;
-  const totalSeasonRounds = Math.min(
-    38,
-    Math.max(2, (clubsInDivision - 1) * multiplier),
+  const clubsInDivision = Math.max(
+    MIN_CLUBS_PER_LEAGUE,
+    input.targetDivision?.clubsCount ?? 8,
   );
 
-  const defaultSalaryCap =
-    divisionLevel === 1
-      ? 2_850_000n
-      : divisionLevel === 2
-        ? 2_150_000n
-        : 1_650_000n;
+  // Regra: CMP-FMT-01, FIN-SAL-01 (T02-01, A15-04) — usa totalRounds/matchFormat reais sem teto 38 nem piso 2
+  let totalSeasonRounds: number;
+  if (
+    typeof input.targetDivision?.totalRounds === 'number' &&
+    Number.isSafeInteger(input.targetDivision.totalRounds) &&
+    input.targetDivision.totalRounds >= 1
+  ) {
+    totalSeasonRounds = input.targetDivision.totalRounds;
+  } else {
+    const resolvedMatchFormat: LeagueMatchFormat =
+      input.targetDivision?.matchFormat === 'single' ? 'single' : 'round_trip';
+    totalSeasonRounds = calculateLeagueTotalRounds(
+      clubsInDivision,
+      resolvedMatchFormat,
+    );
+  }
 
   const ovrSalaryTiers = parseOvrSalaryTiers(input.financesConfig);
-
-  let divisionPositionPrizes = createDefaultDivisionPositionPrizes(
-    input.targetDivision?.id ?? 'div-1',
-    divisionLevel,
-    clubsInDivision,
+  const ovrReferenceValueEnabled = readBoolean(
+    raw,
+    'ovrReferenceValueEnabled',
+    false,
   );
-  const rawPositionPrizesByDiv = raw['positionPrizesByDivision'];
-  if (isRecord(rawPositionPrizesByDiv)) {
-    const rawList =
-      (input.targetDivision &&
-        rawPositionPrizesByDiv[input.targetDivision.id]) ??
-      Object.values(rawPositionPrizesByDiv)[0];
-    if (Array.isArray(rawList) && rawList.length > 0) {
-      const parsedTiers: DivisionPositionPrizeTierPolicy[] = [];
-      for (let idx = 0; idx < rawList.length; idx += 1) {
-        const tier = rawList[idx];
-        if (!isRecord(tier)) continue;
-        parsedTiers.push({
-          id:
-            typeof tier['id'] === 'string' && tier['id'].trim().length > 0
-              ? tier['id'].trim()
-              : `pos-prize-${idx + 1}`,
-          positionFrom: readSafeInt(tier, 'positionFrom', idx + 1, 1, 64),
-          positionTo: readSafeInt(tier, 'positionTo', idx + 1, 1, 64),
-          amount: readNonNegativeBigInt(tier, 'amount', 0n),
-        });
+  const ovrReferenceValueTiers = ovrReferenceValueEnabled
+    ? parseOvrReferenceValueTiers(input.financesConfig)
+    : [];
+
+  // Regra: FIN-PRZ-01 (T02-02, A15-05, T02-08) — lookup estrito por UUID sem clonar Série A
+  const positionPrizesEnabled = readBoolean(raw, 'positionPrizesEnabled', true);
+  let divisionPositionPrizes: DivisionPositionPrizeTierPolicy[] = [];
+  if (positionPrizesEnabled) {
+    const rawPositionPrizesByDiv = raw['positionPrizesByDivision'];
+    if (isRecord(rawPositionPrizesByDiv)) {
+      const rawList =
+        input.targetDivision &&
+        Object.prototype.hasOwnProperty.call(
+          rawPositionPrizesByDiv,
+          input.targetDivision.id,
+        )
+          ? rawPositionPrizesByDiv[input.targetDivision.id]
+          : undefined;
+      if (Array.isArray(rawList)) {
+        const maxPosition = Math.min(MAX_CLUBS_PER_LEAGUE, clubsInDivision);
+        for (let idx = 0; idx < rawList.length; idx += 1) {
+          const tier = rawList[idx];
+          if (!isRecord(tier)) continue;
+          const rawFrom = tier['positionFrom'];
+          const rawTo = tier['positionTo'];
+          if (
+            typeof rawFrom !== 'number' ||
+            !Number.isSafeInteger(rawFrom) ||
+            rawFrom < 1 ||
+            rawFrom > maxPosition ||
+            typeof rawTo !== 'number' ||
+            !Number.isSafeInteger(rawTo) ||
+            rawTo < rawFrom
+          ) {
+            continue;
+          }
+          divisionPositionPrizes.push({
+            id:
+              typeof tier['id'] === 'string' && tier['id'].trim().length > 0
+                ? tier['id'].trim()
+                : `pos-prize-${idx + 1}`,
+            positionFrom: rawFrom,
+            positionTo: Math.min(rawTo, maxPosition),
+            amount: readNonNegativeBigInt(tier, 'amount', 0n),
+          });
+        }
       }
-      if (parsedTiers.length > 0) {
-        divisionPositionPrizes = parsedTiers;
-      }
+    } else {
+      divisionPositionPrizes = createDefaultDivisionPositionPrizes(
+        input.targetDivision?.id ?? 'div-1',
+        divisionLevel,
+        clubsInDivision,
+      );
     }
   }
 
-  const rawCupPrizesByCup = isRecord(raw['cupPrizesByCup'])
-    ? raw['cupPrizesByCup']
-    : {};
+  // Regra: FIN-PRZ-01 (T02-02, T02-06) — lookup estrito por UUID sem reativar copas e semifinalistas só com knockoutSlots >= 4
+  const cupPrizesEnabled = readBoolean(raw, 'cupPrizesEnabled', true);
+  const hasExplicitCupPrizesMap = isRecord(raw['cupPrizesByCup']);
+  const rawCupPrizesByCup = hasExplicitCupPrizesMap
+    ? (raw['cupPrizesByCup'] as Record<string, unknown>)
+    : null;
   const cupPrizes: CupPrizePolicyItem[] = (input.cups ?? []).map((cup) => {
-    const rawCup = rawCupPrizesByCup[cup.id];
-    const fallback = createDefaultCupPrizeConfig(cup.category, cup.clubsCount);
-    if (isRecord(rawCup)) {
+    const cupHasSemis = resolveCupHasSemifinals(cup);
+    if (!cupPrizesEnabled) {
       return {
         cupId: cup.id,
         cupName: cup.name,
         acronym: cup.acronym,
+        hasSemifinals: cupHasSemis,
         config: {
-          enabled: readBoolean(rawCup, 'enabled', fallback.enabled),
-          championAmount: readNonNegativeBigInt(
-            rawCup,
-            'championAmount',
-            fallback.championAmount,
-          ),
-          runnerUpAmount: readNullableNonNegativeBigInt(
-            rawCup,
-            'runnerUpAmount',
-            fallback.runnerUpAmount,
-          ),
-          semifinalistAmount: readNullableNonNegativeBigInt(
-            rawCup,
-            'semifinalistAmount',
-            fallback.semifinalistAmount,
-          ),
+          enabled: false,
+          championAmount: 0n,
+          runnerUpAmount: null,
+          semifinalistAmount: null,
         },
       };
     }
+
+    if (rawCupPrizesByCup) {
+      const rawCup = Object.prototype.hasOwnProperty.call(
+        rawCupPrizesByCup,
+        cup.id,
+      )
+        ? rawCupPrizesByCup[cup.id]
+        : undefined;
+      if (isRecord(rawCup)) {
+        const enabled = readBoolean(rawCup, 'enabled', false);
+        return {
+          cupId: cup.id,
+          cupName: cup.name,
+          acronym: cup.acronym,
+          hasSemifinals: cupHasSemis,
+          config: {
+            enabled,
+            championAmount: enabled
+              ? readNonNegativeBigInt(rawCup, 'championAmount', 0n)
+              : 0n,
+            runnerUpAmount: enabled
+              ? readNullableNonNegativeBigInt(rawCup, 'runnerUpAmount', null)
+              : null,
+            semifinalistAmount:
+              enabled && cupHasSemis
+                ? readNullableNonNegativeBigInt(
+                    rawCup,
+                    'semifinalistAmount',
+                    null,
+                  )
+                : null,
+          },
+        };
+      }
+
+      return {
+        cupId: cup.id,
+        cupName: cup.name,
+        acronym: cup.acronym,
+        hasSemifinals: cupHasSemis,
+        config: {
+          enabled: false,
+          championAmount: 0n,
+          runnerUpAmount: null,
+          semifinalistAmount: null,
+        },
+      };
+    }
+
     return {
       cupId: cup.id,
       cupName: cup.name,
       acronym: cup.acronym,
-      config: fallback,
+      hasSemifinals: cupHasSemis,
+      config: createDefaultCupPrizeConfig(cup.category, cupHasSemis),
     };
   });
+
+  // Regra: FIN-CAP-01 (T03-08, A15 Decisão #6) — teto salarial global opcional (null default; desativa se valor ausente/<=0)
+  const rawSalaryCapEnabled = readBoolean(raw, 'salaryCapEnabled', false);
+  const salaryCapAmount = rawSalaryCapEnabled
+    ? readNullablePositiveBigInt(raw, 'salaryCapAmount')
+    : null;
+  const salaryCapEnabled = rawSalaryCapEnabled && salaryCapAmount !== null;
+
+  const divisionMovementAdjustmentEnabled = readBoolean(
+    raw,
+    'divisionMovementAdjustmentEnabled',
+    false,
+  );
+  const rawMatchBonusAppliesTo = raw['matchBonusAppliesTo'];
+  const matchBonusAppliesTo: MatchBonusAppliesToPolicy = isRecord(
+    rawMatchBonusAppliesTo,
+  )
+    ? {
+        leagues: readBoolean(rawMatchBonusAppliesTo, 'leagues', true),
+        cups: readBoolean(rawMatchBonusAppliesTo, 'cups', false),
+      }
+    : { leagues: true, cups: false };
+
+  const matchBonusOverridesByCompetition = parseMatchBonusOverrides(
+    raw['matchBonusOverridesByCompetition'],
+  );
+
+  // Regra: MAT-WO-01 (T04-02) — multa de W.O. sempre lançada na categoria 'fine'
+  const woFineEnabled = readBoolean(rawOps, 'woFineEnabled', false);
+  const woFineAmount = woFineEnabled
+    ? readNonNegativeBigInt(rawOps, 'woFineAmount', 0n)
+    : 0n;
+
+  const marketPurchaseTaxEnabled = readBoolean(
+    raw,
+    'marketPurchaseTaxEnabled',
+    false,
+  );
+  const marketPurchaseTaxPercent = marketPurchaseTaxEnabled
+    ? readSafeIntWithLegacyKey(
+        raw,
+        'marketPurchaseTaxPercent',
+        'marketPurchaseTaxPct',
+        5,
+        MIN_MARKET_PURCHASE_TAX_PERCENT,
+        MAX_MARKET_PURCHASE_TAX_PERCENT,
+      )
+    : 0;
+
+  const playerReleaseRefundMode = readEnumValue(
+    raw,
+    'playerReleaseRefundMode',
+    PLAYER_RELEASE_REFUND_MODES,
+    'none',
+  );
+  const playerReleaseRefundPercent =
+    playerReleaseRefundMode === 'percentage'
+      ? readSafeIntWithLegacyKey(
+          raw,
+          'playerReleaseRefundPercent',
+          'playerReleaseRefundPct',
+          50,
+          MIN_PLAYER_RELEASE_REFUND_PERCENT,
+          MAX_PLAYER_RELEASE_REFUND_PERCENT,
+        )
+      : 0;
+
+  const topScorerPrizeEnabled = readBoolean(
+    raw,
+    'topScorerPrizeEnabled',
+    false,
+  );
+  const bestGoalkeeperPrizeEnabled = readBoolean(
+    raw,
+    'bestGoalkeeperPrizeEnabled',
+    false,
+  );
+  const fairPlayPrizeEnabled = readBoolean(raw, 'fairPlayPrizeEnabled', false);
+  const topAssisterPrizeEnabled = readBoolean(
+    raw,
+    'topAssisterPrizeEnabled',
+    false,
+  );
+  const mostMotmsPrizeEnabled = readBoolean(
+    raw,
+    'mostMotmsPrizeEnabled',
+    false,
+  );
+  const highestAvgRatingPrizeEnabled = readBoolean(
+    raw,
+    'highestAvgRatingPrizeEnabled',
+    false,
+  );
+  const individualPrizeOverridesByCompetition = parseIndividualPrizeOverrides(
+    raw['individualPrizeOverridesByCompetition'],
+  );
 
   return {
     federationId: input.federationId,
@@ -657,7 +1399,15 @@ export function parseFederationFinancePolicy(
       readNonNegativeBigInt(raw, 'singleBudget', 100_000_000n),
     // Regra: FIN-ROL-01 — saldo contínuo/acumulativo entre temporadas
     seasonRolloverMode: 'accumulate',
-    balanceCap: readNullableNonNegativeBigInt(raw, 'balanceCap', null),
+    seasonInjection: readNullablePositiveBigInt(raw, 'seasonInjection'),
+    balanceCap: readNullablePositiveBigInt(raw, 'balanceCap'),
+    divisionMovementAdjustmentEnabled,
+    promotionBonus: divisionMovementAdjustmentEnabled
+      ? readNonNegativeBigInt(raw, 'promotionBonus', 0n)
+      : 0n,
+    relegationPenalty: divisionMovementAdjustmentEnabled
+      ? readNonNegativeBigInt(raw, 'relegationPenalty', 0n)
+      : 0n,
     reserveBalanceOnBid: readBoolean(raw, 'reserveBalanceOnBid', true),
     negativeBalanceMode: readEnumValue(
       raw,
@@ -681,12 +1431,8 @@ export function parseFederationFinancePolicy(
       1_000_000n,
     ),
     salariesEnabled: readBoolean(raw, 'salariesEnabled', true),
-    salaryBillingCycle: readEnumValue(
-      raw,
-      'salaryBillingCycle',
-      SALARY_BILLING_CYCLES,
-      'per_closed_round',
-    ),
+    // Regra: FIN-SAL-01 (A15-04) — cobrança exclusivamente por rodada fechada da liga/divisão
+    salaryBillingCycle: 'per_closed_round',
     loanSalaryPayer: readEnumValue(
       raw,
       'loanSalaryPayer',
@@ -694,12 +1440,8 @@ export function parseFederationFinancePolicy(
       'receiving_club',
     ),
     ovrSalaryTiers,
-    salaryCapEnabled: readBoolean(raw, 'salaryCapEnabled', false),
-    salaryCapAmount: readNonNegativeBigInt(
-      raw,
-      'salaryCapAmount',
-      defaultSalaryCap,
-    ),
+    salaryCapEnabled,
+    salaryCapAmount,
     salaryCapExceedAction: readEnumValue(
       raw,
       'salaryCapExceedAction',
@@ -711,12 +1453,13 @@ export function parseFederationFinancePolicy(
       'salaryCapFineAmount',
       5_000_000n,
     ),
+    // Regra: FIN-CAP-01 (T03-08) — dedução mínima de pontos sempre >= 1
     salaryCapPointsDeduction: readSafeInt(
       raw,
       'salaryCapPointsDeduction',
       3,
-      0,
-      30,
+      MIN_SALARY_CAP_POINTS_DEDUCTION,
+      MAX_SALARY_CAP_POINTS_DEDUCTION,
     ),
     winBonusEnabled: readBoolean(raw, 'winBonusEnabled', true),
     winBonusAmount: readNonNegativeBigInt(raw, 'winBonusAmount', 500_000n),
@@ -740,6 +1483,11 @@ export function parseFederationFinancePolicy(
       'lossPenaltyAmount',
       150_000n,
     ),
+    matchBonusAppliesTo,
+    matchBonusOverridesByCompetition,
+    woFineEnabled,
+    woFineAmount,
+    woFineLedgerCategory: WO_FINE_LEDGER_CATEGORY,
     fixedRoundRevenueEnabled: readBoolean(
       raw,
       'fixedRoundRevenueEnabled',
@@ -750,51 +1498,43 @@ export function parseFederationFinancePolicy(
       'fixedRoundRevenueAmount',
       500_000n,
     ),
-    marketPurchaseTaxEnabled: readBoolean(
-      raw,
-      'marketPurchaseTaxEnabled',
-      false,
-    ),
-    marketPurchaseTaxPct: readSafeInt(raw, 'marketPurchaseTaxPct', 5, 0, 50),
-    playerReleaseRefundMode: readEnumValue(
-      raw,
-      'playerReleaseRefundMode',
-      PLAYER_RELEASE_REFUND_MODES,
-      'none',
-    ),
-    playerReleaseRefundPct: readSafeInt(
-      raw,
-      'playerReleaseRefundPct',
-      50,
-      0,
-      100,
-    ),
-    positionPrizesEnabled: readBoolean(raw, 'positionPrizesEnabled', true),
+    marketPurchaseTaxEnabled,
+    marketPurchaseTaxPercent,
+    marketPurchaseTaxPct: marketPurchaseTaxPercent,
+    playerReleaseRefundMode,
+    playerReleaseRefundPercent,
+    playerReleaseRefundPct: playerReleaseRefundPercent,
+    ovrReferenceValueEnabled,
+    ovrReferenceValueTiers,
+    positionPrizesEnabled,
     divisionPositionPrizes,
-    cupPrizesEnabled: readBoolean(raw, 'cupPrizesEnabled', true),
+    cupPrizesEnabled,
     cupPrizes,
-    topScorerPrizeEnabled: readBoolean(raw, 'topScorerPrizeEnabled', false),
-    topScorerPrizeAmount: readNonNegativeBigInt(
-      raw,
-      'topScorerPrizeAmount',
-      3_000_000n,
-    ),
-    bestGoalkeeperPrizeEnabled: readBoolean(
-      raw,
-      'bestGoalkeeperPrizeEnabled',
-      false,
-    ),
-    bestGoalkeeperPrizeAmount: readNonNegativeBigInt(
-      raw,
-      'bestGoalkeeperPrizeAmount',
-      2_500_000n,
-    ),
-    fairPlayPrizeEnabled: readBoolean(raw, 'fairPlayPrizeEnabled', false),
-    fairPlayPrizeAmount: readNonNegativeBigInt(
-      raw,
-      'fairPlayPrizeAmount',
-      2_000_000n,
-    ),
+    topScorerPrizeEnabled,
+    topScorerPrizeAmount: topScorerPrizeEnabled
+      ? readNonNegativeBigInt(raw, 'topScorerPrizeAmount', 3_000_000n)
+      : 0n,
+    bestGoalkeeperPrizeEnabled,
+    bestGoalkeeperPrizeAmount: bestGoalkeeperPrizeEnabled
+      ? readNonNegativeBigInt(raw, 'bestGoalkeeperPrizeAmount', 2_500_000n)
+      : 0n,
+    fairPlayPrizeEnabled,
+    fairPlayPrizeAmount: fairPlayPrizeEnabled
+      ? readNonNegativeBigInt(raw, 'fairPlayPrizeAmount', 2_000_000n)
+      : 0n,
+    topAssisterPrizeEnabled,
+    topAssisterPrizeAmount: topAssisterPrizeEnabled
+      ? readNonNegativeBigInt(raw, 'topAssisterPrizeAmount', 0n)
+      : 0n,
+    mostMotmsPrizeEnabled,
+    mostMotmsPrizeAmount: mostMotmsPrizeEnabled
+      ? readNonNegativeBigInt(raw, 'mostMotmsPrizeAmount', 0n)
+      : 0n,
+    highestAvgRatingPrizeEnabled,
+    highestAvgRatingPrizeAmount: highestAvgRatingPrizeEnabled
+      ? readNonNegativeBigInt(raw, 'highestAvgRatingPrizeAmount', 0n)
+      : 0n,
+    individualPrizeOverridesByCompetition,
     prizePayoutTiming: readEnumValue(
       raw,
       'prizePayoutTiming',
@@ -812,14 +1552,29 @@ export function parseFederationFinancePolicy(
       'manualAdminAdjustmentEnabled',
       true,
     ),
-    unassignedClubBehavior: readEnumValue(
-      raw,
-      'unassignedClubBehavior',
-      UNASSIGNED_CLUB_BEHAVIORS,
-      'frozen_economy',
-    ),
+    // Regra: FED-MEM-07 (A15-04) — clube vago sempre tem economia congelada
+    unassignedClubBehavior: 'frozen_economy',
     totalSeasonRounds,
   };
+}
+
+const MAX_DISPLAY_PERCENT_TENTHS = 9_999_999n;
+
+/**
+ * Calcula percentual com 1 casa decimal via aritmética inteira BigInt e arredondamento `half_up`.
+ * Regra: FIN-LED-03, tempo-dinheiro-e-unidades.md.
+ */
+function computeHalfUpPercentTenths(
+  numerator: bigint,
+  denominator: bigint,
+): number {
+  if (numerator <= 0n || denominator <= 0n) {
+    return 0;
+  }
+  const tenths = (numerator * 1000n + denominator / 2n) / denominator;
+  const clamped =
+    tenths > MAX_DISPLAY_PERCENT_TENTHS ? MAX_DISPLAY_PERCENT_TENTHS : tenths;
+  return Number(clamped) / 10;
 }
 
 export function computeClubPayrollSummary(params: {
@@ -836,26 +1591,71 @@ export function computeClubPayrollSummary(params: {
   );
   const remainingRoundsBig = BigInt(remainingRounds);
 
+  let hasAnyPositiveAcquiredPrice = false;
+  let hasAnyResolvedMarketValue = false;
+  let ownedPlayersCount = 0;
+
   const preliminary = players.map((player) => {
-    const resolved = resolveSalaryPerRoundByOverall(
-      player.overall,
-      policy.ovrSalaryTiers,
-    );
-    const shouldExcludeLoanedPlayer =
-      player.isOnLoan && policy.loanSalaryPayer === 'origin_club';
-    const rawSalary =
-      player.salary > 0n ? player.salary : resolved.salaryPerRound;
+    const isLoanedOut = player.isLoanedOutByClub === true;
+    const isBorrowedIn = player.isOnLoan && !isLoanedOut;
+    const isExcludedByLoanPayer = isLoanedOut
+      ? policy.loanSalaryPayer !== 'origin_club'
+      : isBorrowedIn && policy.loanSalaryPayer === 'origin_club';
+
+    // Regra: FIN-SAL-01 (T03-02) — cobra o salário vigente do contrato e projeta separadamente a renovação
+    const salaryResolution = resolveContractSalaryAndRenewalProjection({
+      overall: player.overall,
+      currentContractSalary: player.salary,
+      tiers: policy.ovrSalaryTiers,
+    });
+
     const roundSalary =
-      !policy.salariesEnabled || shouldExcludeLoanedPlayer ? 0n : rawSalary;
+      !policy.salariesEnabled || isExcludedByLoanPayer
+        ? 0n
+        : salaryResolution.contractSalaryPerRound;
+    const projectedNextSeasonSalary =
+      !policy.salariesEnabled || isExcludedByLoanPayer
+        ? 0n
+        : salaryResolution.projectedNextSeasonSalary;
+    const contractTierLabel = !policy.salariesEnabled
+      ? 'Sem salários'
+      : salaryResolution.contractTierLabel;
+    const projectedTierLabel = !policy.salariesEnabled
+      ? 'Sem salários'
+      : salaryResolution.projectedTierLabel;
+    const hasRenewalSalaryChange =
+      policy.salariesEnabled &&
+      !isExcludedByLoanPayer &&
+      salaryResolution.hasRenewalSalaryChange;
+
     const seasonSalary = roundSalary * totalRoundsBig;
     const remainingSeasonSalary = roundSalary * remainingRoundsBig;
-    const marketValue =
-      player.acquiredPrice !== null && player.acquiredPrice > 0n
-        ? player.acquiredPrice
-        : estimatePlayerReferenceValue(player.overall);
+
+    // Regra: FIN-VAL-01 (A15-05) — atletas emprestados recebidos não entram no patrimônio do receptor (evita dupla contagem)
+    let marketValue: bigint | null = null;
+    if (!isBorrowedIn) {
+      ownedPlayersCount += 1;
+      if (player.acquiredPrice !== null && player.acquiredPrice > 0n) {
+        marketValue = player.acquiredPrice;
+        hasAnyPositiveAcquiredPrice = true;
+        hasAnyResolvedMarketValue = true;
+      } else if (
+        policy.ovrReferenceValueEnabled &&
+        policy.ovrReferenceValueTiers.length > 0
+      ) {
+        marketValue = resolvePlayerReferenceValueByOverall(
+          player.overall,
+          true,
+          policy.ovrReferenceValueTiers,
+        );
+        if (marketValue !== null) {
+          hasAnyResolvedMarketValue = true;
+        }
+      }
+    }
 
     const contractOrigin: ComputedPayrollPlayerRow['contractOrigin'] =
-      player.isOnLoan
+      player.isOnLoan || isLoanedOut
         ? 'loan'
         : player.isPreAllocated
           ? 'pre_allocated'
@@ -877,34 +1677,59 @@ export function computeClubPayrollSummary(params: {
       marketValue,
       contractOrigin,
       isOnLoan: player.isOnLoan,
+      isLoanedOut,
       loanFromClubId: player.loanFromClubId,
-      tierLabel: resolved.tierLabel,
+      tierLabel: contractTierLabel,
+      contractTierLabel,
+      projectedNextSeasonSalary,
+      projectedTierLabel,
+      hasRenewalSalaryChange,
     };
   });
 
   let totalRoundSalary = 0n;
   let totalSeasonSalary = 0n;
   let remainingSeasonSalary = 0n;
-  let totalMarketValue = 0n;
+  let accumulatedMarketValue = 0n;
+  let activeSquadCount = 0;
 
   for (const row of preliminary) {
     totalRoundSalary += row.roundSalary;
     totalSeasonSalary += row.seasonSalary;
     remainingSeasonSalary += row.remainingSeasonSalary;
-    totalMarketValue += row.marketValue;
+    if (!row.isLoanedOut) {
+      activeSquadCount += 1;
+    }
+    if (row.marketValue !== null) {
+      accumulatedMarketValue += row.marketValue;
+    }
+  }
+
+  let marketValueBasis: ClubMarketValueBasis;
+  let totalMarketValue: bigint | null;
+  if (
+    policy.ovrReferenceValueEnabled &&
+    policy.ovrReferenceValueTiers.length > 0 &&
+    (ownedPlayersCount === 0 || hasAnyResolvedMarketValue)
+  ) {
+    marketValueBasis = 'ovr_reference';
+    totalMarketValue = accumulatedMarketValue;
+  } else if (hasAnyPositiveAcquiredPrice) {
+    marketValueBasis = 'acquisition_cost';
+    totalMarketValue = accumulatedMarketValue;
+  } else {
+    marketValueBasis = 'disabled';
+    totalMarketValue = null;
   }
 
   const rows: ComputedPayrollPlayerRow[] = preliminary
-    .map((row) => {
-      const shareTenths =
-        totalRoundSalary > 0n
-          ? Number((row.roundSalary * 1000n) / totalRoundSalary)
-          : 0;
-      return {
-        ...row,
-        payrollSharePercent: shareTenths / 10,
-      };
-    })
+    .map((row) => ({
+      ...row,
+      payrollSharePercent: computeHalfUpPercentTenths(
+        row.roundSalary,
+        totalRoundSalary,
+      ),
+    }))
     .sort((a, b) => {
       if (b.roundSalary !== a.roundSalary) {
         return b.roundSalary > a.roundSalary ? 1 : -1;
@@ -918,40 +1743,49 @@ export function computeClubPayrollSummary(params: {
     (category) => {
       const inSector = rows.filter((row) => row.positionCategory === category);
       let sectorSalary = 0n;
+      let activeInSectorCount = 0;
       let ovrSum = 0;
       for (const item of inSector) {
         sectorSalary += item.roundSalary;
-        ovrSum += item.overall;
+        // Contagem esportiva e OVR médio consideram apenas o elenco ativo no clube (exclui cedidos)
+        if (!item.isLoanedOut) {
+          activeInSectorCount += 1;
+          ovrSum += item.overall;
+        }
       }
-      const shareTenths =
-        totalRoundSalary > 0n
-          ? Number((sectorSalary * 1000n) / totalRoundSalary)
-          : 0;
       const avgOvrTenths =
-        inSector.length > 0 ? Math.round((ovrSum * 10) / inSector.length) : 0;
+        activeInSectorCount > 0
+          ? Math.round((ovrSum * 10) / activeInSectorCount)
+          : 0;
       return {
         category,
         label: SECTOR_LABELS[category],
-        playersCount: inSector.length,
+        playersCount: activeInSectorCount,
         roundSalary: sectorSalary,
-        sharePercent: shareTenths / 10,
+        sharePercent: computeHalfUpPercentTenths(
+          sectorSalary,
+          totalRoundSalary,
+        ),
         averageOverall: avgOvrTenths / 10,
       };
     },
   );
 
-  const salaryCapAmount = policy.salaryCapEnabled ? policy.salaryCapAmount : 0n;
-  const salaryCapUsagePercent =
-    policy.salaryCapEnabled && salaryCapAmount > 0n
-      ? Number((totalRoundSalary * 1000n) / salaryCapAmount) / 10
-      : 0;
-  const salaryCapHeadroom = policy.salaryCapEnabled
-    ? salaryCapAmount - totalRoundSalary
-    : 0n;
-  const isOverSalaryCap =
+  // Regra: FIN-CAP-01 (T03-08) — teto salarial global opcional (null quando desligado ou não configurado)
+  const salaryCapAmount =
     policy.salaryCapEnabled &&
-    salaryCapAmount > 0n &&
-    totalRoundSalary > salaryCapAmount;
+    policy.salaryCapAmount !== null &&
+    policy.salaryCapAmount > 0n
+      ? policy.salaryCapAmount
+      : null;
+  const salaryCapUsagePercent =
+    salaryCapAmount !== null
+      ? computeHalfUpPercentTenths(totalRoundSalary, salaryCapAmount)
+      : 0;
+  const salaryCapHeadroom =
+    salaryCapAmount !== null ? salaryCapAmount - totalRoundSalary : null;
+  const isOverSalaryCap =
+    salaryCapAmount !== null && totalRoundSalary > salaryCapAmount;
 
   let payrollCoverageRounds: number | null = null;
   if (totalRoundSalary > 0n) {
@@ -966,7 +1800,7 @@ export function computeClubPayrollSummary(params: {
 
   return {
     players: rows,
-    totalPlayersCount: rows.length,
+    totalPlayersCount: activeSquadCount,
     totalRoundSalary,
     totalSeasonSalary,
     remainingSeasonSalary,
@@ -976,34 +1810,48 @@ export function computeClubPayrollSummary(params: {
     isOverSalaryCap,
     payrollCoverageRounds,
     totalMarketValue,
+    marketValueBasis,
     sectorBreakdown,
     topEarners: rows.slice(0, 5),
   };
 }
 
-function hashString32(input: string): number {
-  let hash = 2166136261 >>> 0;
-  for (let i = 0; i < input.length; i += 1) {
-    hash ^= input.charCodeAt(i);
-    hash = Math.imul(hash, 16777619) >>> 0;
-  }
-  return hash >>> 0;
-}
-
+/**
+ * Regra: FIN-LED-05 (A15-14) — checksum criptográfico SHA-256 (prefixo 16 hex chars)
+ * sobre todos os campos contábeis imutáveis ordenados por `sequence ASC`.
+ */
 export function computeLedgerChecksum(
   entries: readonly Pick<
     FinancialLedgerEntry,
-    'sequence' | 'id' | 'signedAmount' | 'escrowDelta' | 'category'
+    | 'sequence'
+    | 'id'
+    | 'seasonId'
+    | 'direction'
+    | 'signedAmount'
+    | 'escrowDelta'
+    | 'category'
+    | 'description'
+    | 'causeRef'
+    | 'reversedEntryId'
   >[],
 ): string {
   const ordered = [...entries].sort((a, b) => a.sequence - b.sequence);
-  const signature = ordered
-    .map(
-      (entry) =>
-        `${entry.sequence}:${entry.id}:${entry.signedAmount.toString()}:${entry.escrowDelta.toString()}:${entry.category}`,
-    )
-    .join('|');
-  return `LGCY-${hashString32(signature).toString(16).toUpperCase().padStart(8, '0')}`;
+  const canonicalPayload = ordered.map((entry) => [
+    entry.sequence,
+    entry.id,
+    entry.seasonId,
+    entry.direction,
+    entry.signedAmount.toString(),
+    entry.escrowDelta.toString(),
+    entry.category,
+    entry.description,
+    entry.causeRef,
+    entry.reversedEntryId,
+  ]);
+  const digest = createHash('sha256')
+    .update(JSON.stringify(canonicalPayload))
+    .digest('hex');
+  return `LGCY-${digest.slice(0, 16).toUpperCase()}`;
 }
 
 function canonicalizeForHash(value: unknown): unknown {
@@ -1030,7 +1878,7 @@ function canonicalizeForHash(value: unknown): unknown {
 }
 
 /**
- * Regra: FIN-LED-04 — hash determinístico do payload para detectar reuso de idempotencyKey com parâmetros divergentes.
+ * Regra: FIN-LED-04 — hash determinístico SHA-256 do payload para detectar reuso de idempotencyKey com parâmetros divergentes.
  */
 export function computeRequestPayloadHash(payload: unknown): string {
   const canonicalJson = JSON.stringify(canonicalizeForHash(payload));

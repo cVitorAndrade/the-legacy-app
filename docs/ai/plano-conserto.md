@@ -95,7 +95,7 @@ _\* `7D` é um checkpoint puramente operacional (zero código novo — apenas pr
 | #15  | **`4A`**   |  O4  | Migração M6 (Onboarding/Convites/`club_draw` multi-rodada) & verificador `club_draw` em `contracts`     |    M6    |   `NÃO`    | `concluido` |
 | #16  | **`4B`**   |  O4  | Backend Onboarding, Convites (`OWNER`/`ADMIN`, RBAC interno) & `club_draw` 100% cego pré-lock           |    —     |   `NÃO`    | `concluido` |
 | #17  | **`4C`**   |  O4  | Frontend Onboarding, Convites, Resgate (`/join/[code]`) & `ClubDrawLobby` cego multi-rodada             |    —     |   `NÃO`    | `concluido` |
-| #18  | **`5A`**   |  O5  | Migração M7 (`idempotencyKey` por tenant, FK estorno) & domínio `FinancePolicyService`/salários         |    M7    | **`SIM`**  | `pendente`  |
+| #18  | **`5A`**   |  O5  | Migração M7 (`idempotencyKey` por tenant, FK estorno) & domínio `FinancePolicyService`/salários         |    M7    | **`SIM`**  | `concluido` |
 | #19  | **`5B`**   |  O5  | Backend `/finances`: `FED-MEM-02`, `FIN-AUT-01`, estorno unilateral, folha por divisão & SQL paging     |    —     | **`SIM`**  | `pendente`  |
 | #20  | **`5C`**   |  O5  | Frontend Tesouraria (`/finances`: contrato vigente, OVR desligada, Simulador `half_up`, CSV UTF-8)      |    —     | **`SIM`**  | `pendente`  |
 | #21  | **`6A`**   |  O6  | Migração M8 (`idempotencyKey` por tenant, `serverNonce`), `FED-MEM-02`, `DraftStateAssembler` & WS      |    M8    | **`SIM`**  | `pendente`  |

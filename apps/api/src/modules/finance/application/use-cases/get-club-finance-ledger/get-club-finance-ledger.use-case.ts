@@ -179,6 +179,8 @@ export class GetClubFinanceLedgerUseCase {
         acronym: comp.acronym,
         category: comp.category,
         clubsCount: comp.clubsCount,
+        format: comp.format,
+        knockoutSlots: comp.knockoutSlots ?? null,
       }));
 
     const policy = parseFederationFinancePolicy({
@@ -186,6 +188,7 @@ export class GetClubFinanceLedgerUseCase {
       currencySymbol: meta.currencySymbol,
       economyModel: meta.economyModel,
       financesConfig: targetSeasonRaw?.financesConfig ?? null,
+      operationsConfig: targetSeasonRaw?.operationsConfig ?? null,
       clubInitialBudget: club.initialBudget,
       targetDivision: division
         ? {
@@ -193,6 +196,8 @@ export class GetClubFinanceLedgerUseCase {
             divisionLevel: division.divisionLevel ?? 1,
             clubsCount: division.clubsCount,
             format: division.format,
+            matchFormat: division.matchFormat,
+            totalRounds: division.totalRounds,
           }
         : null,
       cups,
