@@ -7,10 +7,15 @@ import {
   deployFederationClient,
   extractDeployApiError,
   extractOnboardingApiError,
+  lockClubDrawClient,
   mapDashboardApiToScenarioAndMetadata,
   mapOnboardingApiErrorMessage,
   mapOnboardingApiToScenario,
+  openClubDrawRoundClient,
   resolveFederationBySlugClient,
+  setClubDrawParticipantCheckinClient,
+  setClubDrawParticipantPotClient,
+  updateClubDrawModeClient,
   type FederationDashboardApiResponse,
   type FederationOnboardingApiResponse,
 } from "./federations.api";
@@ -496,7 +501,7 @@ describe("federations.api mappers", () => {
     );
     assert.match(
       mapOnboardingApiErrorMessage("CLUB_DRAW_FINGERPRINT_MISMATCH"),
-      /prévia/i,
+      /check-ins|clubes vagos/i,
     );
     assert.match(
       mapOnboardingApiErrorMessage("JOIN_REQUEST_NOT_PENDING"),
@@ -504,7 +509,7 @@ describe("federations.api mappers", () => {
     );
     assert.match(
       mapOnboardingApiErrorMessage("INVALID_CLUB_DRAW_SEED"),
-      /seed/i,
+      /tag.*sorteio/i,
     );
     assert.equal(
       mapOnboardingApiErrorMessage("UNKNOWN_CODE", "Fallback customizado"),
@@ -618,22 +623,33 @@ describe("federations.api mappers", () => {
       joinRequests: [],
       drawSession: {
         id: "draw-1",
-        seed: "SEED-REAL-01",
+        roundNumber: 1,
+        drawMode: "top_down_divisions",
+        seed: null,
+        serverNonce: null,
+        adminTag: null,
         fingerprint: null,
         respectDivisions: true,
         status: "lobby",
         pairs: [],
+        unassignedClubIds: [],
+        unassignedMemberIds: [],
         executedAtIso: null,
         participants: [
           {
             memberId: "member-42",
             memberName: "Arthur",
             memberUsername: "arthur",
+            role: "admin",
+            memberStatus: "staff",
             checkedIn: true,
             checkedInAtIso: "2026-12-14T00:00:00.000Z",
+            potDivisionId: null,
           },
         ],
+        potValidation: null,
       },
+      drawRounds: [],
       waitlist: [],
       auditLog: [],
       nowIso: "2026-12-14T00:00:00.000Z",
@@ -648,9 +664,121 @@ describe("federations.api mappers", () => {
     assert.equal(scenario.currentUser.id, "member-42");
     assert.equal(scenario.initialUserRole, "admin");
     assert.equal(scenario.initialEnteredWithoutClub, true);
-    assert.equal(scenario.drawSeed, "SEED-REAL-01");
+    assert.equal(scenario.drawSeed, "");
     assert.equal(scenario.drawParticipants.length, 1);
     assert.equal(scenario.clubs[0]?.averageOvr, null);
+
+    // A12-07: status 'spectator' também persiste initialEnteredWithoutClub = true
+    const spectatorScenario = mapOnboardingApiToScenario(
+      {
+        ...onboarding,
+        membership: {
+          memberId: "member-43",
+          role: "member",
+          status: "spectator",
+          clubId: null,
+          bindingOrigin: null,
+          waitlistPosition: null,
+        },
+      },
+      { id: "user-100", name: "Maria", username: "maria" },
+    );
+    assert.equal(spectatorScenario.initialEnteredWithoutClub, true);
+  });
+
+  it("A12-05 / A12-08 / A12-17 / FED-MEM-05: mapeia todos os novos códigos de erro de onboarding, convites e club_draw e envia payloads corretos", async () => {
+    const expectedCodes = [
+      "ALREADY_FEDERATION_MEMBER",
+      "ALREADY_HAS_STAFF_ROLE",
+      "FEDERATION_FULL",
+      "CLUB_MANAGER_TENURE_CONFLICT",
+      "CLUB_RESERVED_BY_INVITE",
+      "REQUEST_SEASON_MISMATCH",
+      "NO_VACANT_CLUBS_FOR_PREFERENCE",
+      "DRAFT_IN_PROGRESS",
+      "CANNOT_UNASSIGN_OWNER_CLUB",
+      "WAITLIST_PRIORITY_BLOCKED",
+      "WAITLIST_CONFLICTS_WITH_PREFERENCE",
+      "CLUB_DRAW_POT_OVERFLOW",
+      "CLUB_DRAW_LOBBY_ALREADY_OPEN",
+    ];
+    for (const code of expectedCodes) {
+      const msg = mapOnboardingApiErrorMessage(code, "__FALLBACK__");
+      assert.notEqual(msg, "__FALLBACK__", `Código ${code} não mapeado`);
+      assert.ok(msg.length > 10);
+    }
+
+    const postMock = mock.method(api, "post", async (url: string, body?: unknown) => ({
+      data: {
+        sessionId: "s1",
+        roundNumber: 2,
+        drawMode: "division_pots",
+        respectDivisions: true,
+        status: "lobby",
+        seed: "a".repeat(64),
+        serverNonce: "0123456789abcdef0123456789abcdef",
+        adminTag: "TAG-01",
+        fingerprint: "AAAA-BBBB-CCCC",
+        pairs: [],
+        unassignedClubIds: [],
+        unassignedMemberIds: [],
+        migratedToWaitlist: [],
+      },
+      url,
+      body,
+    }));
+    const patchMock = mock.method(api, "patch", async (url: string, body?: unknown) => ({
+      data: {
+        sessionId: "s1",
+        roundNumber: 1,
+        drawMode: "division_pots",
+        respectDivisions: true,
+        memberId: "m1",
+        checkedIn: true,
+        potDivisionId: "div-1",
+      },
+      url,
+      body,
+    }));
+
+    try {
+      await openClubDrawRoundClient("fed-1", "division_pots");
+      assert.equal(postMock.mock.calls[0]?.arguments[0], "/federations/fed-1/club-draw/rounds");
+      assert.deepEqual(postMock.mock.calls[0]?.arguments[1], { drawMode: "division_pots" });
+
+      await lockClubDrawClient("fed-1", "  TAG-01  ");
+      assert.equal(postMock.mock.calls[1]?.arguments[0], "/federations/fed-1/club-draw/lock");
+      assert.deepEqual(postMock.mock.calls[1]?.arguments[1], { adminTag: "TAG-01" });
+
+      await updateClubDrawModeClient("fed-1", "division_pots");
+      assert.equal(patchMock.mock.calls[0]?.arguments[0], "/federations/fed-1/club-draw/mode");
+      assert.deepEqual(patchMock.mock.calls[0]?.arguments[1], { drawMode: "division_pots" });
+
+      await setClubDrawParticipantCheckinClient("fed-1", "m1", {
+        checkedIn: true,
+        potDivisionId: "div-1",
+      });
+      assert.equal(
+        patchMock.mock.calls[1]?.arguments[0],
+        "/federations/fed-1/club-draw/participants/m1/check-in",
+      );
+      assert.deepEqual(patchMock.mock.calls[1]?.arguments[1], {
+        checkedIn: true,
+        potDivisionId: "div-1",
+      });
+
+      await setClubDrawParticipantPotClient("fed-1", "m1", null);
+      assert.equal(
+        patchMock.mock.calls[2]?.arguments[0],
+        "/federations/fed-1/club-draw/participants/m1/pot",
+      );
+      assert.deepEqual(patchMock.mock.calls[2]?.arguments[1], {
+        potDivisionId: null,
+      });
+    } finally {
+      postMock.mock.restore();
+      patchMock.mock.restore();
+    }
   });
 
   it("A11-06 / FED-CAD-01: deployFederationClient envia header Idempotency-Key e resolveFederationBySlugClient normaliza slug", async () => {

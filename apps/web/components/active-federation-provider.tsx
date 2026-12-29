@@ -177,16 +177,20 @@ export function ActiveFederationProvider({
       saveActiveFederationId(federationId);
 
       const mode = options?.navigateTo ?? "dashboard";
+      const targetMembership = memberships.find(
+        (item) => item.federationId === federationId,
+      );
       const targetHref = resolveTargetHrefForSwitch(
         federationId,
         pathname,
         mode,
+        { targetRole: targetMembership?.role ?? null },
       );
       if (targetHref && targetHref !== pathname) {
         router.push(targetHref);
       }
     },
-    [pathname, router],
+    [memberships, pathname, router],
   );
 
   const openJoinInviteModal = useCallback(() => {

@@ -42,20 +42,27 @@ import {
 import { formatCompactCurrencyAmount } from "../../../new/finances/_components/finances-types";
 import {
   MAX_CLUB_CHANGE_REASON_LENGTH,
+  type LockedClubDrawRound,
   type OnboardingClub,
 } from "../../../_shared/club-assignment";
+import { ClubDrawOfficialResultsCard } from "./club-draw-official-results-card";
 import type { BindingOrigin } from "./use-club-onboarding";
 
 interface ClubBoundSuccessViewProps {
   federationId: string;
   federationName: string;
   seasonLabel: string;
+  timezone?: string;
   club: OnboardingClub;
   vacantClubs: readonly OnboardingClub[];
   bindingOrigin: BindingOrigin;
   wasBlindPick: boolean;
   isLiveDraftPending: boolean;
+  hasActiveDraftSession?: boolean;
+  isClubDrawMode?: boolean;
   drawSeed: string;
+  drawRounds?: readonly LockedClubDrawRound[];
+  currentMemberId?: string | null;
   pendingChangeRequest: OnboardingClubChangeRequestItem | null;
   isMutating?: boolean;
   onSubmitChangeRequest: (payload: {
@@ -79,12 +86,17 @@ export function ClubBoundSuccessView({
   federationId,
   federationName,
   seasonLabel,
+  timezone = "America/Sao_Paulo",
   club,
   vacantClubs,
   bindingOrigin,
   wasBlindPick,
   isLiveDraftPending,
+  hasActiveDraftSession = false,
+  isClubDrawMode = false,
   drawSeed,
+  drawRounds = [],
+  currentMemberId = null,
   pendingChangeRequest,
   isMutating = false,
   onSubmitChangeRequest,
@@ -97,7 +109,28 @@ export function ClubBoundSuccessView({
   const [reason, setReason] = useState("");
   const [formError, setFormError] = useState<string | null>(null);
 
-  const eligibleSwapClubs = vacantClubs.filter((item) => item.id !== club.id);
+  const eligibleSwapClubs = vacantClubs.filter(
+    (item) => item.id !== club.id && !item.isReservedByInvite,
+  );
+
+  // Regra: FED-MEM-05 (A13-07) — seleciona a rodada específica que vinculou este técnico (ou a mais recente por roundNumber)
+  const matchedDrawRound = (() => {
+    const descending = [...drawRounds].sort(
+      (a, b) => b.roundNumber - a.roundNumber,
+    );
+    if (currentMemberId) {
+      const ownRound = descending.find((round) =>
+        round.pairs.some(
+          (pair) =>
+            pair.memberId === currentMemberId && pair.clubId === club.id,
+        ),
+      );
+      if (ownRound) return ownRound;
+    }
+    return descending[0] ?? null;
+  })();
+  const resolvedDrawHash = matchedDrawRound?.fingerprint ?? null;
+  const resolvedDrawSeed = matchedDrawRound?.seed ?? drawSeed ?? null;
 
   const handleChangeSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -133,10 +166,11 @@ export function ClubBoundSuccessView({
   };
 
   return (
-    <section
-      aria-label="Confirmação de vínculo ao clube"
-      className="overflow-hidden rounded-xl border border-primary/40 bg-bento-card shadow-2xl"
-    >
+    <div className="flex flex-col gap-5">
+      <section
+        aria-label="Confirmação de vínculo ao clube"
+        className="overflow-hidden rounded-xl border border-primary/40 bg-bento-card shadow-2xl"
+      >
       <div
         aria-hidden="true"
         className="h-1 w-full bg-linear-to-r from-primary via-secondary to-primary/40"
@@ -191,17 +225,20 @@ export function ClubBoundSuccessView({
             </div>
           </div>
 
-          {bindingOrigin === "club_draw" && (
-            <div className="rounded-md border border-secondary/35 bg-card/70 px-3.5 py-2.5 font-mono text-xs">
-              <span className="block font-heading text-[10px] font-bold uppercase tracking-widest text-secondary">
-                Seed do Sorteio
-              </span>
-              <span className="mt-0.5 flex items-center gap-1.5 font-bold text-foreground">
-                <Dices className="size-3.5 text-primary" aria-hidden="true" />
-                {drawSeed}
-              </span>
-            </div>
-          )}
+          {bindingOrigin === "club_draw" &&
+            (resolvedDrawHash || resolvedDrawSeed) && (
+              <div className="rounded-md border border-secondary/35 bg-card/70 px-3.5 py-2.5 font-mono text-xs">
+                <span className="block font-heading text-[10px] font-bold uppercase tracking-widest text-secondary">
+                  {resolvedDrawHash
+                    ? `Hash Oficial do Sorteio${matchedDrawRound ? ` • Rodada #${matchedDrawRound.roundNumber}` : ""}`
+                    : "Seed do Sorteio"}
+                </span>
+                <span className="mt-0.5 flex items-center gap-1.5 font-bold text-foreground">
+                  <Dices className="size-3.5 text-primary" aria-hidden="true" />
+                  {resolvedDrawHash ?? resolvedDrawSeed}
+                </span>
+              </div>
+            )}
         </div>
 
         {/* KPIs do clube assumido */}
@@ -232,7 +269,11 @@ export function ClubBoundSuccessView({
               <span>Média OVR</span>
             </dt>
             <dd className="mt-1 font-heading text-lg font-black text-foreground">
-              {club.averageOvr !== null ? club.averageOvr.toFixed(1) : "Draft"}
+              {club.averageOvr !== null
+                ? club.averageOvr.toFixed(1)
+                : isLiveDraftPending
+                  ? "Draft"
+                  : "—"}
             </dd>
           </div>
 
@@ -523,11 +564,16 @@ export function ClubBoundSuccessView({
               type="button"
               variant="ghost"
               size="sm"
+              disabled={hasActiveDraftSession}
               onClick={() => setIsChangeFormOpen((prev) => !prev)}
-              className="h-9 cursor-pointer gap-1.5 font-heading text-xs font-bold uppercase tracking-widest text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+              className="h-9 cursor-pointer gap-1.5 font-heading text-xs font-bold uppercase tracking-widest text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
             >
               <ArrowLeftRight className="size-3.5" aria-hidden="true" />
-              <span>Solicitar Troca ou Liberação</span>
+              <span>
+                {hasActiveDraftSession
+                  ? "Troca bloqueada (Draft ativo)"
+                  : "Solicitar Troca ou Liberação"}
+              </span>
             </Button>
           ) : (
             <div />
@@ -542,16 +588,19 @@ export function ClubBoundSuccessView({
               <Link href="/app/my-federations">Minhas Federações</Link>
             </Button>
 
-            <Button
-              asChild
-              variant="outline"
-              className="h-10 cursor-pointer gap-2 border-secondary/45 bg-secondary/10 font-heading text-xs font-bold uppercase tracking-widest text-secondary hover:bg-secondary/20 hover:text-secondary focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <Link href={`/app/federations/${federationId}/market`}>
-                <Gavel className="size-4" aria-hidden="true" />
-                <span>Mercado &amp; Leilões</span>
-              </Link>
-            </Button>
+            {/* Regra: A13-07 — oculta /market enquanto draft ao vivo ainda não foi concluído */}
+            {!isLiveDraftPending && (
+              <Button
+                asChild
+                variant="outline"
+                className="h-10 cursor-pointer gap-2 border-secondary/45 bg-secondary/10 font-heading text-xs font-bold uppercase tracking-widest text-secondary hover:bg-secondary/20 hover:text-secondary focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Link href={`/app/federations/${federationId}/market`}>
+                  <Gavel className="size-4" aria-hidden="true" />
+                  <span>Mercado &amp; Leilões</span>
+                </Link>
+              </Button>
+            )}
 
             <Button
               type="button"
@@ -569,5 +618,16 @@ export function ClubBoundSuccessView({
         </div>
       </div>
     </section>
+
+      {/* Regra: FED-MEM-05 (A13-07) — Resultado Oficial permanente acessível a todos os membros sorteados */}
+      {(isClubDrawMode || bindingOrigin === "club_draw") &&
+        drawRounds.length > 0 && (
+          <ClubDrawOfficialResultsCard
+            rounds={drawRounds}
+            currentMemberId={currentMemberId}
+            timezone={timezone}
+          />
+        )}
+    </div>
   );
 }

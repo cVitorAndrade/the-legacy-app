@@ -12,6 +12,8 @@ import {
   Clock,
   Coins,
   Crown,
+  Dices,
+  EyeOff,
   Gamepad2,
   KeyRound,
   Lock,
@@ -53,11 +55,17 @@ import {
   INVITE_KIND_LABELS,
   INVITE_ROLE_LABELS,
   INVITE_STATUS_LABELS,
+  MIN_INVITE_CODE_LENGTH,
   buildInviteSharePath,
   getInviteExpirationLabel,
   normalizeInviteCode,
   type FederationInviteStatus,
 } from "../../../_shared/federation-invites";
+import {
+  canManageFederationInvites,
+  hasEqualOrHigherStaffRole,
+  isFederationStaffRole,
+} from "../../../_shared/user-memberships";
 import { saveActiveFederationId } from "../../../_shared/user-memberships-store";
 import { formatCompactCurrencyAmount } from "../../../new/finances/_components/finances-types";
 
@@ -101,7 +109,7 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
   const router = useRouter();
   const isAuthHydrated = useAuthStore((s) => s.isHydrated);
   const accessToken = useAuthStore((s) => s.accessToken);
-  const { refreshMemberships } = useActiveFederation();
+  const { refreshMemberships, selectFederation } = useActiveFederation();
   const normalizedCode = normalizeInviteCode(rawCode);
 
   const [isLoading, setIsLoading] = useState(true);
@@ -146,7 +154,7 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
         return;
       }
 
-      if (normalizedCode.length < 4) {
+      if (normalizedCode.length < MIN_INVITE_CODE_LENGTH) {
         setIsLoading(false);
         setPreview(null);
         setLoadError({
@@ -196,7 +204,7 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
   const handleTryAnotherCode = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const nextCode = normalizeInviteCode(alternativeCodeInput);
-    if (nextCode.length < 4) {
+    if (nextCode.length < MIN_INVITE_CODE_LENGTH) {
       setAlternativeCodeError(
         "Informe um código de convite válido (ex.: LGCY-XXXX-XXXX) ou cole o link completo.",
       );
@@ -254,11 +262,17 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
     const isStaff = completed.redirectTarget === "staff_panel";
     const isClubBound =
       completed.redirectTarget === "club_bound" && completed.assignedClub;
+    const canOpenInvitesCenter = canManageFederationInvites(
+      completed.assignedRole,
+    );
+    const isLiveDraftPending = Boolean(completed.isLiveDraftPending);
 
     const primaryHref =
-      isClubBound || isStaff
-        ? "/app"
-        : `/app/federations/${completed.federationId}/onboarding`;
+      isClubBound && isLiveDraftPending
+        ? `/app/federations/${completed.federationId}/draft`
+        : isClubBound || isStaff
+          ? "/app"
+          : `/app/federations/${completed.federationId}/onboarding`;
 
     const roleLabel =
       completed.assignedRole === "owner"
@@ -342,25 +356,43 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
               </dl>
             )}
 
-            <div className="flex flex-col gap-2.5 pt-2 sm:flex-row sm:items-center">
+            <div className="flex flex-col gap-2.5 pt-2 sm:flex-row sm:flex-wrap sm:items-center">
               <Button
                 asChild
                 variant="default"
                 className="h-11 gap-2 bg-primary px-6 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_18px_color-mix(in_srgb,var(--primary)_35%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
               >
                 <Link href={primaryHref}>
+                  {isClubBound && isLiveDraftPending && (
+                    <Dices className="size-4" aria-hidden="true" />
+                  )}
                   <span>
-                    {isClubBound
-                      ? "Abrir Painel da Federação"
-                      : isStaff
-                        ? "Abrir Painel da Federação (Staff)"
-                        : "Avançar para Escolha de Clube"}
+                    {isClubBound && isLiveDraftPending
+                      ? "Ir para a Sala de Draft"
+                      : isClubBound
+                        ? "Abrir Painel da Federação"
+                        : isStaff
+                          ? "Abrir Painel da Federação (Staff)"
+                          : "Avançar para Escolha de Clube"}
                   </span>
                   <ArrowRight className="size-4" aria-hidden="true" />
                 </Link>
               </Button>
 
-              {isStaff && (
+              {isClubBound && isLiveDraftPending && (
+                <Button
+                  asChild
+                  variant="outline"
+                  className="h-11 border-border/80 bg-background/70 px-5 font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:bg-card hover:text-foreground"
+                >
+                  <Link href="/app">
+                    <span>Abrir Painel da Federação</span>
+                  </Link>
+                </Button>
+              )}
+
+              {/* Regra: FED-INV-03, A12-01, A12-11, T05-04 — Central de Convites apenas para owner e admin */}
+              {isStaff && canOpenInvitesCenter && (
                 <Button
                   asChild
                   variant="outline"
@@ -511,6 +543,19 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
   const isAlreadyClubManagerConflict =
     invite.kind === "club_locked" && viewer.currentClubId !== null;
   const hasAlreadyRedeemedInvite = viewer.alreadyRedeemed;
+  // Regra: FED-INV-05 (A12-05) — membro já filiado em general ou com papel igual/superior em staff não queima uso
+  const isAlreadyMemberForGeneral =
+    invite.kind === "general" && viewer.isMember;
+  const hasEqualOrHigherRoleForStaff =
+    invite.kind === "staff" &&
+    viewer.isMember &&
+    hasEqualOrHigherStaffRole(viewer.memberRole, invite.targetRole);
+  const shouldGoDirectlyToFederation =
+    hasAlreadyRedeemedInvite ||
+    isAlreadyMemberForGeneral ||
+    hasEqualOrHigherRoleForStaff;
+  const shouldRouteDirectlyToDashboard =
+    viewer.currentClubId !== null || isFederationStaffRole(viewer.memberRole);
   const inactiveCopy =
     effectiveStatus !== "active"
       ? getInactiveReasonCopy(effectiveStatus, preview)
@@ -693,9 +738,16 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
                       <span>Caixa</span>
                     </dt>
                     <dd className="mt-1 font-heading font-bold tabular-nums text-primary">
-                      {formatCompactCurrencyAmount(
-                        targetClub.budget,
-                        targetClub.currencySymbol,
+                      {targetClub.isBudgetMasked ? (
+                        <span className="inline-flex items-center gap-1 text-muted-foreground">
+                          <EyeOff className="size-3" aria-hidden="true" />
+                          <span>Oculto</span>
+                        </span>
+                      ) : (
+                        formatCompactCurrencyAmount(
+                          targetClub.budget,
+                          targetClub.currencySymbol,
+                        )
                       )}
                     </dd>
                   </div>
@@ -705,8 +757,19 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
                       Elenco / OVR
                     </dt>
                     <dd className="mt-1 font-heading font-bold tabular-nums text-foreground">
-                      {targetClub.squadCount} atletas •{" "}
-                      {targetClub.averageOvr?.toFixed(1) ?? "—"}
+                      {targetClub.squadCount > 0 &&
+                      targetClub.averageOvr === null &&
+                      federation.policy.hidePreDrawnRoster ? (
+                        <span className="inline-flex items-center gap-1 text-quaternary">
+                          <EyeOff className="size-3" aria-hidden="true" />
+                          <span>Oculto até confirmar</span>
+                        </span>
+                      ) : (
+                        <>
+                          {targetClub.squadCount} atletas •{" "}
+                          {targetClub.averageOvr?.toFixed(1) ?? "—"}
+                        </>
+                      )}
                     </dd>
                   </div>
 
@@ -812,7 +875,7 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
           )}
 
           {/* Bloqueios específicos do viewer */}
-          {effectiveStatus === "active" && hasAlreadyRedeemedInvite && (
+          {effectiveStatus === "active" && shouldGoDirectlyToFederation && (
             <div
               role="status"
               className="flex items-start gap-2.5 rounded-lg border border-secondary/45 bg-secondary/10 p-3.5 text-xs text-secondary"
@@ -822,14 +885,17 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
                 aria-hidden="true"
               />
               <p className="font-sans leading-relaxed">
-                Você já resgatou este código de convite anteriormente. Acesse
-                diretamente o painel ou lobby da federação.
+                {hasAlreadyRedeemedInvite
+                  ? "Você já resgatou este código de convite anteriormente. Acesse diretamente o painel ou lobby da federação."
+                  : hasEqualOrHigherRoleForStaff
+                    ? "Você já possui este papel administrativo ou superior nesta federação. Nenhum uso deste convite será consumido."
+                    : "Você já faz parte desta federação. Acesse diretamente o painel ou lobby de vínculo sem consumir usos deste convite."}
               </p>
             </div>
           )}
 
           {effectiveStatus === "active" &&
-            !hasAlreadyRedeemedInvite &&
+            !shouldGoDirectlyToFederation &&
             isAlreadyClubManagerConflict && (
               <div
                 role="alert"
@@ -871,18 +937,35 @@ export function InviteRedemptionShell({ rawCode }: InviteRedemptionShellProps) {
                 <Link href="/app/federations">Cancelar</Link>
               </Button>
 
-              {hasAlreadyRedeemedInvite ? (
-                <Button
-                  asChild
-                  variant="default"
-                  className="h-11 gap-2 bg-primary px-6 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
-                >
-                  <Link href={`/app/federations/${federation.id}/onboarding`}>
+              {shouldGoDirectlyToFederation ? (
+                shouldRouteDirectlyToDashboard ? (
+                  <Button
+                    type="button"
+                    variant="default"
+                    onClick={() =>
+                      selectFederation(federation.id, {
+                        navigateTo: "dashboard",
+                      })
+                    }
+                    className="h-11 cursor-pointer gap-2 bg-primary px-6 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+                  >
                     <Shield className="size-4" aria-hidden="true" />
-                    <span>Ir para a Federação</span>
+                    <span>Abrir Painel da Federação</span>
                     <ArrowRight className="size-4" aria-hidden="true" />
-                  </Link>
-                </Button>
+                  </Button>
+                ) : (
+                  <Button
+                    asChild
+                    variant="default"
+                    className="h-11 gap-2 bg-primary px-6 font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+                  >
+                    <Link href={`/app/federations/${federation.id}/onboarding`}>
+                      <Shield className="size-4" aria-hidden="true" />
+                      <span>Ir para o Lobby da Federação</span>
+                      <ArrowRight className="size-4" aria-hidden="true" />
+                    </Link>
+                  </Button>
+                )
               ) : (
                 <Button
                   type="button"

@@ -4,9 +4,12 @@ import { createDefaultClubAssignmentPolicy } from "./club-assignment";
 import type { FederationOnboardingScenario } from "../[federationId]/onboarding/_components/onboarding-mock-data";
 import {
   buildMembershipFromScenarioAndPatch,
+  canManageFederationInvites,
   computePortfolioSummary,
   extractFederationIdFromPathname,
   filterUserMemberships,
+  hasEqualOrHigherStaffRole,
+  isFederationStaffRole,
   resolveActiveMembership,
   resolveTargetHrefForSwitch,
   type UserFederationMembership,
@@ -231,8 +234,36 @@ describe("resolveTargetHrefForSwitch", () => {
         "5",
         "/app/federations/3/invites",
         "preserve_subroute",
+        { targetRole: "owner" },
       ),
       "/app/federations/5/invites",
+    );
+    assert.equal(
+      resolveTargetHrefForSwitch(
+        "5",
+        "/app/federations/3/invites",
+        "preserve_subroute",
+        { targetRole: "admin" },
+      ),
+      "/app/federations/5/invites",
+    );
+    assert.equal(
+      resolveTargetHrefForSwitch(
+        "5",
+        "/app/federations/3/invites",
+        "preserve_subroute",
+        { targetRole: "commissioner" },
+      ),
+      "/app",
+    );
+    assert.equal(
+      resolveTargetHrefForSwitch(
+        "5",
+        "/app/federations/3/invites",
+        "preserve_subroute",
+        { targetRole: "member" },
+      ),
+      "/app",
     );
     assert.equal(
       resolveTargetHrefForSwitch(
@@ -244,6 +275,26 @@ describe("resolveTargetHrefForSwitch", () => {
     );
     assert.equal(resolveTargetHrefForSwitch("5", "/app/my-federations", "dashboard"), "/app");
     assert.equal(resolveTargetHrefForSwitch("5", "/app", "none"), null);
+  });
+
+  it("FED-INV-03 / FED-INV-05 / T05-04: helpers de RBAC restringem gestão de convites a owner/admin e comparam hierarquia de staff", () => {
+    assert.equal(canManageFederationInvites("owner"), true);
+    assert.equal(canManageFederationInvites("admin"), true);
+    assert.equal(canManageFederationInvites("commissioner"), false);
+    assert.equal(canManageFederationInvites("member"), false);
+    assert.equal(canManageFederationInvites(null), false);
+
+    assert.equal(isFederationStaffRole("owner"), true);
+    assert.equal(isFederationStaffRole("admin"), true);
+    assert.equal(isFederationStaffRole("commissioner"), true);
+    assert.equal(isFederationStaffRole("member"), false);
+
+    assert.equal(hasEqualOrHigherStaffRole("owner", "admin"), true);
+    assert.equal(hasEqualOrHigherStaffRole("admin", "admin"), true);
+    assert.equal(hasEqualOrHigherStaffRole("admin", "commissioner"), true);
+    assert.equal(hasEqualOrHigherStaffRole("commissioner", "commissioner"), true);
+    assert.equal(hasEqualOrHigherStaffRole("commissioner", "admin"), false);
+    assert.equal(hasEqualOrHigherStaffRole("member", "commissioner"), false);
   });
 });
 

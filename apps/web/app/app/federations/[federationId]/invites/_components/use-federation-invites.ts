@@ -10,6 +10,10 @@ import {
   type ListFederationInvitesApiResponse,
 } from "../../../../../../lib/federations.api";
 import { useAuthStore } from "../../../../../../store/auth.store";
+import {
+  canManageFederationInvites,
+  type UserFederationRole,
+} from "../../../_shared/user-memberships";
 import type { OnboardingClub } from "../../../_shared/club-assignment";
 import {
   buildInviteSharePath,
@@ -45,6 +49,7 @@ export interface InvitesFederationHeader {
   logo?: string;
   patchLabel: string;
   seasonLabel: string;
+  timezone: string;
   policy: ListFederationInvitesApiResponse["federation"]["policy"];
 }
 
@@ -55,6 +60,8 @@ interface FederationInvitesState {
   loadError: string | null;
   loadErrorCode: string | null;
   nowIso: string;
+  actorRole: UserFederationRole | null;
+  canManageInvites: boolean;
   federation: InvitesFederationHeader | null;
   clubs: OnboardingClub[];
   invites: FederationInvite[];
@@ -72,6 +79,8 @@ type FederationInvitesAction =
   | {
       type: "LOAD_SUCCESS";
       nowIso: string;
+      actorRole: UserFederationRole;
+      canManageInvites: boolean;
       federation: InvitesFederationHeader;
       clubs: OnboardingClub[];
       invites: FederationInvite[];
@@ -97,6 +106,8 @@ function createInitialState(
     loadError: null,
     loadErrorCode: null,
     nowIso: "",
+    actorRole: null,
+    canManageInvites: false,
     federation: null,
     clubs: externalClubs ? [...externalClubs] : [],
     invites: [],
@@ -130,6 +141,8 @@ function federationInvitesReducer(
         loadError: null,
         loadErrorCode: null,
         nowIso: action.nowIso,
+        actorRole: action.actorRole,
+        canManageInvites: action.canManageInvites,
         federation: action.federation,
         clubs: action.clubs,
         invites: action.invites,
@@ -140,6 +153,8 @@ function federationInvitesReducer(
         ...state,
         isHydrated: true,
         isLoading: false,
+        actorRole: null,
+        canManageInvites: false,
         federation: null,
         clubs: [],
         invites: [],
@@ -197,11 +212,13 @@ function federationInvitesReducer(
 export interface UseFederationInvitesOptions {
   federationId: string;
   externalClubs?: readonly OnboardingClub[];
+  onInvitesMutated?: () => void;
 }
 
 export function useFederationInvites({
   federationId,
   externalClubs,
+  onInvitesMutated,
 }: UseFederationInvitesOptions) {
   const isAuthHydrated = useAuthStore((s) => s.isHydrated);
   const accessToken = useAuthStore((s) => s.accessToken);
@@ -245,9 +262,17 @@ export function useFederationInvites({
       const response = await listFederationInvitesClient(federationId);
       if (!isMountedRef.current || reqId !== requestSeqRef.current) return;
 
+      const resolvedActorRole = response.actorRole;
+      const resolvedCanManageInvites =
+        typeof response.canManageInvites === "boolean"
+          ? response.canManageInvites
+          : canManageFederationInvites(resolvedActorRole);
+
       dispatch({
         type: "LOAD_SUCCESS",
         nowIso: response.nowIso,
+        actorRole: resolvedActorRole,
+        canManageInvites: resolvedCanManageInvites,
         federation: {
           federationId: response.federation.id,
           federationName: response.federation.name,
@@ -255,6 +280,7 @@ export function useFederationInvites({
           logo: response.federation.logo,
           patchLabel: response.federation.patchLabel,
           seasonLabel: response.federation.seasonLabel,
+          timezone: response.federation.timezone ?? "America/Sao_Paulo",
           policy: response.federation.policy,
         },
         clubs: response.clubs,
@@ -327,7 +353,10 @@ export function useFederationInvites({
   }, [invitesWithStatus]);
 
   const vacantClubs = useMemo(
-    () => state.clubs.filter((club) => club.managerId === null),
+    () =>
+      state.clubs.filter(
+        (club) => club.managerId === null && club.isOccupied !== true,
+      ),
     [state.clubs],
   );
 
@@ -441,6 +470,7 @@ export function useFederationInvites({
           },
         });
         await fetchInvites();
+        onInvitesMutated?.();
         return { ok: true, invite };
       } catch (error) {
         const parsed = extractOnboardingApiError(
@@ -478,7 +508,7 @@ export function useFederationInvites({
         }
       }
     },
-    [federationId, state.federation, state.clubs, state.invites, state.nowIso, fetchInvites],
+    [federationId, state.federation, state.clubs, state.invites, state.nowIso, fetchInvites, onInvitesMutated],
   );
 
   const handleConfirmRevokeInvite = useCallback(
@@ -503,6 +533,7 @@ export function useFederationInvites({
           },
         });
         await fetchInvites();
+        onInvitesMutated?.();
       } catch (error) {
         if (!isMountedRef.current) return;
         const parsed = extractOnboardingApiError(
@@ -522,7 +553,7 @@ export function useFederationInvites({
         }
       }
     },
-    [federationId, state.invites, fetchInvites],
+    [federationId, state.invites, fetchInvites, onInvitesMutated],
   );
 
   const handleRotateInvite = useCallback(
@@ -546,6 +577,7 @@ export function useFederationInvites({
           },
         });
         await fetchInvites();
+        onInvitesMutated?.();
       } catch (error) {
         if (!isMountedRef.current) return;
         const parsed = extractOnboardingApiError(
@@ -564,7 +596,7 @@ export function useFederationInvites({
         }
       }
     },
-    [federationId, state.invites, fetchInvites],
+    [federationId, state.invites, fetchInvites, onInvitesMutated],
   );
 
   const copyToClipboard = useCallback(
@@ -629,6 +661,8 @@ export function useFederationInvites({
     isMutating: state.isMutating,
     loadError: state.loadError,
     loadErrorCode: state.loadErrorCode,
+    actorRole: state.actorRole,
+    canManageInvites: state.canManageInvites,
     federation: state.federation,
     clubs: state.clubs,
     vacantClubs,

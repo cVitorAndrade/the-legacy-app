@@ -28,6 +28,7 @@ import {
   MARKET_STATUS_LABELS,
   MEMBERSHIP_ROLE_LABELS,
   MEMBERSHIP_STATUS_LABELS,
+  canManageFederationInvites,
   type UserFederationMembership,
 } from "../federations/_shared/user-memberships";
 import type { FederationOnboardingScenario } from "../federations/[federationId]/onboarding/_components/onboarding-mock-data";
@@ -66,6 +67,7 @@ export function FederationHeroBanner({
   const invitesHref = `/app/federations/${fedId}/invites`;
 
   const isStaffOrOrganizer = membership.role !== "member";
+  const canManageInvites = canManageFederationInvites(membership.role);
   const isStaffOnly = membership.status === "staff" && !club;
 
   const marketDotClass =
@@ -285,11 +287,13 @@ export function FederationHeroBanner({
                   <p className="font-heading text-base font-black uppercase tracking-tight text-foreground">
                     {membership.status === "staff"
                       ? "Modo Organização / Staff sem Clube"
-                      : membership.status === "pending_request"
-                        ? "Solicitação de Clube em Análise"
-                        : membership.status === "waitlist"
-                          ? `Fila de Espera — Posição #${membership.waitlistPosition ?? 1}`
-                          : "Nenhum Clube Vinculado Nesta Temporada"}
+                      : membership.status === "spectator"
+                        ? "Modo Espectador (Leitura)"
+                        : membership.status === "pending_request"
+                          ? "Solicitação de Clube em Análise"
+                          : membership.status === "waitlist"
+                            ? `Fila de Espera — Posição #${membership.waitlistPosition ?? 1}`
+                            : "Nenhum Clube Vinculado Nesta Temporada"}
                   </p>
                 </div>
               </div>
@@ -322,7 +326,7 @@ export function FederationHeroBanner({
                   </Link>
                 </Button>
 
-                {isStaffOrOrganizer && (
+                {canManageInvites && (
                   <Button
                     asChild
                     variant="outline"
@@ -335,7 +339,7 @@ export function FederationHeroBanner({
                   </Button>
                 )}
               </>
-            ) : isStaffOnly ? (
+            ) : isStaffOnly && canManageInvites ? (
               <>
                 <Button
                   asChild
@@ -368,11 +372,13 @@ export function FederationHeroBanner({
                 >
                   <Link href={onboardingHref}>
                     <UserCheck className="size-4" aria-hidden="true" />
-                    <span>{nonClubPrimaryCtaLabel}</span>
+                    <span>
+                      {isStaffOnly ? "Lobby de Vínculos" : nonClubPrimaryCtaLabel}
+                    </span>
                   </Link>
                 </Button>
 
-                {isStaffOrOrganizer && (
+                {canManageInvites && (
                   <Button
                     asChild
                     variant="outline"

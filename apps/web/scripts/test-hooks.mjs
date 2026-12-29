@@ -63,25 +63,30 @@ export async function resolve(specifier, context, nextResolve) {
 }
 
 export async function load(url, context, nextLoad) {
-  if (url.startsWith("file:") && url.endsWith(".tsx")) {
-    const filePath = fileURLToPath(url);
-    const source = fs.readFileSync(filePath, "utf8");
-    const transpiled = ts.transpileModule(source, {
-      fileName: filePath,
-      compilerOptions: {
-        jsx: ts.JsxEmit.ReactJSX,
-        module: ts.ModuleKind.ESNext,
-        target: ts.ScriptTarget.ES2022,
-        esModuleInterop: true,
-        sourceMap: false,
-      },
-    });
+  if (url.startsWith("file:")) {
+    const parsedUrl = new URL(url);
+    if (parsedUrl.pathname.endsWith(".tsx")) {
+      parsedUrl.search = "";
+      parsedUrl.hash = "";
+      const filePath = fileURLToPath(parsedUrl);
+      const source = fs.readFileSync(filePath, "utf8");
+      const transpiled = ts.transpileModule(source, {
+        fileName: filePath,
+        compilerOptions: {
+          jsx: ts.JsxEmit.ReactJSX,
+          module: ts.ModuleKind.ESNext,
+          target: ts.ScriptTarget.ES2022,
+          esModuleInterop: true,
+          sourceMap: false,
+        },
+      });
 
-    return {
-      format: "module",
-      shortCircuit: true,
-      source: transpiled.outputText,
-    };
+      return {
+        format: "module",
+        shortCircuit: true,
+        source: transpiled.outputText,
+      };
+    }
   }
 
   return nextLoad(url, context);

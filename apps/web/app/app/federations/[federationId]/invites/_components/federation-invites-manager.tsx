@@ -36,7 +36,6 @@ import {
 } from "@repo/ui/components/ui/dialog";
 import { Input } from "@repo/ui/components/ui/input";
 import { cn } from "@repo/ui/lib/utils";
-import { useActiveFederation } from "../../../../../../components/active-federation-provider";
 import { MEMBERSHIP_ROLE_LABELS } from "../../../_shared/user-memberships";
 import {
   CLUB_ASSIGNMENT_MODE_SHORT_LABELS,
@@ -64,6 +63,7 @@ interface FederationInvitesManagerProps {
   externalClubs?: readonly OnboardingClub[];
   variant?: "standalone" | "embedded";
   onFederationLoaded?: (federation: InvitesFederationHeader) => void;
+  onInvitesMutated?: () => void;
 }
 
 const FILTER_OPTIONS: ReadonlyArray<{ key: InviteFilterKey; label: string }> = [
@@ -88,17 +88,33 @@ const STATUS_BADGE_STYLES: Record<FederationInviteStatus, string> = {
   club_occupied: "border-tertiary/35 bg-tertiary/10 text-tertiary",
 };
 
-function formatAuditTime(iso: string): string {
+function formatAuditTime(
+  iso: string,
+  timeZone = "America/Sao_Paulo",
+): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "—";
-  const parts = new Intl.DateTimeFormat("pt-BR", {
-    day: "2-digit",
-    month: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    timeZone: "America/Sao_Paulo",
-  }).formatToParts(date);
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat("pt-BR", {
+      day: "2-digit",
+      month: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      timeZone,
+    });
+  } catch {
+    formatter = new Intl.DateTimeFormat("pt-BR", {
+      day: "2-digit",
+      month: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      timeZone: "America/Sao_Paulo",
+    });
+  }
+  const parts = formatter.formatToParts(date);
   const day = parts.find((part) => part.type === "day")?.value ?? "00";
   const month = parts.find((part) => part.type === "month")?.value ?? "00";
   const hour = parts.find((part) => part.type === "hour")?.value ?? "00";
@@ -122,19 +138,14 @@ export function FederationInvitesManager({
   externalClubs,
   variant = "standalone",
   onFederationLoaded,
+  onInvitesMutated,
 }: FederationInvitesManagerProps) {
-  const { memberships } = useActiveFederation();
-  const currentMembership = memberships.find(
-    (item) => item.federationId === federationId,
-  );
-  const canManageInvites =
-    currentMembership?.role === "owner" || currentMembership?.role === "admin";
-
   const {
     isHydrated,
     isLoading,
     isMutating,
     loadError,
+    canManageInvites,
     federation,
     clubs,
     vacantClubs,
@@ -163,6 +174,7 @@ export function FederationInvitesManager({
   } = useFederationInvites({
     federationId,
     externalClubs,
+    onInvitesMutated,
   });
 
   useEffect(() => {
@@ -239,7 +251,7 @@ export function FederationInvitesManager({
   const isClubStillVacant = (invite: FederationInvite): boolean => {
     if (invite.kind !== "club_locked" || !invite.targetClubId) return true;
     const club = clubs.find((item) => item.id === invite.targetClubId);
-    return Boolean(club && club.managerId === null);
+    return Boolean(club && club.managerId === null && club.isOccupied !== true);
   };
 
   const copiedAnnouncement = copiedState
@@ -292,7 +304,7 @@ export function FederationInvitesManager({
               </Link>
             </Button>
           )}
-          {canManageInvites ? (
+          {canManageInvites && (
             <Button
               type="button"
               variant="default"
@@ -303,10 +315,6 @@ export function FederationInvitesManager({
               <Plus className="size-4" aria-hidden="true" />
               <span>Novo Convite</span>
             </Button>
-          ) : (
-            <span className="inline-flex h-9 items-center rounded-md border border-secondary/35 bg-secondary/10 px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-secondary">
-              Somente leitura (Comissário)
-            </span>
           )}
         </div>
       </div>
@@ -448,16 +456,18 @@ export function FederationInvitesManager({
                 Ajuste os filtros ou emita um novo convite para compartilhar com
                 técnicos e membros da comissão.
               </p>
-              <Button
-                type="button"
-                variant="default"
-                size="sm"
-                onClick={() => setCreateModalOpen(true)}
-                className="mt-4 h-9 cursor-pointer gap-1.5 bg-primary font-heading text-[11px] font-bold uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
-              >
-                <Plus className="size-3.5" aria-hidden="true" />
-                <span>Criar Convite</span>
-              </Button>
+              {canManageInvites && (
+                <Button
+                  type="button"
+                  variant="default"
+                  size="sm"
+                  onClick={() => setCreateModalOpen(true)}
+                  className="mt-4 h-9 cursor-pointer gap-1.5 bg-primary font-heading text-[11px] font-bold uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+                >
+                  <Plus className="size-3.5" aria-hidden="true" />
+                  <span>Criar Convite</span>
+                </Button>
+              )}
             </div>
           ) : (
             <div className="space-y-3">
@@ -471,7 +481,9 @@ export function FederationInvitesManager({
                   copiedState?.inviteId === invite.id &&
                   copiedState.kind === "link";
                 const isExpanded = Boolean(expandedInviteIds[invite.id]);
-                const canRotate = isClubStillVacant(invite);
+                // Regra: FED-INV-04 (A12-10) — convite revogado não pode ser rotacionado
+                const isRevoked = invite.revokedAtIso !== null;
+                const canRotate = !isRevoked && isClubStillVacant(invite);
 
                 return (
                   <article
@@ -513,7 +525,7 @@ export function FederationInvitesManager({
                         </h3>
                       </div>
 
-                      {canManageInvites && (
+                      {canManageInvites && !isRevoked && (
                         <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                           <Button
                             type="button"
@@ -532,21 +544,19 @@ export function FederationInvitesManager({
                             <span>Rotacionar</span>
                           </Button>
 
-                          {invite.revokedAtIso === null && (
-                            <Button
-                              type="button"
-                              variant="outline"
-                              size="sm"
-                              disabled={isMutating}
-                              onClick={() =>
-                                setPendingRevokeInviteId(invite.id)
-                              }
-                              className="h-8 cursor-pointer gap-1.5 border-tertiary/40 bg-tertiary/10 px-2.5 font-heading text-[10px] font-bold uppercase tracking-wider text-tertiary hover:bg-tertiary/20 hover:text-tertiary disabled:opacity-60"
-                            >
-                              <Ban className="size-3" aria-hidden="true" />
-                              <span>Revogar</span>
-                            </Button>
-                          )}
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={isMutating}
+                            onClick={() =>
+                              setPendingRevokeInviteId(invite.id)
+                            }
+                            className="h-8 cursor-pointer gap-1.5 border-tertiary/40 bg-tertiary/10 px-2.5 font-heading text-[10px] font-bold uppercase tracking-wider text-tertiary hover:bg-tertiary/20 hover:text-tertiary disabled:opacity-60"
+                          >
+                            <Ban className="size-3" aria-hidden="true" />
+                            <span>Revogar</span>
+                          </Button>
                         </div>
                       )}
                     </div>
@@ -716,7 +726,10 @@ export function FederationInvitesManager({
                                 </span>
                                 <span className="font-mono text-[11px] text-muted-foreground">
                                   {MEMBERSHIP_ROLE_LABELS[entry.assignedRole]} •{" "}
-                                  {formatAuditTime(entry.redeemedAtIso)}
+                                  {formatAuditTime(
+                                    entry.redeemedAtIso,
+                                    federation.timezone,
+                                  )}
                                 </span>
                               </li>
                             ))}
@@ -765,7 +778,10 @@ export function FederationInvitesManager({
                         {entry.inviteCode}
                       </span>
                       <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
-                        {formatAuditTime(entry.timestampIso)}
+                        {formatAuditTime(
+                          entry.timestampIso,
+                          federation.timezone,
+                        )}
                       </span>
                     </div>
                     <p className="mt-1 font-sans text-[11px] leading-relaxed text-muted-foreground">

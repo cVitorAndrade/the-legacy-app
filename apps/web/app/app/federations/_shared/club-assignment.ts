@@ -5,10 +5,13 @@ import {
   deriveClubDrawEffectiveSeed,
   deriveNextClubDrawSeed,
   normalizeClubAssignmentPolicy as normalizeClubAssignmentPolicyContract,
-  runDeterministicClubDraw,
   validateClubDrawPots,
   verifyClubDrawFingerprint,
+  type ClubDrawDivisionPotSummary,
   type ClubDrawMode,
+  type ClubDrawPotValidationResult,
+  type ClubDrawPotViolation,
+  type FederationMemberStatus,
   type VerifyClubDrawFingerprintInput,
   type VerifyClubDrawFingerprintResult,
 } from "@repo/contracts";
@@ -23,7 +26,11 @@ export {
   verifyClubDrawFingerprint,
 };
 export type {
+  ClubDrawDivisionPotSummary,
   ClubDrawMode,
+  ClubDrawPotValidationResult,
+  ClubDrawPotViolation,
+  FederationMemberStatus,
   VerifyClubDrawFingerprintInput,
   VerifyClubDrawFingerprintResult,
 };
@@ -158,12 +165,15 @@ export interface OnboardingClub {
   divisionName: string;
   divisionLevel: number;
   budget: number;
+  isBudgetMasked?: boolean;
   currencySymbol: string;
   averageOvr: number | null;
   squadCount: number;
   highlightPlayers: ClubRosterStar[];
   standing: ClubStandingSnapshot | null;
   isEconomyFrozen: boolean;
+  isOccupied?: boolean;
+  isReservedByInvite?: boolean;
   managerId: string | null;
   managerName: string | null;
   managerUsername: string | null;
@@ -201,8 +211,22 @@ export interface ClubDrawParticipant {
   memberId: string;
   memberName: string;
   memberUsername: string;
+  role?: OnboardingMemberRole;
+  memberStatus?: FederationMemberStatus;
   checkedIn: boolean;
   checkedInAtIso: string | null;
+  potDivisionId?: string | null;
+}
+
+export interface OnboardingUnassignedMember {
+  memberId: string;
+  userId: string;
+  memberName: string;
+  memberUsername: string;
+  role: OnboardingMemberRole;
+  status: FederationMemberStatus;
+  waitlistPosition: number | null;
+  joinedAtIso: string;
 }
 
 export interface ClubDrawPair {
@@ -219,15 +243,19 @@ export interface ClubDrawPair {
   potLabel: string;
 }
 
-export interface ClubDrawSimulationResult {
+export interface LockedClubDrawRound {
+  id: string;
+  roundNumber: number;
+  drawMode: ClubDrawMode;
   seed: string;
+  serverNonce: string | null;
+  adminTag: string | null;
   fingerprint: string;
   respectDivisions: boolean;
   pairs: ClubDrawPair[];
   unassignedClubIds: string[];
   unassignedMemberIds: string[];
-  isCompleteForParticipants: boolean;
-  isDryRun: true;
+  executedAtIso: string;
 }
 
 export interface WaitlistEntry {
@@ -242,14 +270,28 @@ export type ClubBindingAuditAction =
   | "self_pick_claimed"
   | "preference_submitted"
   | "preference_cancelled"
+  | "preference_rejected"
   | "admin_assigned"
+  | "club_changed"
   | "club_invite_claimed"
   | "staff_invite_joined"
   | "club_draw_locked"
+  | "club_draw_round_opened"
+  | "club_draw_mode_updated"
+  | "club_draw_participant_updated"
+  | "club_draw_seed_updated"
   | "waitlist_joined"
   | "waitlist_left"
   | "entered_without_club"
-  | "club_released";
+  | "club_change_requested"
+  | "club_change_cancelled"
+  | "club_change_rejected"
+  | "club_released"
+  | "member_joined"
+  | "join_request_submitted"
+  | "join_request_cancelled"
+  | "join_request_approved"
+  | "join_request_rejected";
 
 export interface ClubBindingAuditEntry {
   id: string;
@@ -261,7 +303,10 @@ export interface ClubBindingAuditEntry {
   seed?: string | null;
 }
 
-export type ClubEligibilityReasonCode = "CLUB_OCCUPIED" | "ALREADY_HAS_CLUB";
+export type ClubEligibilityReasonCode =
+  | "CLUB_OCCUPIED"
+  | "ALREADY_HAS_CLUB"
+  | "CLUB_RESERVED_BY_INVITE";
 
 export interface ClubEligibilityResult {
   eligible: boolean;
@@ -269,9 +314,9 @@ export interface ClubEligibilityResult {
   reasonLabel?: string;
 }
 
-// Regra: FED-MEM-12 (ADR 0004) — sem restrição de "novatos" por divisão; qualquer membro elegível pode assumir qualquer clube vago.
+// Regra: FED-MEM-12, FED-INV-01 (ADR 0004, A12-04) — sem restrição de "novatos" por divisão; bloqueia ocupados, reservados por convite direto ou quem já comanda clube.
 export function evaluateClubEligibility(params: {
-  club: Pick<OnboardingClub, "id" | "managerId">;
+  club: Pick<OnboardingClub, "id" | "managerId" | "isOccupied" | "isReservedByInvite">;
   currentMemberClubId: string | null;
 }): ClubEligibilityResult {
   const { club, currentMemberClubId } = params;
@@ -284,7 +329,7 @@ export function evaluateClubEligibility(params: {
     };
   }
 
-  if (club.managerId !== null) {
+  if (club.managerId !== null || club.isOccupied === true) {
     return {
       eligible: false,
       reasonCode: "CLUB_OCCUPIED",
@@ -292,19 +337,39 @@ export function evaluateClubEligibility(params: {
     };
   }
 
+  if (club.isReservedByInvite === true) {
+    return {
+      eligible: false,
+      reasonCode: "CLUB_RESERVED_BY_INVITE",
+      reasonLabel: "Clube reservado por um convite direto ativo.",
+    };
+  }
+
   return { eligible: true };
 }
 
+// Regra: FED-MEM-02 (A12-02) — mascara exclusivamente clubes vagos em self_pick + balanced_auto pre_deploy para não-admins.
 export function shouldMaskClubRoster(params: {
   policy: Pick<ClubAssignmentPolicy, "mode" | "hidePreDrawnRoster">;
   isPreDrawnRoster: boolean;
   isAssignedToCurrentUser: boolean;
   isAdminViewer: boolean;
+  isOccupied?: boolean;
 }): boolean {
-  const { policy, isPreDrawnRoster, isAssignedToCurrentUser, isAdminViewer } =
-    params;
+  const {
+    policy,
+    isPreDrawnRoster,
+    isAssignedToCurrentUser,
+    isAdminViewer,
+    isOccupied = false,
+  } = params;
 
-  if (!isPreDrawnRoster || isAssignedToCurrentUser || isAdminViewer) {
+  if (
+    !isPreDrawnRoster ||
+    isAssignedToCurrentUser ||
+    isAdminViewer ||
+    isOccupied
+  ) {
     return false;
   }
 
@@ -652,36 +717,8 @@ export function assignClubByAdmin(params: {
   };
 }
 
-/**
- * Wrapper temporário sobre o motor canônico em `@repo/contracts` (`A13-10`).
- * Em `4C`, o dry-run pré-lock no cliente é removido, mantendo apenas `verifyClubDrawFingerprint` pós-lock.
- */
-export function simulateClubDraw(params: {
-  clubs: readonly OnboardingClub[];
-  participants: readonly ClubDrawParticipant[];
-  seed: string;
-  respectDivisions: boolean;
-  drawMode?: ClubDrawMode;
-}): ClubDrawSimulationResult {
-  const result = runDeterministicClubDraw({
-    clubs: params.clubs,
-    participants: params.participants,
-    seed: params.seed,
-    drawMode: params.drawMode,
-    respectDivisions: params.respectDivisions,
-  });
-
-  return {
-    seed: result.seed,
-    fingerprint: result.fingerprint,
-    respectDivisions: result.respectDivisions,
-    pairs: result.pairs.map((pair) => ({ ...pair })),
-    unassignedClubIds: [...result.unassignedClubIds],
-    unassignedMemberIds: [...result.unassignedMemberIds],
-    isCompleteForParticipants: result.isCompleteForParticipants,
-    isDryRun: true,
-  };
-}
+// Regra: FED-MEM-05 (A13-01, A13-02, A13-10) — dry-run client-side pré-lock removido.
+// O servidor é a única autoridade de execução do sorteio; o cliente usa apenas `verifyClubDrawFingerprint` pós-lock de `@repo/contracts`.
 
 export function joinWaitlistQueue(
   queue: readonly WaitlistEntry[],

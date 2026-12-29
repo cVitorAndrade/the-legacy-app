@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useId, useState } from "react";
-import Link from "next/link";
 import {
   AlertCircle,
   ArrowDown,
@@ -13,6 +12,7 @@ import {
   Send,
   Shield,
   Sparkles,
+  Ticket,
   Trash2,
   XCircle,
 } from "lucide-react";
@@ -25,6 +25,7 @@ import { Button } from "@repo/ui/components/ui/button";
 import { Checkbox } from "@repo/ui/components/ui/checkbox";
 import { Label } from "@repo/ui/components/ui/label";
 import { cn } from "@repo/ui/lib/utils";
+import { useActiveFederation } from "../../../../../../components/active-federation-provider";
 import { formatCompactCurrencyAmount } from "../../../new/finances/_components/finances-types";
 import {
   MAX_CLUB_PREFERENCES,
@@ -34,6 +35,7 @@ import {
   type ClubPreferenceRequest,
   type OnboardingClub,
   type PreferenceViolation,
+  type WaitlistEntry,
 } from "../../../_shared/club-assignment";
 
 interface PreferenceSelectionPanelProps {
@@ -41,6 +43,7 @@ interface PreferenceSelectionPanelProps {
   clubs: readonly OnboardingClub[];
   policy: ClubAssignmentPolicy;
   pendingRequest: ClubPreferenceRequest | null;
+  currentUserWaitlistEntry?: WaitlistEntry | null;
   isMutating?: boolean;
   onSubmitRequest: (params: {
     preferredClubIds: string[];
@@ -58,10 +61,12 @@ export function PreferenceSelectionPanel({
   clubs,
   policy,
   pendingRequest,
+  currentUserWaitlistEntry = null,
   isMutating = false,
   onSubmitRequest,
   onCancelRequest,
 }: PreferenceSelectionPanelProps) {
+  const { selectFederation } = useActiveFederation();
   const baseId = useId();
   const [preferredClubIds, setPreferredClubIds] = useState<string[]>([]);
   const [anyAvailableClub, setAnyAvailableClub] = useState(
@@ -72,13 +77,21 @@ export function PreferenceSelectionPanel({
     PreferenceViolation[]
   >([]);
 
-  // Remove da bandeja qualquer clube que deixou de ficar vago após recarga do servidor
+  // Remove da bandeja qualquer clube que deixou de ficar vago/elegível após recarga do servidor
   useEffect(() => {
-    const vacantIds = new Set(
-      clubs.filter((c) => c.managerId === null).map((c) => c.id),
+    const eligibleIds = new Set(
+      clubs
+        .filter(
+          (c) =>
+            evaluateClubEligibility({
+              club: c,
+              currentMemberClubId: null,
+            }).eligible,
+        )
+        .map((c) => c.id),
     );
     setPreferredClubIds((current) => {
-      const next = current.filter((id) => vacantIds.has(id));
+      const next = current.filter((id) => eligibleIds.has(id));
       return next.length === current.length ? current : next;
     });
   }, [clubs]);
@@ -156,16 +169,32 @@ export function PreferenceSelectionPanel({
                           </span>
                         )}
                       </div>
-                      <span
-                        className={cn(
-                          "rounded-sm border px-2 py-0.5 font-heading text-[9px] font-bold uppercase tracking-widest",
-                          club?.managerId === null
-                            ? "border-primary/35 bg-primary/10 text-primary"
-                            : "border-destructive/35 bg-destructive/10 text-destructive",
-                        )}
-                      >
-                        {club?.managerId === null ? "Livre" : "Ocupado"}
-                      </span>
+                      {(() => {
+                        const isOccupied =
+                          !club ||
+                          club.managerId !== null ||
+                          club.isOccupied === true;
+                        const isReserved =
+                          !isOccupied && club.isReservedByInvite === true;
+                        return (
+                          <span
+                            className={cn(
+                              "rounded-sm border px-2 py-0.5 font-heading text-[9px] font-bold uppercase tracking-widest",
+                              isReserved
+                                ? "border-quaternary/45 bg-quaternary/12 text-quaternary"
+                                : !isOccupied
+                                  ? "border-primary/35 bg-primary/10 text-primary"
+                                  : "border-destructive/35 bg-destructive/10 text-destructive",
+                            )}
+                          >
+                            {isReserved
+                              ? "Reservado"
+                              : !isOccupied
+                                ? "Livre"
+                                : "Ocupado"}
+                          </span>
+                        );
+                      })()}
                     </li>
                   );
                 })}
@@ -200,14 +229,15 @@ export function PreferenceSelectionPanel({
             </Button>
 
             <Button
-              asChild
+              type="button"
               variant="outline"
               size="sm"
+              onClick={() =>
+                selectFederation(federationId, { navigateTo: "dashboard" })
+              }
               className="h-9 cursor-pointer gap-1.5 border-secondary/45 bg-secondary/10 font-heading text-xs font-bold uppercase tracking-widest text-secondary hover:bg-secondary hover:text-secondary-foreground"
             >
-              <Link href={`/app/federations/${federationId}/market`}>
-                <span>Navegar em Modo Leitura</span>
-              </Link>
+              <span>Abrir Painel da Federação (Leitura)</span>
             </Button>
           </div>
         </div>
@@ -259,10 +289,12 @@ export function PreferenceSelectionPanel({
     }
   };
 
+  const isInWaitlist = currentUserWaitlistEntry !== null;
   const canSubmit =
-    !policy.allowPreferenceList ||
-    anyAvailableClub ||
-    preferredClubIds.length > 0;
+    !isInWaitlist &&
+    (!policy.allowPreferenceList ||
+      anyAvailableClub ||
+      preferredClubIds.length > 0);
 
   return (
     <form
@@ -414,7 +446,7 @@ export function PreferenceSelectionPanel({
               Mensagem para a Comissão (Opcional)
             </Label>
             <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-              {note.trim().length}/{MAX_PREFERENCE_NOTE_LENGTH}
+              {note.length}/{MAX_PREFERENCE_NOTE_LENGTH}
             </span>
           </div>
           <textarea
@@ -442,6 +474,23 @@ export function PreferenceSelectionPanel({
                 <li key={`${violation.code}-${index}`}>{violation.message}</li>
               ))}
             </ul>
+          </div>
+        )}
+
+        {isInWaitlist && (
+          <div
+            role="status"
+            className="flex items-start gap-2 rounded-lg border border-quaternary/45 bg-quaternary/10 p-3 text-xs text-quaternary"
+          >
+            <Clock className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            <p className="font-sans leading-relaxed">
+              Você está atualmente na{" "}
+              <strong className="font-heading uppercase">
+                Fila de Espera FIFO (#{currentUserWaitlistEntry.position})
+              </strong>
+              . Saia da fila no painel lateral caso prefira enviar uma lista de
+              preferências para a comissão.
+            </p>
           </div>
         )}
 
@@ -514,10 +563,12 @@ export function PreferenceSelectionPanel({
                     </p>
                     <p className="font-sans text-[11px] text-muted-foreground tabular-nums">
                       {club.divisionName} •{" "}
-                      {formatCompactCurrencyAmount(
-                        club.budget,
-                        club.currencySymbol,
-                      )}
+                      {club.isBudgetMasked
+                        ? "Caixa oculto"
+                        : formatCompactCurrencyAmount(
+                            club.budget,
+                            club.currencySymbol,
+                          )}
                     </p>
                   </div>
                 </div>
@@ -529,10 +580,21 @@ export function PreferenceSelectionPanel({
                   </span>
                 ) : !eligibility.eligible ? (
                   <span className="inline-flex shrink-0 items-center gap-1 rounded-sm border border-border bg-muted/60 px-2 py-0.5 font-heading text-[9px] font-bold uppercase tracking-widest text-muted-foreground">
-                    <Lock className="size-3" aria-hidden="true" />
-                    <span>
-                      {club.managerId !== null ? "Ocupado" : "Indisponível"}
-                    </span>
+                    {eligibility.reasonCode === "CLUB_RESERVED_BY_INVITE" ? (
+                      <>
+                        <Ticket className="size-3 text-quaternary" aria-hidden="true" />
+                        <span className="text-quaternary">Reservado</span>
+                      </>
+                    ) : (
+                      <>
+                        <Lock className="size-3" aria-hidden="true" />
+                        <span>
+                          {club.managerId !== null || club.isOccupied
+                            ? "Ocupado"
+                            : "Indisponível"}
+                        </span>
+                      </>
+                    )}
                   </span>
                 ) : (
                   <span className="inline-flex shrink-0 items-center gap-1 rounded-sm border border-border/70 bg-card px-2 py-0.5 font-heading text-[9px] font-bold uppercase tracking-widest text-muted-foreground">

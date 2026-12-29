@@ -8,6 +8,7 @@ import type { FederationOnboardingScenario } from "../[federationId]/onboarding/
 export type UserFederationMembershipStatus =
   | "bound"
   | "staff"
+  | "spectator"
   | "pending_request"
   | "waitlist"
   | "unassigned";
@@ -17,6 +18,45 @@ export type UserFederationRole =
   | "admin"
   | "commissioner"
   | "member";
+
+const ROLE_PRIORITY: Record<UserFederationRole, number> = {
+  member: 0,
+  commissioner: 1,
+  admin: 2,
+  owner: 3,
+};
+
+/**
+ * Regra: FED-INV-03, T05-04 (A12-01) — Central de Convites exclusiva de `owner` e `admin`.
+ * Fonte única na UI para exibir links, CTAs e preservar subrota `/invites`.
+ */
+export function canManageFederationInvites(
+  role: UserFederationRole | null | undefined,
+): boolean {
+  return role === "owner" || role === "admin";
+}
+
+/**
+ * Regra: FED-MEM-09 — Identifica papéis administrativos/staff que podem operar sem clube
+ * mesmo quando `allowSpectatorOrAdminWithoutClub = false`.
+ */
+export function isFederationStaffRole(
+  role: UserFederationRole | null | undefined,
+): boolean {
+  return role === "owner" || role === "admin" || role === "commissioner";
+}
+
+/**
+ * Regra: FED-INV-05 (A12-05) — Verifica se o membro já possui papel igual ou superior
+ * ao concedido por um convite de staff (evitando tentativa de resgate sem efeito).
+ */
+export function hasEqualOrHigherStaffRole(
+  currentRole: UserFederationRole | null | undefined,
+  targetRole: UserFederationRole,
+): boolean {
+  if (!currentRole) return false;
+  return ROLE_PRIORITY[currentRole] >= ROLE_PRIORITY[targetRole];
+}
 
 export type FederationMarketWindowStatus = "open" | "closing_soon" | "closed";
 
@@ -68,6 +108,7 @@ export const MEMBERSHIP_STATUS_LABELS: Record<
 > = {
   bound: "Clube Ativo",
   staff: "Staff / Gestão",
+  spectator: "Espectador (Leitura)",
   pending_request: "Aguardando Aprovação",
   waitlist: "Fila de Espera",
   unassigned: "Sem Clube",
@@ -130,6 +171,7 @@ export function resolveTargetHrefForSwitch(
   federationId: string,
   currentPathname: string,
   mode: FederationSwitchNavigationMode,
+  options?: { targetRole?: UserFederationRole | null },
 ): string | null {
   if (mode === "none") return null;
   if (mode === "dashboard") {
@@ -179,6 +221,13 @@ export function resolveTargetHrefForSwitch(
     return `/app/federations/${federationId}/onboarding`;
   }
   if (/^\/app\/federations\/[^/]+\/invites(?:\/|$)/.test(cleanPath)) {
+    // Regra: FED-INV-03, T05-04 — não preserva `/invites` se o usuário não for owner/admin no destino
+    if (
+      options?.targetRole !== undefined &&
+      !canManageFederationInvites(options.targetRole)
+    ) {
+      return "/app";
+    }
     return `/app/federations/${federationId}/invites`;
   }
 

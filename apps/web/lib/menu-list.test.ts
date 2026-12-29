@@ -82,14 +82,44 @@ describe("getMenuList", () => {
     assert.equal(trainingActive.isActive, true);
   });
 
-  it("includes Invites entry for organizer/staff roles and omits club nav without active membership", () => {
+  it("FED-INV-03 / T05-04: exibe Convites apenas para owner e admin, ocultando de commissioner e member", () => {
     const owner = createMembership({ role: "owner" });
     const withOwner = getMenuList("/app/federations/5/invites", owner, 1);
-    const invitesItem = withOwner.navClub.find(
+    const ownerInvitesItem = withOwner.navClub.find(
       (item) => item.url === "/app/federations/5/invites",
     );
-    assert.ok(invitesItem);
-    assert.equal(invitesItem.isActive, true);
+    assert.ok(ownerInvitesItem);
+    assert.equal(ownerInvitesItem.isActive, true);
+
+    const admin = createMembership({ role: "admin" });
+    const withAdmin = getMenuList("/app/federations/5/invites", admin, 1);
+    assert.ok(
+      withAdmin.navClub.some(
+        (item) => item.url === "/app/federations/5/invites",
+      ),
+    );
+
+    const commissioner = createMembership({ role: "commissioner" });
+    const withCommissioner = getMenuList(
+      "/app/federations/5/onboarding",
+      commissioner,
+      1,
+    );
+    assert.equal(
+      withCommissioner.navClub.some(
+        (item) => item.url === "/app/federations/5/invites",
+      ),
+      false,
+    );
+
+    const member = createMembership({ role: "member" });
+    const withMember = getMenuList("/app/federations/5/onboarding", member, 1);
+    assert.equal(
+      withMember.navClub.some(
+        (item) => item.url === "/app/federations/5/invites",
+      ),
+      false,
+    );
 
     const withoutMembership = getMenuList("/app/federations", null, 0);
     assert.equal(withoutMembership.navClub.length, 0);
