@@ -1,11 +1,16 @@
 import {
+  CURRENCY_SYMBOL_MAX_LENGTH,
   DEFAULT_FEDERATION_TIMEZONE,
   MAX_CLUBS,
   MAX_CLUBS_PER_LEAGUE,
+  MAX_MARKET_PURCHASE_TAX_PERCENT,
+  MAX_MONETARY_ENTRY_AMOUNT_NUMBER,
   MAX_OVR,
+  MAX_PLAYER_RELEASE_REFUND_PERCENT,
   MAX_POINTS_VALUE,
   MAX_QUALIFICATION_RULES_PER_CUP,
   MAX_ROUND_DURATION_DAYS,
+  MAX_SALARY_CAP_POINTS_DEDUCTION,
   MAX_SQUAD_SIZE,
   MIN_CLUBS,
   MIN_CLUBS_PER_LEAGUE,
@@ -923,29 +928,274 @@ export function writeStep2CompetitionsStorage(
 export { WEEKDAYS };
 
 // =============================================================================
-// Passo 03 — Orçamento & Premiações (schema canônico compartilhado — T05-06)
+// Passo 03 — Orçamento & Premiações (schema canônico compartilhado — T05-06, A08-15)
 // =============================================================================
+
+const STEP3_DEFAULT_INDIVIDUAL_PRIZE_AMOUNTS = {
+  topScorer: 3_000_000,
+  bestGoalkeeper: 2_500_000,
+  fairPlay: 2_000_000,
+  topAssister: 2_500_000,
+  mostMotms: 2_000_000,
+  highestAvgRating: 2_000_000,
+} as const;
+
+const step3MonetaryAmountSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(MAX_MONETARY_ENTRY_AMOUNT_NUMBER);
+
+const step3OvrSalaryTierSchema = z.object({
+  id: z.string().min(1),
+  minOverall: z.number().int().min(MIN_OVR).max(MAX_OVR),
+  maxOverall: z.number().int().min(MIN_OVR).max(MAX_OVR),
+  salaryPerRound: step3MonetaryAmountSchema,
+});
+
+const step3OvrReferenceTierSchema = z.object({
+  id: z.string().min(1),
+  minOverall: z.number().int().min(MIN_OVR).max(MAX_OVR),
+  maxOverall: z.number().int().min(MIN_OVR).max(MAX_OVR),
+  referenceValue: step3MonetaryAmountSchema,
+});
+
+const step3PositionPrizeTierSchema = z.object({
+  id: z.string().min(1),
+  positionFrom: z.number().int(),
+  positionTo: z.number().int(),
+  amount: step3MonetaryAmountSchema,
+});
 
 export const step3MatchBonusOverrideSchema = z.object({
   mode: z.enum(["inherit", "custom", "disabled"]),
   winBonusEnabled: z.boolean(),
-  winBonusAmount: z.number().int().min(0),
+  winBonusAmount: step3MonetaryAmountSchema,
   drawBonusEnabled: z.boolean(),
-  drawBonusAmount: z.number().int().min(0),
+  drawBonusAmount: step3MonetaryAmountSchema,
   goalScoredBonusEnabled: z.boolean(),
-  goalScoredBonusAmount: z.number().int().min(0),
+  goalScoredBonusAmount: step3MonetaryAmountSchema,
   cleanSheetBonusEnabled: z.boolean(),
-  cleanSheetBonusAmount: z.number().int().min(0),
+  cleanSheetBonusAmount: step3MonetaryAmountSchema,
   lossPenaltyEnabled: z.boolean(),
-  lossPenaltyAmount: z.number().int().min(0),
+  lossPenaltyAmount: step3MonetaryAmountSchema,
+});
+
+export const step3IndividualPrizeOverrideSchema = z.object({
+  mode: z.enum(["inherit", "custom", "disabled"]),
+  topScorerPrizeEnabled: z.boolean().default(false),
+  topScorerPrizeAmount: step3MonetaryAmountSchema.default(
+    STEP3_DEFAULT_INDIVIDUAL_PRIZE_AMOUNTS.topScorer,
+  ),
+  bestGoalkeeperPrizeEnabled: z.boolean().default(false),
+  bestGoalkeeperPrizeAmount: step3MonetaryAmountSchema.default(
+    STEP3_DEFAULT_INDIVIDUAL_PRIZE_AMOUNTS.bestGoalkeeper,
+  ),
+  fairPlayPrizeEnabled: z.boolean().default(false),
+  fairPlayPrizeAmount: step3MonetaryAmountSchema.default(
+    STEP3_DEFAULT_INDIVIDUAL_PRIZE_AMOUNTS.fairPlay,
+  ),
+  topAssisterPrizeEnabled: z.boolean().default(false),
+  topAssisterPrizeAmount: step3MonetaryAmountSchema.default(
+    STEP3_DEFAULT_INDIVIDUAL_PRIZE_AMOUNTS.topAssister,
+  ),
+  mostMotmsPrizeEnabled: z.boolean().default(false),
+  mostMotmsPrizeAmount: step3MonetaryAmountSchema.default(
+    STEP3_DEFAULT_INDIVIDUAL_PRIZE_AMOUNTS.mostMotms,
+  ),
+  highestAvgRatingPrizeEnabled: z.boolean().default(false),
+  highestAvgRatingPrizeAmount: step3MonetaryAmountSchema.default(
+    STEP3_DEFAULT_INDIVIDUAL_PRIZE_AMOUNTS.highestAvgRating,
+  ),
 });
 
 export const step3CupPrizeSchema = z.object({
   enabled: z.boolean(),
-  championAmount: z.number().int().min(0),
-  runnerUpAmount: z.number().int().min(0).nullable(),
-  semifinalistAmount: z.number().int().min(0).nullable(),
+  championAmount: step3MonetaryAmountSchema,
+  runnerUpAmount: step3MonetaryAmountSchema
+    .nullish()
+    .transform((value) => value ?? null),
+  semifinalistAmount: step3MonetaryAmountSchema
+    .nullish()
+    .transform((value) => value ?? null),
 });
+
+const step3RawFinancesConfigSchema = z.object({
+  budgetMode: z
+    .enum(["platform_default", "single_value", "by_division", "by_club"])
+    .optional(),
+  singleBudget: step3MonetaryAmountSchema.optional(),
+  divisionBudgets: z.record(z.string(), step3MonetaryAmountSchema).optional(),
+  clubBudgets: z.record(z.string(), step3MonetaryAmountSchema).optional(),
+  currencyPreset: z
+    .enum(["EUR", "BRL", "USD", "GBP", "LC", "CUSTOM"])
+    .optional(),
+  currencySymbol: z.string().max(CURRENCY_SYMBOL_MAX_LENGTH).optional(),
+  seasonRolloverMode: z
+    .enum(["accumulate", "reset"])
+    .transform((): "accumulate" => "accumulate")
+    .optional(),
+  seasonInjection: step3MonetaryAmountSchema.nullable().optional(),
+  balanceCap: step3MonetaryAmountSchema.nullable().optional(),
+  divisionMovementAdjustmentEnabled: z.boolean().optional(),
+  promotionBonus: step3MonetaryAmountSchema.optional(),
+  relegationPenalty: step3MonetaryAmountSchema.optional(),
+  reserveBalanceOnBid: z.boolean().optional(),
+  negativeBalanceMode: z.enum(["block", "allow_up_to_limit"]).optional(),
+  negativeBalanceLimit: step3MonetaryAmountSchema.optional(),
+  salariesEnabled: z.boolean().optional(),
+  ovrSalaryTiers: z.array(step3OvrSalaryTierSchema).max(MAX_OVR).optional(),
+  salaryBillingCycle: z
+    .enum(["per_closed_round", "season_upfront"])
+    .transform((): "per_closed_round" => "per_closed_round")
+    .optional(),
+  loanSalaryPayer: z.enum(["receiving_club", "origin_club"]).optional(),
+  salaryCapEnabled: z.boolean().optional(),
+  salaryCapAmount: step3MonetaryAmountSchema.optional(),
+  salaryCapExceedAction: z
+    .enum(["block_signings", "fine", "points_deduction"])
+    .optional(),
+  salaryCapFineAmount: step3MonetaryAmountSchema.optional(),
+  salaryCapPointsDeduction: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_SALARY_CAP_POINTS_DEDUCTION)
+    .optional(),
+  winBonusEnabled: z.boolean().optional(),
+  winBonusAmount: step3MonetaryAmountSchema.optional(),
+  drawBonusEnabled: z.boolean().optional(),
+  drawBonusAmount: step3MonetaryAmountSchema.optional(),
+  goalScoredBonusEnabled: z.boolean().optional(),
+  goalScoredBonusAmount: step3MonetaryAmountSchema.optional(),
+  cleanSheetBonusEnabled: z.boolean().optional(),
+  cleanSheetBonusAmount: step3MonetaryAmountSchema.optional(),
+  lossPenaltyEnabled: z.boolean().optional(),
+  lossPenaltyAmount: step3MonetaryAmountSchema.optional(),
+  matchBonusAppliesTo: z
+    .object({
+      leagues: z.boolean(),
+      cups: z.boolean(),
+    })
+    .optional(),
+  matchBonusOverridesByCompetition: z
+    .record(z.string(), step3MatchBonusOverrideSchema)
+    .optional(),
+  positionPrizesEnabled: z.boolean().optional(),
+  positionPrizesByDivision: z
+    .record(
+      z.string(),
+      z.array(step3PositionPrizeTierSchema).max(MAX_CLUBS_PER_LEAGUE),
+    )
+    .optional(),
+  cupPrizesEnabled: z.boolean().optional(),
+  cupPrizesByCup: z.record(z.string(), step3CupPrizeSchema).optional(),
+  topScorerPrizeEnabled: z.boolean().optional(),
+  topScorerPrizeAmount: step3MonetaryAmountSchema.optional(),
+  bestGoalkeeperPrizeEnabled: z.boolean().optional(),
+  bestGoalkeeperPrizeAmount: step3MonetaryAmountSchema.optional(),
+  fairPlayPrizeEnabled: z.boolean().optional(),
+  fairPlayPrizeAmount: step3MonetaryAmountSchema.optional(),
+  topAssisterPrizeEnabled: z.boolean().optional(),
+  topAssisterPrizeAmount: step3MonetaryAmountSchema.optional(),
+  mostMotmsPrizeEnabled: z.boolean().optional(),
+  mostMotmsPrizeAmount: step3MonetaryAmountSchema.optional(),
+  // Campos legados migrados automaticamente para os nomes canônicos de DeployFinancesDto
+  assistLeaderPrizeEnabled: z.boolean().optional(),
+  assistLeaderPrizeAmount: step3MonetaryAmountSchema.optional(),
+  motmLeaderPrizeEnabled: z.boolean().optional(),
+  motmLeaderPrizeAmount: step3MonetaryAmountSchema.optional(),
+  highestAvgRatingPrizeEnabled: z.boolean().optional(),
+  highestAvgRatingPrizeAmount: step3MonetaryAmountSchema.optional(),
+  individualPrizeOverridesByCompetition: z
+    .record(z.string(), step3IndividualPrizeOverrideSchema)
+    .optional(),
+  prizePayoutTiming: z
+    .enum(["on_competition_end", "on_season_close"])
+    .optional(),
+  balanceVisibility: z.enum(["public", "club_and_admins"]).optional(),
+  manualAdminAdjustmentEnabled: z.boolean().optional(),
+  marketPurchaseTaxEnabled: z.boolean().optional(),
+  marketPurchaseTaxPercent: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_MARKET_PURCHASE_TAX_PERCENT)
+    .optional(),
+  /** Campo legado aceito na leitura e migrado para `marketPurchaseTaxPercent` (`ADR 0008`). */
+  marketPurchaseTaxPct: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_MARKET_PURCHASE_TAX_PERCENT)
+    .optional(),
+  playerReleaseRefundMode: z.enum(["none", "percentage"]).optional(),
+  playerReleaseRefundPercent: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_PLAYER_RELEASE_REFUND_PERCENT)
+    .optional(),
+  /** Campo legado aceito na leitura e migrado para `playerReleaseRefundPercent` (`ADR 0008`). */
+  playerReleaseRefundPct: z
+    .number()
+    .int()
+    .min(0)
+    .max(MAX_PLAYER_RELEASE_REFUND_PERCENT)
+    .optional(),
+  ovrReferenceValueEnabled: z.boolean().optional(),
+  ovrReferenceValueTiers: z
+    .array(step3OvrReferenceTierSchema)
+    .max(MAX_OVR)
+    .optional(),
+  fixedRoundRevenueEnabled: z.boolean().optional(),
+  fixedRoundRevenueAmount: step3MonetaryAmountSchema.optional(),
+  negativeBalanceRoundFineEnabled: z.boolean().optional(),
+  negativeBalanceRoundFineAmount: step3MonetaryAmountSchema.optional(),
+});
+
+export const step3FinancesConfigSchema = step3RawFinancesConfigSchema.transform(
+  (raw) => {
+    const {
+      marketPurchaseTaxPct,
+      playerReleaseRefundPct,
+      assistLeaderPrizeEnabled,
+      assistLeaderPrizeAmount,
+      motmLeaderPrizeEnabled,
+      motmLeaderPrizeAmount,
+      ...rest
+    } = raw;
+
+    return {
+      ...rest,
+      ...(rest.salariesEnabled === false ? { salaryCapEnabled: false } : {}),
+      ...(rest.topAssisterPrizeEnabled === undefined &&
+      assistLeaderPrizeEnabled !== undefined
+        ? { topAssisterPrizeEnabled: assistLeaderPrizeEnabled }
+        : {}),
+      ...(rest.topAssisterPrizeAmount === undefined &&
+      assistLeaderPrizeAmount !== undefined
+        ? { topAssisterPrizeAmount: assistLeaderPrizeAmount }
+        : {}),
+      ...(rest.mostMotmsPrizeEnabled === undefined &&
+      motmLeaderPrizeEnabled !== undefined
+        ? { mostMotmsPrizeEnabled: motmLeaderPrizeEnabled }
+        : {}),
+      ...(rest.mostMotmsPrizeAmount === undefined &&
+      motmLeaderPrizeAmount !== undefined
+        ? { mostMotmsPrizeAmount: motmLeaderPrizeAmount }
+        : {}),
+      ...(rest.marketPurchaseTaxPercent === undefined &&
+      marketPurchaseTaxPct !== undefined
+        ? { marketPurchaseTaxPercent: marketPurchaseTaxPct }
+        : {}),
+      ...(rest.playerReleaseRefundPercent === undefined &&
+      playerReleaseRefundPct !== undefined
+        ? { playerReleaseRefundPercent: playerReleaseRefundPct }
+        : {}),
+    };
+  },
+);
 
 export const step3FinancesStorageSchema = z.object({
   schemaVersion: z
@@ -953,131 +1203,288 @@ export const step3FinancesStorageSchema = z.object({
     .int()
     .min(1)
     .default(WIZARD_STORAGE_SCHEMA_VERSION),
-  config: z
-    .object({
-      budgetMode: z
-        .enum(["platform_default", "single_value", "by_division", "by_club"])
-        .optional(),
-      singleBudget: z.number().int().min(0).optional(),
-      divisionBudgets: z.record(z.string(), z.number().int().min(0)).optional(),
-      clubBudgets: z.record(z.string(), z.number().int().min(0)).optional(),
-      currencyPreset: z
-        .enum(["EUR", "BRL", "USD", "GBP", "LC", "CUSTOM"])
-        .optional(),
-      currencySymbol: z.string().max(10).optional(),
-      seasonRolloverMode: z
-        .enum(["accumulate", "reset"])
-        .transform((): "accumulate" => "accumulate")
-        .optional(),
-      seasonInjection: z.number().int().min(0).nullable().optional(),
-      balanceCap: z.number().int().min(0).nullable().optional(),
-      divisionMovementAdjustmentEnabled: z.boolean().optional(),
-      promotionBonus: z.number().int().min(0).optional(),
-      relegationPenalty: z.number().int().min(0).optional(),
-      reserveBalanceOnBid: z.boolean().optional(),
-      negativeBalanceMode: z.enum(["block", "allow_up_to_limit"]).optional(),
-      negativeBalanceLimit: z.number().int().min(0).optional(),
-      salariesEnabled: z.boolean().optional(),
-      ovrSalaryTiers: z
-        .array(
-          z.object({
-            id: z.string().min(1),
-            minOverall: z.number().int().min(MIN_OVR).max(MAX_OVR),
-            maxOverall: z.number().int().min(MIN_OVR).max(MAX_OVR),
-            salaryPerRound: z.number().int().min(0),
-          }),
-        )
-        .optional(),
-      salaryBillingCycle: z
-        .enum(["per_closed_round", "season_upfront"])
-        .transform((): "per_closed_round" => "per_closed_round")
-        .optional(),
-      loanSalaryPayer: z.enum(["receiving_club", "origin_club"]).optional(),
-      salaryCapEnabled: z.boolean().optional(),
-      salaryCapAmount: z.number().int().min(0).optional(),
-      salaryCapExceedAction: z
-        .enum(["block_signings", "fine", "points_deduction"])
-        .optional(),
-      salaryCapFineAmount: z.number().int().min(0).optional(),
-      salaryCapPointsDeduction: z.number().int().min(1).max(30).optional(),
-      winBonusEnabled: z.boolean().optional(),
-      winBonusAmount: z.number().int().min(0).optional(),
-      drawBonusEnabled: z.boolean().optional(),
-      drawBonusAmount: z.number().int().min(0).optional(),
-      goalScoredBonusEnabled: z.boolean().optional(),
-      goalScoredBonusAmount: z.number().int().min(0).optional(),
-      cleanSheetBonusEnabled: z.boolean().optional(),
-      cleanSheetBonusAmount: z.number().int().min(0).optional(),
-      lossPenaltyEnabled: z.boolean().optional(),
-      lossPenaltyAmount: z.number().int().min(0).optional(),
-      matchBonusAppliesTo: z
-        .object({
-          leagues: z.boolean(),
-          cups: z.boolean(),
-        })
-        .optional(),
-      matchBonusOverridesByCompetition: z
-        .record(z.string(), step3MatchBonusOverrideSchema)
-        .optional(),
-      positionPrizesEnabled: z.boolean().optional(),
-      positionPrizesByDivision: z
-        .record(
-          z.string(),
-          z.array(
-            z.object({
-              id: z.string().min(1),
-              positionFrom: z.number().int(),
-              positionTo: z.number().int(),
-              amount: z.number().int().min(0),
-            }),
-          ),
-        )
-        .optional(),
-      cupPrizesEnabled: z.boolean().optional(),
-      cupPrizesByCup: z.record(z.string(), step3CupPrizeSchema).optional(),
-      topScorerPrizeEnabled: z.boolean().optional(),
-      topScorerPrizeAmount: z.number().int().min(0).optional(),
-      bestGoalkeeperPrizeEnabled: z.boolean().optional(),
-      bestGoalkeeperPrizeAmount: z.number().int().min(0).optional(),
-      fairPlayPrizeEnabled: z.boolean().optional(),
-      fairPlayPrizeAmount: z.number().int().min(0).optional(),
-      assistLeaderPrizeEnabled: z.boolean().optional(),
-      assistLeaderPrizeAmount: z.number().int().min(0).optional(),
-      motmLeaderPrizeEnabled: z.boolean().optional(),
-      motmLeaderPrizeAmount: z.number().int().min(0).optional(),
-      highestAvgRatingPrizeEnabled: z.boolean().optional(),
-      highestAvgRatingPrizeAmount: z.number().int().min(0).optional(),
-      prizePayoutTiming: z
-        .enum(["on_competition_end", "on_season_close"])
-        .optional(),
-      balanceVisibility: z.enum(["public", "club_and_admins"]).optional(),
-      manualAdminAdjustmentEnabled: z.boolean().optional(),
-      marketPurchaseTaxEnabled: z.boolean().optional(),
-      marketPurchaseTaxPct: z.number().int().min(0).max(50).optional(),
-      playerReleaseRefundMode: z.enum(["none", "percentage"]).optional(),
-      playerReleaseRefundPct: z.number().int().min(0).max(100).optional(),
-      ovrReferenceValueEnabled: z.boolean().optional(),
-      ovrReferenceValueTiers: z
-        .array(
-          z.object({
-            id: z.string().min(1),
-            minOverall: z.number().int().min(MIN_OVR).max(MAX_OVR),
-            maxOverall: z.number().int().min(MIN_OVR).max(MAX_OVR),
-            referenceValue: z.number().int().min(0),
-          }),
-        )
-        .optional(),
-      fixedRoundRevenueEnabled: z.boolean().optional(),
-      fixedRoundRevenueAmount: z.number().int().min(0).optional(),
-      negativeBalanceRoundFineEnabled: z.boolean().optional(),
-      negativeBalanceRoundFineAmount: z.number().int().min(0).optional(),
-    })
-    .optional(),
+  config: step3FinancesConfigSchema,
 });
+
+export type Step3FinancesConfigStoragePayload = z.output<
+  typeof step3FinancesConfigSchema
+>;
 
 export type Step3FinancesStoragePayload = z.output<
   typeof step3FinancesStorageSchema
 >;
+
+function recoverValidArrayItems<T>(
+  rawValue: unknown,
+  itemSchema: z.ZodType<T>,
+  maxLength: number,
+): T[] | undefined {
+  if (!Array.isArray(rawValue)) return undefined;
+  const recovered: T[] = [];
+  for (const item of rawValue) {
+    if (recovered.length >= maxLength) break;
+    const parsed = itemSchema.safeParse(item);
+    if (parsed.success) {
+      recovered.push(parsed.data);
+    }
+  }
+  return recovered.length > 0 ? recovered : undefined;
+}
+
+function recoverValidRecordEntries<T>(
+  rawValue: unknown,
+  valueSchema: z.ZodType<T>,
+): Record<string, T> | undefined {
+  if (typeof rawValue !== "object" || rawValue === null || Array.isArray(rawValue)) {
+    return undefined;
+  }
+  const recovered: Record<string, T> = {};
+  let count = 0;
+  for (const [entryKey, entryVal] of Object.entries(
+    rawValue as Record<string, unknown>,
+  )) {
+    const parsed = valueSchema.safeParse(entryVal);
+    if (parsed.success) {
+      recovered[entryKey] = parsed.data;
+      count += 1;
+    }
+  }
+  return count > 0 ? recovered : undefined;
+}
+
+function recoverPositionPrizesByDivision(
+  rawValue: unknown,
+): Record<string, z.output<typeof step3PositionPrizeTierSchema>[]> | undefined {
+  if (typeof rawValue !== "object" || rawValue === null || Array.isArray(rawValue)) {
+    return undefined;
+  }
+  const recovered: Record<
+    string,
+    z.output<typeof step3PositionPrizeTierSchema>[]
+  > = {};
+  let count = 0;
+  for (const [divId, rawRows] of Object.entries(
+    rawValue as Record<string, unknown>,
+  )) {
+    if (!Array.isArray(rawRows)) continue;
+    const rows = recoverValidArrayItems(
+      rawRows,
+      step3PositionPrizeTierSchema,
+      MAX_CLUBS_PER_LEAGUE,
+    );
+    if (rows) {
+      recovered[divId] = rows;
+      count += 1;
+    } else if (rawRows.length === 0) {
+      recovered[divId] = [];
+      count += 1;
+    }
+  }
+  return count > 0 ? recovered : undefined;
+}
+
+export function parseStep3FinancesStorage(
+  raw: unknown,
+): Step3FinancesStoragePayload | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+
+  const direct = step3FinancesStorageSchema.safeParse(raw);
+  if (direct.success && Object.keys(direct.data.config).length > 0) {
+    return direct.data;
+  }
+
+  // Fallback resiliente: se o payload vier plano (sem `{ config }`) ou com 1+ subcampos
+  // legados/corrompidos, recupera os demais subcampos e itens válidos (`T05-06`).
+  const rootRecord = raw as Record<string, unknown>;
+  const rawConfig =
+    typeof rootRecord.config === "object" &&
+    rootRecord.config !== null &&
+    !Array.isArray(rootRecord.config)
+      ? (rootRecord.config as Record<string, unknown>)
+      : rootRecord;
+
+  const shape = step3RawFinancesConfigSchema.shape;
+  const recoveredRaw: Record<string, unknown> = {};
+  let hasAnyValidField = false;
+
+  for (const key of Object.keys(shape) as Array<keyof typeof shape>) {
+    if (!(key in rawConfig)) continue;
+    const rawValue = rawConfig[key];
+    const fieldResult = shape[key].safeParse(rawValue);
+    if (fieldResult.success && fieldResult.data !== undefined) {
+      recoveredRaw[key] = fieldResult.data;
+      hasAnyValidField = true;
+      continue;
+    }
+
+    // Recuperação item-a-item para coleções/mapas parcialmente corrompidos
+    let partial: unknown;
+    switch (key) {
+      case "ovrSalaryTiers":
+        partial = recoverValidArrayItems(
+          rawValue,
+          step3OvrSalaryTierSchema,
+          MAX_OVR,
+        );
+        break;
+      case "ovrReferenceValueTiers":
+        partial = recoverValidArrayItems(
+          rawValue,
+          step3OvrReferenceTierSchema,
+          MAX_OVR,
+        );
+        break;
+      case "divisionBudgets":
+      case "clubBudgets":
+        partial = recoverValidRecordEntries(rawValue, step3MonetaryAmountSchema);
+        break;
+      case "positionPrizesByDivision":
+        partial = recoverPositionPrizesByDivision(rawValue);
+        break;
+      case "cupPrizesByCup":
+        partial = recoverValidRecordEntries(rawValue, step3CupPrizeSchema);
+        break;
+      case "matchBonusOverridesByCompetition":
+        partial = recoverValidRecordEntries(
+          rawValue,
+          step3MatchBonusOverrideSchema,
+        );
+        break;
+      case "individualPrizeOverridesByCompetition":
+        partial = recoverValidRecordEntries(
+          rawValue,
+          step3IndividualPrizeOverrideSchema,
+        );
+        break;
+      default:
+        break;
+    }
+
+    if (partial !== undefined) {
+      recoveredRaw[key] = partial;
+      hasAnyValidField = true;
+    }
+  }
+
+  if (!hasAnyValidField) {
+    return null;
+  }
+
+  const normalized = step3FinancesConfigSchema.safeParse(recoveredRaw);
+  if (!normalized.success || Object.keys(normalized.data).length === 0) {
+    return null;
+  }
+
+  return {
+    schemaVersion: WIZARD_STORAGE_SCHEMA_VERSION,
+    config: normalized.data,
+  };
+}
+
+export function sanitizeStep3FinancesForStorage(
+  config: Step3FinancesConfigStoragePayload,
+  schemaVersion = WIZARD_STORAGE_SCHEMA_VERSION,
+): Step3FinancesStoragePayload {
+  const cupPrizesActive = config.cupPrizesEnabled !== false;
+  const sanitized: Step3FinancesConfigStoragePayload = {
+    ...config,
+    seasonRolloverMode: "accumulate",
+    salaryBillingCycle: "per_closed_round",
+    salaryCapEnabled:
+      config.salariesEnabled === false ? false : config.salaryCapEnabled,
+    divisionBudgets: config.divisionBudgets
+      ? { ...config.divisionBudgets }
+      : undefined,
+    clubBudgets: config.clubBudgets ? { ...config.clubBudgets } : undefined,
+    ovrSalaryTiers: config.ovrSalaryTiers?.map((tier) => ({ ...tier })),
+    matchBonusAppliesTo: config.matchBonusAppliesTo
+      ? { ...config.matchBonusAppliesTo }
+      : undefined,
+    matchBonusOverridesByCompetition: config.matchBonusOverridesByCompetition
+      ? Object.fromEntries(
+          Object.entries(config.matchBonusOverridesByCompetition).map(
+            ([id, value]) => [id, { ...value }],
+          ),
+        )
+      : undefined,
+    positionPrizesByDivision: config.positionPrizesByDivision
+      ? Object.fromEntries(
+          Object.entries(config.positionPrizesByDivision).map(([id, rows]) => [
+            id,
+            rows.map((row) => ({ ...row })),
+          ]),
+        )
+      : undefined,
+    cupPrizesByCup: config.cupPrizesByCup
+      ? Object.fromEntries(
+          Object.entries(config.cupPrizesByCup).map(([id, value]) => {
+            const isDisabled = !cupPrizesActive || !value.enabled;
+            return [
+              id,
+              {
+                ...value,
+                runnerUpAmount:
+                  isDisabled && value.runnerUpAmount === 0
+                    ? null
+                    : value.runnerUpAmount,
+                semifinalistAmount:
+                  isDisabled && value.semifinalistAmount === 0
+                    ? null
+                    : value.semifinalistAmount,
+              },
+            ];
+          }),
+        )
+      : undefined,
+    individualPrizeOverridesByCompetition:
+      config.individualPrizeOverridesByCompetition
+        ? Object.fromEntries(
+            Object.entries(config.individualPrizeOverridesByCompetition).map(
+              ([id, value]) => [id, { ...value }],
+            ),
+          )
+        : undefined,
+    ovrReferenceValueTiers: config.ovrReferenceValueTiers?.map((tier) => ({
+      ...tier,
+    })),
+  };
+
+  return {
+    schemaVersion,
+    config: sanitized,
+  };
+}
+
+export function readStep3FinancesStorage(): Step3FinancesStoragePayload | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(
+      WIZARD_STORAGE_KEYS.step3Finances,
+    );
+    if (!raw) return null;
+    return parseStep3FinancesStorage(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+export function writeStep3FinancesStorage(
+  config: Step3FinancesConfigStoragePayload,
+): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const sanitized = sanitizeStep3FinancesForStorage(config);
+    window.sessionStorage.setItem(
+      WIZARD_STORAGE_KEYS.step3Finances,
+      JSON.stringify(sanitized),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 // =============================================================================
 // Passo 04 — Operação & Mercado (schema canônico compartilhado — T05-06)
@@ -1219,6 +1626,27 @@ export type Step4MarketStoragePayload = z.output<
   typeof step4MarketStorageSchema
 >;
 
+export function parseStep4MarketStorage(
+  raw: unknown,
+): Step4MarketStoragePayload | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+  const parsed = step4MarketStorageSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+export function readStep4MarketStorage(): Step4MarketStoragePayload | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(WIZARD_STORAGE_KEYS.step4Market);
+    if (!raw) return null;
+    return parseStep4MarketStorage(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
 // =============================================================================
 // Passo 05 — Sorteio do Draft (schema canônico preservando engineVersion e rosterSnapshot)
 // =============================================================================
@@ -1277,6 +1705,27 @@ export const step5DraftStorageSchema = z.object({
 });
 
 export type Step5DraftStoragePayload = z.output<typeof step5DraftStorageSchema>;
+
+export function parseStep5DraftStorage(
+  raw: unknown,
+): Step5DraftStoragePayload | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+  const parsed = step5DraftStorageSchema.safeParse(raw);
+  return parsed.success ? parsed.data : null;
+}
+
+export function readStep5DraftStorage(): Step5DraftStoragePayload | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(WIZARD_STORAGE_KEYS.step5Draft);
+    if (!raw) return null;
+    return parseStep5DraftStorage(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
 
 // =============================================================================
 // Passo 06 — Revisão & Deploy (schema canônico compartilhado — T05-06)

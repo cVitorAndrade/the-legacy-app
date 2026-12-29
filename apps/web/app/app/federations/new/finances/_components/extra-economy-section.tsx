@@ -1,6 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import {
+  MAX_MARKET_PURCHASE_TAX_PERCENT,
+  MAX_PLAYER_RELEASE_REFUND_PERCENT,
+  MIN_MARKET_PURCHASE_TAX_PERCENT,
+  MIN_PLAYER_RELEASE_REFUND_PERCENT,
+} from "@repo/contracts";
 import {
   AlertTriangle,
   Banknote,
@@ -11,11 +16,9 @@ import {
   Sparkles,
   Tag,
   Trash2,
-  TrendingUp,
   Undo2,
 } from "lucide-react";
 import { Button } from "@repo/ui/components/ui/button";
-import { Input } from "@repo/ui/components/ui/input";
 import { Label } from "@repo/ui/components/ui/label";
 import {
   Table,
@@ -26,8 +29,6 @@ import {
   TableRow,
 } from "@repo/ui/components/ui/table";
 import { cn } from "@repo/ui/lib/utils";
-import { getRating } from "../../../../../../lib/utils";
-import type { PlayerRating } from "../../../../../../types/players";
 import { CurrencyAmountInput } from "../../_shared/currency-amount-input";
 import { NumberStepper } from "../../_shared/number-stepper";
 import { SectionCard } from "../../_shared/section-card";
@@ -39,7 +40,6 @@ import { ToggleSettingRow } from "../../_shared/toggle-setting-row";
 import {
   MAX_PES_OVERALL,
   MIN_PES_OVERALL,
-  type DynamicMarketVolatility,
   type FinancesConfig,
   type OvrReferenceValueTier,
   type PlayerReleaseRefundMode,
@@ -48,6 +48,7 @@ import {
   formatOvrRange,
   type FinancesValidationSummary,
 } from "./finances-validation";
+import { OvrBoundInput, resolveOvrTierBadge } from "./ovr-bound-input";
 
 interface ExtraEconomySectionProps {
   config: FinancesConfig;
@@ -77,115 +78,9 @@ const RELEASE_REFUND_OPTIONS: ReadonlyArray<{
     value: "percentage",
     title: "Reembolso parcial (%)",
     description:
-      "Devolve ao clube uma porcentagem do valor pago ou do valor de referência do atleta.",
+      "Devolve ao clube uma porcentagem do custo de aquisição (ou da Tabela OVR, se ativa; caso contrário, 0).",
   },
 ];
-
-const VOLATILITY_OPTIONS: ReadonlyArray<{
-  value: DynamicMarketVolatility;
-  title: string;
-  description: string;
-}> = [
-  {
-    value: "conservative",
-    title: "Conservador",
-    description: "Variação suave (±5%) baseada em média de notas e gols.",
-  },
-  {
-    value: "moderate",
-    title: "Moderado",
-    description:
-      "Oscilação equilibrada (±12%) conforme desempenho e leilões recentes.",
-  },
-  {
-    value: "aggressive",
-    title: "Agressivo",
-    description:
-      "Alta sensibilidade (±25%) para mercados muito ativos e especulativos.",
-  },
-];
-
-const RATING_DOT: Record<PlayerRating, { label: string; dot: string; text: string }> = {
-  elite: { label: "Elite", dot: "bg-rating-elite", text: "text-rating-elite" },
-  great: { label: "Destaque", dot: "bg-rating-great", text: "text-rating-great" },
-  good: { label: "Titular", dot: "bg-rating-good", text: "text-rating-good" },
-  common: { label: "Base", dot: "bg-rating-common", text: "text-rating-common" },
-};
-
-interface RefOvrBoundInputProps {
-  id: string;
-  ariaLabel: string;
-  value: number;
-  invalid: boolean;
-  onChange: (value: number) => void;
-}
-
-function RefOvrBoundInput({
-  id,
-  ariaLabel,
-  value,
-  invalid,
-  onChange,
-}: RefOvrBoundInputProps) {
-  const [isEditing, setIsEditing] = useState(false);
-  const [draft, setDraft] = useState(() => String(value));
-
-  const commit = (raw: string) => {
-    const parsed = Number.parseInt(raw, 10);
-    if (Number.isNaN(parsed)) {
-      setDraft(String(value));
-      return;
-    }
-    const clamped = Math.min(MAX_PES_OVERALL, Math.max(MIN_PES_OVERALL, parsed));
-    onChange(clamped);
-    setDraft(String(clamped));
-  };
-
-  return (
-    <Input
-      id={id}
-      type="text"
-      inputMode="numeric"
-      aria-label={ariaLabel}
-      aria-invalid={invalid || undefined}
-      value={isEditing ? draft : String(value)}
-      onFocus={() => {
-        setDraft(String(value));
-        setIsEditing(true);
-      }}
-      onBlur={() => {
-        setIsEditing(false);
-        commit(draft);
-      }}
-      onChange={(e) => {
-        const raw = e.target.value;
-        if (!/^\d{0,2}$/.test(raw)) return;
-        setDraft(raw);
-        if (raw.length === 2) {
-          const parsed = Number.parseInt(raw, 10);
-          if (parsed >= MIN_PES_OVERALL && parsed <= MAX_PES_OVERALL) {
-            onChange(parsed);
-          }
-        }
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          commit(draft);
-          setIsEditing(false);
-          e.currentTarget.blur();
-        } else if (e.key === "Escape") {
-          setDraft(String(value));
-          setIsEditing(false);
-          e.currentTarget.blur();
-        }
-      }}
-      className={cn(
-        "h-9 w-16 bg-card text-center font-heading font-bold text-xs tabular-nums px-2",
-        invalid && "border-destructive focus-visible:ring-destructive",
-      )}
-    />
-  );
-}
 
 export function ExtraEconomySection({
   config,
@@ -203,28 +98,46 @@ export function ExtraEconomySection({
     config.ovrReferenceValueEnabled,
     config.fixedRoundRevenueEnabled,
     config.negativeBalanceRoundFineEnabled,
-    config.dynamicMarketValueEnabled,
   ].filter(Boolean).length;
+
+  const isFixedRevenueZero =
+    config.fixedRoundRevenueEnabled && config.fixedRoundRevenueAmount <= 0;
+  const isNegativeRoundFineZero =
+    config.negativeBalanceRoundFineEnabled &&
+    config.negativeBalanceRoundFineAmount <= 0;
+
+  // Copy condicional fiel aos débitos compulsórios ativos sob `negativeBalanceMode === "block"` (`A08-12`)
+  const activeCompulsorySources: string[] = [];
+  if (config.salariesEnabled) activeCompulsorySources.push("folha salarial");
+  if (config.lossPenaltyEnabled)
+    activeCompulsorySources.push("penalidade por derrota");
+  if (
+    config.divisionMovementAdjustmentEnabled &&
+    config.relegationPenalty > 0
+  ) {
+    activeCompulsorySources.push("penalidade de rebaixamento");
+  }
+  activeCompulsorySources.push("multas de W.O./regulamentares ou ajustes admin");
 
   return (
     <SectionCard
       id="step3-extra-economy"
       title="7. Regras Adicionais de Economia"
-      description="Ajustes avançados para controlar inflação, liquidez do mercado, valorização dos atletas e disciplina financeira ao longo da temporada."
+      description="Ajustes avançados para controlar inflação, liquidez do mercado, tabela opcional de referência por OVR e disciplina financeira ao longo da temporada."
       icon={<Sparkles className="w-4 h-4" />}
       headingLevel="h2"
       badge={
         <span className="font-mono text-[10px] font-bold uppercase tracking-widest px-2 py-1 rounded-sm bg-muted text-muted-foreground border border-border tabular-nums">
-          {activeExtrasCount} de 6 ativos
+          {activeExtrasCount} de 5 ativos
         </span>
       }
     >
       {/* Taxa de mercado sobre compras */}
-      <div className="flex flex-col gap-3">
+      <div id="step3-market-tax" className="flex flex-col gap-3 scroll-mt-4">
         <ToggleSettingRow
           id="step3-market-tax-toggle"
           title="Taxa de Mercado sobre Compras"
-          description="Cobra uma alíquota percentual adicional sobre compras em leilão e transferências diretas para enxugar inflação."
+          description="Cobra uma alíquota percentual inteira adicional sobre compras em leilão e transferências diretas para enxugar inflação."
           icon={<Percent className="size-5" />}
           checked={config.marketPurchaseTaxEnabled}
           onCheckedChange={(marketPurchaseTaxEnabled) =>
@@ -244,12 +157,12 @@ export function ExtraEconomySection({
               <NumberStepper
                 id="step3-market-tax-pct"
                 label="Taxa percentual sobre compras"
-                value={config.marketPurchaseTaxPct}
-                onChange={(marketPurchaseTaxPct) =>
-                  onUpdateConfig({ marketPurchaseTaxPct })
+                value={config.marketPurchaseTaxPercent}
+                onChange={(marketPurchaseTaxPercent) =>
+                  onUpdateConfig({ marketPurchaseTaxPercent })
                 }
-                min={1}
-                max={50}
+                min={MIN_MARKET_PURCHASE_TAX_PERCENT}
+                max={MAX_MARKET_PURCHASE_TAX_PERCENT}
                 suffix="%"
                 tone="primary"
               />
@@ -259,7 +172,10 @@ export function ExtraEconomySection({
       </div>
 
       {/* Reembolso ao liberar jogador (padrão: sem reembolso) */}
-      <div className="pt-4 border-t border-border/40 flex flex-col gap-3">
+      <div
+        id="step3-release-refund"
+        className="pt-4 border-t border-border/40 flex flex-col gap-3 scroll-mt-4"
+      >
         <SelectableOptionGroup
           id="step3-release-refund-label"
           label="Reembolso ao Liberar Jogador"
@@ -281,7 +197,7 @@ export function ExtraEconomySection({
         </SelectableOptionGroup>
 
         {config.playerReleaseRefundMode === "percentage" && (
-          <div className="pl-4 border-l-2 border-primary/40 motion-safe:animate-in motion-safe:fade-in duration-150">
+          <div className="pl-4 border-l-2 border-primary/40 space-y-2.5 motion-safe:animate-in motion-safe:fade-in duration-150">
             <div className="flex flex-col gap-2 max-w-xs">
               <Label
                 htmlFor="step3-release-refund-pct"
@@ -292,22 +208,35 @@ export function ExtraEconomySection({
               <NumberStepper
                 id="step3-release-refund-pct"
                 label="Percentual de reembolso ao liberar jogador"
-                value={config.playerReleaseRefundPct}
-                onChange={(playerReleaseRefundPct) =>
-                  onUpdateConfig({ playerReleaseRefundPct })
+                value={config.playerReleaseRefundPercent}
+                onChange={(playerReleaseRefundPercent) =>
+                  onUpdateConfig({ playerReleaseRefundPercent })
                 }
-                min={5}
-                max={100}
+                min={MIN_PLAYER_RELEASE_REFUND_PERCENT}
+                max={MAX_PLAYER_RELEASE_REFUND_PERCENT}
                 step={5}
                 suffix="%"
                 tone="primary"
               />
             </div>
+            <p className="text-[11px] text-muted-foreground leading-relaxed">
+              Base de cálculo (<code>FIN-VAL-01</code>): usa o{" "}
+              <strong className="text-foreground">preço de aquisição</strong>{" "}
+              quando maior que zero; em atletas sem custo (sorteio/draft
+              gratuito), usa a{" "}
+              <strong className="text-foreground">
+                Tabela de Referência por OVR
+              </strong>{" "}
+              {config.ovrReferenceValueEnabled
+                ? "(ativa abaixo)"
+                : "(atualmente desativada → reembolso 0 para atletas sem custo)"}
+              .
+            </p>
           </div>
         )}
       </div>
 
-      {/* Valor de referência por faixa de OVR */}
+      {/* Valor de referência por faixa de OVR (opcional, default OFF — FIN-VAL-01, A08-02/03) */}
       <div
         id="step3-ovr-reference-table"
         className="pt-4 border-t border-border/40 flex flex-col gap-3 scroll-mt-4"
@@ -315,7 +244,7 @@ export function ExtraEconomySection({
         <ToggleSettingRow
           id="step3-ovr-reference-toggle"
           title="Valor de Referência por Faixa de OVR"
-          description="Estabelece o preço-base dos jogadores por faixa de Overall (usado como referência para lances mínimos, empréstimos e reembolsos)."
+          description="Opcional (padrão desligado — mercado livre). Quando ativa, serve como fonte única de preço-base na escala OVR 1–99 para vitrine, piso % OVR no mercado, reembolso de dispensa e fator % no Leilão de Abertura."
           icon={<Tag className="size-5" />}
           checked={config.ovrReferenceValueEnabled}
           onCheckedChange={(ovrReferenceValueEnabled) =>
@@ -327,7 +256,7 @@ export function ExtraEconomySection({
           <div className="pl-4 border-l-2 border-primary/40 space-y-3 motion-safe:animate-in motion-safe:fade-in duration-150">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest">
-                Tabela de Valor-Base (OVR 60–99)
+                Tabela de Valor-Base (OVR {MIN_PES_OVERALL}–{MAX_PES_OVERALL})
               </span>
               <div className="flex items-center gap-2">
                 <Button
@@ -338,7 +267,7 @@ export function ExtraEconomySection({
                   className="h-8 text-[11px] font-heading font-bold uppercase tracking-wider cursor-pointer"
                 >
                   <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
-                  Padrão
+                  Restaurar padrão
                 </Button>
                 <Button
                   type="button"
@@ -357,7 +286,9 @@ export function ExtraEconomySection({
                 <TableRow className="hover:bg-transparent">
                   <TableHead className="px-3 w-28">Nível</TableHead>
                   <TableHead className="px-3">Faixa de OVR</TableHead>
-                  <TableHead className="px-3 w-60">Valor de Referência</TableHead>
+                  <TableHead className="px-3 w-60">
+                    Valor de Referência
+                  </TableHead>
                   <TableHead className="px-3 w-12 text-right">
                     <span className="sr-only">Remover</span>
                   </TableHead>
@@ -365,13 +296,21 @@ export function ExtraEconomySection({
               </TableHeader>
               <TableBody>
                 {config.ovrReferenceValueTiers.map((tier, idx) => {
-                  const rating = getRating(tier.minOverall);
-                  const style = RATING_DOT[rating];
+                  const style = resolveOvrTierBadge(
+                    tier.minOverall,
+                    tier.maxOverall,
+                  );
                   const isInvalid = validation.invalidReferenceTierIds.has(
                     tier.id,
                   );
                   const isOverlapping =
                     validation.overlappingReferenceTierIds.has(tier.id);
+                  const isValueZero = tier.referenceValue <= 0;
+                  const hasRangeIssue =
+                    tier.minOverall < MIN_PES_OVERALL ||
+                    tier.maxOverall > MAX_PES_OVERALL ||
+                    tier.minOverall > tier.maxOverall ||
+                    isOverlapping;
                   const hasIssue = isInvalid || isOverlapping;
 
                   return (
@@ -403,11 +342,16 @@ export function ExtraEconomySection({
                       </TableCell>
                       <TableCell className="px-3 py-2">
                         <div className="flex flex-wrap items-center gap-2">
-                          <RefOvrBoundInput
+                          <OvrBoundInput
                             id={`step3-ref-min-${tier.id}`}
                             ariaLabel={`OVR mínimo de referência ${idx + 1}`}
                             value={tier.minOverall}
-                            invalid={hasIssue}
+                            invalid={hasRangeIssue}
+                            describedBy={
+                              hasRangeIssue
+                                ? `step3-ref-range-error-${tier.id}`
+                                : undefined
+                            }
                             onChange={(minOverall) =>
                               onUpdateOvrReferenceTier(tier.id, { minOverall })
                             }
@@ -418,40 +362,70 @@ export function ExtraEconomySection({
                           >
                             até
                           </span>
-                          <RefOvrBoundInput
+                          <OvrBoundInput
                             id={`step3-ref-max-${tier.id}`}
                             ariaLabel={`OVR máximo de referência ${idx + 1}`}
                             value={tier.maxOverall}
-                            invalid={hasIssue}
+                            invalid={hasRangeIssue}
+                            describedBy={
+                              hasRangeIssue
+                                ? `step3-ref-range-error-${tier.id}`
+                                : undefined
+                            }
                             onChange={(maxOverall) =>
                               onUpdateOvrReferenceTier(tier.id, { maxOverall })
                             }
                           />
-                          {isInvalid && (
-                            <span className="font-mono text-[10px] font-bold uppercase text-destructive">
+                          {hasRangeIssue && !isOverlapping && (
+                            <span
+                              id={`step3-ref-range-error-${tier.id}`}
+                              role="alert"
+                              className="font-mono text-[10px] font-bold uppercase text-destructive"
+                            >
                               Inválida
                             </span>
                           )}
-                          {!isInvalid && isOverlapping && (
-                            <span className="font-mono text-[10px] font-bold uppercase text-destructive">
+                          {isOverlapping && (
+                            <span
+                              id={`step3-ref-range-error-${tier.id}`}
+                              role="alert"
+                              className="font-mono text-[10px] font-bold uppercase text-destructive"
+                            >
                               Sobreposta
                             </span>
                           )}
                         </div>
                       </TableCell>
                       <TableCell className="px-3 py-2">
-                        <CurrencyAmountInput
-                          id={`step3-ref-val-${tier.id}`}
-                          ariaLabel={`Valor de referência para ${formatOvrRange(tier.minOverall, tier.maxOverall)}`}
-                          value={tier.referenceValue}
-                          onChange={(referenceValue) =>
-                            onUpdateOvrReferenceTier(tier.id, {
-                              referenceValue,
-                            })
-                          }
-                          currencySymbol={activeSymbol}
-                          compact
-                        />
+                        <div className="space-y-1">
+                          <CurrencyAmountInput
+                            id={`step3-ref-val-${tier.id}`}
+                            ariaLabel={`Valor de referência para ${formatOvrRange(tier.minOverall, tier.maxOverall)}`}
+                            value={tier.referenceValue}
+                            onChange={(referenceValue) =>
+                              onUpdateOvrReferenceTier(tier.id, {
+                                referenceValue,
+                              })
+                            }
+                            currencySymbol={activeSymbol}
+                            invalid={isValueZero}
+                            describedBy={
+                              isValueZero
+                                ? `step3-ref-val-error-${tier.id}`
+                                : undefined
+                            }
+                            compact
+                          />
+                          {isValueZero && (
+                            <p
+                              id={`step3-ref-val-error-${tier.id}`}
+                              role="alert"
+                              className="text-[10px] font-medium text-destructive"
+                            >
+                              Informe valor maior que zero.
+                            </p>
+                          )}
+                        </div>
                       </TableCell>
                       <TableCell className="px-3 py-2 text-right">
                         <Button
@@ -471,16 +445,46 @@ export function ExtraEconomySection({
                 })}
               </TableBody>
             </Table>
+
+            {validation.referenceCoverageGaps.length > 0 &&
+              validation.invalidReferenceTierIds.size === 0 &&
+              validation.overlappingReferenceTierIds.size === 0 && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2.5 rounded-md border border-destructive/45 bg-destructive/10 px-3.5 py-2.5 text-xs"
+                >
+                  <AlertTriangle
+                    className="size-4 text-destructive shrink-0 mt-0.5"
+                    aria-hidden="true"
+                  />
+                  <span className="text-foreground/90">
+                    <strong className="text-destructive font-heading uppercase tracking-wider text-[11px]">
+                      Bloqueante — cobertura incompleta ({MIN_PES_OVERALL}–
+                      {MAX_PES_OVERALL}):
+                    </strong>{" "}
+                    faltam faixas para{" "}
+                    <strong className="text-foreground">
+                      {validation.referenceCoverageGaps
+                        .map((gap) => formatOvrRange(gap.min, gap.max))
+                        .join(", ")}
+                    </strong>
+                    .
+                  </span>
+                </div>
+              )}
           </div>
         )}
       </div>
 
       {/* Receita fixa por rodada */}
-      <div className="pt-4 border-t border-border/40 flex flex-col gap-3">
+      <div
+        id="step3-fixed-round-revenue"
+        className="pt-4 border-t border-border/40 flex flex-col gap-3 scroll-mt-4"
+      >
         <ToggleSettingRow
           id="step3-fixed-round-revenue-toggle"
           title="Receita Fixa por Rodada"
-          description="Credita uma cota fixa de bilheteria/patrocínio a todos os clubes ao fechamento de cada rodada."
+          description="Credita uma cota fixa de bilheteria/patrocínio a todos os clubes ao fechamento de cada rodada da divisão."
           icon={<Banknote className="size-5" />}
           checked={config.fixedRoundRevenueEnabled}
           onCheckedChange={(fixedRoundRevenueEnabled) =>
@@ -507,19 +511,37 @@ export function ExtraEconomySection({
                 prefixSign="+"
                 suffix="/rod."
                 tone="primary"
+                invalid={isFixedRevenueZero}
+                describedBy={
+                  isFixedRevenueZero
+                    ? "step3-fixed-round-revenue-error"
+                    : undefined
+                }
                 compact
               />
+              {isFixedRevenueZero && (
+                <p
+                  id="step3-fixed-round-revenue-error"
+                  role="alert"
+                  className="text-[11px] font-medium text-destructive"
+                >
+                  Informe um valor maior que zero ou desative a receita fixa.
+                </p>
+              )}
             </div>
           </div>
         )}
       </div>
 
       {/* Multa por rodada em saldo negativo */}
-      <div className="pt-4 border-t border-border/40 flex flex-col gap-3">
+      <div
+        id="step3-negative-round-fine"
+        className="pt-4 border-t border-border/40 flex flex-col gap-3 scroll-mt-4"
+      >
         <ToggleSettingRow
           id="step3-negative-round-fine-toggle"
           title="Multa por Rodada em Saldo Negativo"
-          description="Cobra juros/multa fixa a cada rodada encerrada enquanto o clube permanecer com o caixa no vermelho."
+          description="Cobra multa compulsória a cada rodada encerrada enquanto o saldo contábil (accountingBalance) permanecer negativo."
           icon={<AlertTriangle className="size-5" />}
           accent="secondary"
           checked={config.negativeBalanceRoundFineEnabled}
@@ -547,8 +569,23 @@ export function ExtraEconomySection({
                 prefixSign="-"
                 suffix="/rod."
                 tone="destructive"
+                invalid={isNegativeRoundFineZero}
+                describedBy={
+                  isNegativeRoundFineZero
+                    ? "step3-negative-round-fine-error"
+                    : undefined
+                }
                 compact
               />
+              {isNegativeRoundFineZero && (
+                <p
+                  id="step3-negative-round-fine-error"
+                  role="alert"
+                  className="text-[11px] font-medium text-destructive"
+                >
+                  Informe um valor maior que zero ou desative a multa.
+                </p>
+              )}
             </div>
 
             {config.negativeBalanceMode === "block" && (
@@ -558,52 +595,13 @@ export function ExtraEconomySection({
                   aria-hidden="true"
                 />
                 <span>
-                  O saldo negativo para lances está bloqueado, mas esta multa
-                  ainda atuará caso um clube fique negativo por cobrança de
-                  salários ou penalidades.
+                  O saldo negativo para gastos voluntários está bloqueado, mas
+                  esta multa ainda atuará caso o saldo contábil fique negativo
+                  por débitos compulsórios ({activeCompulsorySources.join(", ")}
+                  ).
                 </span>
               </div>
             )}
-          </div>
-        )}
-      </div>
-
-      {/* Valor de mercado dinâmico */}
-      <div className="pt-4 border-t border-border/40 flex flex-col gap-3">
-        <ToggleSettingRow
-          id="step3-dynamic-market-toggle"
-          title="Valor de Mercado Dinâmico"
-          description="Atualiza automaticamente o valor de mercado dos atletas ao longo da temporada conforme desempenho em campo e demanda nos leilões."
-          icon={<TrendingUp className="size-5" />}
-          accent="secondary"
-          checked={config.dynamicMarketValueEnabled}
-          onCheckedChange={(dynamicMarketValueEnabled) =>
-            onUpdateConfig({ dynamicMarketValueEnabled })
-          }
-        />
-
-        {config.dynamicMarketValueEnabled && (
-          <div className="pl-4 border-l-2 border-secondary/40 motion-safe:animate-in motion-safe:fade-in duration-150">
-            <SelectableOptionGroup
-              id="step3-dynamic-volatility-label"
-              label="Sensibilidade da Oscilação"
-              accent="secondary"
-              gridClassName="grid-cols-1 md:grid-cols-3 gap-2.5"
-            >
-              {VOLATILITY_OPTIONS.map((option) => (
-                <SelectableOptionCard
-                  key={option.value}
-                  compact
-                  accent="secondary"
-                  selected={config.dynamicMarketVolatility === option.value}
-                  onSelect={() =>
-                    onUpdateConfig({ dynamicMarketVolatility: option.value })
-                  }
-                  title={option.title}
-                  description={option.description}
-                />
-              ))}
-            </SelectableOptionGroup>
           </div>
         )}
       </div>

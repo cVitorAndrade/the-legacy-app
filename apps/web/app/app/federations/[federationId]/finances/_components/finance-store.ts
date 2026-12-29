@@ -1,5 +1,6 @@
 import z from "zod";
 import { WIZARD_STORAGE_KEYS } from "../../../new/_shared/wizard-steps";
+import { parseStep3FinancesStorage } from "../../../new/_shared/wizard-storage-schemas";
 import type { FinancesConfig } from "../../../new/finances/_components/finances-types";
 import { loadDeployedWizardScenario } from "../../../_shared/federation-invites-store";
 import type { ClubFinanceState } from "./finance-engine";
@@ -173,95 +174,6 @@ const clubFinanceStateSchema = z
     }
   });
 
-const ovrSalaryTierSchema = z
-  .object({
-    id: z.string().min(1),
-    minOverall: z.number().int().min(60).max(99),
-    maxOverall: z.number().int().min(60).max(99),
-    salaryPerRound: z.number().int().min(0),
-  })
-  .refine((t) => t.minOverall <= t.maxOverall);
-
-const divisionPositionPrizeTierSchema = z
-  .object({
-    id: z.string().min(1),
-    positionFrom: z.number().int().min(1),
-    positionTo: z.number().int().min(1),
-    amount: z.number().int().min(0),
-  })
-  .refine((t) => t.positionFrom <= t.positionTo);
-
-const cupPrizeConfigSchema = z.object({
-  enabled: z.boolean(),
-  championAmount: z.number().int().min(0),
-  runnerUpAmount: z.number().int().min(0).nullable(),
-  semifinalistAmount: z.number().int().min(0).nullable(),
-});
-
-const wizardStep3PartialSchema = z
-  .object({
-    budgetMode: z
-      .enum(["platform_default", "single_value", "by_division", "by_club"])
-      .optional(),
-    currencySymbol: z.string().min(1).max(8).optional(),
-    seasonRolloverMode: z
-      .enum(["accumulate", "reset"])
-      .transform((): "accumulate" => "accumulate")
-      .optional(),
-    balanceCap: z.number().int().positive().nullable().optional(),
-    reserveBalanceOnBid: z.boolean().optional(),
-    negativeBalanceMode: z.enum(["block", "allow_up_to_limit"]).optional(),
-    negativeBalanceLimit: z.number().int().min(0).optional(),
-    negativeBalanceRoundFineEnabled: z.boolean().optional(),
-    negativeBalanceRoundFineAmount: z.number().int().min(0).optional(),
-    salariesEnabled: z.boolean().optional(),
-    ovrSalaryTiers: z.array(ovrSalaryTierSchema).optional(),
-    salaryBillingCycle: z.enum(["per_closed_round", "season_upfront"]).optional(),
-    loanSalaryPayer: z.enum(["receiving_club", "origin_club"]).optional(),
-    salaryCapEnabled: z.boolean().optional(),
-    salaryCapAmount: z.number().int().min(0).optional(),
-    salaryCapExceedAction: z
-      .enum(["block_signings", "fine", "points_deduction"])
-      .optional(),
-    salaryCapFineAmount: z.number().int().min(0).optional(),
-    salaryCapPointsDeduction: z.number().int().min(0).optional(),
-    winBonusEnabled: z.boolean().optional(),
-    winBonusAmount: z.number().int().min(0).optional(),
-    drawBonusEnabled: z.boolean().optional(),
-    drawBonusAmount: z.number().int().min(0).optional(),
-    goalScoredBonusEnabled: z.boolean().optional(),
-    goalScoredBonusAmount: z.number().int().min(0).optional(),
-    cleanSheetBonusEnabled: z.boolean().optional(),
-    cleanSheetBonusAmount: z.number().int().min(0).optional(),
-    lossPenaltyEnabled: z.boolean().optional(),
-    lossPenaltyAmount: z.number().int().min(0).optional(),
-    fixedRoundRevenueEnabled: z.boolean().optional(),
-    fixedRoundRevenueAmount: z.number().int().min(0).optional(),
-    marketPurchaseTaxEnabled: z.boolean().optional(),
-    marketPurchaseTaxPct: z.number().int().min(0).max(50).optional(),
-    playerReleaseRefundMode: z.enum(["none", "percentage"]).optional(),
-    playerReleaseRefundPct: z.number().int().min(0).max(100).optional(),
-    positionPrizesEnabled: z.boolean().optional(),
-    positionPrizesByDivision: z
-      .record(z.string(), z.array(divisionPositionPrizeTierSchema))
-      .optional(),
-    cupPrizesEnabled: z.boolean().optional(),
-    cupPrizesByCup: z.record(z.string(), cupPrizeConfigSchema).optional(),
-    topScorerPrizeEnabled: z.boolean().optional(),
-    topScorerPrizeAmount: z.number().int().min(0).optional(),
-    bestGoalkeeperPrizeEnabled: z.boolean().optional(),
-    bestGoalkeeperPrizeAmount: z.number().int().min(0).optional(),
-    fairPlayPrizeEnabled: z.boolean().optional(),
-    fairPlayPrizeAmount: z.number().int().min(0).optional(),
-    prizePayoutTiming: z
-      .enum(["on_competition_end", "on_season_close"])
-      .optional(),
-    balanceVisibility: z.enum(["public", "club_and_admins"]).optional(),
-    manualAdminAdjustmentEnabled: z.boolean().optional(),
-    unassignedClubBehavior: z.enum(["frozen_economy", "normal"]).optional(),
-  })
-  .strip();
-
 export function buildFinanceStorageKey(
   federationId: string,
   clubId: string,
@@ -374,9 +286,9 @@ export function loadWizardFinancesConfigOverride(
       WIZARD_STORAGE_KEYS.step3Finances,
     );
     if (!rawStep3) return null;
-    const parsed = wizardStep3PartialSchema.safeParse(JSON.parse(rawStep3));
-    if (!parsed.success) return null;
-    return parsed.data as Partial<FinancesConfig>;
+    const parsed = parseStep3FinancesStorage(JSON.parse(rawStep3));
+    if (!parsed?.config) return null;
+    return parsed.config as Partial<FinancesConfig>;
   } catch {
     return null;
   }

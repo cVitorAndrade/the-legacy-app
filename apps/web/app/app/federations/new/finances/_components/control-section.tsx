@@ -6,7 +6,6 @@ import {
   Shield,
   SlidersHorizontal,
   Snowflake,
-  UserX,
 } from "lucide-react";
 import { SectionCard } from "../../_shared/section-card";
 import {
@@ -14,17 +13,14 @@ import {
   SelectableOptionGroup,
 } from "../../_shared/selectable-option-card";
 import { ToggleSettingRow } from "../../_shared/toggle-setting-row";
-import type {
-  BalanceVisibility,
-  FinancesConfig,
-  UnassignedClubBehavior,
-} from "./finances-types";
+import type { BalanceVisibility, FinancesConfig } from "./finances-types";
 
 interface ControlSectionProps {
   config: FinancesConfig;
   onUpdateConfig: (patch: Partial<FinancesConfig>) => void;
 }
 
+// Regra: FIN-AUT-01 (A08-13) — sob club_and_admins, commissioner acessa apenas o próprio clube
 const VISIBILITY_OPTIONS: ReadonlyArray<{
   value: BalanceVisibility;
   title: string;
@@ -40,26 +36,7 @@ const VISIBILITY_OPTIONS: ReadonlyArray<{
     value: "club_and_admins",
     title: "Só o clube e admins",
     description:
-      "O saldo fica privado — visível apenas para o técnico do clube e administradores.",
-  },
-];
-
-const UNASSIGNED_CLUB_OPTIONS: ReadonlyArray<{
-  value: UnassignedClubBehavior;
-  title: string;
-  description: string;
-}> = [
-  {
-    value: "frozen_economy",
-    title: "Economia congelada",
-    description:
-      "Sem cobrança de salários, bônus por partida ou premiações enquanto o clube estiver sem técnico.",
-  },
-  {
-    value: "normal",
-    title: "Normal",
-    description:
-      "O clube segue participando normalmente de salários, bônus e premiações mesmo sem técnico.",
+      "O saldo e o extrato ficam privados ao técnico do próprio clube, dono e administradores (comissários visualizam apenas o próprio clube, se comandarem um).",
   },
 ];
 
@@ -71,7 +48,7 @@ export function ControlSection({
     <SectionCard
       id="step3-control"
       title="6. Controle"
-      description="Defina transparência financeira, auditoria de ajustes manuais pela administração e comportamento econômico de clubes sem técnico."
+      description="Defina transparência financeira, auditoria de ajustes manuais pela administração e a política de clubes sem técnico."
       icon={<Shield className="w-4 h-4" />}
       accent="secondary"
       headingLevel="h2"
@@ -109,7 +86,7 @@ export function ControlSection({
         <ToggleSettingRow
           id="step3-manual-adjustment-toggle"
           title="Ajuste Manual pelo Admin"
-          description="Permite que administradores creditem ou debitem valores manualmente no caixa de um clube."
+          description="Permite que dono e administradores creditem ou debitem valores manualmente no caixa de um clube (exclusivo de owner/admin)."
           icon={<SlidersHorizontal className="size-5" />}
           accent="secondary"
           checked={config.manualAdminAdjustmentEnabled}
@@ -140,34 +117,25 @@ export function ControlSection({
         )}
       </div>
 
-      {/* Clube sem membro */}
+      {/* Clube sem técnico: regra fixa FED-MEM-07 (opção "Normal" removida em A08-05) */}
       <div className="pt-4 border-t border-border/40">
-        <SelectableOptionGroup
-          id="step3-unassigned-club-label"
-          label="Clube sem Membro"
-          labelIcon={<UserX className="w-3.5 h-3.5" />}
-          accent="secondary"
-          gridClassName="grid-cols-1 md:grid-cols-2 gap-3"
-        >
-          {UNASSIGNED_CLUB_OPTIONS.map((option) => (
-            <SelectableOptionCard
-              key={option.value}
-              compact
-              accent="secondary"
-              icon={
-                option.value === "frozen_economy" ? (
-                  <Snowflake className="w-4 h-4" />
-                ) : undefined
-              }
-              selected={config.unassignedClubBehavior === option.value}
-              onSelect={() =>
-                onUpdateConfig({ unassignedClubBehavior: option.value })
-              }
-              title={option.title}
-              description={option.description}
-            />
-          ))}
-        </SelectableOptionGroup>
+        <div className="flex items-start gap-3 rounded-lg border border-border/60 bg-card/40 px-4 py-3">
+          <Snowflake
+            className="size-4 text-secondary shrink-0 mt-0.5"
+            aria-hidden="true"
+          />
+          <div className="space-y-1">
+            <p className="font-heading text-xs font-bold uppercase tracking-wider text-foreground">
+              Clube sem Técnico — Economia Sempre Congelada
+            </p>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              Clubes vagos permanecem com a economia congelada (sem salários,
+              receitas fixas, bônus por partida, prêmios ou ajustes manuais) até
+              que um técnico assuma o clube, quando o descongelamento ocorre
+              automaticamente.
+            </p>
+          </div>
+        </div>
       </div>
     </SectionCard>
   );

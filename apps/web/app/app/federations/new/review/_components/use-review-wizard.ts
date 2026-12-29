@@ -25,7 +25,12 @@ import {
   WIZARD_ROUTES,
   WIZARD_STORAGE_KEYS,
 } from "../../_shared/wizard-steps";
-import { parseStep1SetupStorage } from "../../_shared/wizard-storage-schemas";
+import { hasCupSemifinals } from "@repo/contracts";
+import {
+  parseStep1SetupStorage,
+  parseStep2CompetitionsStorage,
+  parseStep3FinancesStorage,
+} from "../../_shared/wizard-storage-schemas";
 import type {
   CupConfig,
   LeagueConfig,
@@ -77,147 +82,7 @@ import {
   type ReviewIdentityConfig,
   type ReviewSectionId,
 } from "./review-types";
-import { parseStep2CompetitionsStorage } from "../../_shared/wizard-storage-schemas";
 import { validateReviewAudit } from "./review-validation";
-
-const matchBonusOverrideSchema = z.object({
-  mode: z.enum(["inherit", "custom", "disabled"]),
-  winBonusEnabled: z.boolean(),
-  winBonusAmount: z.number().int().min(0),
-  drawBonusEnabled: z.boolean(),
-  drawBonusAmount: z.number().int().min(0),
-  goalScoredBonusEnabled: z.boolean(),
-  goalScoredBonusAmount: z.number().int().min(0),
-  cleanSheetBonusEnabled: z.boolean(),
-  cleanSheetBonusAmount: z.number().int().min(0),
-  lossPenaltyEnabled: z.boolean(),
-  lossPenaltyAmount: z.number().int().min(0),
-});
-
-const cupPrizeSchema = z.object({
-  enabled: z.boolean(),
-  championAmount: z.number().int().min(0),
-  runnerUpAmount: z.number().int().min(0).nullable(),
-  semifinalistAmount: z.number().int().min(0).nullable(),
-});
-
-const step3StorageSchema = z.object({
-  config: z
-    .object({
-      budgetMode: z
-        .enum(["platform_default", "single_value", "by_division", "by_club"])
-        .optional(),
-      singleBudget: z.number().int().min(0).optional(),
-      divisionBudgets: z.record(z.string(), z.number().int().min(0)).optional(),
-      clubBudgets: z.record(z.string(), z.number().int().min(0)).optional(),
-      currencyPreset: z
-        .enum(["EUR", "BRL", "USD", "GBP", "LC", "CUSTOM"])
-        .optional(),
-      currencySymbol: z.string().max(10).optional(),
-      seasonRolloverMode: z.enum(["accumulate", "reset"]).optional(),
-      seasonInjection: z.number().int().min(0).nullable().optional(),
-      balanceCap: z.number().int().min(0).nullable().optional(),
-      divisionMovementAdjustmentEnabled: z.boolean().optional(),
-      promotionBonus: z.number().int().min(0).optional(),
-      relegationPenalty: z.number().int().min(0).optional(),
-      reserveBalanceOnBid: z.boolean().optional(),
-      negativeBalanceMode: z.enum(["block", "allow_up_to_limit"]).optional(),
-      negativeBalanceLimit: z.number().int().min(0).optional(),
-      salariesEnabled: z.boolean().optional(),
-      ovrSalaryTiers: z
-        .array(
-          z.object({
-            id: z.string().min(1),
-            minOverall: z.number().int(),
-            maxOverall: z.number().int(),
-            salaryPerRound: z.number().int().min(0),
-          }),
-        )
-        .optional(),
-      salaryBillingCycle: z
-        .enum(["per_closed_round", "season_upfront"])
-        .optional(),
-      loanSalaryPayer: z.enum(["receiving_club", "origin_club"]).optional(),
-      salaryCapEnabled: z.boolean().optional(),
-      salaryCapAmount: z.number().int().min(0).optional(),
-      salaryCapExceedAction: z
-        .enum(["block_signings", "fine", "points_deduction"])
-        .optional(),
-      salaryCapFineAmount: z.number().int().min(0).optional(),
-      salaryCapPointsDeduction: z.number().int().min(1).max(30).optional(),
-      winBonusEnabled: z.boolean().optional(),
-      winBonusAmount: z.number().int().min(0).optional(),
-      drawBonusEnabled: z.boolean().optional(),
-      drawBonusAmount: z.number().int().min(0).optional(),
-      goalScoredBonusEnabled: z.boolean().optional(),
-      goalScoredBonusAmount: z.number().int().min(0).optional(),
-      cleanSheetBonusEnabled: z.boolean().optional(),
-      cleanSheetBonusAmount: z.number().int().min(0).optional(),
-      lossPenaltyEnabled: z.boolean().optional(),
-      lossPenaltyAmount: z.number().int().min(0).optional(),
-      matchBonusAppliesTo: z
-        .object({
-          leagues: z.boolean(),
-          cups: z.boolean(),
-        })
-        .optional(),
-      matchBonusOverridesByCompetition: z
-        .record(z.string(), matchBonusOverrideSchema)
-        .optional(),
-      positionPrizesEnabled: z.boolean().optional(),
-      positionPrizesByDivision: z
-        .record(
-          z.string(),
-          z.array(
-            z.object({
-              id: z.string().min(1),
-              positionFrom: z.number().int(),
-              positionTo: z.number().int(),
-              amount: z.number().int().min(0),
-            }),
-          ),
-        )
-        .optional(),
-      cupPrizesEnabled: z.boolean().optional(),
-      cupPrizesByCup: z.record(z.string(), cupPrizeSchema).optional(),
-      topScorerPrizeEnabled: z.boolean().optional(),
-      topScorerPrizeAmount: z.number().int().min(0).optional(),
-      bestGoalkeeperPrizeEnabled: z.boolean().optional(),
-      bestGoalkeeperPrizeAmount: z.number().int().min(0).optional(),
-      fairPlayPrizeEnabled: z.boolean().optional(),
-      fairPlayPrizeAmount: z.number().int().min(0).optional(),
-      prizePayoutTiming: z
-        .enum(["on_competition_end", "on_season_close"])
-        .optional(),
-      balanceVisibility: z.enum(["public", "club_and_admins"]).optional(),
-      manualAdminAdjustmentEnabled: z.boolean().optional(),
-      unassignedClubBehavior: z.enum(["frozen_economy", "normal"]).optional(),
-      marketPurchaseTaxEnabled: z.boolean().optional(),
-      marketPurchaseTaxPct: z.number().int().min(0).max(50).optional(),
-      playerReleaseRefundMode: z.enum(["none", "percentage"]).optional(),
-      playerReleaseRefundPct: z.number().int().min(0).max(100).optional(),
-      ovrReferenceValueEnabled: z.boolean().optional(),
-      ovrReferenceValueTiers: z
-        .array(
-          z.object({
-            id: z.string().min(1),
-            minOverall: z.number().int(),
-            maxOverall: z.number().int(),
-            referenceValue: z.number().int().min(0),
-          }),
-        )
-        .optional(),
-      fixedRoundRevenueEnabled: z.boolean().optional(),
-      fixedRoundRevenueAmount: z.number().int().min(0).optional(),
-      negativeBalanceRoundFineEnabled: z.boolean().optional(),
-      negativeBalanceRoundFineAmount: z.number().int().min(0).optional(),
-      dynamicMarketValueEnabled: z.boolean().optional(),
-      dynamicMarketVolatility: z
-        .enum(["conservative", "moderate", "aggressive"])
-        .optional(),
-    })
-    .optional(),
-});
 
 const transferWindowItemSchema = z.object({
   id: z.string().min(1),
@@ -483,8 +348,12 @@ function reconcileFinancesConfig(
 
   const cupPrizesByCup: Record<string, CupPrizeConfig> = {};
   for (const cup of cups) {
-    cupPrizesByCup[cup.id] =
+    const raw =
       merged.cupPrizesByCup[cup.id] ?? createDefaultCupPrizeConfig(cup);
+    cupPrizesByCup[cup.id] = {
+      ...raw,
+      semifinalistAmount: hasCupSemifinals(cup) ? raw.semifinalistAmount : null,
+    };
   }
 
   const clubBudgets: Record<string, number> = {};
@@ -492,12 +361,29 @@ function reconcileFinancesConfig(
     clubBudgets[club.id] = merged.clubBudgets[club.id] ?? DEFAULT_PLATFORM_BUDGET;
   }
 
+  const validCompIds = new Set<string>([
+    ...divisions.map((d) => d.id),
+    ...cups.map((c) => c.id),
+  ]);
+  const matchBonusOverridesByCompetition = Object.fromEntries(
+    Object.entries(merged.matchBonusOverridesByCompetition).filter(([id]) =>
+      validCompIds.has(id),
+    ),
+  );
+  const individualPrizeOverridesByCompetition = Object.fromEntries(
+    Object.entries(merged.individualPrizeOverridesByCompetition).filter(
+      ([id]) => validCompIds.has(id),
+    ),
+  );
+
   return {
     ...merged,
     divisionBudgets,
     clubBudgets,
     positionPrizesByDivision,
     cupPrizesByCup,
+    matchBonusOverridesByCompetition,
+    individualPrizeOverridesByCompetition,
   };
 }
 
@@ -943,15 +829,15 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
         WIZARD_STORAGE_KEYS.step3Finances,
       );
       if (rawStep3) {
-        const parsed = step3StorageSchema.safeParse(JSON.parse(rawStep3));
-        if (parsed.success && parsed.data.config) {
+        const parsed = parseStep3FinancesStorage(JSON.parse(rawStep3));
+        if (parsed?.config) {
           snapshot.persistedSteps.step3 = true;
           snapshot.step3 = reconcileFinancesConfig(
             {
               ...defaultFinances,
-              ...(parsed.data.config as Partial<FinancesConfig>),
-              // Regra: FIN-ROL-01 (ADR 0006) — normaliza rascunho legado ("reset") para acumulação contínua
+              ...(parsed.config as Partial<FinancesConfig>),
               seasonRolloverMode: "accumulate",
+              salaryBillingCycle: "per_closed_round",
             },
             divisions,
             clubs,

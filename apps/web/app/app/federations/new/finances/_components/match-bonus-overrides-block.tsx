@@ -98,6 +98,19 @@ function hasZeroOverrideValue(override: CompetitionMatchBonusOverride): boolean 
   );
 }
 
+function isCustomOverrideEmpty(
+  override: CompetitionMatchBonusOverride | undefined,
+): boolean {
+  if (!override || override.mode !== "custom") return false;
+  return !(
+    override.winBonusEnabled ||
+    override.drawBonusEnabled ||
+    override.goalScoredBonusEnabled ||
+    override.cleanSheetBonusEnabled ||
+    override.lossPenaltyEnabled
+  );
+}
+
 export function MatchBonusOverridesBlock({
   config,
   divisions,
@@ -184,6 +197,7 @@ export function MatchBonusOverridesBlock({
               : config.matchBonusAppliesTo.cups;
 
           const hasError = override ? hasZeroOverrideValue(override) : false;
+          const isEmptyCustom = isCustomOverrideEmpty(override);
 
           const previewText =
             mode === "disabled"
@@ -240,10 +254,13 @@ export function MatchBonusOverridesBlock({
                       </span>
                     )}
                     {hasError && (
-                      <AlertTriangle
-                        className="size-3.5 text-destructive shrink-0"
-                        aria-label="Possui valor zerado"
-                      />
+                      <>
+                        <AlertTriangle
+                          className="size-3.5 text-destructive shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span className="sr-only">Possui valor zerado</span>
+                      </>
                     )}
                   </span>
 
@@ -347,7 +364,21 @@ export function MatchBonusOverridesBlock({
                 )}
 
                 {mode === "custom" && (
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <>
+                    {isEmptyCustom && (
+                      <div className="flex items-center gap-2 rounded-md border border-quaternary/40 bg-quaternary/10 px-3 py-2 text-xs text-quaternary">
+                        <AlertTriangle
+                          className="size-3.5 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <span>
+                          Nenhuma regra ativa nesta personalização. Se não
+                          deseja bônus em {comp.name}, prefira selecionar{" "}
+                          <strong>Desativar</strong>.
+                        </span>
+                      </div>
+                    )}
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                     {/* Vitória */}
                     <div className="rounded-md border border-border/60 bg-card/60 p-3 flex flex-col gap-2.5">
                       <label
@@ -366,18 +397,34 @@ export function MatchBonusOverridesBlock({
                         />
                       </label>
                       {values.winBonusEnabled && (
-                        <CurrencyAmountInput
-                          ariaLabel={`Bônus por vitória em ${comp.name}`}
-                          value={values.winBonusAmount}
-                          onChange={(winBonusAmount) =>
-                            onUpdateValues(comp.id, { winBonusAmount })
-                          }
-                          currencySymbol={activeSymbol}
-                          prefixSign="+"
-                          tone="primary"
-                          invalid={values.winBonusAmount <= 0}
-                          compact
-                        />
+                        <>
+                          <CurrencyAmountInput
+                            ariaLabel={`Bônus por vitória em ${comp.name}`}
+                            value={values.winBonusAmount}
+                            onChange={(winBonusAmount) =>
+                              onUpdateValues(comp.id, { winBonusAmount })
+                            }
+                            currencySymbol={activeSymbol}
+                            prefixSign="+"
+                            tone="primary"
+                            invalid={values.winBonusAmount <= 0}
+                            describedBy={
+                              values.winBonusAmount <= 0
+                                ? `step3-ov-${comp.id}-win-error`
+                                : undefined
+                            }
+                            compact
+                          />
+                          {values.winBonusAmount <= 0 && (
+                            <p
+                              id={`step3-ov-${comp.id}-win-error`}
+                              role="alert"
+                              className="text-[10px] font-medium text-destructive"
+                            >
+                              Informe um valor maior que zero.
+                            </p>
+                          )}
+                        </>
                       )}
                     </div>
 
@@ -399,18 +446,34 @@ export function MatchBonusOverridesBlock({
                         />
                       </label>
                       {values.drawBonusEnabled && (
-                        <CurrencyAmountInput
-                          ariaLabel={`Bônus por empate em ${comp.name}`}
-                          value={values.drawBonusAmount}
-                          onChange={(drawBonusAmount) =>
-                            onUpdateValues(comp.id, { drawBonusAmount })
-                          }
-                          currencySymbol={activeSymbol}
-                          prefixSign="+"
-                          tone="secondary"
-                          invalid={values.drawBonusAmount <= 0}
-                          compact
-                        />
+                        <>
+                          <CurrencyAmountInput
+                            ariaLabel={`Bônus por empate em ${comp.name}`}
+                            value={values.drawBonusAmount}
+                            onChange={(drawBonusAmount) =>
+                              onUpdateValues(comp.id, { drawBonusAmount })
+                            }
+                            currencySymbol={activeSymbol}
+                            prefixSign="+"
+                            tone="secondary"
+                            invalid={values.drawBonusAmount <= 0}
+                            describedBy={
+                              values.drawBonusAmount <= 0
+                                ? `step3-ov-${comp.id}-draw-error`
+                                : undefined
+                            }
+                            compact
+                          />
+                          {values.drawBonusAmount <= 0 && (
+                            <p
+                              id={`step3-ov-${comp.id}-draw-error`}
+                              role="alert"
+                              className="text-[10px] font-medium text-destructive"
+                            >
+                              Informe um valor maior que zero.
+                            </p>
+                          )}
+                        </>
                       )}
                     </div>
 
@@ -432,19 +495,35 @@ export function MatchBonusOverridesBlock({
                         />
                       </label>
                       {values.goalScoredBonusEnabled && (
-                        <CurrencyAmountInput
-                          ariaLabel={`Bônus por gol marcado em ${comp.name}`}
-                          value={values.goalScoredBonusAmount}
-                          onChange={(goalScoredBonusAmount) =>
-                            onUpdateValues(comp.id, { goalScoredBonusAmount })
-                          }
-                          currencySymbol={activeSymbol}
-                          prefixSign="+"
-                          suffix="/gol"
-                          tone="primary"
-                          invalid={values.goalScoredBonusAmount <= 0}
-                          compact
-                        />
+                        <>
+                          <CurrencyAmountInput
+                            ariaLabel={`Bônus por gol marcado em ${comp.name}`}
+                            value={values.goalScoredBonusAmount}
+                            onChange={(goalScoredBonusAmount) =>
+                              onUpdateValues(comp.id, { goalScoredBonusAmount })
+                            }
+                            currencySymbol={activeSymbol}
+                            prefixSign="+"
+                            suffix="/gol"
+                            tone="primary"
+                            invalid={values.goalScoredBonusAmount <= 0}
+                            describedBy={
+                              values.goalScoredBonusAmount <= 0
+                                ? `step3-ov-${comp.id}-goal-error`
+                                : undefined
+                            }
+                            compact
+                          />
+                          {values.goalScoredBonusAmount <= 0 && (
+                            <p
+                              id={`step3-ov-${comp.id}-goal-error`}
+                              role="alert"
+                              className="text-[10px] font-medium text-destructive"
+                            >
+                              Informe um valor maior que zero.
+                            </p>
+                          )}
+                        </>
                       )}
                     </div>
 
@@ -466,18 +545,34 @@ export function MatchBonusOverridesBlock({
                         />
                       </label>
                       {values.cleanSheetBonusEnabled && (
-                        <CurrencyAmountInput
-                          ariaLabel={`Bônus por clean sheet em ${comp.name}`}
-                          value={values.cleanSheetBonusAmount}
-                          onChange={(cleanSheetBonusAmount) =>
-                            onUpdateValues(comp.id, { cleanSheetBonusAmount })
-                          }
-                          currencySymbol={activeSymbol}
-                          prefixSign="+"
-                          tone="secondary"
-                          invalid={values.cleanSheetBonusAmount <= 0}
-                          compact
-                        />
+                        <>
+                          <CurrencyAmountInput
+                            ariaLabel={`Bônus por clean sheet em ${comp.name}`}
+                            value={values.cleanSheetBonusAmount}
+                            onChange={(cleanSheetBonusAmount) =>
+                              onUpdateValues(comp.id, { cleanSheetBonusAmount })
+                            }
+                            currencySymbol={activeSymbol}
+                            prefixSign="+"
+                            tone="secondary"
+                            invalid={values.cleanSheetBonusAmount <= 0}
+                            describedBy={
+                              values.cleanSheetBonusAmount <= 0
+                                ? `step3-ov-${comp.id}-cs-error`
+                                : undefined
+                            }
+                            compact
+                          />
+                          {values.cleanSheetBonusAmount <= 0 && (
+                            <p
+                              id={`step3-ov-${comp.id}-cs-error`}
+                              role="alert"
+                              className="text-[10px] font-medium text-destructive"
+                            >
+                              Informe um valor maior que zero.
+                            </p>
+                          )}
+                        </>
                       )}
                     </div>
 
@@ -499,22 +594,39 @@ export function MatchBonusOverridesBlock({
                         />
                       </label>
                       {values.lossPenaltyEnabled && (
-                        <CurrencyAmountInput
-                          ariaLabel={`Penalidade por derrota em ${comp.name}`}
-                          value={values.lossPenaltyAmount}
-                          onChange={(lossPenaltyAmount) =>
-                            onUpdateValues(comp.id, { lossPenaltyAmount })
-                          }
-                          currencySymbol={activeSymbol}
-                          prefixSign="-"
-                          tone="destructive"
-                          invalid={values.lossPenaltyAmount <= 0}
-                          compact
-                          className="max-w-xs"
-                        />
+                        <>
+                          <CurrencyAmountInput
+                            ariaLabel={`Penalidade por derrota em ${comp.name}`}
+                            value={values.lossPenaltyAmount}
+                            onChange={(lossPenaltyAmount) =>
+                              onUpdateValues(comp.id, { lossPenaltyAmount })
+                            }
+                            currencySymbol={activeSymbol}
+                            prefixSign="-"
+                            tone="destructive"
+                            invalid={values.lossPenaltyAmount <= 0}
+                            describedBy={
+                              values.lossPenaltyAmount <= 0
+                                ? `step3-ov-${comp.id}-loss-error`
+                                : undefined
+                            }
+                            compact
+                            className="max-w-xs"
+                          />
+                          {values.lossPenaltyAmount <= 0 && (
+                            <p
+                              id={`step3-ov-${comp.id}-loss-error`}
+                              role="alert"
+                              className="text-[10px] font-medium text-destructive"
+                            >
+                              Informe um valor maior que zero.
+                            </p>
+                          )}
+                        </>
                       )}
                     </div>
                   </div>
+                  </>
                 )}
               </AccordionContent>
             </AccordionItem>

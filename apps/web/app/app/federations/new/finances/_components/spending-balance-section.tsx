@@ -1,6 +1,6 @@
 "use client";
 
-import { AlertTriangle, Lock, Scale, ShieldAlert } from "lucide-react";
+import { AlertTriangle, Info, Lock, Scale, ShieldAlert } from "lucide-react";
 import { Label } from "@repo/ui/components/ui/label";
 import { CurrencyAmountInput } from "../../_shared/currency-amount-input";
 import { SectionCard } from "../../_shared/section-card";
@@ -29,13 +29,13 @@ const NEGATIVE_BALANCE_OPTIONS: ReadonlyArray<{
     value: "block",
     title: "Bloquear",
     description:
-      "Impede qualquer lance, compra ou gasto que deixe o saldo do clube abaixo de zero.",
+      "Impede gastos voluntários (lances e compras no mercado) que deixem o saldo do clube abaixo de zero.",
   },
   {
     value: "allow_up_to_limit",
     title: "Permitir até um limite",
     description:
-      "Permite operar com saldo negativo até um teto de dívida controlado pela federação.",
+      "Permite gastos voluntários no mercado da temporada até um teto de dívida controlado pela federação.",
   },
 ];
 
@@ -52,7 +52,7 @@ export function SpendingBalanceSection({
     <SectionCard
       id="step3-spending"
       title="2. Gastos e Saldo"
-      description="Configure a proteção de saldo durante disputas de leilão e a tolerância da federação para operações no negativo."
+      description="Configure a proteção de saldo (escrow) em disputas de mercado e a tolerância da federação para operações voluntárias no negativo."
       icon={<Scale className="w-4 h-4" />}
       accent="secondary"
       headingLevel="h2"
@@ -66,8 +66,8 @@ export function SpendingBalanceSection({
     >
       <ToggleSettingRow
         id="step3-reserve-balance-bid"
-        title="Reservar Saldo ao Dar Lance"
-        description="Bloqueia imediatamente o valor do lance ativo (escrow) até ser superado ou encerrado, evitando que o clube comprometa o mesmo saldo em vários leilões."
+        title="Reservar Saldo ao Dar Lance (Mercado)"
+        description="Bloqueia imediatamente o valor do lance ativo (escrow) nos leilões do mercado até ser superado ou encerrado. No Leilão de Abertura e em propostas aceitas aguardando aprovação admin, o escrow permanece sempre obrigatório."
         icon={<Lock className="size-5" />}
         accent="secondary"
         checked={config.reserveBalanceOnBid}
@@ -79,7 +79,7 @@ export function SpendingBalanceSection({
       <div className="pt-4 border-t border-border/40 flex flex-col gap-4">
         <SelectableOptionGroup
           id="step3-negative-balance-label"
-          label="Saldo Negativo"
+          label="Saldo Negativo (Gastos Voluntários)"
           labelIcon={<ShieldAlert className="w-3.5 h-3.5" />}
           accent="secondary"
           gridClassName="grid-cols-1 md:grid-cols-2 gap-3"
@@ -135,15 +135,38 @@ export function SpendingBalanceSection({
                 </p>
               ) : (
                 <p className="text-[11px] text-muted-foreground tabular-nums">
-                  Saldo mínimo permitido para cada clube:{" "}
+                  Saldo mínimo permitido em compras no mercado:{" "}
                   <strong className="text-destructive">
-                    -{formatCurrencyAmount(config.negativeBalanceLimit, activeSymbol)}
+                    -
+                    {formatCurrencyAmount(
+                      config.negativeBalanceLimit,
+                      activeSymbol,
+                    )}
                   </strong>
                 </p>
               )}
             </div>
           </div>
         )}
+
+        {/* Nota FIN-CAP-01 / FIN-ESC-01: separação entre gastos voluntários e débitos compulsórios */}
+        <div className="flex items-start gap-2.5 rounded-lg border border-border/60 bg-card/40 px-3.5 py-2.5 text-xs text-muted-foreground">
+          <Info
+            className="size-4 text-secondary shrink-0 mt-0.5"
+            aria-hidden="true"
+          />
+          <p className="leading-relaxed">
+            Esta regra restringe apenas{" "}
+            <strong className="text-foreground">gastos voluntários</strong> no
+            mercado (lances e compras diretas; no Leilão de Abertura o saldo
+            mínimo é sempre{" "}
+            <strong className="text-foreground">{activeSymbol} 0</strong>).
+            Obrigações e penalidades automáticas (folha salarial, multas de W.O.,
+            derrota, teto salarial e rebaixamento) são{" "}
+            <strong className="text-foreground">débitos compulsórios</strong>{" "}
+            no ledger e incidem normalmente.
+          </p>
+        </div>
       </div>
     </SectionCard>
   );
