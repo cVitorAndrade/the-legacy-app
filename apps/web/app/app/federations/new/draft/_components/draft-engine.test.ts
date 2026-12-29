@@ -502,26 +502,215 @@ describe("validateDraftConfig", () => {
     }
   });
 
-  it("blocks post_deploy and interactive modes when Dry Run simulation has hard rule failures", () => {
-    const tinyPool = createSyntheticPool().slice(0, 20);
-    const setup = createSampleSetup({ selectedPlayers: tinyPool });
+  it("T01-01: bloqueia falha de simulação apenas em balanced_auto + pre_deploy (post_deploy usa solver 2D exato)", () => {
+    const setup = createSampleSetup();
+    const preDeployConfig = {
+      ...createInitialDraftConfig(SAMPLE_CLUB_IDS),
+      draftMode: "balanced_auto" as const,
+      executionTiming: "pre_deploy" as const,
+    };
+    const postDeployConfig = {
+      ...preDeployConfig,
+      executionTiming: "post_deploy" as const,
+    };
+    const baseSim = simulateBalancedDraft(setup, preDeployConfig);
+    const forcedFailedSim = {
+      ...baseSim,
+      hasHardRuleFailures: true,
+      isFullyCompliant: false,
+      ruleAudits: baseSim.ruleAudits.map((audit, idx) =>
+        idx === 0 ? { ...audit, status: "fail" as const } : audit,
+      ),
+    };
+
+    const preDeploySummary = validateDraftConfig({
+      config: preDeployConfig,
+      setup,
+      simulation: forcedFailedSim,
+      isDrawLocked: false,
+    });
+    assert.equal(preDeploySummary.isValid, false);
+    assert.ok(
+      preDeploySummary.items.some((item) =>
+        item.code.startsWith("DRAFT_AUDIT_FAIL_"),
+      ),
+    );
+
+    const postDeploySummary = validateDraftConfig({
+      config: postDeployConfig,
+      setup,
+      simulation: forcedFailedSim,
+      isDrawLocked: false,
+    });
+    assert.equal(postDeploySummary.isValid, true);
+    assert.equal(
+      postDeploySummary.items.some((item) =>
+        item.code.startsWith("DRAFT_AUDIT_FAIL_"),
+      ),
+      false,
+    );
+  });
+
+  it("DRF-CFG-01 / A11 Decisão #5a / A11-14: não emite warning DRAFT_DRAW_UNLOCKED e suprime DRAFT_OVR_SPREAD_EXCEEDED fora de balanced_auto", () => {
+    const setup = createSampleSetup();
+    const preDeployConfig = createInitialDraftConfig(SAMPLE_CLUB_IDS);
+    const sim = simulateBalancedDraft(setup, preDeployConfig);
+
+    const unlockedSummary = validateDraftConfig({
+      config: preDeployConfig,
+      setup,
+      simulation: sim,
+      isDrawLocked: false,
+    });
+    assert.equal(
+      unlockedSummary.items.some((item) => item.code === "DRAFT_DRAW_UNLOCKED"),
+      false,
+    );
+
+    const interactiveConfig = {
+      ...preDeployConfig,
+      draftMode: "snake" as const,
+      executionTiming: "post_deploy" as const,
+      balanceOvrEnabled: true,
+      maxOvrSpreadTenths: 5,
+    };
+    const highSpreadSim = {
+      ...sim,
+      metrics: { ...sim.metrics, ovrSpread: 4.5 },
+    };
+    const interactiveSummary = validateDraftConfig({
+      config: interactiveConfig,
+      setup,
+      simulation: highSpreadSim,
+      isDrawLocked: false,
+    });
+    assert.equal(
+      interactiveSummary.items.some(
+        (item) => item.code === "DRAFT_OVR_SPREAD_EXCEEDED",
+      ),
+      false,
+    );
+  });
+
+  it("DRF-CFG-01 / T01-10: exige maxPostDeployRerolls >= 1 quando allowPostDeployReroll está ativo", () => {
+    const setup = createSampleSetup();
     const config = {
       ...createInitialDraftConfig(SAMPLE_CLUB_IDS),
       draftMode: "balanced_auto" as const,
       executionTiming: "post_deploy" as const,
+      allowPostDeployReroll: true,
+      maxPostDeployRerolls: 0,
     };
-    const simulation = simulateBalancedDraft(setup, config);
     const summary = validateDraftConfig({
       config,
       setup,
-      simulation,
+      simulation: null,
       isDrawLocked: false,
     });
-
     assert.equal(summary.isValid, false);
     assert.ok(
-      summary.items.some((item) => item.code.startsWith("DRAFT_AUDIT_FAIL_")),
+      summary.items.some(
+        (item) => item.code === "DRAFT_POST_DEPLOY_REROLLS_RANGE",
+      ),
     );
+  });
+
+  it("DRF-FIN-01 / FIN-VAL-01 (A11-02, A11-03): bloqueia opening_auction inviável clube a clube e % OVR com tabela OVR desligada", () => {
+    const setup = createSampleSetup();
+    const auctionConfig = {
+      ...createInitialDraftConfig(SAMPLE_CLUB_IDS),
+      draftMode: "opening_auction" as const,
+      executionTiming: "post_deploy" as const,
+      openingBidMode: "ovr_reference_pct" as const,
+      openingBidByOvrReference: true,
+      openingBidOvrPercent: 50,
+      auctionLotTimerSeconds: 10, // abaixo do mínimo 15s
+      minBidIncrement: 0, // inválido (< 1)
+      auctionAntiSnipingWindowSec: 2, // abaixo do mínimo 5s
+      auctionAntiSnipingExtensionSec: 15,
+    };
+
+    const disabledOvrSummary = validateDraftConfig({
+      config: auctionConfig,
+      setup,
+      simulation: null,
+      isDrawLocked: false,
+      finances: {
+        budgetMode: "single_value",
+        singleBudget: 100_000_000,
+        divisionBudgets: {},
+        clubBudgets: {},
+        ovrReferenceValueEnabled: false,
+        ovrReferenceValueTiers: [],
+        currencySymbol: "€",
+      },
+    });
+    const codes = new Set(disabledOvrSummary.items.map((item) => item.code));
+    assert.equal(disabledOvrSummary.isValid, false);
+    assert.ok(codes.has("DRAFT_AUCTION_LOT_TIMER_RANGE"));
+    assert.ok(codes.has("DRAFT_AUCTION_INCREMENT_INVALID"));
+    assert.ok(codes.has("DRAFT_AUCTION_ANTI_SNIPING_RANGE"));
+    assert.ok(codes.has("DRAFT_OPENING_BID_OVR_TABLE_DISABLED"));
+
+    // Orçamento insuficiente para 20 vagas × 10M = 200M quando clube tem 50M
+    const infeasibleSummary = validateDraftConfig({
+      config: {
+        ...createInitialDraftConfig(SAMPLE_CLUB_IDS),
+        draftMode: "opening_auction" as const,
+        executionTiming: "post_deploy" as const,
+        openingBidMode: "fixed" as const,
+        openingBidByOvrReference: false,
+        fixedOpeningBid: 10_000_000,
+        minBidIncrement: 500_000,
+        auctionLotTimerSeconds: 45,
+        auctionAntiSnipingWindowSec: 10,
+        auctionAntiSnipingExtensionSec: 15,
+      },
+      setup,
+      simulation: null,
+      isDrawLocked: false,
+      finances: {
+        budgetMode: "single_value",
+        singleBudget: 50_000_000,
+        divisionBudgets: {},
+        clubBudgets: {},
+        ovrReferenceValueEnabled: false,
+        ovrReferenceValueTiers: [],
+        currencySymbol: "€",
+      },
+    });
+    assert.equal(infeasibleSummary.isValid, false);
+    assert.ok(
+      infeasibleSummary.items.some(
+        (item) => item.code === "DRAFT_OPENING_AUCTION_FINANCIALLY_INFEASIBLE",
+      ),
+    );
+  });
+
+  it("DRF-VIA-02 / T01-08: não dispara falso erro cascateado do solver 2D quando pré-alocação está fora da pool", () => {
+    const setup = createSampleSetup({
+      preAllocatedPlayers: [
+        ...SAMPLE_PRE_ALLOCATIONS,
+        {
+          id: "alloc-outside",
+          playerId: "outside-999",
+          name: "Fora da Pool",
+          positions: ["CF"],
+          allocatedClubId: "che",
+          allocatedAt: "Chelsea",
+          overall: 92,
+        },
+      ],
+    });
+    const summary = validateDraftConfig({
+      config: createInitialDraftConfig(SAMPLE_CLUB_IDS),
+      setup,
+      simulation: null,
+      isDrawLocked: false,
+    });
+    const codes = new Set(summary.items.map((item) => item.code));
+    assert.ok(codes.has("DRAFT_PREALLOC_OUTSIDE_POOL"));
+    assert.equal(codes.has("DRAFT_POSITION_OVERALL_JOINT_INFEASIBLE"), false);
   });
 
   it("accepts exact valid boundary values for timer, spread, seed length, and surplus", () => {

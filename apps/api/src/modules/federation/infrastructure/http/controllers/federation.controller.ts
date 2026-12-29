@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Ip,
+  Param,
   Post,
   Query,
 } from '@nestjs/common';
@@ -13,6 +14,7 @@ import { Throttle } from '@nestjs/throttler';
 import { DeployFederationUseCase } from 'src/modules/federation/application/use-cases/deploy-federation/deploy-federation.use-case';
 import { GetFederationDashboardUseCase } from 'src/modules/federation/application/use-cases/get-federation-dashboard/get-federation-dashboard.use-case';
 import { ListPublicFederationsUseCase } from 'src/modules/federation/application/use-cases/list-public-federations/list-public-federations.use-case';
+import { ResolveFederationBySlugUseCase } from 'src/modules/federation/application/use-cases/resolve-federation-by-slug/resolve-federation-by-slug.use-case';
 import type { FederationAccessContext } from 'src/shared/application/authorization/protocols/federation-access-checker.protocol';
 import type { AuthenticatedUser } from 'src/shared/application/authorization/types/authenticated-user.type';
 import { CurrentFederationAccess } from 'src/shared/infrastructure/http/decorators/current-federation-access.decorator';
@@ -28,6 +30,7 @@ export class FederationController {
     private readonly deployFederationUseCase: DeployFederationUseCase,
     private readonly listPublicFederationsUseCase: ListPublicFederationsUseCase,
     private readonly getFederationDashboardUseCase: GetFederationDashboardUseCase,
+    private readonly resolveFederationBySlugUseCase: ResolveFederationBySlugUseCase,
   ) {}
 
   @Public()
@@ -64,6 +67,20 @@ export class FederationController {
     });
 
     return { receipt };
+  }
+
+  // Regra: FED-CAD-01, PLT-TEN-01 (A11-15) — resolução autenticada de slug com rate limit dedicado
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
+  @Get('by-slug/:slug')
+  @HttpCode(HttpStatus.OK)
+  async resolveBySlug(
+    @Param('slug') slug: string,
+    @CurrentUser() user: AuthenticatedUser,
+  ) {
+    return this.resolveFederationBySlugUseCase.execute({
+      slug,
+      userId: user.id,
+    });
   }
 
   @RequireFederationMember()

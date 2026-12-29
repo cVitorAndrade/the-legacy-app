@@ -10,15 +10,20 @@ import {
   parseStep3FinancesStorage,
   parseStep4MarketStorage,
   parseStep5DraftStorage,
+  parseStep6ReviewStorage,
   publishWizardStepStatus,
   readStep1SetupStorage,
   readStep2CompetitionsStorage,
   readStep3FinancesStorage,
   readStep4MarketStorage,
+  readStep5DraftStorage,
+  readStep6ReviewStorage,
   readWizardStepStatuses,
   sanitizeStep1SetupForStorage,
   sanitizeStep3FinancesForStorage,
   sanitizeStep4MarketForStorage,
+  sanitizeStep5DraftForStorage,
+  sanitizeStep6ReviewForStorage,
   step1SetupStorageSchema,
   step2CompetitionsStorageSchema,
   step3FinancesStorageSchema,
@@ -30,6 +35,8 @@ import {
   writeStep3FinancesStorage,
   writeStep4LoansOverrideStorage,
   writeStep4MarketStorage,
+  writeStep5DraftStorage,
+  writeStep6ReviewStorage,
 } from "./wizard-storage-schemas";
 
 let installedDom: ReturnType<typeof installTestDom> | null = null;
@@ -716,5 +723,165 @@ describe("wizard-storage-schemas (T05-06, A04-01, A04-03, T04-07)", () => {
     assert.equal(afterOverride?.loansEnabled, true);
     assert.equal(afterOverride?.config?.loansEnabled, true);
     assert.equal(afterOverride?.config?.directProposalsEnabled, true);
+  });
+
+  it("DRF-CFG-01 / DRF-FIN-01 / T05-06: parseStep5DraftStorage recupera subcampos válidos, alinha opening_auction e write/readStep5DraftStorage faz round-trip limpo", () => {
+    const recovered = parseStep5DraftStorage({
+      engineVersion: "1.2.0",
+      config: {
+        draftMode: "opening_auction",
+        executionTiming: "pre_deploy", // será forçado para post_deploy
+        seed: "AUCTION-2026",
+        allowPostDeployReroll: true,
+        maxPostDeployRerolls: 0,
+        openingBidMode: "ovr_reference_pct",
+        fixedOpeningBid: 2_500_000,
+        openingBidOvrPercent: 60,
+        minBidIncrement: 500_000,
+        auctionLotTimerSeconds: 60,
+        auctionAntiSnipingWindowSec: 15,
+        auctionAntiSnipingExtensionSec: 20,
+        // Campo fora de faixa não derruba o restante
+        pickTimerSeconds: 99999,
+      },
+      isDrawLocked: false,
+      lockedFingerprint: "fp-123",
+      hasExecutedDraw: true,
+    });
+
+    assert.ok(recovered?.config);
+    assert.equal(recovered.config.draftMode, "opening_auction");
+    assert.equal(recovered.config.executionTiming, "post_deploy");
+    assert.equal(recovered.config.openingBidMode, "ovr_reference_pct");
+    assert.equal(recovered.config.openingBidByOvrReference, true);
+    assert.equal(recovered.config.auctionLotTimerSeconds, 60);
+    assert.equal(recovered.config.minBidIncrement, 500_000);
+    assert.equal(recovered.config.pickTimerSeconds, undefined);
+    assert.equal(recovered.lockedFingerprint, "fp-123");
+
+    // Rejeita bounds fora do contrato no schema estrito
+    assert.equal(
+      step5DraftStorageSchema.safeParse({
+        config: { auctionLotTimerSeconds: 10 },
+      }).success,
+      false,
+    );
+    assert.equal(
+      step5DraftStorageSchema.safeParse({
+        config: { minBidIncrement: 0 },
+      }).success,
+      false,
+    );
+    assert.equal(
+      step5DraftStorageSchema.safeParse({
+        config: { fixedOpeningBid: 0 },
+      }).success,
+      false,
+    );
+
+    const step5Input = {
+      engineVersion: "1.2.0",
+      config: {
+        draftMode: "opening_auction" as const,
+        executionTiming: "post_deploy" as const,
+        seed: "AUCTION-ROUNDTRIP",
+        allowPostDeployReroll: false,
+        maxPostDeployRerolls: 1,
+        balanceOvrEnabled: true,
+        maxOvrSpreadTenths: 15,
+        clubOrderMode: "random_seed" as const,
+        divisionPriority: "lower_first" as const,
+        manualClubOrder: ["c1", "c2", "c1"],
+        surplusPolicy: "free_agents" as const,
+        pickTimerSeconds: 90,
+        timeoutPolicy: "auto_pick_best_fit" as const,
+        openingBidMode: "fixed" as const,
+        openingBidByOvrReference: false,
+        fixedOpeningBid: 1_500_000,
+        openingBidOvrPercent: 50,
+        minBidIncrement: 250_000,
+        auctionLotTimerSeconds: 45,
+        auctionAntiSnipingWindowSec: 10,
+        auctionAntiSnipingExtensionSec: 15,
+      },
+      isDrawLocked: false,
+      lockedFingerprint: "fp-rt",
+      hasExecutedDraw: true,
+      rosterSnapshot: null,
+    };
+    const sanitized = sanitizeStep5DraftForStorage(step5Input);
+    assert.deepEqual(sanitized.config?.manualClubOrder, ["c1", "c2"]);
+    assert.equal(writeStep5DraftStorage(step5Input), true);
+
+    const roundTrip = readStep5DraftStorage();
+    assert.equal(roundTrip?.config?.draftMode, "opening_auction");
+    assert.equal(roundTrip?.config?.fixedOpeningBid, 1_500_000);
+    assert.equal(roundTrip?.config?.openingBidMode, "fixed");
+    assert.equal(roundTrip?.lockedFingerprint, "fp-rt");
+  });
+
+  it("FED-CAD-01 / A11-01 / T05-06: parseStep6ReviewStorage migra draft_only para open_registrations, preserva connectionType e drawMode e faz round-trip", () => {
+    const recovered = parseStep6ReviewStorage({
+      federationName: "Liga Retro Sul",
+      slug: "liga-retro-sul",
+      seasonName: "Temporada 1",
+      patchLabel: "PES 6 Vanilla",
+      description: "Descrição válida",
+      connectionType: "Radmin VPN",
+      visibility: "request",
+      launchMode: "draft_only",
+      clubAssignment: {
+        mode: "club_draw",
+        drawMode: "division_pots",
+        allowPreferenceList: false,
+        hidePreDrawnRoster: true,
+        respectDivisionsOnDraw: true,
+        allowWaitlistWhenFull: true,
+        allowSpectatorOrAdminWithoutClub: false,
+      },
+      // Campo desconhecido legado (ex.: deployedFederation) ignorado sem quebrar o restante
+      deployedFederation: { federationId: "legacy-ignored" },
+    });
+
+    assert.ok(recovered);
+    assert.equal(recovered.federationName, "Liga Retro Sul");
+    assert.equal(recovered.connectionType, "Radmin VPN");
+    assert.equal(recovered.launchMode, "open_registrations");
+    assert.equal(recovered.clubAssignment?.drawMode, "division_pots");
+
+    const step6Input = {
+      federationName: "Liga Retro Sul",
+      slug: "liga-retro-sul",
+      slugTouched: false,
+      seasonName: "Temporada 1",
+      patchLabel: "PES 6 Vanilla",
+      description: "Descrição válida",
+      connectionType: "Hamachi",
+      visibility: "public" as const,
+      launchMode: "open_registrations" as const,
+      clubAssignment: {
+        mode: "club_draw" as const,
+        drawMode: "top_down_divisions" as const,
+        allowPreferenceList: false,
+        hidePreDrawnRoster: false,
+        respectDivisionsOnDraw: false,
+        allowWaitlistWhenFull: true,
+        allowSpectatorOrAdminWithoutClub: false,
+      },
+    };
+    const sanitized = sanitizeStep6ReviewForStorage(step6Input);
+    assert.equal(sanitized.connectionType, "Hamachi");
+    assert.equal(writeStep6ReviewStorage(step6Input), true);
+
+    const roundTrip = readStep6ReviewStorage();
+    assert.equal(roundTrip?.slug, "liga-retro-sul");
+    assert.equal(roundTrip?.connectionType, "Hamachi");
+    assert.equal(roundTrip?.clubAssignment?.drawMode, "top_down_divisions");
+    assert.equal(
+      step6ReviewStorageSchema.safeParse({
+        launchMode: "draft_only",
+      }).success,
+      true,
+    );
   });
 });

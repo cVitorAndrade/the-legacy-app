@@ -17,7 +17,10 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@repo/ui/components/ui/dialog";
-import { CLUB_ASSIGNMENT_MODE_SHORT_LABELS } from "../../../_shared/club-assignment";
+import {
+  CLUB_ASSIGNMENT_MODE_SHORT_LABELS,
+  CLUB_DRAW_MODE_SHORT_LABELS,
+} from "../../../_shared/club-assignment";
 import { formatCompactCurrencyAmount } from "../../finances/_components/finances-types";
 import { DRAFT_MODE_LABELS } from "../../draft/_components/draft-types";
 import {
@@ -34,6 +37,7 @@ interface DeployConfirmDialogProps {
   warningCount: number;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
+  onCloseAutoFocus?: (event: Event) => void;
 }
 
 export function DeployConfirmDialog({
@@ -44,6 +48,7 @@ export function DeployConfirmDialog({
   warningCount,
   onOpenChange,
   onConfirm,
+  onCloseAutoFocus,
 }: DeployConfirmDialogProps) {
   return (
     <Dialog
@@ -54,7 +59,10 @@ export function DeployConfirmDialog({
         }
       }}
     >
-      <DialogContent className="max-w-lg overflow-hidden border border-border bg-bento-card p-0 shadow-2xl motion-reduce:data-[state=open]:animate-none motion-reduce:data-[state=closed]:animate-none sm:rounded-lg">
+      <DialogContent
+        onCloseAutoFocus={onCloseAutoFocus}
+        className="max-w-lg overflow-hidden border border-border bg-bento-card p-0 shadow-2xl motion-reduce:data-[state=open]:animate-none motion-reduce:data-[state=closed]:animate-none sm:rounded-lg"
+      >
         <div
           aria-hidden="true"
           className="h-1 w-full bg-linear-to-r from-primary via-secondary to-transparent"
@@ -153,8 +161,8 @@ export function DeployConfirmDialog({
                   manifest.clubAssignment.allowPreferenceList &&
                   " • Até 3 preferências"}
                 {manifest.clubAssignment.mode === "club_draw" &&
-                  manifest.clubAssignment.respectDivisionsOnDraw &&
-                  " • Potes por divisão"}
+                  manifest.clubAssignment.drawMode &&
+                  ` • ${CLUB_DRAW_MODE_SHORT_LABELS[manifest.clubAssignment.drawMode]}`}
               </dd>
             </div>
           </dl>

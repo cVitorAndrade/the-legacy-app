@@ -7,7 +7,12 @@ import {
   MAX_AUTO_APPROVAL_HOURS,
   MAX_CLUBS,
   MAX_CLUBS_PER_LEAGUE,
+  MAX_CONNECTION_TYPE_LENGTH,
   MAX_DIRECT_PROPOSAL_RESPONSE_HOURS,
+  MAX_DRAFT_OVR_SPREAD_TENTHS,
+  MAX_DRAFT_PICK_TIMER_SECONDS,
+  MAX_DRAFT_POST_DEPLOY_REROLLS,
+  MAX_DRAFT_SEED_LENGTH,
   MAX_EARLY_WARNING_HOURS,
   MAX_EXPIRE_EXTEND_HOURS,
   MAX_LEAGUE_ROUNDS,
@@ -15,7 +20,11 @@ import {
   MAX_MARKET_PURCHASE_TAX_PERCENT,
   MAX_MAX_ATTRIBUTE_CAP,
   MAX_MONETARY_ENTRY_AMOUNT_NUMBER,
+  MAX_OPENING_AUCTION_ANTI_SNIPING_SEC,
+  MAX_OPENING_AUCTION_LOT_TIMER_SECONDS,
+  MAX_OPENING_BID_OVR_PERCENT,
   MAX_OVR,
+  MAX_PATCH_LABEL_LENGTH,
   MAX_PLAYER_RELEASE_REFUND_PERCENT,
   MAX_POINTS_VALUE,
   MAX_POST_ROUND_GRACE_HOURS,
@@ -23,6 +32,7 @@ import {
   MAX_RED_CARD_SUSPENSION_MATCHES,
   MAX_ROUND_DURATION_DAYS,
   MAX_SALARY_CAP_POINTS_DEDUCTION,
+  MAX_SEASON_NAME_LENGTH,
   MAX_SQUAD_SIZE,
   MAX_TRAINING_CLUB_SLOTS,
   MAX_TRANSFER_PRICE_OVR_PERCENT,
@@ -39,10 +49,16 @@ import {
   MIN_CLUBS,
   MIN_CLUBS_PER_LEAGUE,
   MIN_DIRECT_PROPOSAL_RESPONSE_HOURS,
+  MIN_DRAFT_OVR_SPREAD_TENTHS,
+  MIN_DRAFT_PICK_TIMER_SECONDS,
+  MIN_DRAFT_POST_DEPLOY_REROLLS,
   MIN_EARLY_WARNING_HOURS,
   MIN_EXPIRE_EXTEND_HOURS,
   MIN_LOAN_DURATION_ROUNDS,
   MIN_MAX_ATTRIBUTE_CAP,
+  MIN_OPENING_AUCTION_ANTI_SNIPING_SEC,
+  MIN_OPENING_AUCTION_LOT_TIMER_SECONDS,
+  MIN_OPENING_BID_OVR_PERCENT,
   MIN_OVR,
   MIN_POINTS_VALUE,
   MIN_POST_ROUND_GRACE_HOURS,
@@ -2069,6 +2085,128 @@ export function writeStep4LoansOverrideStorage(loansEnabled: boolean): boolean {
 // Passo 05 — Sorteio do Draft (schema canônico preservando engineVersion e rosterSnapshot)
 // =============================================================================
 
+const step5RawDraftConfigSchema = z.object({
+  configVersion: z.number().int().min(1).optional(),
+  draftMode: z
+    .enum(["balanced_auto", "snake", "position_snake", "opening_auction"])
+    .optional(),
+  executionTiming: z.enum(["pre_deploy", "post_deploy"]).optional(),
+  allowPostDeployReroll: z.boolean().optional(),
+  maxPostDeployRerolls: z
+    .number()
+    .int()
+    .min(MIN_DRAFT_POST_DEPLOY_REROLLS)
+    .max(MAX_DRAFT_POST_DEPLOY_REROLLS)
+    .optional(),
+  balanceOvrEnabled: z.boolean().optional(),
+  maxOvrSpreadTenths: z
+    .number()
+    .int()
+    .min(MIN_DRAFT_OVR_SPREAD_TENTHS)
+    .max(MAX_DRAFT_OVR_SPREAD_TENTHS)
+    .optional(),
+  clubOrderMode: z.enum(["random_seed", "manual", "by_division"]).optional(),
+  divisionPriority: z.enum(["lower_first", "top_first"]).optional(),
+  manualClubOrder: z
+    .array(z.string().min(1))
+    .transform((ids) => deduplicateStrings(ids))
+    .optional(),
+  surplusPolicy: z
+    .enum(["free_agents", "admin_pool", "auction_pool", "excluded"])
+    .transform((value): "free_agents" | "admin_pool" =>
+      value === "free_agents" ? "free_agents" : "admin_pool",
+    )
+    .optional(),
+  seed: z.string().max(MAX_DRAFT_SEED_LENGTH).optional(),
+  pickTimerSeconds: z
+    .number()
+    .int()
+    .min(MIN_DRAFT_PICK_TIMER_SECONDS)
+    .max(MAX_DRAFT_PICK_TIMER_SECONDS)
+    .optional(),
+  timeoutPolicy: z
+    .enum(["auto_pick_best_fit", "auto_pick_random_fit", "skip_turn"])
+    .transform((value): "auto_pick_best_fit" | "auto_pick_random_fit" =>
+      value === "auto_pick_random_fit"
+        ? "auto_pick_random_fit"
+        : "auto_pick_best_fit",
+    )
+    .optional(),
+  openingBidByOvrReference: z.boolean().optional(),
+  openingBidMode: z.enum(["fixed", "ovr_reference_pct"]).optional(),
+  fixedOpeningBid: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_MONETARY_ENTRY_AMOUNT_NUMBER)
+    .optional(),
+  openingBidOvrPercent: z
+    .number()
+    .int()
+    .min(MIN_OPENING_BID_OVR_PERCENT)
+    .max(MAX_OPENING_BID_OVR_PERCENT)
+    .optional(),
+  minBidIncrement: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_MONETARY_ENTRY_AMOUNT_NUMBER)
+    .optional(),
+  auctionLotTimerSeconds: z
+    .number()
+    .int()
+    .min(MIN_OPENING_AUCTION_LOT_TIMER_SECONDS)
+    .max(MAX_OPENING_AUCTION_LOT_TIMER_SECONDS)
+    .optional(),
+  auctionAntiSnipingWindowSec: z
+    .number()
+    .int()
+    .min(MIN_OPENING_AUCTION_ANTI_SNIPING_SEC)
+    .max(MAX_OPENING_AUCTION_ANTI_SNIPING_SEC)
+    .optional(),
+  auctionAntiSnipingExtensionSec: z
+    .number()
+    .int()
+    .min(MIN_OPENING_AUCTION_ANTI_SNIPING_SEC)
+    .max(MAX_OPENING_AUCTION_ANTI_SNIPING_SEC)
+    .optional(),
+});
+
+export const step5DraftConfigSchema = step5RawDraftConfigSchema.transform(
+  (raw) => {
+    const resolvedOpeningBidMode =
+      raw.openingBidMode ??
+      (raw.openingBidByOvrReference !== undefined
+        ? raw.openingBidByOvrReference
+          ? ("ovr_reference_pct" as const)
+          : ("fixed" as const)
+        : undefined);
+
+    const resolvedOpeningBidByOvrReference =
+      resolvedOpeningBidMode !== undefined
+        ? resolvedOpeningBidMode === "ovr_reference_pct"
+        : raw.openingBidByOvrReference;
+
+    const resolvedExecutionTiming =
+      raw.draftMode !== undefined && raw.draftMode !== "balanced_auto"
+        ? ("post_deploy" as const)
+        : raw.executionTiming;
+
+    return {
+      ...raw,
+      ...(resolvedExecutionTiming !== undefined
+        ? { executionTiming: resolvedExecutionTiming }
+        : {}),
+      ...(resolvedOpeningBidMode !== undefined
+        ? { openingBidMode: resolvedOpeningBidMode }
+        : {}),
+      ...(resolvedOpeningBidByOvrReference !== undefined
+        ? { openingBidByOvrReference: resolvedOpeningBidByOvrReference }
+        : {}),
+    };
+  },
+);
+
 export const step5DraftStorageSchema = z.object({
   schemaVersion: z
     .number()
@@ -2080,58 +2218,142 @@ export const step5DraftStorageSchema = z.object({
   isDrawLocked: z.boolean().optional(),
   hasExecutedDraw: z.boolean().optional(),
   rosterSnapshot: z.unknown().nullable().optional(),
-  config: z
-    .object({
-      configVersion: z.number().int().min(1).optional(),
-      draftMode: z
-        .enum(["balanced_auto", "snake", "position_snake", "opening_auction"])
-        .optional(),
-      executionTiming: z.enum(["pre_deploy", "post_deploy"]).optional(),
-      allowPostDeployReroll: z.boolean().optional(),
-      maxPostDeployRerolls: z.number().int().min(0).max(10).optional(),
-      balanceOvrEnabled: z.boolean().optional(),
-      maxOvrSpreadTenths: z.number().int().min(5).max(50).optional(),
-      clubOrderMode: z.enum(["random_seed", "manual", "by_division"]).optional(),
-      divisionPriority: z.enum(["lower_first", "top_first"]).optional(),
-      manualClubOrder: z.array(z.string()).optional(),
-      surplusPolicy: z
-        .enum(["free_agents", "admin_pool", "auction_pool", "excluded"])
-        .transform((value): "free_agents" | "admin_pool" =>
-          value === "free_agents" ? "free_agents" : "admin_pool",
-        )
-        .optional(),
-      seed: z.string().max(40).optional(),
-      pickTimerSeconds: z.number().int().min(30).max(600).optional(),
-      timeoutPolicy: z
-        .enum(["auto_pick_best_fit", "auto_pick_random_fit", "skip_turn"])
-        .transform((value): "auto_pick_best_fit" | "auto_pick_random_fit" =>
-          value === "auto_pick_random_fit"
-            ? "auto_pick_random_fit"
-            : "auto_pick_best_fit",
-        )
-        .optional(),
-      openingBidByOvrReference: z.boolean().optional(),
-      openingBidMode: z.enum(["fixed", "ovr_reference_pct"]).optional(),
-      fixedOpeningBid: z.number().int().min(1).optional(),
-      openingBidOvrPercent: z.number().int().min(10).max(100).optional(),
-      minBidIncrement: z.number().int().min(1).optional(),
-      auctionLotTimerSeconds: z.number().int().min(10).max(300).optional(),
-      auctionAntiSnipingWindowSec: z.number().int().min(0).max(120).optional(),
-      auctionAntiSnipingExtensionSec: z.number().int().min(0).max(120).optional(),
-    })
-    .optional(),
+  config: step5DraftConfigSchema.optional(),
 });
+
+export type Step5DraftConfigStoragePayload = z.output<
+  typeof step5DraftConfigSchema
+>;
 
 export type Step5DraftStoragePayload = z.output<typeof step5DraftStorageSchema>;
 
+export interface Step5DraftStorageInput {
+  schemaVersion?: number;
+  engineVersion: string;
+  config: Step5DraftConfigStoragePayload;
+  isDrawLocked: boolean;
+  lockedFingerprint: string | null;
+  hasExecutedDraw: boolean;
+  rosterSnapshot: unknown | null;
+}
+
+/**
+ * Parsing resiliente por subcampo para `step5Draft`: garante que um campo legado
+ * ou fora de faixa não descarte o restante do rascunho do Passo 05 (`T05-06`, `A11-04`).
+ */
 export function parseStep5DraftStorage(
   raw: unknown,
 ): Step5DraftStoragePayload | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return null;
   }
-  const parsed = step5DraftStorageSchema.safeParse(raw);
-  return parsed.success ? parsed.data : null;
+
+  const direct = step5DraftStorageSchema.safeParse(raw);
+  if (direct.success) {
+    return direct.data;
+  }
+
+  const record = raw as Record<string, unknown>;
+  const recovered: Step5DraftStoragePayload = {
+    schemaVersion: WIZARD_STORAGE_SCHEMA_VERSION,
+  };
+  let hasAnyValidField = false;
+
+  const engineVersionRes = z.string().safeParse(record.engineVersion);
+  if (engineVersionRes.success) {
+    recovered.engineVersion = engineVersionRes.data;
+    hasAnyValidField = true;
+  }
+
+  const lockedFingerprintRes = z
+    .string()
+    .nullable()
+    .safeParse(record.lockedFingerprint);
+  if (lockedFingerprintRes.success) {
+    recovered.lockedFingerprint = lockedFingerprintRes.data;
+    hasAnyValidField = true;
+  }
+
+  const isDrawLockedRes = z.boolean().safeParse(record.isDrawLocked);
+  if (isDrawLockedRes.success) {
+    recovered.isDrawLocked = isDrawLockedRes.data;
+    hasAnyValidField = true;
+  }
+
+  const hasExecutedDrawRes = z.boolean().safeParse(record.hasExecutedDraw);
+  if (hasExecutedDrawRes.success) {
+    recovered.hasExecutedDraw = hasExecutedDrawRes.data;
+    hasAnyValidField = true;
+  }
+
+  if ("rosterSnapshot" in record) {
+    recovered.rosterSnapshot = record.rosterSnapshot ?? null;
+    hasAnyValidField = true;
+  }
+
+  if (
+    typeof record.config === "object" &&
+    record.config !== null &&
+    !Array.isArray(record.config)
+  ) {
+    const rawConfig = record.config as Record<string, unknown>;
+    const shape = step5RawDraftConfigSchema.shape;
+    const recoveredConfigRaw: Record<string, unknown> = {};
+    let hasConfigField = false;
+
+    for (const key of Object.keys(shape) as Array<keyof typeof shape>) {
+      if (!(key in rawConfig)) continue;
+      const parsedField = shape[key].safeParse(rawConfig[key]);
+      if (parsedField.success && parsedField.data !== undefined) {
+        recoveredConfigRaw[key] = parsedField.data;
+        hasConfigField = true;
+      }
+    }
+
+    if (hasConfigField) {
+      const normalizedConfig =
+        step5DraftConfigSchema.safeParse(recoveredConfigRaw);
+      if (normalizedConfig.success) {
+        recovered.config = normalizedConfig.data;
+        hasAnyValidField = true;
+      }
+    }
+  }
+
+  return hasAnyValidField ? recovered : null;
+}
+
+export function sanitizeStep5DraftForStorage(
+  input: Step5DraftStorageInput,
+): Step5DraftStoragePayload {
+  const openingBidMode =
+    input.config.openingBidMode ??
+    (input.config.openingBidByOvrReference ? "ovr_reference_pct" : "fixed");
+  const isInteractive =
+    input.config.draftMode !== undefined &&
+    input.config.draftMode !== "balanced_auto";
+
+  const sanitizedConfig: Step5DraftConfigStoragePayload = {
+    ...input.config,
+    executionTiming: isInteractive
+      ? "post_deploy"
+      : input.config.executionTiming,
+    manualClubOrder: input.config.manualClubOrder
+      ? deduplicateStrings(input.config.manualClubOrder)
+      : undefined,
+    openingBidMode,
+    openingBidByOvrReference: openingBidMode === "ovr_reference_pct",
+  };
+
+  return {
+    schemaVersion: input.schemaVersion ?? WIZARD_STORAGE_SCHEMA_VERSION,
+    engineVersion: input.engineVersion,
+    lockedFingerprint: input.lockedFingerprint,
+    isDrawLocked: input.isDrawLocked,
+    hasExecutedDraw: input.hasExecutedDraw,
+    rosterSnapshot: input.rosterSnapshot,
+    config: sanitizedConfig,
+  };
 }
 
 export function readStep5DraftStorage(): Step5DraftStoragePayload | null {
@@ -2142,6 +2364,20 @@ export function readStep5DraftStorage(): Step5DraftStoragePayload | null {
     return parseStep5DraftStorage(JSON.parse(raw));
   } catch {
     return null;
+  }
+}
+
+export function writeStep5DraftStorage(input: Step5DraftStorageInput): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const sanitized = sanitizeStep5DraftForStorage(input);
+    window.sessionStorage.setItem(
+      WIZARD_STORAGE_KEYS.step5Draft,
+      JSON.stringify(sanitized),
+    );
+    return true;
+  } catch {
+    return false;
   }
 }
 
@@ -2170,9 +2406,14 @@ export const step6ReviewStorageSchema = z.object({
   federationName: z.string().max(80).optional(),
   slug: z.string().max(68).optional(),
   slugTouched: z.boolean().optional(),
-  seasonName: z.string().max(70).optional(),
-  patchLabel: z.string().max(68).optional(),
-  connectionType: z.string().max(60).nullable().optional(),
+  // Margem +20 para permitir edição de rascunho em andamento antes da validação estrita no Passo 06
+  seasonName: z.string().max(MAX_SEASON_NAME_LENGTH + 20).optional(),
+  patchLabel: z.string().max(MAX_PATCH_LABEL_LENGTH + 20).optional(),
+  connectionType: z
+    .string()
+    .max(MAX_CONNECTION_TYPE_LENGTH + 20)
+    .nullable()
+    .optional(),
   description: z.string().max(320).optional(),
   visibility: z.enum(["public", "request", "private"]).optional(),
   launchMode: z
@@ -2187,6 +2428,126 @@ export const step6ReviewStorageSchema = z.object({
 export type Step6ReviewStoragePayload = z.output<
   typeof step6ReviewStorageSchema
 >;
+
+export interface Step6ReviewStorageInput {
+  schemaVersion?: number;
+  federationName: string;
+  slug: string;
+  slugTouched: boolean;
+  seasonName: string;
+  patchLabel: string;
+  connectionType: string | null;
+  description: string;
+  visibility: "public" | "request" | "private";
+  launchMode: "open_registrations" | "active_season";
+  clubAssignment: z.output<typeof step6ClubAssignmentPolicySchema>;
+}
+
+/**
+ * Parsing resiliente por subcampo para `step6Review` (`T05-06`, `A11-04`).
+ */
+export function parseStep6ReviewStorage(
+  raw: unknown,
+): Step6ReviewStoragePayload | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
+    return null;
+  }
+
+  const direct = step6ReviewStorageSchema.safeParse(raw);
+  if (direct.success) {
+    return direct.data;
+  }
+
+  const record = raw as Record<string, unknown>;
+  const shape = step6ReviewStorageSchema.shape;
+  const recovered: Record<string, unknown> = {
+    schemaVersion: WIZARD_STORAGE_SCHEMA_VERSION,
+  };
+  let hasAnyValidField = false;
+
+  for (const key of Object.keys(shape) as Array<keyof typeof shape>) {
+    if (key === "schemaVersion" || !(key in record)) continue;
+    const parsedField = shape[key].safeParse(record[key]);
+    if (parsedField.success && parsedField.data !== undefined) {
+      recovered[key] = parsedField.data;
+      hasAnyValidField = true;
+    } else if (
+      key === "clubAssignment" &&
+      typeof record.clubAssignment === "object" &&
+      record.clubAssignment !== null &&
+      !Array.isArray(record.clubAssignment)
+    ) {
+      const caRaw = record.clubAssignment as Record<string, unknown>;
+      const caShape = step6ClubAssignmentPolicySchema.shape;
+      const caRecovered: Record<string, unknown> = {};
+      let hasCaField = false;
+      for (const caKey of Object.keys(caShape) as Array<keyof typeof caShape>) {
+        if (!(caKey in caRaw)) continue;
+        const caRes = caShape[caKey].safeParse(caRaw[caKey]);
+        if (caRes.success && caRes.data !== undefined) {
+          caRecovered[caKey] = caRes.data;
+          hasCaField = true;
+        }
+      }
+      if (hasCaField) {
+        recovered.clubAssignment = caRecovered;
+        hasAnyValidField = true;
+      }
+    }
+  }
+
+  if (!hasAnyValidField) {
+    return null;
+  }
+
+  const normalized = step6ReviewStorageSchema.safeParse(recovered);
+  return normalized.success ? normalized.data : null;
+}
+
+export function sanitizeStep6ReviewForStorage(
+  input: Step6ReviewStorageInput,
+): Step6ReviewStoragePayload {
+  return {
+    schemaVersion: input.schemaVersion ?? WIZARD_STORAGE_SCHEMA_VERSION,
+    federationName: input.federationName,
+    slug: input.slug,
+    slugTouched: input.slugTouched,
+    seasonName: input.seasonName,
+    patchLabel: input.patchLabel,
+    connectionType: input.connectionType,
+    description: input.description,
+    visibility: input.visibility,
+    launchMode: input.launchMode,
+    clubAssignment: { ...input.clubAssignment },
+  };
+}
+
+export function readStep6ReviewStorage(): Step6ReviewStoragePayload | null {
+  if (typeof window === "undefined") return null;
+  try {
+    const raw = window.sessionStorage.getItem(WIZARD_STORAGE_KEYS.step6Review);
+    if (!raw) return null;
+    return parseStep6ReviewStorage(JSON.parse(raw));
+  } catch {
+    return null;
+  }
+}
+
+export function writeStep6ReviewStorage(
+  input: Step6ReviewStorageInput,
+): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const sanitized = sanitizeStep6ReviewForStorage(input);
+    window.sessionStorage.setItem(
+      WIZARD_STORAGE_KEYS.step6Review,
+      JSON.stringify(sanitized),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 // =============================================================================
 // Status reativo de validação por etapa (consumido por WizardStepHeader — T04-07)

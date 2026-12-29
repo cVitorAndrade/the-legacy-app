@@ -2,6 +2,7 @@ import { DeployFederationUseCase } from 'src/modules/federation/application/use-
 import { GetFederationDashboardUseCase } from 'src/modules/federation/application/use-cases/get-federation-dashboard/get-federation-dashboard.use-case';
 import { ListPublicFederationsUseCase } from 'src/modules/federation/application/use-cases/list-public-federations/list-public-federations.use-case';
 import { ListUserFederationsUseCase } from 'src/modules/federation/application/use-cases/list-user-federations/list-user-federations.use-case';
+import { ResolveFederationBySlugUseCase } from 'src/modules/federation/application/use-cases/resolve-federation-by-slug/resolve-federation-by-slug.use-case';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
 import { AuthenticatedUser } from 'src/shared/application/authorization/types/authenticated-user.type';
 import { DeployFederationRequestDto } from '../dtos/deploy-federation-request.dto';
@@ -12,6 +13,7 @@ describe('FederationController & MeFederationsController', () => {
   const deployExecute = jest.fn();
   const listPublicExecute = jest.fn();
   const getDashboardExecute = jest.fn();
+  const resolveBySlugExecute = jest.fn();
   const listUserExecute = jest.fn();
 
   const fedController = new FederationController(
@@ -20,6 +22,9 @@ describe('FederationController & MeFederationsController', () => {
     {
       execute: getDashboardExecute,
     } as unknown as GetFederationDashboardUseCase,
+    {
+      execute: resolveBySlugExecute,
+    } as unknown as ResolveFederationBySlugUseCase,
   );
   const meController = new MeFederationsController({
     execute: listUserExecute,
@@ -100,6 +105,33 @@ describe('FederationController & MeFederationsController', () => {
       federationId: 'fed-1',
       userId: 'user-1',
     });
+
+    // FED-CAD-01 (A11-15): GET /federations/by-slug/:slug delega com userId e @Throttle dedicado
+    resolveBySlugExecute.mockResolvedValueOnce({
+      federationId: 'fed-1',
+      slug: 'master-liga',
+      name: 'Master Liga',
+      visibility: 'public',
+      status: 'open',
+      isMember: true,
+      targetPath: '/app',
+    });
+    const bySlug = await fedController.resolveBySlug('master-liga', user);
+    expect(bySlug.federationId).toBe('fed-1');
+    expect(resolveBySlugExecute).toHaveBeenCalledWith({
+      slug: 'master-liga',
+      userId: 'user-1',
+    });
+    const resolveBySlugHandler = Object.getOwnPropertyDescriptor(
+      FederationController.prototype,
+      'resolveBySlug',
+    )?.value as (...args: unknown[]) => unknown;
+    expect(
+      Reflect.getMetadata('THROTTLER:LIMITdefault', resolveBySlugHandler),
+    ).toBe(30);
+    expect(
+      Reflect.getMetadata('THROTTLER:TTLdefault', resolveBySlugHandler),
+    ).toBe(60_000);
 
     listUserExecute.mockResolvedValueOnce([{ federationId: 'fed-1' }]);
     const mine = await meController.listMyFederations(user);

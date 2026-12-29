@@ -1,12 +1,16 @@
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { describe, it, mock } from "node:test";
 import { AxiosError, type AxiosResponse } from "axios";
+import { api } from "./api";
 import {
   buildDeployFederationApiPayload,
+  deployFederationClient,
+  extractDeployApiError,
   extractOnboardingApiError,
   mapDashboardApiToScenarioAndMetadata,
   mapOnboardingApiErrorMessage,
   mapOnboardingApiToScenario,
+  resolveFederationBySlugClient,
   type FederationDashboardApiResponse,
   type FederationOnboardingApiResponse,
 } from "./federations.api";
@@ -14,6 +18,7 @@ import {
   buildDeployManifest,
   createDefaultReviewSnapshot,
   createInitialReviewIdentity,
+  type DeployedFederationReceipt,
 } from "../app/app/federations/new/review/_components/review-types";
 
 describe("federations.api mappers", () => {
@@ -143,7 +148,7 @@ describe("federations.api mappers", () => {
     assert.equal(payload.finances.currencySymbol, snapshot.step3.currencySymbol);
   });
 
-  it("filters orphaned, unpooled and duplicate preAllocatedPlayers and caps patchLabel to 48 chars", () => {
+  it("T01-06 / A11-05 / A11-10: preserva preAllocatedPlayers sem descarte silencioso, envia DTOs planos sem rawConfig, normaliza clubAssignment e limita patchLabel em 48 chars", () => {
     const samplePlayers = Array.from({ length: 30 }, (_, idx) => ({
       id: String(idx + 1),
       name: `Player ${idx + 1}`,
@@ -170,16 +175,7 @@ describe("federations.api mappers", () => {
         overall: 80,
       },
       {
-        id: "a2-dup",
-        playerId: "1",
-        name: "Player 1",
-        positions: ["GK"],
-        allocatedClubId: "21",
-        allocatedAt: "Chelsea",
-        overall: 80,
-      },
-      {
-        id: "a3-orphan-club",
+        id: "a2-orphan-club",
         playerId: "2",
         name: "Player 2",
         positions: ["GK"],
@@ -187,20 +183,28 @@ describe("federations.api mappers", () => {
         allocatedAt: "Inactive",
         overall: 80,
       },
-      {
-        id: "a4-outside-pool",
-        playerId: "29",
-        name: "Player 29",
-        positions: ["CF"],
-        allocatedClubId: "21",
-        allocatedAt: "Chelsea",
-        overall: 80,
-      },
     ];
+    snapshot.step5.draftMode = "opening_auction";
+    snapshot.step5.executionTiming = "post_deploy";
+    snapshot.step5.openingBidMode = "fixed";
+    snapshot.step5.fixedOpeningBid = 2_000_000;
+    snapshot.step5.minBidIncrement = 250_000;
+    snapshot.step5.auctionLotTimerSeconds = 60;
+    snapshot.step5.auctionAntiSnipingWindowSec = 15;
+    snapshot.step5.auctionAntiSnipingExtensionSec = 20;
 
     const identity = {
-      ...createInitialReviewIdentity("X".repeat(80)),
+      ...createInitialReviewIdentity("X".repeat(80), "ps2_max"),
       patchLabel: "PATCH-MUITO-LONGO-QUE-ULTRAPASSA-QUARENTA-E-OITO-CARACTERES.opt",
+      clubAssignment: {
+        mode: "club_draw" as const,
+        drawMode: "division_pots" as const,
+        allowPreferenceList: true,
+        hidePreDrawnRoster: true,
+        respectDivisionsOnDraw: true,
+        allowWaitlistWhenFull: true,
+        allowSpectatorOrAdminWithoutClub: true,
+      },
     };
     const manifest = buildDeployManifest({
       snapshot,
@@ -214,10 +218,83 @@ describe("federations.api mappers", () => {
       optSnapshotId: "snap-1",
     });
 
+    // T01-06: mantém exatamente as pré-alocações sem descarte silencioso
     assert.deepEqual(payload.setup.preAllocatedPlayers, [
       { playerId: "1", allocatedClubId: "20" },
+      { playerId: "2", allocatedClubId: "999" },
     ]);
     assert.equal(payload.identity.patchLabel.length, 48);
+    assert.equal(payload.identity.connectionType, "PS2 / Parsec");
+
+    // DTOs planos (sem rawConfig opaco)
+    assert.equal("rawConfig" in payload.finances, false);
+    assert.equal("rawConfig" in payload.operations, false);
+    assert.equal("rawConfig" in payload.draft, false);
+
+    // Parâmetros opening_auction propagados
+    assert.equal(payload.draft.openingBidMode, "fixed");
+    assert.equal(payload.draft.fixedOpeningBid, 2_000_000);
+    assert.equal(payload.draft.minBidIncrement, 250_000);
+    assert.equal(payload.draft.auctionLotTimerSeconds, 60);
+    assert.equal(payload.draft.auctionAntiSnipingWindowSec, 15);
+    assert.equal(payload.draft.auctionAntiSnipingExtensionSec, 20);
+    assert.equal(payload.draft.rosterSnapshot, null);
+
+    // A11-10: 1 divisão normaliza club_draw para random_all + respectDivisionsOnDraw = false
+    assert.equal(payload.clubAssignment.drawMode, "random_all");
+    assert.equal(payload.clubAssignment.respectDivisionsOnDraw, false);
+    assert.equal(payload.clubAssignment.hidePreDrawnRoster, false);
+    assert.equal(payload.clubAssignment.allowPreferenceList, false);
+  });
+
+  it("A11-11: extractDeployApiError mapeia erros estritamente por code e trata timeout ECONNABORTED sem expor message crua", () => {
+    const slugConflict = new AxiosError(
+      "Conflict",
+      "ERR_BAD_REQUEST",
+      undefined,
+      undefined,
+      {
+        status: 409,
+        statusText: "Conflict",
+        headers: {},
+        config: {} as never,
+        data: {
+          statusCode: 409,
+          code: "FEDERATION_SLUG_ALREADY_EXISTS",
+          message: "raw english debug string that must never leak",
+        },
+      } as AxiosResponse,
+    );
+    const extractedConflict = extractDeployApiError(slugConflict);
+    assert.equal(extractedConflict.code, "FEDERATION_SLUG_ALREADY_EXISTS");
+    assert.match(extractedConflict.message, /slug/i);
+    assert.equal(extractedConflict.message.includes("raw english"), false);
+
+    const validationError = new AxiosError(
+      "Bad Request",
+      "ERR_BAD_REQUEST",
+      undefined,
+      undefined,
+      {
+        status: 400,
+        statusText: "Bad Request",
+        headers: {},
+        config: {} as never,
+        data: {
+          statusCode: 400,
+          code: "VALIDATION_ERROR",
+          message: "setup.overallRules[0].range.max must not be greater than 99",
+        },
+      } as AxiosResponse,
+    );
+    const extractedVal = extractDeployApiError(validationError);
+    assert.equal(extractedVal.code, "VALIDATION_ERROR");
+    assert.equal(extractedVal.message.includes("overallRules"), false);
+
+    const timeoutError = new AxiosError("timeout of 30000ms exceeded", "ECONNABORTED");
+    const extractedTimeout = extractDeployApiError(timeoutError);
+    assert.equal(extractedTimeout.code, "REQUEST_TIMEOUT");
+    assert.match(extractedTimeout.message, /idempotente/i);
   });
 
   it("omits sourceCompetitionId for all_federation and manual_invite cup qualification rules while keeping league refs", () => {
@@ -574,5 +651,266 @@ describe("federations.api mappers", () => {
     assert.equal(scenario.drawSeed, "SEED-REAL-01");
     assert.equal(scenario.drawParticipants.length, 1);
     assert.equal(scenario.clubs[0]?.averageOvr, null);
+  });
+
+  it("A11-06 / FED-CAD-01: deployFederationClient envia header Idempotency-Key e resolveFederationBySlugClient normaliza slug", async () => {
+    const mockReceipt: DeployedFederationReceipt = {
+      federationId: "fed-1",
+      seasonId: "season-1",
+      slug: "liga-teste",
+      federationName: "Liga Teste",
+      seasonName: "Temporada 1",
+      patchLabel: "PES 6 Vanilla",
+      inviteCode: "LIGA-TEST",
+      deployedAtIso: "2026-12-20T12:00:00.000Z",
+      manifestHash: "a".repeat(64),
+      visibility: "public",
+      launchMode: "open_registrations",
+      draftMode: "balanced_auto",
+      executionTiming: "pre_deploy",
+      clubAssignmentMode: "self_pick",
+      clubsCount: 8,
+      playersPoolCount: 160,
+      leaguesCount: 1,
+      cupsCount: 0,
+      draftSeed: "SEED-2026",
+      isDrawLocked: true,
+      timezone: "America/Sao_Paulo",
+      connectionType: "PES6J",
+    };
+    const postMock = mock.method(
+      api,
+      "post",
+      async (url: string, _body: unknown, config?: { headers?: Record<string, string> }) => ({
+        data: { receipt: mockReceipt },
+        url,
+        headers: config?.headers,
+      }),
+    );
+
+    const getMock = mock.method(api, "get", async (url: string) => ({
+      data: {
+        federationId: "fed-1",
+        slug: "liga-teste",
+        name: "Liga Teste",
+        visibility: "public",
+        status: "open",
+        isMember: true,
+        targetPath: "/app",
+      },
+      url,
+    }));
+
+    try {
+      const samplePlayers = Array.from({ length: 24 }, (_, idx) => ({
+        id: String(idx + 1),
+        name: `Player ${idx + 1}`,
+        nationality: "Brazil",
+        originalClub: "Arsenal",
+        overall: 80,
+        position: idx < 4 ? "GK" : "CF",
+      }));
+      const snapshot = createDefaultReviewSnapshot(samplePlayers);
+      const identity = createInitialReviewIdentity("patch.opt");
+      const manifest = buildDeployManifest({
+        snapshot,
+        identity,
+        simulation: null,
+      });
+      const payload = buildDeployFederationApiPayload({
+        snapshot,
+        identity,
+        manifest,
+        optSnapshotId: null,
+      });
+
+      const receipt = await deployFederationClient(payload, {
+        idempotencyKey: "  idem-key-123  ",
+      });
+      assert.equal(receipt.federationId, "fed-1");
+      assert.equal(postMock.mock.callCount(), 1);
+      const postArgs = postMock.mock.calls[0]!.arguments as [
+        string,
+        unknown,
+        { headers?: Record<string, string> },
+      ];
+      assert.equal(postArgs[0], "/federations/deploy");
+      assert.equal(postArgs[2]?.headers?.["Idempotency-Key"], "idem-key-123");
+
+      const resolved = await resolveFederationBySlugClient("  Liga-Teste  ");
+      assert.equal(resolved.federationId, "fed-1");
+      assert.equal(getMock.mock.callCount(), 1);
+      assert.equal(
+        getMock.mock.calls[0]!.arguments[0],
+        "/federations/by-slug/liga-teste",
+      );
+    } finally {
+      postMock.mock.restore();
+      getMock.mock.restore();
+    }
+  });
+
+  it("FIN-VAL-01 / FIN-PRZ-01: buildDeployFederationApiPayload limpa coleções financeiras desabilitadas e orçamentos de modos inativos", () => {
+    const samplePlayers = Array.from({ length: 24 }, (_, idx) => ({
+      id: String(idx + 1),
+      name: `Player ${idx + 1}`,
+      nationality: "Brazil",
+      originalClub: "Arsenal",
+      overall: 80,
+      position: idx < 4 ? "GK" : "CF",
+    }));
+    const snapshot = createDefaultReviewSnapshot(samplePlayers);
+    snapshot.step3.budgetMode = "by_division";
+    snapshot.step3.singleBudget = 0;
+    snapshot.step3.clubBudgets = { "club-stale": 0 };
+    snapshot.step3.ovrReferenceValueEnabled = false;
+    snapshot.step3.ovrReferenceValueTiers = [
+      { id: "t1", minOverall: 1, maxOverall: 99, referenceValue: 0 },
+    ];
+    snapshot.step3.positionPrizesEnabled = false;
+    snapshot.step3.cupPrizesEnabled = false;
+
+    const identity = createInitialReviewIdentity("patch.opt");
+    const manifest = buildDeployManifest({
+      snapshot,
+      identity,
+      simulation: null,
+    });
+    const payload = buildDeployFederationApiPayload({
+      snapshot,
+      identity,
+      manifest,
+      optSnapshotId: null,
+    });
+
+    assert.equal(payload.finances.singleBudget, 1);
+    assert.deepEqual(payload.finances.clubBudgets, {});
+    assert.deepEqual(payload.finances.ovrReferenceValueTiers, []);
+    assert.deepEqual(payload.finances.positionPrizesByDivision, {});
+    assert.deepEqual(payload.finances.cupPrizesByCup, {});
+    assert.equal("manifestSnapshot" in payload, false);
+  });
+
+  it("DRF-CFG-01 / DRF-FIN-01: buildDeployFederationApiPayload discrimina fixedOpeningBid vs openingBidOvrPercent e zera allowPostDeployReroll fora de balanced_auto + post_deploy", () => {
+    const samplePlayers = Array.from({ length: 24 }, (_, idx) => ({
+      id: String(idx + 1),
+      name: `Player ${idx + 1}`,
+      nationality: "Brazil",
+      originalClub: "Arsenal",
+      overall: 80,
+      position: idx < 4 ? "GK" : "CF",
+    }));
+    const snapshot = createDefaultReviewSnapshot(samplePlayers);
+
+    // Caso 1: opening_auction com ovr_reference_pct e fixedOpeningBid=0 residual NÃO envia fixedOpeningBid
+    snapshot.step5.draftMode = "opening_auction";
+    snapshot.step5.executionTiming = "post_deploy";
+    snapshot.step5.openingBidMode = "ovr_reference_pct";
+    snapshot.step5.fixedOpeningBid = 0;
+    snapshot.step5.openingBidOvrPercent = 60;
+    snapshot.step5.allowPostDeployReroll = true;
+    snapshot.step5.maxPostDeployRerolls = 0;
+
+    const identity = createInitialReviewIdentity("patch.opt");
+    const manifest = buildDeployManifest({
+      snapshot,
+      identity,
+      simulation: null,
+    });
+    const payloadAuction = buildDeployFederationApiPayload({
+      snapshot,
+      identity,
+      manifest,
+      optSnapshotId: null,
+    });
+    assert.equal(payloadAuction.draft.openingBidMode, "ovr_reference_pct");
+    assert.equal(payloadAuction.draft.openingBidOvrPercent, 60);
+    assert.equal("fixedOpeningBid" in payloadAuction.draft, false);
+    assert.equal(payloadAuction.draft.allowPostDeployReroll, false);
+    assert.equal(payloadAuction.draft.maxPostDeployRerolls, 0);
+
+    // Caso 2: pre_deploy com allowPostDeployReroll=true e maxPostDeployRerolls=0 normaliza para false/0
+    snapshot.step5.draftMode = "balanced_auto";
+    snapshot.step5.executionTiming = "pre_deploy";
+    snapshot.step5.allowPostDeployReroll = true;
+    snapshot.step5.maxPostDeployRerolls = 0;
+    const manifestPre = buildDeployManifest({
+      snapshot,
+      identity,
+      simulation: null,
+    });
+    const payloadPre = buildDeployFederationApiPayload({
+      snapshot,
+      identity,
+      manifest: manifestPre,
+      optSnapshotId: null,
+    });
+    assert.equal(payloadPre.draft.allowPostDeployReroll, false);
+    assert.equal(payloadPre.draft.maxPostDeployRerolls, 0);
+  });
+
+  it("A11-11: extractDeployApiError não fabrica colisão de slug em 409 genérico, preserva rawCode em 422 e trata 413/5xx", () => {
+    const unknown409 = new AxiosError(
+      "Conflict",
+      "ERR_BAD_REQUEST",
+      undefined,
+      undefined,
+      {
+        status: 409,
+        statusText: "Conflict",
+        headers: {},
+        config: {} as never,
+        data: { statusCode: 409, code: "SEASON_ALREADY_ACTIVE", message: "raw" },
+      } as AxiosResponse,
+    );
+    const extracted409 = extractDeployApiError(unknown409);
+    assert.equal(extracted409.code, "SEASON_ALREADY_ACTIVE");
+    assert.notEqual(extracted409.code, "FEDERATION_SLUG_ALREADY_EXISTS");
+
+    const domain422 = new AxiosError(
+      "Unprocessable",
+      "ERR_BAD_REQUEST",
+      undefined,
+      undefined,
+      {
+        status: 422,
+        statusText: "Unprocessable Entity",
+        headers: {},
+        config: {} as never,
+        data: { statusCode: 422, code: "COMPETITION_DEPENDENCY_CYCLE", message: "raw" },
+      } as AxiosResponse,
+    );
+    const extracted422 = extractDeployApiError(domain422);
+    assert.equal(extracted422.code, "COMPETITION_DEPENDENCY_CYCLE");
+
+    const payloadTooLarge = new AxiosError(
+      "Payload Too Large",
+      "ERR_BAD_REQUEST",
+      undefined,
+      undefined,
+      {
+        status: 413,
+        statusText: "Payload Too Large",
+        headers: {},
+        config: {} as never,
+        data: {},
+      } as AxiosResponse,
+    );
+    assert.equal(extractDeployApiError(payloadTooLarge).code, "PAYLOAD_TOO_LARGE");
+
+    const server500 = new AxiosError(
+      "Internal",
+      "ERR_BAD_RESPONSE",
+      undefined,
+      undefined,
+      {
+        status: 500,
+        statusText: "Internal Server Error",
+        headers: {},
+        config: {} as never,
+        data: {},
+      } as AxiosResponse,
+    );
+    assert.equal(extractDeployApiError(server500).code, "INTERNAL_SERVER_ERROR");
   });
 });

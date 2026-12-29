@@ -1,20 +1,40 @@
+import {
+  MAX_MONETARY_ENTRY_AMOUNT_NUMBER,
+  MAX_OPENING_AUCTION_ANTI_SNIPING_SEC,
+  MAX_OPENING_AUCTION_LOT_TIMER_SECONDS,
+  MIN_OPENING_AUCTION_ANTI_SNIPING_SEC,
+  MIN_OPENING_AUCTION_LOT_TIMER_SECONDS,
+  formatCompactCurrency,
+  type BudgetMode,
+  type OvrReferenceValueTier,
+} from "@repo/contracts";
 import type { PositionCategory } from "../../../../../../types/players";
+import { DEFAULT_PLATFORM_BUDGET } from "../../finances/_components/finances-types";
 import {
   checkInitialDraftSetupFeasibility,
+  checkOpeningAuctionFinancialFeasibility,
   validateOverallRulesStructure,
   type FeasibilityClubDemand,
   type FeasibilityPlayerInput,
+  type OpeningAuctionPricingPolicy,
 } from "../../../_shared/draft-feasibility-solver";
 import {
+  DEFAULT_AUCTION_ANTI_SNIPING_EXTENSION_SEC,
+  DEFAULT_AUCTION_ANTI_SNIPING_WINDOW_SEC,
+  DEFAULT_AUCTION_LOT_TIMER_SECONDS,
+  DEFAULT_FIXED_OPENING_BID,
+  DEFAULT_MIN_BID_INCREMENT,
+  DEFAULT_OPENING_BID_OVR_PERCENT,
   MAX_DRAFT_SEED_LENGTH,
+  MAX_OPENING_BID_OVR_PERCENT,
   MAX_OVR_SPREAD_TENTHS,
   MAX_PICK_TIMER_SECONDS,
   MAX_POST_DEPLOY_REROLLS,
   MAX_SQUAD_PLAYERS,
   MIN_DRAFT_CLUBS,
+  MIN_OPENING_BID_OVR_PERCENT,
   MIN_OVR_SPREAD_TENTHS,
   MIN_PICK_TIMER_SECONDS,
-  MIN_POST_DEPLOY_REROLLS,
   MIN_SQUAD_PLAYERS,
   RECOMMENDED_DRAFT_SURPLUS,
   formatOvrAverage,
@@ -26,15 +46,22 @@ import {
   type DraftSectionId,
   type DraftSetupContext,
   type DraftSimulationResult,
+  type OpeningBidMode,
 } from "./draft-types";
 
 export type DraftChecklistSeverity = "error" | "warning" | "info" | "success";
+
+export type DraftStepQuickFixAction =
+  | DraftQuickFixAction
+  | "switch_opening_bid_to_fixed"
+  | "fix_post_deploy_rerolls_min";
 
 export interface DraftChecklistAction {
   key: string;
   label: string;
   targetSection?: DraftSectionId;
-  quickFix?: DraftQuickFixAction;
+  quickFix?: DraftStepQuickFixAction;
+  href?: string;
 }
 
 export interface DraftChecklistItem {
@@ -49,11 +76,22 @@ export interface DraftChecklistItem {
   actions?: DraftChecklistAction[];
 }
 
+export interface DraftFinancesValidationContext {
+  budgetMode: BudgetMode;
+  singleBudget: number;
+  divisionBudgets: Record<string, number>;
+  clubBudgets: Record<string, number>;
+  ovrReferenceValueEnabled: boolean;
+  ovrReferenceValueTiers: readonly OvrReferenceValueTier[];
+  currencySymbol: string;
+}
+
 export interface DraftValidationInput {
   config: DraftConfig;
   setup: DraftSetupContext;
   simulation: DraftSimulationResult | null;
   isDrawLocked: boolean;
+  finances?: DraftFinancesValidationContext;
 }
 
 export interface DraftValidationSummary {
@@ -85,31 +123,70 @@ const POSITION_FIELDS: ReadonlyArray<{
   { category: "FWD", field: "forwards", label: "atacantes", shortLabel: "FWD" },
 ];
 
+export function resolveEffectiveOpeningBidMode(
+  config: Pick<DraftConfig, "openingBidMode" | "openingBidByOvrReference">,
+): OpeningBidMode {
+  if (
+    config.openingBidMode === "fixed" ||
+    config.openingBidMode === "ovr_reference_pct"
+  ) {
+    return config.openingBidMode;
+  }
+  return config.openingBidByOvrReference ? "ovr_reference_pct" : "fixed";
+}
+
+function resolveClubInitialBudgetForDraft(params: {
+  clubId: string;
+  divisionId?: string;
+  finances: DraftFinancesValidationContext;
+}): number {
+  const { clubId, divisionId, finances } = params;
+  switch (finances.budgetMode) {
+    case "platform_default":
+      return DEFAULT_PLATFORM_BUDGET;
+    case "single_value":
+      return finances.singleBudget;
+    case "by_division":
+      if (divisionId && typeof finances.divisionBudgets[divisionId] === "number") {
+        return finances.divisionBudgets[divisionId]!;
+      }
+      return 0;
+    case "by_club":
+      if (typeof finances.clubBudgets[clubId] === "number") {
+        return finances.clubBudgets[clubId]!;
+      }
+      return 0;
+  }
+}
+
 /**
- * Avalia TODAS as regras de configuração, integridade da base e simulação do Passo 05,
+ * Avalia TODAS as regras de configuração, integridade da base, viabilidade 2D,
+ * viabilidade financeira do Leilão de Abertura (`DRF-FIN-01`) e simulação do Passo 05,
  * devolvendo todas as violações e avisos de forma determinística (nunca para na primeira).
  */
 export function validateDraftConfig({
   config,
   setup,
   simulation,
-  isDrawLocked,
+  finances,
 }: DraftValidationInput): DraftValidationSummary {
   const items: DraftChecklistItem[] = [];
 
   // Deduplicação e detecção de duplicatas na entrada
   const clubIdsSeen = new Set<string>();
+  const uniqueClubs: DraftSetupContext["selectedClubs"] = [];
   let duplicateClubsCount = 0;
   for (const club of setup.selectedClubs) {
     if (clubIdsSeen.has(club.id)) {
       duplicateClubsCount += 1;
     } else {
       clubIdsSeen.add(club.id);
+      uniqueClubs.push(club);
     }
   }
 
   const playerIdsSeen = new Set<string>();
-  const uniquePlayers = [];
+  const uniquePlayers: DraftSetupContext["selectedPlayers"] = [];
   let duplicatePlayersInPool = 0;
   let invalidPositionPlayers = 0;
   for (const player of setup.selectedPlayers) {
@@ -238,7 +315,7 @@ export function validateDraftConfig({
     });
   }
 
-  // Checagem posicional individualizada (uma violação por categoria faltante)
+  // Regra: DRF-QUO-01 — checagem posicional individualizada (uma violação por categoria faltante)
   const poolByCategory: Record<PositionCategory, number> = {
     GK: 0,
     DEF: 0,
@@ -462,7 +539,7 @@ export function validateDraftConfig({
             count: counts[posMeta.category],
             limit,
           },
-          path: `setup.preAllocatedPlayers`,
+          path: "setup.preAllocatedPlayers",
           title: `Pré-alocações excedem ${posMeta.shortLabel} em ${clubName}`,
           description: `${clubName} possui ${counts[posMeta.category]} pré-alocado(s) em ${posMeta.shortLabel}, acima do limite de ${limit} por clube.`,
         });
@@ -470,8 +547,11 @@ export function validateDraftConfig({
     }
   }
 
-  // 3B. Validação conjunta Posição × Faixas de OVR (evita iniciar sala impossível de fechar)
+  // 3B. Validação conjunta Posição × Faixas de OVR (T01-08: alinhada ao Passo 01 sem rodar sobre dados corrompidos)
   const blockingMarginalCodes = new Set([
+    "DRAFT_DUPLICATE_CLUBS",
+    "DRAFT_DUPLICATE_PLAYERS",
+    "DRAFT_INVALID_PLAYER_POSITION",
     "DRAFT_MIN_CLUBS",
     "DRAFT_SQUAD_SIZE_INVALID",
     "DRAFT_POOL_SHORTAGE",
@@ -480,17 +560,18 @@ export function validateDraftConfig({
     "DRAFT_OVERALL_OVERLAP",
     "DRAFT_OVERALL_SHORTAGE",
     "DRAFT_OVERALL_SLOTS_OVERFLOW",
+    "DRAFT_PREALLOC_INACTIVE_CLUB",
+    "DRAFT_PREALLOC_DUPLICATE_PLAYER",
+    "DRAFT_PREALLOC_OUTSIDE_POOL",
     "DRAFT_PREALLOC_QUOTA_EXCEEDED",
   ]);
   const hasMarginalPrerequisiteErrors = items.some(
     (item) =>
       item.severity === "error" && blockingMarginalCodes.has(item.code),
   );
-  if (
-    !hasMarginalPrerequisiteErrors &&
-    clubsCount >= MIN_DRAFT_CLUBS &&
-    setup.overallRules.length > 0
-  ) {
+
+  // Prepara pool disponível e demandas restantes para solver 2D e DRF-FIN-01
+  const buildRemainingPoolAndDemands = () => {
     const preOvrByClub = new Map<string, number[]>();
     const validPreIds = new Set<string>();
     for (const alloc of setup.preAllocatedPlayers) {
@@ -517,44 +598,58 @@ export function validateDraftConfig({
       });
     }
 
-    const clubDemands: FeasibilityClubDemand[] = Array.from(clubIdsSeen).map(
-      (clubId) => {
-        const prePos = clubPrePosCounts.get(clubId) ?? {
-          GK: 0,
-          DEF: 0,
-          MID: 0,
-          FWD: 0,
-        };
-        const preOvrs = preOvrByClub.get(clubId) ?? [];
-        const remPos: Record<PositionCategory, number> = {
-          GK: Math.max(0, setup.positionCounts.goalkeepers - prePos.GK),
-          DEF: Math.max(0, setup.positionCounts.defenders - prePos.DEF),
-          MID: Math.max(0, setup.positionCounts.midfielders - prePos.MID),
-          FWD: Math.max(0, setup.positionCounts.forwards - prePos.FWD),
-        };
-        const remRules: Record<string, number> = {};
-        for (const rule of setup.overallRules) {
-          const already = preOvrs.filter(
-            (ovr) => ovr >= rule.range.min && ovr <= rule.range.max,
-          ).length;
-          remRules[rule.id] = Math.max(0, rule.quantity - already);
-        }
-        return {
-          clubId,
-          remainingPositions: remPos,
-          remainingOverallRules: remRules,
-          remainingSlots: remPos.GK + remPos.DEF + remPos.MID + remPos.FWD,
-        };
-      },
-    );
+    const clubDemands: FeasibilityClubDemand[] = uniqueClubs.map((club) => {
+      const prePos = clubPrePosCounts.get(club.id) ?? {
+        GK: 0,
+        DEF: 0,
+        MID: 0,
+        FWD: 0,
+      };
+      const preOvrs = preOvrByClub.get(club.id) ?? [];
+      const remPos: Record<PositionCategory, number> = {
+        GK: Math.max(0, setup.positionCounts.goalkeepers - prePos.GK),
+        DEF: Math.max(0, setup.positionCounts.defenders - prePos.DEF),
+        MID: Math.max(0, setup.positionCounts.midfielders - prePos.MID),
+        FWD: Math.max(0, setup.positionCounts.forwards - prePos.FWD),
+      };
+      const remRules: Record<string, number> = {};
+      for (const rule of setup.overallRules) {
+        const already = preOvrs.filter(
+          (ovr) => ovr >= rule.range.min && ovr <= rule.range.max,
+        ).length;
+        remRules[rule.id] = Math.max(0, rule.quantity - already);
+      }
+      return {
+        clubId: club.id,
+        remainingPositions: remPos,
+        remainingOverallRules: remRules,
+        remainingSlots: remPos.GK + remPos.DEF + remPos.MID + remPos.FWD,
+      };
+    });
 
+    return { availablePool, clubDemands };
+  };
+
+  let cachedFeasibilityInputs: ReturnType<
+    typeof buildRemainingPoolAndDemands
+  > | null = null;
+  let jointPosOvrFailed = false;
+
+  // Regra: DRF-VIA-02 — viabilidade conjunta inicial Posição × Faixa de OVR
+  if (
+    !hasMarginalPrerequisiteErrors &&
+    clubsCount >= MIN_DRAFT_CLUBS &&
+    setup.overallRules.length > 0
+  ) {
+    cachedFeasibilityInputs = buildRemainingPoolAndDemands();
     const jointFeasibility = checkInitialDraftSetupFeasibility({
-      availablePool,
-      clubs: clubDemands,
+      availablePool: cachedFeasibilityInputs.availablePool,
+      clubs: cachedFeasibilityInputs.clubDemands,
       overallRules: setup.overallRules,
     });
 
     if (!jointFeasibility.feasible) {
+      jointPosOvrFailed = true;
       const rule = jointFeasibility.blockingRule;
       items.push({
         id: "draft-joint-pos-ovr-infeasible",
@@ -617,11 +712,12 @@ export function validateDraftConfig({
     });
   }
 
+  // Regra: DRF-CFG-01 (T01-10) — quando allowPostDeployReroll está ativo, exige >= 1 re-sorteio
   if (
     config.draftMode === "balanced_auto" &&
     config.executionTiming === "post_deploy" &&
     config.allowPostDeployReroll &&
-    (config.maxPostDeployRerolls < MIN_POST_DEPLOY_REROLLS ||
+    (config.maxPostDeployRerolls < 1 ||
       config.maxPostDeployRerolls > MAX_POST_DEPLOY_REROLLS)
   ) {
     items.push({
@@ -631,13 +727,18 @@ export function validateDraftConfig({
       messageKey: "draft.validation.post_deploy_rerolls_range",
       params: {
         value: config.maxPostDeployRerolls,
-        min: MIN_POST_DEPLOY_REROLLS,
+        min: 1,
         max: MAX_POST_DEPLOY_REROLLS,
       },
       path: "config.maxPostDeployRerolls",
-      title: "Limite de re-sorteios fora da faixa",
-      description: `Defina entre ${MIN_POST_DEPLOY_REROLLS} e ${MAX_POST_DEPLOY_REROLLS} re-sorteios permitidos pós-deploy.`,
+      title: "Limite de re-sorteios pós-deploy inválido",
+      description: `Com re-sorteio habilitado, defina entre 1 e ${MAX_POST_DEPLOY_REROLLS} re-sorteios permitidos pós-deploy.`,
       actions: [
+        {
+          key: "fix-rerolls-min",
+          label: "Definir 1x",
+          quickFix: "fix_post_deploy_rerolls_min",
+        },
         {
           key: "jump-mode-reroll",
           label: "Ajustar Limite",
@@ -676,7 +777,7 @@ export function validateDraftConfig({
     });
   }
 
-  // 6. Regras de turno em modos interativos
+  // 6. Regras de turno em modos interativos + sub-seção Leilão de Abertura (A11-02, A11-03, DRF-FIN-01, FIN-VAL-01)
   if (isInteractiveMode) {
     if (
       config.pickTimerSeconds < MIN_PICK_TIMER_SECONDS ||
@@ -693,7 +794,10 @@ export function validateDraftConfig({
           max: MAX_PICK_TIMER_SECONDS,
         },
         path: "config.pickTimerSeconds",
-        title: "Tempo por escolha fora do limite",
+        title:
+          config.draftMode === "opening_auction"
+            ? "Tempo de nomeação fora do limite"
+            : "Tempo por escolha fora do limite",
         description: `Defina um timer entre ${MIN_PICK_TIMER_SECONDS}s e ${MAX_PICK_TIMER_SECONDS}s para manter o ritmo do draft.`,
         actions: [
           {
@@ -724,6 +828,328 @@ export function validateDraftConfig({
           },
         ],
       });
+    }
+  }
+
+  if (config.draftMode === "opening_auction") {
+    const lotTimerSec =
+      config.auctionLotTimerSeconds ?? DEFAULT_AUCTION_LOT_TIMER_SECONDS;
+    if (
+      !Number.isInteger(lotTimerSec) ||
+      lotTimerSec < MIN_OPENING_AUCTION_LOT_TIMER_SECONDS ||
+      lotTimerSec > MAX_OPENING_AUCTION_LOT_TIMER_SECONDS
+    ) {
+      items.push({
+        id: "draft-auction-lot-timer-range",
+        code: "DRAFT_AUCTION_LOT_TIMER_RANGE",
+        severity: "error",
+        messageKey: "draft.validation.auction_lot_timer_range",
+        params: {
+          value: lotTimerSec,
+          min: MIN_OPENING_AUCTION_LOT_TIMER_SECONDS,
+          max: MAX_OPENING_AUCTION_LOT_TIMER_SECONDS,
+        },
+        path: "config.auctionLotTimerSeconds",
+        title: "Tempo base por lote fora do limite",
+        description: `O cronômetro base por lote do Leilão de Abertura deve ficar entre ${MIN_OPENING_AUCTION_LOT_TIMER_SECONDS}s e ${MAX_OPENING_AUCTION_LOT_TIMER_SECONDS}s.`,
+        actions: [
+          {
+            key: "jump-auction-lot-timer",
+            label: "Ajustar Lote",
+            targetSection: "step5-turn-rules",
+          },
+        ],
+      });
+    }
+
+    const minBidInc = config.minBidIncrement ?? DEFAULT_MIN_BID_INCREMENT;
+    if (
+      !Number.isSafeInteger(minBidInc) ||
+      minBidInc < 1 ||
+      minBidInc > MAX_MONETARY_ENTRY_AMOUNT_NUMBER
+    ) {
+      items.push({
+        id: "draft-auction-increment-invalid",
+        code: "DRAFT_AUCTION_INCREMENT_INVALID",
+        severity: "error",
+        messageKey: "draft.validation.auction_increment_invalid",
+        params: { value: minBidInc },
+        path: "config.minBidIncrement",
+        title: "Incremento mínimo de lance inválido",
+        description:
+          "Informe um incremento mínimo inteiro maior ou igual a 1 para o Leilão de Abertura.",
+        actions: [
+          {
+            key: "jump-auction-inc",
+            label: "Ajustar Incremento",
+            targetSection: "step5-turn-rules",
+          },
+        ],
+      });
+    }
+
+    const antiSnipingWindow =
+      config.auctionAntiSnipingWindowSec ??
+      DEFAULT_AUCTION_ANTI_SNIPING_WINDOW_SEC;
+    const antiSnipingExt =
+      config.auctionAntiSnipingExtensionSec ??
+      DEFAULT_AUCTION_ANTI_SNIPING_EXTENSION_SEC;
+    if (
+      !Number.isInteger(antiSnipingWindow) ||
+      antiSnipingWindow < MIN_OPENING_AUCTION_ANTI_SNIPING_SEC ||
+      antiSnipingWindow > MAX_OPENING_AUCTION_ANTI_SNIPING_SEC ||
+      !Number.isInteger(antiSnipingExt) ||
+      antiSnipingExt < MIN_OPENING_AUCTION_ANTI_SNIPING_SEC ||
+      antiSnipingExt > MAX_OPENING_AUCTION_ANTI_SNIPING_SEC
+    ) {
+      items.push({
+        id: "draft-auction-anti-sniping-range",
+        code: "DRAFT_AUCTION_ANTI_SNIPING_RANGE",
+        severity: "error",
+        messageKey: "draft.validation.auction_anti_sniping_range",
+        params: {
+          windowSec: antiSnipingWindow,
+          extensionSec: antiSnipingExt,
+          min: MIN_OPENING_AUCTION_ANTI_SNIPING_SEC,
+          max: MAX_OPENING_AUCTION_ANTI_SNIPING_SEC,
+        },
+        path: "config.auctionAntiSnipingWindowSec",
+        title: "Anti-sniping fora da faixa permitida",
+        description: `Janela e extensão de anti-sniping devem ficar entre ${MIN_OPENING_AUCTION_ANTI_SNIPING_SEC}s e ${MAX_OPENING_AUCTION_ANTI_SNIPING_SEC}s.`,
+        actions: [
+          {
+            key: "jump-auction-sniping",
+            label: "Ajustar Anti-sniping",
+            targetSection: "step5-turn-rules",
+          },
+        ],
+      });
+    }
+
+    const openingBidMode = resolveEffectiveOpeningBidMode(config);
+    const fixedOpeningBid =
+      config.fixedOpeningBid ?? DEFAULT_FIXED_OPENING_BID;
+    const openingBidOvrPercent =
+      config.openingBidOvrPercent ?? DEFAULT_OPENING_BID_OVR_PERCENT;
+
+    let pricingConfigInvalid = false;
+
+    if (openingBidMode === "fixed") {
+      if (
+        !Number.isSafeInteger(fixedOpeningBid) ||
+        fixedOpeningBid < 1 ||
+        fixedOpeningBid > MAX_MONETARY_ENTRY_AMOUNT_NUMBER
+      ) {
+        pricingConfigInvalid = true;
+        items.push({
+          id: "draft-opening-bid-fixed-invalid",
+          code: "DRAFT_OPENING_BID_FIXED_INVALID",
+          severity: "error",
+          messageKey: "draft.validation.opening_bid_fixed_invalid",
+          params: { value: fixedOpeningBid },
+          path: "config.fixedOpeningBid",
+          title: "Piso de lance inicial fixo inválido",
+          description:
+            "O piso fixo do Leilão de Abertura deve ser um valor inteiro maior ou igual a 1.",
+          actions: [
+            {
+              key: "jump-opening-bid-fixed",
+              label: "Ajustar Piso",
+              targetSection: "step5-turn-rules",
+            },
+          ],
+        });
+      }
+    } else {
+      if (
+        !Number.isInteger(openingBidOvrPercent) ||
+        openingBidOvrPercent < MIN_OPENING_BID_OVR_PERCENT ||
+        openingBidOvrPercent > MAX_OPENING_BID_OVR_PERCENT
+      ) {
+        pricingConfigInvalid = true;
+        items.push({
+          id: "draft-opening-bid-ovr-pct-range",
+          code: "DRAFT_OPENING_BID_OVR_PCT_RANGE",
+          severity: "error",
+          messageKey: "draft.validation.opening_bid_ovr_pct_range",
+          params: {
+            value: openingBidOvrPercent,
+            min: MIN_OPENING_BID_OVR_PERCENT,
+            max: MAX_OPENING_BID_OVR_PERCENT,
+          },
+          path: "config.openingBidOvrPercent",
+          title: "Fator % sobre Tabela OVR fora da faixa",
+          description: `Informe um percentual inteiro entre ${MIN_OPENING_BID_OVR_PERCENT}% e ${MAX_OPENING_BID_OVR_PERCENT}% sobre a Tabela de Valor por OVR.`,
+          actions: [
+            {
+              key: "jump-opening-bid-pct",
+              label: "Ajustar Fator %",
+              targetSection: "step5-turn-rules",
+            },
+          ],
+        });
+      }
+
+      // Regra: FIN-VAL-01 (A11-02) — % OVR no Leilão de Abertura exige Tabela OVR ativa no Passo 03
+      if (finances && !finances.ovrReferenceValueEnabled) {
+        pricingConfigInvalid = true;
+        items.push({
+          id: "draft-opening-bid-ovr-table-disabled",
+          code: "DRAFT_OPENING_BID_OVR_TABLE_DISABLED",
+          severity: "error",
+          messageKey: "draft.validation.opening_bid_ovr_table_disabled",
+          params: {},
+          path: "config.openingBidMode",
+          title: "Tabela de Valor por OVR desativada no Passo 03",
+          description:
+            "O piso em % da Tabela OVR exige ativar a Tabela de Referência por OVR no Passo 03 (Finanças) ou alternar para Piso Fixo.",
+          actions: [
+            {
+              key: "fix-opening-bid-fixed",
+              label: "Usar Piso Fixo",
+              quickFix: "switch_opening_bid_to_fixed",
+            },
+            {
+              key: "jump-finances-ovr-table",
+              label: "Ativar no Passo 03",
+              href: "/app/federations/new/finances#step3-additional",
+            },
+          ],
+        });
+      }
+    }
+
+    // Regra: DRF-FIN-01 (A11-02) — viabilidade financeira clube a clube via @repo/draft-core
+    if (
+      finances &&
+      !pricingConfigInvalid &&
+      !hasMarginalPrerequisiteErrors &&
+      !jointPosOvrFailed &&
+      clubsCount >= MIN_DRAFT_CLUBS
+    ) {
+      const inputs = cachedFeasibilityInputs ?? buildRemainingPoolAndDemands();
+      const divisionIdByClubId = new Map<string, string>();
+      for (const div of setup.divisions) {
+        for (const cid of div.clubIds ?? []) {
+          divisionIdByClubId.set(cid, div.id);
+        }
+      }
+      for (const club of uniqueClubs) {
+        if (club.divisionId && !divisionIdByClubId.has(club.id)) {
+          divisionIdByClubId.set(club.id, club.divisionId);
+        }
+      }
+
+      const clubsWithBudget = inputs.clubDemands.map((demand) => ({
+        ...demand,
+        initialBudget: resolveClubInitialBudgetForDraft({
+          clubId: demand.clubId,
+          divisionId: divisionIdByClubId.get(demand.clubId),
+          finances,
+        }),
+      }));
+
+      const pricingPolicy: OpeningAuctionPricingPolicy = {
+        openingBidMode,
+        fixedOpeningBid,
+        openingBidOvrPercent,
+        ovrReferenceValueEnabled: finances.ovrReferenceValueEnabled,
+        ovrReferenceValueTiers: finances.ovrReferenceValueTiers,
+      };
+
+      const financialResult = checkOpeningAuctionFinancialFeasibility({
+        availablePool: inputs.availablePool,
+        clubs: clubsWithBudget,
+        overallRules: setup.overallRules,
+        pricingPolicy,
+      });
+
+      if (!financialResult.feasible) {
+        const currency = finances.currencySymbol.trim() || "€";
+        if (financialResult.blockingReason === "INVALID_PRICING_POLICY") {
+          items.push({
+            id: "draft-opening-auction-missing-ovr-tier",
+            code: "DRAFT_OPENING_AUCTION_PRICING_INVALID",
+            severity: "error",
+            messageKey: "draft.validation.opening_auction_missing_ovr_tier",
+            params: {},
+            path: "config.openingBidMode",
+            title: "Tabela de Valor por OVR incompleta no Passo 03",
+            description:
+              "Há atletas da pool sem faixa correspondente na Tabela de Referência por OVR do Passo 03. Complete a cobertura 1–99 ou use Piso Fixo.",
+            actions: [
+              {
+                key: "fix-opening-bid-fixed-tier",
+                label: "Usar Piso Fixo",
+                quickFix: "switch_opening_bid_to_fixed",
+              },
+              {
+                key: "go-step3-ovr-tiers",
+                label: "Corrigir Passo 03",
+                href: "/app/federations/new/finances#step3-additional",
+              },
+            ],
+          });
+        } else if (financialResult.clubDeficits.length > 0) {
+          const worst = [...financialResult.clubDeficits].sort(
+            (a, b) => b.deficit - a.deficit,
+          )[0]!;
+          const clubName =
+            uniqueClubs.find((c) => c.id === worst.clubId)?.name ?? worst.clubId;
+          items.push({
+            id: "draft-opening-auction-financially-infeasible",
+            code: "DRAFT_OPENING_AUCTION_FINANCIALLY_INFEASIBLE",
+            severity: "error",
+            messageKey: "draft.validation.opening_auction_financially_infeasible",
+            params: {
+              affectedClubs: financialResult.clubDeficits.length,
+              worstClub: clubName,
+              deficit: worst.deficit,
+              minRequired: worst.minRequiredBudget,
+              budget: worst.initialBudget,
+            },
+            path: "config.fixedOpeningBid",
+            title: `Orçamento inviável para o Leilão de Abertura (${financialResult.clubDeficits.length} ${financialResult.clubDeficits.length === 1 ? "clube" : "clubes"})`,
+            description: `${clubName} tem ${formatCompactCurrency(worst.initialBudget, currency)}, mas precisa de ao menos ${formatCompactCurrency(worst.minRequiredBudget, currency)} (déficit de ${formatCompactCurrency(worst.deficit, currency)}) para completar ${worst.remainingSlots} vaga(s) com o piso atual.`,
+            actions: [
+              {
+                key: "jump-auction-floor",
+                label: "Reduzir Piso",
+                targetSection: "step5-turn-rules",
+              },
+              {
+                key: "go-step3-budget",
+                label: "Ajustar Orçamentos",
+                href: "/app/federations/new/finances#step3-budget",
+              },
+            ],
+          });
+        } else {
+          items.push({
+            id: "draft-opening-auction-congestion-infeasible",
+            code: "DRAFT_OPENING_AUCTION_FINANCIALLY_INFEASIBLE",
+            severity: "error",
+            messageKey: "draft.validation.opening_auction_congestion_infeasible",
+            params: { clubsCount },
+            path: "config.fixedOpeningBid",
+            title: "Orçamento coletivo inviável para o Leilão de Abertura",
+            description:
+              "Não existe distribuição simultânea de atletas que satisfaça as cotas de posição/OVR dentro dos orçamentos iniciais de todos os clubes com o piso atual.",
+            actions: [
+              {
+                key: "jump-auction-floor-cong",
+                label: "Ajustar Piso",
+                targetSection: "step5-turn-rules",
+              },
+              {
+                key: "go-step3-budget-cong",
+                label: "Revisar Orçamentos",
+                href: "/app/federations/new/finances#step3-budget",
+              },
+            ],
+          });
+        }
+      }
     }
   }
 
@@ -793,7 +1219,9 @@ export function validateDraftConfig({
     });
   }
 
-  // 9. Validação do resultado da simulação / sorteio (em TODOS os modos quando houver falha rígida!)
+  // 9. Validação do resultado da simulação / sorteio
+  // Regra: T01-01 — falha da simulação só bloqueia `balanced_auto + pre_deploy` (demais modos usam o solver 2D exato).
+  // Regra: A11 Decisão #5a — o cadeado no Passo 05 é proteção opcional (o Deploy grava isDrawLocked = true automaticamente).
   if (isPreDeployAutoDraw && !simulation) {
     items.push({
       id: "draft-simulation-missing",
@@ -815,7 +1243,7 @@ export function validateDraftConfig({
     });
   }
 
-  if (simulation?.hasHardRuleFailures) {
+  if (isPreDeployAutoDraw && simulation?.hasHardRuleFailures) {
     const failedAudits = simulation.ruleAudits.filter(
       (audit) => audit.status === "fail",
     );
@@ -838,29 +1266,15 @@ export function validateDraftConfig({
         ],
       });
     }
-  } else if (isPreDeployAutoDraw && simulation && !isDrawLocked) {
-    items.push({
-      id: "draft-not-locked-warn",
-      code: "DRAFT_DRAW_UNLOCKED",
-      severity: "warning",
-      messageKey: "draft.validation.draw_unlocked",
-      params: { seed: simulation.seed },
-      path: "isDrawLocked",
-      title: "Sorteio ainda não foi travado",
-      description:
-        "Você pode re-sortear quantas vezes quiser. Quando estiver satisfeito com os elencos, trave o sorteio para congelar a seed antes do Passo 06.",
-      actions: [
-        {
-          key: "lock-draw",
-          label: "Travar Sorteio Atual",
-          quickFix: "lock_current_draw",
-        },
-      ],
-    });
   }
 
   // 10. Verificação de equilíbrio de OVR na simulação ativa
-  if (simulation && config.balanceOvrEnabled) {
+  // Regra: A11-14 — suprime DRAFT_OVR_SPREAD_EXCEEDED da simulação dry-run fora de balanced_auto
+  if (
+    config.draftMode === "balanced_auto" &&
+    simulation &&
+    config.balanceOvrEnabled
+  ) {
     const limit = config.maxOvrSpreadTenths / 10;
     if (simulation.metrics.ovrSpread > limit) {
       items.push({
@@ -890,7 +1304,11 @@ export function validateDraftConfig({
         ],
       });
     }
-  } else if (simulation && !config.balanceOvrEnabled) {
+  } else if (
+    config.draftMode === "balanced_auto" &&
+    simulation &&
+    !config.balanceOvrEnabled
+  ) {
     items.push({
       id: "draft-ovr-balance-off",
       code: "DRAFT_OVR_BALANCE_DISABLED",
@@ -927,7 +1345,7 @@ export function validateDraftConfig({
         ? "Sorteio auditado e pronto para revisão"
         : "Configuração do Draft pronta",
       description: isPreDeployAutoDraw
-        ? `Todas as regras do Passo 01 foram cumpridas na seed ${simulation?.seed ?? config.seed}. O servidor revalidará o snapshot no deploy.`
+        ? `Todas as regras do Passo 01 foram cumpridas na seed ${simulation?.seed ?? config.seed}. O servidor aplicará a trava definitiva e revalidará o snapshot no deploy.`
         : "As regras do sorteio foram validadas e serão executadas de forma autoritativa pelo servidor após o deploy.",
     });
   }

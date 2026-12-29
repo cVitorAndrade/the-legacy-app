@@ -2,10 +2,10 @@
 
 import { useId } from "react";
 import {
-  FileText,
   Globe,
   Link2,
   Lock,
+  Radio,
   RefreshCw,
   Rocket,
   Shield,
@@ -23,6 +23,8 @@ import {
   SelectableOptionGroup,
 } from "../../_shared/selectable-option-card";
 import {
+  CONNECTION_TYPE_PRESETS,
+  MAX_CONNECTION_TYPE_LENGTH,
   MAX_FEDERATION_DESCRIPTION_LENGTH,
   MAX_FEDERATION_NAME_LENGTH,
   MAX_FEDERATION_SLUG_LENGTH,
@@ -40,6 +42,8 @@ import {
 interface ReviewIdentitySectionProps {
   identity: ReviewIdentityConfig;
   optFileName: string | null;
+  activeSeasonBlockedReason: string | null;
+  hasSlugConflictError?: boolean;
   onNameChange: (name: string) => void;
   onSlugChange: (slug: string) => void;
   onSyncSlug: () => void;
@@ -51,6 +55,8 @@ interface ReviewIdentitySectionProps {
 export function ReviewIdentitySection({
   identity,
   optFileName,
+  activeSeasonBlockedReason,
+  hasSlugConflictError = false,
   onNameChange,
   onSlugChange,
   onSyncSlug,
@@ -67,6 +73,8 @@ export function ReviewIdentitySection({
   const seasonHintId = `${baseId}-season-hint`;
   const patchId = `${baseId}-patch`;
   const patchHintId = `${baseId}-patch-hint`;
+  const connectionId = `${baseId}-connection`;
+  const connectionHintId = `${baseId}-connection-hint`;
   const descId = `${baseId}-description`;
   const descHintId = `${baseId}-description-hint`;
 
@@ -76,10 +84,11 @@ export function ReviewIdentitySection({
   const isNameInvalid = isNameTooShort || isNameTooLong;
 
   const trimmedSlug = identity.slug.trim();
-  const isSlugInvalid =
+  const isSlugFormatInvalid =
     trimmedSlug.length < MIN_FEDERATION_SLUG_LENGTH ||
     trimmedSlug.length > MAX_FEDERATION_SLUG_LENGTH ||
     !SLUG_PATTERN.test(trimmedSlug);
+  const isSlugInvalid = isSlugFormatInvalid || hasSlugConflictError;
 
   const trimmedSeason = identity.seasonName.trim();
   const isSeasonTooShort = trimmedSeason.length < MIN_SEASON_NAME_LENGTH;
@@ -89,8 +98,13 @@ export function ReviewIdentitySection({
   const trimmedPatchLength = identity.patchLabel.trim().length;
   const isPatchTooLong = trimmedPatchLength > MAX_PATCH_LABEL_LENGTH;
 
-  const trimmedDescLength = identity.description.trim().length;
-  const isDescriptionOver = trimmedDescLength > MAX_FEDERATION_DESCRIPTION_LENGTH;
+  const rawConnectionLength = identity.connectionType.length;
+  const isConnectionTooLong =
+    rawConnectionLength > MAX_CONNECTION_TYPE_LENGTH;
+
+  // Regra: A11-15 — contador alinhado exatamente ao `maxLength` real do textarea
+  const rawDescLength = identity.description.length;
+  const isDescriptionOver = rawDescLength > MAX_FEDERATION_DESCRIPTION_LENGTH;
 
   return (
     <div className="flex flex-col gap-6">
@@ -98,7 +112,7 @@ export function ReviewIdentitySection({
         id="step6-identity"
         headingLevel="h2"
         title="Identidade da Federação & Temporada"
-        description="Defina como sua comunidade aparecerá no catálogo de federações e o rótulo da primeira temporada."
+        description="Defina como sua comunidade aparecerá no catálogo de federações, o servidor de jogo e o rótulo da primeira temporada."
         icon={<Tag className="size-4" />}
         badge={
           <span className="rounded-sm border border-primary/30 bg-primary/10 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-primary">
@@ -186,6 +200,7 @@ export function ReviewIdentitySection({
               </span>
               <Input
                 id={slugId}
+                data-field="federation-slug"
                 type="text"
                 value={identity.slug}
                 maxLength={MAX_FEDERATION_SLUG_LENGTH}
@@ -204,9 +219,11 @@ export function ReviewIdentitySection({
                 isSlugInvalid ? "text-destructive" : "text-muted-foreground",
               )}
             >
-              {isSlugInvalid
-                ? `Use de ${MIN_FEDERATION_SLUG_LENGTH} a ${MAX_FEDERATION_SLUG_LENGTH} caracteres (letras minúsculas, números e hífens).`
-                : "Endereço único da federação na plataforma."}
+              {hasSlugConflictError
+                ? "Este slug já está em uso por outra federação. Escolha um identificador diferente."
+                : isSlugFormatInvalid
+                  ? `Use de ${MIN_FEDERATION_SLUG_LENGTH} a ${MAX_FEDERATION_SLUG_LENGTH} caracteres (letras minúsculas, números e hífens).`
+                  : "Link direto compartilhável (/f/slug) que redireciona à federação."}
             </span>
           </div>
 
@@ -292,6 +309,81 @@ export function ReviewIdentitySection({
           </div>
         </div>
 
+        {/* Plataforma / Servidor (connectionType — A11-08, FED-CAD-01) */}
+        <div className="flex flex-col gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Label
+              htmlFor={connectionId}
+              className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground inline-flex items-center gap-1.5"
+            >
+              <Radio className="size-3 text-secondary" aria-hidden="true" />
+              Plataforma / Servidor (Opcional)
+            </Label>
+            <span className="font-mono text-[10px] tabular-nums text-muted-foreground">
+              {rawConnectionLength}/{MAX_CONNECTION_TYPE_LENGTH}
+            </span>
+          </div>
+
+          <Input
+            id={connectionId}
+            type="text"
+            value={identity.connectionType}
+            maxLength={MAX_CONNECTION_TYPE_LENGTH}
+            onChange={(event) =>
+              onUpdateIdentity({ connectionType: event.target.value })
+            }
+            placeholder="Ex.: PES6J, Radmin VPN, ZeroTier, PS2 / Parsec..."
+            aria-invalid={isConnectionTooLong}
+            aria-describedby={connectionHintId}
+            className={cn(
+              "h-10 bg-card/80 text-base md:text-sm",
+              isConnectionTooLong
+                ? "border-destructive focus-visible:ring-destructive"
+                : "border-border/80",
+            )}
+          />
+
+          <div
+            className="flex flex-wrap items-center gap-1.5"
+            role="group"
+            aria-label="Sugestões rápidas de plataforma e servidor"
+          >
+            {CONNECTION_TYPE_PRESETS.map((preset) => {
+              const isSelected =
+                identity.connectionType.trim().toLowerCase() ===
+                preset.toLowerCase();
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  aria-pressed={isSelected}
+                  onClick={() => onUpdateIdentity({ connectionType: preset })}
+                  className={cn(
+                    "rounded-sm border px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider transition-colors cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                    isSelected
+                      ? "border-secondary/50 bg-secondary/15 text-secondary"
+                      : "border-border/60 bg-card/50 text-muted-foreground hover:border-border hover:text-foreground",
+                  )}
+                >
+                  {preset}
+                </button>
+              );
+            })}
+          </div>
+
+          <span
+            id={connectionHintId}
+            className={cn(
+              "font-sans text-[11px]",
+              isConnectionTooLong ? "text-destructive" : "text-muted-foreground",
+            )}
+          >
+            {isConnectionTooLong
+              ? `Máximo de ${MAX_CONNECTION_TYPE_LENGTH} caracteres.`
+              : "Pré-sugerido a partir da plataforma do Option File. Deixe vazio se não quiser exibir no catálogo."}
+          </span>
+        </div>
+
         {/* Descrição */}
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center justify-between gap-2">
@@ -309,7 +401,7 @@ export function ReviewIdentitySection({
                   : "text-muted-foreground",
               )}
             >
-              {trimmedDescLength}/{MAX_FEDERATION_DESCRIPTION_LENGTH}
+              {rawDescLength}/{MAX_FEDERATION_DESCRIPTION_LENGTH}
             </span>
           </div>
           <textarea
@@ -320,7 +412,7 @@ export function ReviewIdentitySection({
             onChange={(event) =>
               onUpdateIdentity({ description: event.target.value })
             }
-            placeholder="Resuma o estilo da liga, ritmo de jogos por semana, servidor utilizado (PES6J / Radmin) e diferenciais..."
+            placeholder="Resuma o estilo da liga, ritmo de jogos por semana, servidor utilizado e diferenciais..."
             aria-invalid={isDescriptionOver}
             aria-describedby={descHintId}
             className={cn(
@@ -374,7 +466,7 @@ export function ReviewIdentitySection({
             description="Visível no catálogo, mas cada técnico precisa ser aprovado por um administrador antes de assumir clube."
             icon={<Shield className="size-5" />}
             footerLabel="Acesso"
-            footerBadge="Moderado"
+            footerBadge="Comissão"
           />
           <SelectableOptionCard
             selected={identity.visibility === "private"}
@@ -392,34 +484,27 @@ export function ReviewIdentitySection({
           label="Estado Inicial Pós-Deploy"
           labelIcon={<Sparkles className="size-3.5" />}
           accent="secondary"
-          gridClassName="grid-cols-1 sm:grid-cols-2 2xl:grid-cols-3 gap-3"
+          gridClassName="grid-cols-1 sm:grid-cols-2 gap-3"
         >
           <SelectableOptionCard
             selected={identity.launchMode === "open_registrations"}
+            focusable={Boolean(activeSeasonBlockedReason)}
             onSelect={() => onLaunchModeChange("open_registrations")}
             accent="secondary"
-            title="Inscrições Abertas"
-            description="Cria a federação pronta para receber técnicos e distribuir clubes antes de abrir a Rodada 01."
+            title="Inscrições Abertas (Pré-Temporada)"
+            description="Cria a federação em pré-temporada pronta para receber técnicos, distribuir clubes e executar o draft antes de abrir a Rodada 01."
             icon={<Timer className="size-5" />}
             footerLabel="Status"
             footerBadge="Recomendado"
           />
           <SelectableOptionCard
-            selected={identity.launchMode === "draft_only"}
-            onSelect={() => onLaunchModeChange("draft_only")}
-            accent="secondary"
-            title="Pré-Temporada"
-            description="Mantém a temporada em modo rascunho interno para testes finais de elenco e revisão dos admins."
-            icon={<FileText className="size-5" />}
-            footerLabel="Status"
-            footerBadge="Rascunho"
-          />
-          <SelectableOptionCard
             selected={identity.launchMode === "active_season"}
             onSelect={() => onLaunchModeChange("active_season")}
+            disabled={Boolean(activeSeasonBlockedReason)}
+            lockedHint={activeSeasonBlockedReason ?? undefined}
             accent="secondary"
-            title="Temporada Ativa"
-            description="Publica a federação já com o ledger inicial creditado e calendário liberado para a primeira rodada."
+            title="Temporada Ativa Imediata"
+            description="Publica a federação já com os elencos pré-sorteados, ledger inicial creditado e calendário liberado para a primeira rodada."
             icon={<Rocket className="size-5" />}
             footerLabel="Status"
             footerBadge="Ao Vivo"

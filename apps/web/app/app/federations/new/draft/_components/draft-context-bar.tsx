@@ -17,8 +17,14 @@ interface DraftContextBarProps {
 
 export function DraftContextBar({ setup, validation }: DraftContextBarProps) {
   const activeClubIds = new Set(setup.selectedClubs.map((club) => club.id));
-  const activePreAllocationsCount = setup.preAllocatedPlayers.filter((item) =>
-    activeClubIds.has(item.allocatedClubId),
+  const activePlayerIds = new Set(
+    setup.selectedPlayers.map((player) => player.id),
+  );
+  const totalPreAllocations = setup.preAllocatedPlayers.length;
+  const invalidPreAllocationsCount = setup.preAllocatedPlayers.filter(
+    (item) =>
+      !activeClubIds.has(item.allocatedClubId) ||
+      !activePlayerIds.has(item.playerId),
   ).length;
 
   return (
@@ -63,9 +69,14 @@ export function DraftContextBar({ setup, validation }: DraftContextBarProps) {
         <span className="inline-flex items-center gap-1.5">
           <Lock className="size-3.5 text-primary/80" aria-hidden="true" />
           <strong className="font-heading text-foreground">
-            {activePreAllocationsCount}
+            {totalPreAllocations}
           </strong>{" "}
           pré-alocados
+          {invalidPreAllocationsCount > 0 && (
+            <span className="font-heading font-bold text-destructive">
+              ({invalidPreAllocationsCount} invál.)
+            </span>
+          )}
         </span>
         <span aria-hidden="true" className="text-muted-foreground/50">
           •
