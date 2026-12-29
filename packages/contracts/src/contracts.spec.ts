@@ -1,9 +1,13 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { describe, it } from "node:test";
 import {
   AGING_PHYSICAL_ATTRIBUTES,
   AGING_TECHNICAL_ATTRIBUTES,
+  CLUB_DRAW_FINGERPRINT_PATTERN,
+  CLUB_DRAW_SESSION_STATUSES,
   DEFAULT_AGING_POLICY_CONFIG,
+  DEFAULT_CLUB_DRAW_SEED,
   FEDERATION_MEMBER_STATUSES,
   FEDERATION_STATUSES,
   LAUNCH_MODES,
@@ -11,6 +15,8 @@ import {
   LEDGER_CATEGORY_GROUP_BY_CATEGORY,
   MAX_CLUBS,
   MAX_CLUBS_PER_LEAGUE,
+  MAX_CLUB_DRAW_EFFECTIVE_SEED_LENGTH,
+  MAX_CLUB_DRAW_SEED_LENGTH,
   MAX_CUPS,
   MAX_DIVISIONS,
   MAX_LEAGUE_ROUNDS,
@@ -19,6 +25,7 @@ import {
   MAX_SQUAD_SIZE,
   MIN_CLUBS,
   MIN_CLUBS_PER_LEAGUE,
+  MIN_CLUB_DRAW_SERVER_NONCE_LENGTH,
   MIN_OVR,
   MIN_SQUAD_SIZE,
   OPT_MAX_UPLOAD_BYTES,
@@ -38,7 +45,14 @@ import {
   PES6_SPECIAL_SKILL_TRAINING_CATALOG,
   POSITION_TRAINING_STATION_MAP,
   SURPLUS_POLICIES,
+  computeClubDrawFingerprint,
+  deriveClubDrawEffectiveSeed,
+  deriveNextClubDrawSeed,
   normalizeClubAssignmentPolicy,
+  runDeterministicClubDraw,
+  sha256Hex,
+  validateClubDrawPots,
+  verifyClubDrawFingerprint,
   TIEBREAKER_IDS,
   WEEKDAYS,
   addDivisionToPyramid,
@@ -1054,5 +1068,536 @@ describe("@repo/contracts — Competições e Pirâmide de Divisões", () => {
     assert.equal(selfPickPre.drawMode, undefined);
     assert.equal(selfPickPre.hidePreDrawnRoster, true);
     assert.equal(selfPickPre.allowPreferenceList, false);
+  });
+});
+
+describe("@repo/contracts — Motor Puro & Verificador Pós-Lock de club_draw (A13-10)", () => {
+  const sampleClubs = [
+    {
+      id: "club-a2",
+      name: "Barcelona",
+      abbreviation: "BAR",
+      divisionId: "div-a",
+      divisionName: "Série A",
+      divisionLevel: 1,
+      managerId: null,
+    },
+    {
+      id: "club-a1",
+      name: "Arsenal",
+      abbreviation: "ASN",
+      divisionId: "div-a",
+      divisionName: "Série A",
+      divisionLevel: 1,
+      managerId: null,
+    },
+    {
+      id: "club-a-reserved",
+      name: "Chelsea",
+      abbreviation: "CHE",
+      divisionId: "div-a",
+      divisionName: "Série A",
+      divisionLevel: 1,
+      managerId: null,
+      isReservedByInvite: true,
+    },
+    {
+      id: "club-a-occupied",
+      name: "Liverpool",
+      abbreviation: "LIV",
+      divisionId: "div-a",
+      divisionName: "Série A",
+      divisionLevel: 1,
+      managerId: "mem-existing",
+    },
+    {
+      id: "club-b1",
+      name: "AC Milan",
+      abbreviation: "MIL",
+      divisionId: "div-b",
+      divisionName: "Série B",
+      divisionLevel: 2,
+      managerId: null,
+    },
+    {
+      id: "club-b2",
+      name: "Juventus",
+      abbreviation: "JUV",
+      divisionId: "div-b",
+      divisionName: "Série B",
+      divisionLevel: 2,
+      managerId: null,
+    },
+  ];
+
+  const sampleParticipants = [
+    {
+      memberId: "mem-3",
+      memberName: "Carlos",
+      memberUsername: "carlos",
+      checkedIn: true,
+      potDivisionId: null,
+    },
+    {
+      memberId: "mem-1",
+      memberName: "Ana",
+      memberUsername: "ana",
+      checkedIn: true,
+      potDivisionId: "div-a",
+    },
+    {
+      memberId: "mem-2",
+      memberName: "Bruno",
+      memberUsername: "bruno",
+      checkedIn: true,
+      potDivisionId: "div-b",
+    },
+    {
+      memberId: "mem-4",
+      memberName: "Diego",
+      memberUsername: "diego",
+      checkedIn: false,
+      potDivisionId: "div-a",
+    },
+  ];
+
+  it("FED-MEM-05: sha256Hex puro coincide 100% com vetores NIST FIPS 180-4 e node:crypto em ASCII e UTF-8", () => {
+    assert.deepEqual(CLUB_DRAW_SESSION_STATUSES, [
+      "lobby",
+      "locked",
+      "cancelled",
+    ]);
+    assert.equal(DEFAULT_CLUB_DRAW_SEED, "CLUBS-2026-01");
+    assert.equal(MAX_CLUB_DRAW_SEED_LENGTH, 40);
+    assert.equal(MAX_CLUB_DRAW_EFFECTIVE_SEED_LENGTH, 64);
+    assert.equal(MIN_CLUB_DRAW_SERVER_NONCE_LENGTH, 16);
+
+    const vectors = [
+      "",
+      "abc",
+      "abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq",
+      "Sorteio Oficial — Série A & B ⚽🏆",
+      "a".repeat(130),
+    ];
+
+    for (const input of vectors) {
+      const expected = createHash("sha256").update(input, "utf8").digest("hex");
+      assert.equal(sha256Hex(input), expected);
+    }
+  });
+
+  it("FED-MEM-05: deriveClubDrawEffectiveSeed valida limites de serverNonce/adminTag e gera SHA-256 determinístico de 64 chars", () => {
+    const nonce = "a1b2c3d4e5f60718293a4b5c6d7e8f90";
+    const seedWithTag = deriveClubDrawEffectiveSeed({
+      serverNonce: nonce,
+      adminTag: "Temporada 01",
+    });
+    const seedWithoutTag = deriveClubDrawEffectiveSeed({
+      serverNonce: nonce,
+      adminTag: null,
+    });
+
+    assert.equal(seedWithTag.length, 64);
+    assert.match(seedWithTag, /^[0-9a-f]{64}$/);
+    assert.notEqual(seedWithTag, seedWithoutTag);
+    assert.equal(
+      seedWithTag,
+      createHash("sha256")
+        .update(`club-draw-v2|12:Temporada 01|32:${nonce}`, "utf8")
+        .digest("hex"),
+    );
+
+    // Prefixo de comprimento elimina ambiguidade caso adminTag contenha '|'
+    const tagWithPipeA = deriveClubDrawEffectiveSeed({
+      serverNonce: "1111222233334444",
+      adminTag: "A|B",
+    });
+    const tagWithPipeB = deriveClubDrawEffectiveSeed({
+      serverNonce: "B|1111222233334444",
+      adminTag: "A",
+    });
+    assert.notEqual(tagWithPipeA, tagWithPipeB);
+
+    assert.throws(
+      () => deriveClubDrawEffectiveSeed({ serverNonce: "short-15-chars!" }),
+      RangeError,
+    );
+    assert.throws(
+      () =>
+        deriveClubDrawEffectiveSeed({
+          serverNonce: "a".repeat(129),
+        }),
+      RangeError,
+    );
+    assert.throws(
+      () =>
+        deriveClubDrawEffectiveSeed({
+          serverNonce: nonce,
+          adminTag: "x".repeat(41),
+        }),
+      RangeError,
+    );
+  });
+
+  it("FED-MEM-05 (A13-08): deriveNextClubDrawSeed nunca excede 40 caracteres mesmo na borda -99 -> -100", () => {
+    assert.equal(deriveNextClubDrawSeed("CLUBS-2026-01", 1), "CLUBS-2026-02");
+    assert.equal(deriveNextClubDrawSeed("CLUBS-2026-99", 2), "CLUBS-2026-100");
+
+    const seed40Ending99 = `${"A".repeat(37)}-99`;
+    assert.equal(seed40Ending99.length, 40);
+    const next = deriveNextClubDrawSeed(seed40Ending99, 7);
+    assert.ok(next.length <= MAX_CLUB_DRAW_SEED_LENGTH);
+    assert.match(next, /^CLB-[A-Z0-9]{4}-07$/);
+  });
+
+  it("FED-MEM-05 / FED-INV-01 (A13-03): suporta random_all e top_down_divisions agrupando por divisionId (sem fundir mesmo divisionLevel) e excluindo reservados", () => {
+    const twoLeaguesSameLevel = [
+      {
+        id: "club-east-1",
+        name: "East One",
+        abbreviation: "EA1",
+        divisionId: "conf-east",
+        divisionName: "Conferência Leste",
+        divisionLevel: 1,
+        managerId: null,
+      },
+      {
+        id: "club-west-1",
+        name: "West One",
+        abbreviation: "WE1",
+        divisionId: "conf-west",
+        divisionName: "Conferência Oeste",
+        divisionLevel: 1,
+        managerId: null,
+      },
+    ];
+
+    const topDown = runDeterministicClubDraw({
+      clubs: twoLeaguesSameLevel,
+      participants: [
+        {
+          memberId: "m-1",
+          memberName: "Ana",
+          memberUsername: "ana",
+          checkedIn: true,
+        },
+        {
+          memberId: "m-2",
+          memberName: "Bruno",
+          memberUsername: "bruno",
+          checkedIn: true,
+        },
+      ],
+      seed: "SAME-LEVEL-01",
+      drawMode: "top_down_divisions",
+    });
+
+    assert.equal(topDown.pairs.length, 2);
+    assert.equal(topDown.pairs[0]?.divisionId, "conf-east");
+    assert.equal(topDown.pairs[0]?.potLabel, "Pote 1 • Conferência Leste");
+    assert.equal(topDown.pairs[1]?.divisionId, "conf-west");
+    assert.equal(topDown.pairs[1]?.potLabel, "Pote 1 • Conferência Oeste");
+
+    const randomAll = runDeterministicClubDraw({
+      clubs: sampleClubs,
+      participants: sampleParticipants,
+      seed: "RAND-01",
+      drawMode: "random_all",
+    });
+    assert.equal(randomAll.drawMode, "random_all");
+    assert.equal(randomAll.respectDivisions, false);
+    assert.equal(randomAll.pairs.length, 3);
+    assert.equal(
+      randomAll.pairs.every((pair) => pair.potLabel === "Pote Único"),
+      true,
+    );
+    // Ocupado e reservado por club_locked nunca entram no sorteio
+    assert.equal(
+      randomAll.pairs.some(
+        (pair) =>
+          pair.clubId === "club-a-occupied" ||
+          pair.clubId === "club-a-reserved",
+      ),
+      false,
+    );
+  });
+
+  it("FED-MEM-05 / FED-INV-01 (A13-03): division_pots respeita potes parciais, aloca Sem pote top-down, valida excesso/divisão inexistente e trata sobra de técnicos", () => {
+    const potCheckOk = validateClubDrawPots({
+      clubs: sampleClubs,
+      participants: sampleParticipants,
+      drawMode: "division_pots",
+    });
+    assert.equal(potCheckOk.valid, true);
+    assert.equal(potCheckOk.unassignedPotParticipantsCount, 1);
+
+    const drawForward = runDeterministicClubDraw({
+      clubs: sampleClubs,
+      participants: sampleParticipants,
+      seed: "POTS-2026-01",
+      drawMode: "division_pots",
+    });
+    const drawReversed = runDeterministicClubDraw({
+      clubs: [...sampleClubs].reverse(),
+      participants: [...sampleParticipants].reverse(),
+      seed: "POTS-2026-01",
+      drawMode: "division_pots",
+    });
+
+    assert.deepEqual(drawForward, drawReversed);
+    assert.equal(drawForward.pairs.length, 3);
+    // mem-1 foi fixado no pote div-a, mem-2 no pote div-b, e mem-3 (Sem pote) herda a vaga remanescente da Série A top-down
+    const pairAna = drawForward.pairs.find((p) => p.memberId === "mem-1");
+    const pairBruno = drawForward.pairs.find((p) => p.memberId === "mem-2");
+    const pairCarlos = drawForward.pairs.find((p) => p.memberId === "mem-3");
+    assert.equal(pairAna?.divisionId, "div-a");
+    assert.equal(pairAna?.potLabel, "Pote 1 • Série A");
+    assert.equal(pairBruno?.divisionId, "div-b");
+    assert.equal(pairBruno?.potLabel, "Pote 2 • Série B");
+    assert.equal(pairCarlos?.divisionId, "div-a");
+    assert.equal(pairCarlos?.potLabel, "Sem pote • Série A");
+    assert.equal(drawForward.unassignedClubIds.length, 1);
+    assert.deepEqual(drawForward.unassignedMemberIds, []);
+
+    // Excesso de técnicos no pote da Série A (3 confirmados para apenas 2 vagas elegíveis) -> POT_OVERFLOW
+    const overflowParticipants = [
+      ...sampleParticipants,
+      {
+        memberId: "mem-5",
+        memberName: "Edu",
+        memberUsername: "edu",
+        checkedIn: true,
+        potDivisionId: "div-a",
+      },
+      {
+        memberId: "mem-6",
+        memberName: "Fabi",
+        memberUsername: "fabi",
+        checkedIn: true,
+        potDivisionId: "div-a",
+      },
+    ];
+    const overflowCheck = validateClubDrawPots({
+      clubs: sampleClubs,
+      participants: overflowParticipants,
+      drawMode: "division_pots",
+    });
+    assert.equal(overflowCheck.valid, false);
+    assert.equal(overflowCheck.violations[0]?.code, "POT_OVERFLOW");
+    assert.equal(overflowCheck.violations[0]?.divisionId, "div-a");
+    assert.throws(
+      () =>
+        runDeterministicClubDraw({
+          clubs: sampleClubs,
+          participants: overflowParticipants,
+          seed: "POTS-OVERFLOW",
+          drawMode: "division_pots",
+        }),
+      RangeError,
+    );
+
+    // Divisão inexistente no pote -> POT_DIVISION_NOT_FOUND
+    const missingDivCheck = validateClubDrawPots({
+      clubs: sampleClubs,
+      participants: [
+        {
+          memberId: "mem-x",
+          memberName: "X",
+          memberUsername: "x",
+          checkedIn: true,
+          potDivisionId: "div-inexistente",
+        },
+      ],
+      drawMode: "division_pots",
+    });
+    assert.equal(missingDivCheck.valid, false);
+    assert.equal(missingDivCheck.violations[0]?.code, "POT_DIVISION_NOT_FOUND");
+
+    // Divisão existente porém com 0 clubes vagos (todos ocupados/reservados) aparece em potSummaries e dispara POT_OVERFLOW
+    const fullDivisionClubs = [
+      ...sampleClubs,
+      {
+        id: "club-c-occupied",
+        name: "Inter",
+        abbreviation: "INT",
+        divisionId: "div-c",
+        divisionName: "Série C",
+        divisionLevel: 3,
+        managerId: "mem-other",
+      },
+    ];
+    const fullDivCheck = validateClubDrawPots({
+      clubs: fullDivisionClubs,
+      participants: [
+        {
+          memberId: "mem-c",
+          memberName: "Caio",
+          memberUsername: "caio",
+          checkedIn: true,
+          potDivisionId: "div-c",
+        },
+      ],
+      drawMode: "division_pots",
+    });
+    assert.equal(fullDivCheck.valid, false);
+    assert.equal(fullDivCheck.violations[0]?.code, "POT_OVERFLOW");
+    assert.equal(fullDivCheck.violations[0]?.divisionId, "div-c");
+    const divCSummary = fullDivCheck.potSummaries.find(
+      (s) => s.divisionId === "div-c",
+    );
+    assert.ok(divCSummary);
+    assert.equal(divCSummary.vacantClubsCount, 0);
+    assert.equal(divCSummary.assignedParticipantsCount, 1);
+
+    // Excesso de participantes Sem pote (5 confirmados para 4 vagas elegíveis) -> 1 em unassignedMemberIds
+    const surplusDraw = runDeterministicClubDraw({
+      clubs: sampleClubs,
+      participants: [
+        ...sampleParticipants,
+        {
+          memberId: "mem-5",
+          memberName: "Edu",
+          memberUsername: "edu",
+          checkedIn: true,
+          potDivisionId: null,
+        },
+        {
+          memberId: "mem-6",
+          memberName: "Fabi",
+          memberUsername: "fabi",
+          checkedIn: true,
+          potDivisionId: null,
+        },
+      ],
+      seed: "POTS-SURPLUS",
+      drawMode: "division_pots",
+    });
+    assert.equal(surplusDraw.pairs.length, 4);
+    assert.equal(surplusDraw.unassignedClubIds.length, 0);
+    assert.equal(surplusDraw.unassignedMemberIds.length, 1);
+    assert.equal(surplusDraw.isCompleteForParticipants, false);
+  });
+
+  it("FED-MEM-05 (A13-10): verifyClubDrawFingerprint valida fingerprint e derivação SHA-256 pós-lock e rejeita adulterações", () => {
+    const serverNonce = "9f8e7d6c5b4a39281726354453627180";
+    const adminTag = "Rodada 1 Oficial";
+    const effectiveSeed = deriveClubDrawEffectiveSeed({
+      serverNonce,
+      adminTag,
+    });
+
+    const result = runDeterministicClubDraw({
+      clubs: sampleClubs,
+      participants: sampleParticipants,
+      seed: effectiveSeed,
+      drawMode: "division_pots",
+    });
+    assert.match(result.fingerprint, CLUB_DRAW_FINGERPRINT_PATTERN);
+
+    // Fingerprint de division_pots não colide com top_down_divisions nos mesmos pares
+    const topDownFp = computeClubDrawFingerprint({
+      seed: effectiveSeed,
+      drawMode: "top_down_divisions",
+      pairs: result.pairs,
+    });
+    assert.notEqual(result.fingerprint, topDownFp);
+
+    // Verificação completa pós-lock com serverNonce + adminTag
+    const okWithNonce = verifyClubDrawFingerprint({
+      seed: effectiveSeed,
+      fingerprint: result.fingerprint.toLowerCase(),
+      drawMode: "division_pots",
+      pairs: result.pairs,
+      serverNonce,
+      adminTag,
+    });
+    assert.equal(okWithNonce.valid, true);
+    assert.equal(okWithNonce.seedVerified, true);
+    assert.equal(okWithNonce.fingerprintMatches, true);
+    assert.equal(okWithNonce.reason, "OK");
+
+    // Verificação sem serverNonce (sessões v1)
+    const okLegacy = verifyClubDrawFingerprint({
+      seed: effectiveSeed,
+      fingerprint: result.fingerprint,
+      drawMode: "division_pots",
+      pairs: result.pairs,
+    });
+    assert.equal(okLegacy.valid, true);
+    assert.equal(okLegacy.seedVerified, null);
+
+    // Adulteração de tag -> SEED_MISMATCH
+    const badTag = verifyClubDrawFingerprint({
+      seed: effectiveSeed,
+      fingerprint: result.fingerprint,
+      drawMode: "division_pots",
+      pairs: result.pairs,
+      serverNonce,
+      adminTag: "Tag Adulterada",
+    });
+    assert.equal(badTag.valid, false);
+    assert.equal(badTag.seedVerified, false);
+    assert.equal(badTag.reason, "SEED_MISMATCH");
+
+    // Adulteração de par -> FINGERPRINT_MISMATCH
+    const tamperedPairs = result.pairs.map((pair, idx) =>
+      idx === 0 ? { ...pair, clubId: "club-adulterado" } : pair,
+    );
+    const badPair = verifyClubDrawFingerprint({
+      seed: effectiveSeed,
+      fingerprint: result.fingerprint,
+      drawMode: "division_pots",
+      pairs: tamperedPairs,
+      serverNonce,
+      adminTag,
+    });
+    assert.equal(badPair.valid, false);
+    assert.equal(badPair.fingerprintMatches, false);
+    assert.equal(badPair.reason, "FINGERPRINT_MISMATCH");
+
+    // Bordas: seed vazia, fingerprint vazio, pairs vazio, serverNonce inválido
+    assert.equal(
+      verifyClubDrawFingerprint({
+        seed: "   ",
+        fingerprint: result.fingerprint,
+        pairs: result.pairs,
+      }).reason,
+      "EMPTY_SEED",
+    );
+    assert.equal(
+      verifyClubDrawFingerprint({
+        seed: effectiveSeed,
+        fingerprint: "   ",
+        pairs: result.pairs,
+      }).reason,
+      "EMPTY_FINGERPRINT",
+    );
+    assert.equal(
+      verifyClubDrawFingerprint({
+        seed: effectiveSeed,
+        fingerprint: result.fingerprint,
+        pairs: [],
+      }).reason,
+      "EMPTY_PAIRS",
+    );
+    assert.equal(
+      verifyClubDrawFingerprint({
+        seed: effectiveSeed,
+        fingerprint: result.fingerprint,
+        pairs: result.pairs,
+        serverNonce: "too-short",
+      }).reason,
+      "INVALID_SERVER_NONCE",
+    );
+    assert.equal(
+      verifyClubDrawFingerprint({
+        seed: effectiveSeed,
+        fingerprint: result.fingerprint,
+        pairs: result.pairs,
+        serverNonce,
+        adminTag: "x".repeat(41),
+      }).reason,
+      "INVALID_ADMIN_TAG",
+    );
   });
 });

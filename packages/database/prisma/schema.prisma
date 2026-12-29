@@ -245,6 +245,7 @@ model FederationMember {
   status           String
   bindingOrigin    String?
   waitlistPosition Int?
+  version          Int      @default(1)
   joinedAt         DateTime @db.Timestamptz(3)
   updatedAt        DateTime @updatedAt @db.Timestamptz(3)
 
@@ -257,6 +258,7 @@ model FederationMember {
   clubChangeRequests ClubChangeRequest[]
   clubDrawCheckins   ClubDrawCheckin[]
 
+  @@unique([federationId, id])
   @@unique([federationId, userId])
   @@unique([federationId, clubId])
   @@index([userId])
@@ -414,42 +416,53 @@ model ClubChangeRequest {
 }
 
 model ClubDrawSession {
-  id               String    @id
-  federationId     String
-  seasonId         String
-  seed             String
-  fingerprint      String?
-  respectDivisions Boolean   @default(true)
-  status           String
-  pairsJson        Json      @default("[]")
-  executedByUserId String?
-  executedAt       DateTime? @db.Timestamptz(3)
-  createdAt        DateTime  @db.Timestamptz(3)
-  updatedAt        DateTime  @updatedAt @db.Timestamptz(3)
+  id                      String    @id
+  federationId            String
+  seasonId                String
+  roundNumber             Int       @default(1)
+  drawMode                String    @default("top_down_divisions")
+  seed                    String
+  serverNonce             String?
+  fingerprint             String?
+  respectDivisions        Boolean   @default(true)
+  status                  String
+  pairsJson               Json      @default("[]")
+  unassignedClubIdsJson   Json      @default("[]")
+  unassignedMemberIdsJson Json      @default("[]")
+  executedByUserId        String?
+  executedAt              DateTime? @db.Timestamptz(3)
+  createdAt               DateTime  @db.Timestamptz(3)
+  updatedAt               DateTime  @updatedAt @db.Timestamptz(3)
 
   federation Federation        @relation(fields: [federationId], references: [id], onDelete: Cascade)
-  season     Season            @relation(fields: [seasonId], references: [id], onDelete: Cascade)
-  executedBy User?             @relation("ClubDrawExecutor", fields: [executedByUserId], references: [id], onDelete: SetNull)
+  season     Season            @relation(fields: [federationId, seasonId], references: [federationId, id], onDelete: Cascade)
+  executedBy User?             @relation("ClubDrawExecutor", fields: [executedByUserId], references: [id], onDelete: Restrict)
   checkins   ClubDrawCheckin[]
 
+  @@unique([federationId, id])
+  @@unique([seasonId, roundNumber])
   @@index([federationId, seasonId])
   @@map("club_draw_sessions")
 }
 
 model ClubDrawCheckin {
-  id           String   @id
-  federationId String
-  sessionId    String
-  memberId     String
-  checkedInAt  DateTime @db.Timestamptz(3)
+  id            String   @id
+  federationId  String
+  sessionId     String
+  memberId      String
+  potDivisionId String?
+  checkedInAt   DateTime @db.Timestamptz(3)
 
-  federation Federation       @relation(fields: [federationId], references: [id], onDelete: Cascade)
-  session    ClubDrawSession  @relation(fields: [sessionId], references: [id], onDelete: Cascade)
-  member     FederationMember @relation(fields: [memberId], references: [id], onDelete: Cascade)
+  federation  Federation       @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  session     ClubDrawSession  @relation(fields: [federationId, sessionId], references: [federationId, id], onDelete: Cascade)
+  member      FederationMember @relation(fields: [federationId, memberId], references: [federationId, id], onDelete: Cascade)
+  // Em SQL (M6): FK composta com ON DELETE SET NULL ("potDivisionId") (PostgreSQL 15+) para preservar federationId NOT NULL
+  potDivision Competition?     @relation("ClubDrawCheckinPotDivision", fields: [federationId, potDivisionId], references: [federationId, id], onDelete: NoAction)
 
   @@unique([sessionId, memberId])
   @@index([federationId, sessionId])
   @@index([memberId])
+  @@index([potDivisionId])
   @@map("club_draw_checkins")
 }
 
@@ -484,6 +497,7 @@ model Season {
   draftSessions          DraftSession[]
   draftPicks             DraftPick[]
 
+  @@unique([federationId, id])
   @@unique([federationId, number])
   @@index([federationId, status])
   @@map("seasons")
@@ -547,7 +561,9 @@ model Competition {
   targetQualifications     CompetitionQualificationRule[] @relation("TargetCompetition")
   sourceQualifications     CompetitionQualificationRule[] @relation("SourceCompetition")
   divisionSeasonClubs      SeasonClub[]                   @relation("SeasonClubDivision")
+  clubDrawPotCheckins      ClubDrawCheckin[]              @relation("ClubDrawCheckinPotDivision")
 
+  @@unique([federationId, id])
   @@unique([seasonId, seriesId])
   @@index([federationId, seasonId])
   @@index([seasonId, kind])

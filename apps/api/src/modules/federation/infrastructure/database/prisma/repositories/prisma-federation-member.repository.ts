@@ -3,6 +3,7 @@ import {
   ClubAlreadyClaimedError,
   FederationJoinNotAllowedError,
   MemberNotFoundError,
+  WaitlistError,
 } from 'src/modules/federation/application/errors/federation-onboarding.errors';
 import { FederationMember } from 'src/modules/federation/domain/entities/federation-member.entity';
 import {
@@ -68,8 +69,15 @@ export class PrismaFederationMemberRepository
     } catch (error: unknown) {
       const hint = extractUniqueConstraintHint(error);
       if (hint) {
-        if (hint.includes('clubid')) {
+        if (hint.includes('clubid') || hint.includes('club_id')) {
           throw new ClubAlreadyClaimedError();
+        }
+        if (hint.includes('waitlist')) {
+          throw new WaitlistError(
+            'WAITLIST_POSITION_CONFLICT',
+            'Conflito concorrente na posição da fila de espera. Tente novamente.',
+            'CONFLICT',
+          );
         }
         throw new FederationJoinNotAllowedError(
           'ALREADY_FEDERATION_MEMBER',
@@ -94,6 +102,7 @@ export class PrismaFederationMemberRepository
           status: member.status,
           bindingOrigin: member.bindingOrigin,
           waitlistPosition: member.waitlistPosition,
+          version: member.version,
           updatedAt: member.updatedAt,
         },
       });
@@ -102,8 +111,17 @@ export class PrismaFederationMemberRepository
       }
     } catch (error: unknown) {
       const hint = extractUniqueConstraintHint(error);
-      if (hint && hint.includes('clubid')) {
-        throw new ClubAlreadyClaimedError();
+      if (hint) {
+        if (hint.includes('clubid') || hint.includes('club_id')) {
+          throw new ClubAlreadyClaimedError();
+        }
+        if (hint.includes('waitlist')) {
+          throw new WaitlistError(
+            'WAITLIST_POSITION_CONFLICT',
+            'Conflito concorrente na posição da fila de espera. Tente novamente.',
+            'CONFLICT',
+          );
+        }
       }
       throw error;
     }
@@ -276,6 +294,7 @@ export class PrismaFederationMemberRepository
           },
           data: {
             waitlistPosition: expectedPosition,
+            version: { increment: 1 },
             updatedAt,
           },
         });

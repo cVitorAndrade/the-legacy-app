@@ -126,6 +126,8 @@ describe('Prisma Onboarding Repositories', () => {
     const sampleSession = new ClubDrawSession({
       federationId: 'fed-1',
       seasonId: 's-1',
+      roundNumber: 2,
+      drawMode: 'division_pots',
       seed: 'SEED-1',
       createdAt: now,
     });
@@ -135,16 +137,35 @@ describe('Prisma Onboarding Repositories', () => {
     );
 
     expect(await repo.updateSession(sampleSession)).toBe(false);
-    expect(sessionUpdateMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          id: sampleSession.id,
-          federationId: 'fed-1',
-          status: 'lobby',
-        },
-      }),
-    );
+    expect(sessionUpdateMany).toHaveBeenCalledWith({
+      where: {
+        id: sampleSession.id,
+        federationId: 'fed-1',
+        status: 'lobby',
+      },
+      data: {
+        drawMode: 'division_pots',
+        seed: 'SEED-1',
+        serverNonce: null,
+        fingerprint: null,
+        respectDivisions: true,
+        status: 'lobby',
+        pairsJson: [],
+        unassignedClubIdsJson: [],
+        unassignedMemberIdsJson: [],
+        executedByUserId: null,
+        executedAt: null,
+        updatedAt: now,
+      },
+    });
 
+    expect(await repo.findLatestBySeason('fed-1', 's-1')).toBeNull();
+    expect(sessionFindFirst).toHaveBeenCalledWith({
+      where: { federationId: 'fed-1', seasonId: 's-1' },
+      orderBy: [{ roundNumber: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
+    });
+
+    sessionFindFirst.mockResolvedValueOnce(null);
     expect(
       await repo.lockSessionForUpdate('fed-1', sampleSession.id),
     ).toBeNull();

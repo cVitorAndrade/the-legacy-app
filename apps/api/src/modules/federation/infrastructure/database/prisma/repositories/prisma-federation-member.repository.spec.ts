@@ -2,6 +2,7 @@ import {
   ClubAlreadyClaimedError,
   FederationJoinNotAllowedError,
   MemberNotFoundError,
+  WaitlistError,
 } from 'src/modules/federation/application/errors/federation-onboarding.errors';
 import { FederationMember } from 'src/modules/federation/domain/entities/federation-member.entity';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
@@ -63,12 +64,37 @@ describe('PrismaFederationMemberRepository', () => {
       FederationJoinNotAllowedError,
     );
 
+    create.mockRejectedValueOnce({
+      code: 'P2002',
+      message:
+        'Unique constraint failed on index federation_members_waitlist_position_key',
+    });
+    await expect(repo.create(member)).rejects.toMatchObject({
+      code: 'WAITLIST_POSITION_CONFLICT',
+      kind: 'CONFLICT',
+    });
+
+    updateMany.mockResolvedValueOnce({ count: 1 });
+    await repo.update(member);
+    expect(updateMany).toHaveBeenLastCalledWith({
+      where: { id: member.id, federationId: 'fed-1' },
+      data: {
+        clubId: member.clubId,
+        role: member.role,
+        status: member.status,
+        bindingOrigin: member.bindingOrigin,
+        waitlistPosition: member.waitlistPosition,
+        version: member.version,
+        updatedAt: member.updatedAt,
+      },
+    });
+
     updateMany.mockRejectedValueOnce({
       code: 'P2002',
       meta: {
         driverAdapterError: {
           cause: {
-            constraint: { fields: ['federationId', 'clubId'] },
+            constraint: { fields: ['federationId', 'club_id'] },
           },
         },
       },
@@ -76,6 +102,12 @@ describe('PrismaFederationMemberRepository', () => {
     await expect(repo.update(member)).rejects.toBeInstanceOf(
       ClubAlreadyClaimedError,
     );
+
+    updateMany.mockRejectedValueOnce({
+      code: 'P2002',
+      meta: { target: ['federationId', 'waitlistPosition'] },
+    });
+    await expect(repo.update(member)).rejects.toBeInstanceOf(WaitlistError);
 
     updateMany.mockResolvedValueOnce({ count: 0 });
     await expect(repo.update(member)).rejects.toBeInstanceOf(
@@ -103,11 +135,19 @@ describe('PrismaFederationMemberRepository', () => {
     expect(updateMany).toHaveBeenCalledTimes(2);
     expect(updateMany).toHaveBeenNthCalledWith(1, {
       where: { id: 'm-2', federationId: 'fed-1' },
-      data: { waitlistPosition: 2, updatedAt: now },
+      data: {
+        waitlistPosition: 2,
+        version: { increment: 1 },
+        updatedAt: now,
+      },
     });
     expect(updateMany).toHaveBeenNthCalledWith(2, {
       where: { id: 'm-3', federationId: 'fed-1' },
-      data: { waitlistPosition: 3, updatedAt: now },
+      data: {
+        waitlistPosition: 3,
+        version: { increment: 1 },
+        updatedAt: now,
+      },
     });
   });
 });

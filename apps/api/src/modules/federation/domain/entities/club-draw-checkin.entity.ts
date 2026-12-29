@@ -6,16 +6,20 @@ export interface ClubDrawCheckinProps {
   federationId: string;
   sessionId: string;
   memberId: string;
+  potDivisionId: string | null;
   checkedInAt: Date;
 }
 
-// Regra: FED-MEM-05
+// Regra: FED-MEM-05 (A13-03)
 export class ClubDrawCheckin {
   private readonly _id: string;
   private readonly props: ClubDrawCheckinProps;
 
   constructor(
-    props: Replace<ClubDrawCheckinProps, { checkedInAt?: Date }>,
+    props: Replace<
+      ClubDrawCheckinProps,
+      { potDivisionId?: string | null; checkedInAt?: Date }
+    >,
     id?: string,
   ) {
     const federationId = props.federationId.trim();
@@ -28,11 +32,14 @@ export class ClubDrawCheckin {
       );
     }
 
+    const potDivisionId = props.potDivisionId?.trim() || null;
+
     this._id = id ?? randomUUID();
     this.props = {
       federationId,
       sessionId,
       memberId,
+      potDivisionId,
       checkedInAt: props.checkedInAt ?? new Date(),
     };
   }
@@ -49,7 +56,20 @@ export class ClubDrawCheckin {
   get memberId(): string {
     return this.props.memberId;
   }
+  get potDivisionId(): string | null {
+    return this.props.potDivisionId;
+  }
   get checkedInAt(): Date {
     return this.props.checkedInAt;
+  }
+
+  withPotDivision(potDivisionId: string | null): ClubDrawCheckin {
+    return new ClubDrawCheckin(
+      {
+        ...this.props,
+        potDivisionId,
+      },
+      this._id,
+    );
   }
 }

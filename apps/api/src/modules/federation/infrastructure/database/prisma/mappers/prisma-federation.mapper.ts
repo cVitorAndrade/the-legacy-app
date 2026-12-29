@@ -218,6 +218,7 @@ export class PrismaFederationMapper {
       status: member.status,
       bindingOrigin: member.bindingOrigin,
       waitlistPosition: member.waitlistPosition,
+      version: member.version,
       joinedAt: member.joinedAt,
       updatedAt: member.updatedAt,
     };
@@ -250,6 +251,7 @@ export class PrismaFederationMapper {
         status: raw.status as FederationMemberStatus,
         bindingOrigin: raw.bindingOrigin as ClubBindingOrigin | null,
         waitlistPosition: raw.waitlistPosition,
+        version: raw.version,
         joinedAt: raw.joinedAt,
         updatedAt: raw.updatedAt,
       },

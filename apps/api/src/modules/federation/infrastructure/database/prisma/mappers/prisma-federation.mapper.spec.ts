@@ -93,6 +93,7 @@ describe('PrismaFederationMapper', () => {
         userId: 'user-1',
         role: FederationMemberRole.OWNER,
         status: 'staff',
+        version: 3,
         joinedAt: now,
         updatedAt: now,
       },
@@ -104,6 +105,7 @@ describe('PrismaFederationMapper', () => {
       ) as unknown as PrismaFederationMember,
     );
     expect(memberDomain.role).toBe(FederationMemberRole.OWNER);
+    expect(memberDomain.version).toBe(3);
 
     const invite = new FederationInvite(
       {
@@ -176,6 +178,7 @@ describe('PrismaFederationMapper', () => {
         status: 'staff',
         bindingOrigin: null,
         waitlistPosition: null,
+        version: 1,
         joinedAt: now,
         updatedAt: now,
       }),

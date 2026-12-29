@@ -163,10 +163,14 @@ export class ClubDrawError extends ApplicationError {
 // Regra: FED-MEM-06
 export class WaitlistError extends ApplicationError {
   constructor(
-    code: 'WAITLIST_DISABLED' | 'WAITLIST_REQUIRES_FULL_FEDERATION',
+    code:
+      | 'WAITLIST_DISABLED'
+      | 'WAITLIST_REQUIRES_FULL_FEDERATION'
+      | 'WAITLIST_POSITION_CONFLICT',
     message: string,
+    kind: ErrorKind = 'DOMAIN_RULE',
   ) {
-    super(message, { code, kind: 'DOMAIN_RULE' });
+    super(message, { code, kind });
   }
 }
 

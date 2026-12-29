@@ -49,11 +49,17 @@ export class PrismaClubDrawSessionRepository
         status: 'lobby',
       },
       data: {
+        drawMode: session.drawMode,
         seed: session.seed,
+        serverNonce: session.serverNonce,
         fingerprint: session.fingerprint,
         respectDivisions: session.respectDivisions,
         status: session.status,
         pairsJson: session.pairs as unknown as Prisma.InputJsonValue,
+        unassignedClubIdsJson:
+          session.unassignedClubIds as unknown as Prisma.InputJsonValue,
+        unassignedMemberIdsJson:
+          session.unassignedMemberIds as unknown as Prisma.InputJsonValue,
         executedByUserId: session.executedByUserId,
         executedAt: session.executedAt,
         updatedAt: session.updatedAt,
@@ -88,7 +94,7 @@ export class PrismaClubDrawSessionRepository
   ): Promise<ClubDrawSession | null> {
     const raw = await this.prismaService.clubDrawSession.findFirst({
       where: { federationId, seasonId },
-      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      orderBy: [{ roundNumber: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
     });
     if (!raw) return null;
     return PrismaFederationOnboardingMapper.toDrawSessionDomain(raw);
