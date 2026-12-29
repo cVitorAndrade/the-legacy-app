@@ -7,17 +7,55 @@ import {
   FederationInviteRepository,
   FederationInviteWithDetails,
   IncrementInviteUsageInput,
+  RevokeActiveClubLockedByClubInput,
   RevokeInviteWithVersionInput,
 } from 'src/modules/federation/domain/repositories/federation-invite.repository';
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
 import { PrismaFederationMapper } from '../mappers/prisma-federation.mapper';
 
+function extractUniqueConstraintHint(error: unknown): string {
+  if (typeof error !== 'object' || error === null) {
+    return '';
+  }
+  const err = error as {
+    code?: unknown;
+    message?: unknown;
+    meta?: {
+      target?: unknown;
+      constraint?: unknown;
+      driverAdapterError?: {
+        cause?: {
+          originalMessage?: unknown;
+          constraint?: { fields?: unknown };
+        };
+      };
+    };
+  };
+  if (err.code !== 'P2002') {
+    return '';
+  }
+  const parts: string[] = [];
+  if (Array.isArray(err.meta?.target)) {
+    parts.push(err.meta.target.map(String).join(','));
+  } else if (typeof err.meta?.target === 'string') {
+    parts.push(err.meta.target);
+  }
+  const driverFields = err.meta?.driverAdapterError?.cause?.constraint?.fields;
+  if (Array.isArray(driverFields)) {
+    parts.push(driverFields.map(String).join(','));
+  }
+  const originalMsg = err.meta?.driverAdapterError?.cause?.originalMessage;
+  if (typeof originalMsg === 'string') {
+    parts.push(originalMsg);
+  }
+  if (typeof err.message === 'string') {
+    parts.push(err.message);
+  }
+  return parts.join(' ').toLowerCase() || 'p2002';
+}
+
 function isUniqueConstraintError(error: unknown): boolean {
-  return (
-    typeof error === 'object' &&
-    error !== null &&
-    (error as { code?: unknown }).code === 'P2002'
-  );
+  return extractUniqueConstraintHint(error) !== '';
 }
 
 const INVITE_DETAILS_INCLUDE = {
@@ -49,7 +87,24 @@ export class PrismaFederationInviteRepository
         data: PrismaFederationMapper.toInvitePersistence(invite),
       });
     } catch (error: unknown) {
-      if (isUniqueConstraintError(error)) {
+      const hint = extractUniqueConstraintHint(error);
+      if (hint) {
+        if (
+          hint.includes('targetclubid') ||
+          hint.includes('target_club') ||
+          hint.includes('club_locked')
+        ) {
+          throw new FederationInviteConflictError(
+            'Este clube já possui um convite direto ativo. Revogue ou rotacione o existente.',
+            'target_club',
+          );
+        }
+        if (hint.includes('code')) {
+          throw new FederationInviteConflictError(
+            'Colisão de código de convite gerado. Tente novamente.',
+            'code',
+          );
+        }
         throw new FederationInviteConflictError();
       }
       throw error;
@@ -138,6 +193,47 @@ export class PrismaFederationInviteRepository
     });
     if (!raw) return null;
     return PrismaFederationMapper.toInviteDomain(raw);
+  }
+
+  async listActiveClubLockedByFederation(
+    federationId: string,
+    now: Date,
+  ): Promise<FederationInvite[]> {
+    const rows = await this.prismaService.federationInvite.findMany({
+      where: {
+        federationId,
+        kind: 'club_locked',
+        targetClubId: { not: null },
+        revokedAt: null,
+        usedCount: { lt: 1 },
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map((raw) => PrismaFederationMapper.toInviteDomain(raw));
+  }
+
+  async revokeActiveClubLockedByClubId(
+    input: RevokeActiveClubLockedByClubInput,
+  ): Promise<number> {
+    // Regra: FED-INV-01 (A12-04) — ao ocupar clube por outra via (atribuição/troca manual),
+    // revoga atomicamente qualquer convite club_locked pendente, impedindo ressurreição futura.
+    const result = await this.prismaService.federationInvite.updateMany({
+      where: {
+        federationId: input.federationId,
+        kind: 'club_locked',
+        targetClubId: input.clubId,
+        revokedAt: null,
+        usedCount: { lt: 1 },
+      },
+      data: {
+        revokedAt: input.revokedAt,
+        revokedByUserId: input.revokedByUserId,
+        version: { increment: 1 },
+        updatedAt: input.revokedAt,
+      },
+    });
+    return result.count;
   }
 
   async revokeExpiredClubLockedByClubId(

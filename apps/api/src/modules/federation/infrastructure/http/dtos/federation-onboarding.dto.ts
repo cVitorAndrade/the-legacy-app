@@ -6,9 +6,10 @@ import {
   IsInt,
   IsOptional,
   IsString,
+  IsUUID,
+  Matches,
   MaxLength,
   Min,
-  MinLength,
 } from 'class-validator';
 import { MAX_CLUB_CHANGE_REASON_LENGTH } from 'src/modules/federation/domain/entities/club-change-request.entity';
 import {
@@ -16,7 +17,14 @@ import {
   MAX_PREFERENCE_NOTE_LENGTH,
 } from 'src/modules/federation/domain/entities/club-preference-request.entity';
 import { MAX_JOIN_REQUEST_MESSAGE_LENGTH } from 'src/modules/federation/domain/entities/federation-join-request.entity';
+import {
+  CLUB_DRAW_MODES,
+  type ClubDrawMode,
+} from 'src/modules/federation/domain/enums/federation.enum';
 import { MAX_CLUB_DRAW_SEED_LENGTH } from 'src/modules/federation/domain/services/club-draw.service';
+
+// eslint-disable-next-line no-control-regex
+const NO_CONTROL_CHARS_REGEX = /^[^\x00-\x1f\x7f]*$/;
 
 export class SubmitJoinRequestDto {
   @IsOptional()
@@ -40,7 +48,7 @@ export class ClaimClubRequestDto {
 export class SubmitClubPreferenceRequestDto {
   @IsArray()
   @ArrayMaxSize(MAX_CLUB_PREFERENCES)
-  @IsString({ each: true })
+  @IsUUID(undefined, { each: true })
   preferredClubIds!: string[];
 
   @IsBoolean()
@@ -57,41 +65,54 @@ export class ReviewClubPreferenceRequestDto {
   decision!: 'approve' | 'reject';
 
   @IsOptional()
-  @IsString()
-  @MinLength(1)
+  @IsUUID()
   clubId?: string | null;
 }
 
 export class AssignClubToMemberRequestDto {
-  @IsString()
-  @MinLength(1)
+  @IsUUID()
   clubId!: string;
 }
 
-export class UpdateClubDrawSeedRequestDto {
+export class OpenClubDrawRoundRequestDto {
   @IsOptional()
-  @IsString()
-  @MinLength(1)
-  @MaxLength(MAX_CLUB_DRAW_SEED_LENGTH)
-  seed?: string;
+  @IsIn(CLUB_DRAW_MODES)
+  drawMode?: ClubDrawMode;
+}
+
+export class UpdateClubDrawModeRequestDto {
+  @IsIn(CLUB_DRAW_MODES)
+  drawMode!: ClubDrawMode;
+}
+
+export class SetClubDrawParticipantCheckinRequestDto {
+  @IsBoolean()
+  checkedIn!: boolean;
 
   @IsOptional()
-  @IsBoolean()
-  reroll?: boolean;
+  @IsUUID()
+  potDivisionId?: string | null;
+}
+
+export class SetClubDrawParticipantPotRequestDto {
+  @IsOptional()
+  @IsUUID()
+  potDivisionId?: string | null;
 }
 
 export class LockClubDrawRequestDto {
   @IsOptional()
   @IsString()
-  @MinLength(4)
   @MaxLength(MAX_CLUB_DRAW_SEED_LENGTH)
-  expectedFingerprint?: string;
+  @Matches(NO_CONTROL_CHARS_REGEX, {
+    message: 'A tag do sorteio não pode conter caracteres de controle.',
+  })
+  adminTag?: string;
 }
 
 export class SubmitClubChangeRequestDto {
   @IsOptional()
-  @IsString()
-  @MinLength(1)
+  @IsUUID()
   requestedClubId?: string | null;
 
   @IsOptional()

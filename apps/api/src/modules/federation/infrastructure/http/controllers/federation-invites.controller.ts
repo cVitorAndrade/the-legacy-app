@@ -6,8 +6,10 @@ import {
   HttpStatus,
   Ip,
   Param,
+  ParseUUIDPipe,
   Post,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { CreateFederationInviteUseCase } from 'src/modules/federation/application/use-cases/invites/create-federation-invite.use-case';
 import { ListFederationInvitesUseCase } from 'src/modules/federation/application/use-cases/invites/list-federation-invites.use-case';
 import { PreviewFederationInviteUseCase } from 'src/modules/federation/application/use-cases/invites/preview-federation-invite.use-case';
@@ -34,11 +36,8 @@ export class FederationInvitesController {
     private readonly rotateFederationInviteUseCase: RotateFederationInviteUseCase,
   ) {}
 
-  @FederationRoles(
-    FederationMemberRole.OWNER,
-    FederationMemberRole.ADMIN,
-    FederationMemberRole.COMMISSIONER,
-  )
+  // Regra: FED-INV-03 (A12-01) — Central de Convites exclusiva de OWNER e ADMIN
+  @FederationRoles(FederationMemberRole.OWNER, FederationMemberRole.ADMIN)
   @Get()
   @HttpCode(HttpStatus.OK)
   async list(@CurrentFederationAccess() access: FederationAccessContext) {
@@ -79,7 +78,7 @@ export class FederationInvitesController {
   async revoke(
     @CurrentFederationAccess() access: FederationAccessContext,
     @CurrentUser() user: AuthenticatedUser,
-    @Param('inviteId') inviteId: string,
+    @Param('inviteId', new ParseUUIDPipe()) inviteId: string,
     @Body() body: InviteVersionRequestDto,
     @Ip() ipAddress: string,
   ) {
@@ -100,7 +99,7 @@ export class FederationInvitesController {
   async rotate(
     @CurrentFederationAccess() access: FederationAccessContext,
     @CurrentUser() user: AuthenticatedUser,
-    @Param('inviteId') inviteId: string,
+    @Param('inviteId', new ParseUUIDPipe()) inviteId: string,
     @Body() body: InviteVersionRequestDto,
     @Ip() ipAddress: string,
   ) {
@@ -123,6 +122,8 @@ export class InvitesController {
     private readonly redeemFederationInviteUseCase: RedeemFederationInviteUseCase,
   ) {}
 
+  // Regra: FED-INV-05 (A12-05) — rate limit anti-enumeração de códigos de convite
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @Get(':code')
   @HttpCode(HttpStatus.OK)
   async preview(
@@ -135,6 +136,7 @@ export class InvitesController {
     });
   }
 
+  @Throttle({ default: { limit: 15, ttl: 60_000 } })
   @Post(':code/redeem')
   @HttpCode(HttpStatus.OK)
   async redeem(

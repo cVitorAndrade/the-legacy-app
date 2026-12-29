@@ -2,6 +2,7 @@ import {
   ClubAlreadyClaimedError,
   FederationJoinNotAllowedError,
   MemberNotFoundError,
+  MemberVersionConflictError,
   WaitlistError,
 } from 'src/modules/federation/application/errors/federation-onboarding.errors';
 import { FederationMember } from 'src/modules/federation/domain/entities/federation-member.entity';
@@ -37,7 +38,7 @@ describe('PrismaFederationMemberRepository', () => {
     jest.clearAllMocks();
   });
 
-  it('FED-MEM-03: traduz P2002 em clubId para ClubAlreadyClaimedError e em userId para ALREADY_FEDERATION_MEMBER', async () => {
+  it('FED-MEM-03 / A12-04: traduz P2002, aplica controle otimista de version no update e diferencia MemberVersionConflictError de MemberNotFoundError', async () => {
     const member = new FederationMember({
       federationId: 'fed-1',
       userId: 'u-1',
@@ -45,6 +46,7 @@ describe('PrismaFederationMemberRepository', () => {
       role: FederationMemberRole.MEMBER,
       status: 'bound',
       bindingOrigin: 'self_pick',
+      version: 2,
       joinedAt: now,
     });
 
@@ -77,17 +79,31 @@ describe('PrismaFederationMemberRepository', () => {
     updateMany.mockResolvedValueOnce({ count: 1 });
     await repo.update(member);
     expect(updateMany).toHaveBeenLastCalledWith({
-      where: { id: member.id, federationId: 'fed-1' },
+      where: { id: member.id, federationId: 'fed-1', version: 1 },
       data: {
         clubId: member.clubId,
         role: member.role,
         status: member.status,
         bindingOrigin: member.bindingOrigin,
         waitlistPosition: member.waitlistPosition,
-        version: member.version,
+        version: 2,
         updatedAt: member.updatedAt,
       },
     });
+
+    // Concorrência: count === 0 mas membro existe -> MemberVersionConflictError
+    updateMany.mockResolvedValueOnce({ count: 0 });
+    findFirst.mockResolvedValueOnce({ id: member.id });
+    await expect(
+      repo.update(member, { expectedVersion: 1 }),
+    ).rejects.toBeInstanceOf(MemberVersionConflictError);
+
+    // count === 0 e membro não existe -> MemberNotFoundError
+    updateMany.mockResolvedValueOnce({ count: 0 });
+    findFirst.mockResolvedValueOnce(null);
+    await expect(repo.update(member)).rejects.toBeInstanceOf(
+      MemberNotFoundError,
+    );
 
     updateMany.mockRejectedValueOnce({
       code: 'P2002',
@@ -109,16 +125,39 @@ describe('PrismaFederationMemberRepository', () => {
     });
     await expect(repo.update(member)).rejects.toBeInstanceOf(WaitlistError);
 
-    updateMany.mockResolvedValueOnce({ count: 0 });
-    await expect(repo.update(member)).rejects.toBeInstanceOf(
-      MemberNotFoundError,
-    );
-
     queryRaw.mockResolvedValueOnce([{ id: 'fed-1' }]);
     await expect(
       repo.lockFederationForWaitlist('fed-1'),
     ).resolves.toBeUndefined();
     expect(queryRaw).toHaveBeenCalledTimes(1);
+  });
+
+  it('PLT-TEN-01 / A12-14: findByIdWithUser escopa por federationId e projeta nome e username', async () => {
+    findFirst.mockResolvedValueOnce(null);
+    expect(await repo.findByIdWithUser('fed-1', 'm-missing')).toBeNull();
+
+    findFirst.mockResolvedValueOnce({
+      id: 'm-1',
+      federationId: 'fed-1',
+      userId: 'u-1',
+      clubId: null,
+      role: 'member',
+      status: 'unassigned',
+      bindingOrigin: null,
+      waitlistPosition: null,
+      version: 1,
+      joinedAt: now,
+      updatedAt: now,
+      user: { name: 'Ana Silva', username: 'anasilva' },
+    });
+    const found = await repo.findByIdWithUser('fed-1', 'm-1');
+    expect(found?.member.id).toBe('m-1');
+    expect(found?.userName).toBe('Ana Silva');
+    expect(found?.username).toBe('anasilva');
+    expect(findFirst).toHaveBeenLastCalledWith({
+      where: { id: 'm-1', federationId: 'fed-1' },
+      include: { user: { select: { name: true, username: true } } },
+    });
   });
 
   it('FED-MEM-06: compactWaitlistPositions reindexa fila FIFO determinísticamente', async () => {

@@ -1,8 +1,10 @@
+import { Transform } from 'class-transformer';
 import {
   IsIn,
   IsInt,
   IsOptional,
   IsString,
+  IsUUID,
   Max,
   MaxLength,
   Min,
@@ -26,6 +28,9 @@ export class CreateFederationInviteRequestDto {
   @IsIn(FEDERATION_INVITE_KINDS)
   kind!: FederationInviteKind;
 
+  @Transform(({ value }: { value: unknown }) =>
+    typeof value === 'string' ? value.trim() : value,
+  )
   @IsString()
   @MinLength(MIN_INVITE_LABEL_LENGTH)
   @MaxLength(MAX_INVITE_LABEL_LENGTH)
@@ -40,8 +45,7 @@ export class CreateFederationInviteRequestDto {
   targetRole?: FederationMemberRole;
 
   @IsOptional()
-  @IsString()
-  @MinLength(1)
+  @IsUUID()
   targetClubId?: string | null;
 
   @IsOptional()

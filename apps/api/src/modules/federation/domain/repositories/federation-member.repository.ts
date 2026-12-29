@@ -13,13 +13,25 @@ export interface FederationMemberWithUser {
   username: string;
 }
 
+export interface UpdateFederationMemberOptions {
+  /** Versão otimista esperada no banco (`version = expectedVersion`). Default: `Math.max(1, member.version - 1)`. */
+  expectedVersion?: number;
+}
+
 export abstract class FederationMemberRepository {
   abstract create(member: FederationMember): Promise<void>;
-  abstract update(member: FederationMember): Promise<void>;
+  abstract update(
+    member: FederationMember,
+    options?: UpdateFederationMemberOptions,
+  ): Promise<void>;
   abstract findById(
     federationId: string,
     memberId: string,
   ): Promise<FederationMember | null>;
+  abstract findByIdWithUser(
+    federationId: string,
+    memberId: string,
+  ): Promise<FederationMemberWithUser | null>;
   abstract findByUserAndFederation(
     userId: string,
     federationId: string,

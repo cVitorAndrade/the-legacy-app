@@ -93,7 +93,7 @@ _\* `7D` é um checkpoint puramente operacional (zero código novo — apenas pr
 | #13  | **`3D-2`** |  O3  | Frontend Wizard: Passo 04 (`market`/operações — Súmula/Notas, Disciplina, Prazos/W.O., CT, Janelas)     |    —     |   `NÃO`    | `concluido` |
 | #14  | **`3D-3`** |  O3  | Frontend Wizard: Passo 05 (`draft` + `opening_auction`), Passo 06 (`review`) & Rota `/f/[slug]`         |    —     | **`SIM`**  | `concluido` |
 | #15  | **`4A`**   |  O4  | Migração M6 (Onboarding/Convites/`club_draw` multi-rodada) & verificador `club_draw` em `contracts`     |    M6    |   `NÃO`    | `concluido` |
-| #16  | **`4B`**   |  O4  | Backend Onboarding, Convites (`OWNER`/`ADMIN`, RBAC interno) & `club_draw` 100% cego pré-lock           |    —     |   `NÃO`    | `pendente`  |
+| #16  | **`4B`**   |  O4  | Backend Onboarding, Convites (`OWNER`/`ADMIN`, RBAC interno) & `club_draw` 100% cego pré-lock           |    —     |   `NÃO`    | `concluido` |
 | #17  | **`4C`**   |  O4  | Frontend Onboarding, Convites, Resgate (`/join/[code]`) & `ClubDrawLobby` cego multi-rodada             |    —     |   `NÃO`    | `pendente`  |
 | #18  | **`5A`**   |  O5  | Migração M7 (`idempotencyKey` por tenant, FK estorno) & domínio `FinancePolicyService`/salários         |    M7    | **`SIM`**  | `pendente`  |
 | #19  | **`5B`**   |  O5  | Backend `/finances`: `FED-MEM-02`, `FIN-AUT-01`, estorno unilateral, folha por divisão & SQL paging     |    —     | **`SIM`**  | `pendente`  |

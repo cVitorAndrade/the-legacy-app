@@ -7,9 +7,11 @@ import {
   HttpStatus,
   Ip,
   Param,
+  ParseUUIDPipe,
   Patch,
   Post,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import {
   ClaimClubUseCase,
   ManageWaitlistAndSpectatorUseCase,
@@ -35,12 +37,15 @@ import {
   AssignClubToMemberRequestDto,
   ClaimClubRequestDto,
   LockClubDrawRequestDto,
+  OpenClubDrawRoundRequestDto,
   ReviewClubPreferenceRequestDto,
   ReviewDecisionDto,
+  SetClubDrawParticipantCheckinRequestDto,
+  SetClubDrawParticipantPotRequestDto,
   SubmitClubChangeRequestDto,
   SubmitClubPreferenceRequestDto,
   SubmitJoinRequestDto,
-  UpdateClubDrawSeedRequestDto,
+  UpdateClubDrawModeRequestDto,
 } from '../dtos/federation-onboarding.dto';
 
 @Controller('federations/:federationId')
@@ -60,6 +65,7 @@ export class FederationOnboardingController {
   // Filiação & Pedidos de Entrada (FED-MEM-01, FED-MEM-12)
   // =========================================================================
 
+  @Throttle({ default: { limit: 15, ttl: 60_000 } })
   @Post('join')
   @HttpCode(HttpStatus.OK)
   async joinFederation(
@@ -76,6 +82,7 @@ export class FederationOnboardingController {
     });
   }
 
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @Post('join-requests')
   @HttpCode(HttpStatus.CREATED)
   async submitJoinRequest(
@@ -94,6 +101,7 @@ export class FederationOnboardingController {
     });
   }
 
+  @Throttle({ default: { limit: 15, ttl: 60_000 } })
   @Delete('join-requests/me')
   @HttpCode(HttpStatus.OK)
   async cancelMyJoinRequest(
@@ -105,6 +113,7 @@ export class FederationOnboardingController {
       federationId,
       userId: user.id,
       userName: user.name,
+      username: user.username,
       ipAddress,
     });
   }
@@ -115,7 +124,10 @@ export class FederationOnboardingController {
   async listJoinRequests(
     @CurrentFederationAccess() access: FederationAccessContext,
   ) {
-    return this.manageJoinRequestsUseCase.list(access.federationId);
+    return this.manageJoinRequestsUseCase.list({
+      federationId: access.federationId,
+      actorRole: access.role,
+    });
   }
 
   @FederationRoles(FederationMemberRole.OWNER, FederationMemberRole.ADMIN)
@@ -124,7 +136,7 @@ export class FederationOnboardingController {
   async reviewJoinRequest(
     @CurrentFederationAccess() access: FederationAccessContext,
     @CurrentUser() user: AuthenticatedUser,
-    @Param('requestId') requestId: string,
+    @Param('requestId', new ParseUUIDPipe()) requestId: string,
     @Body() body: ReviewDecisionDto,
     @Ip() ipAddress: string,
   ) {
@@ -143,6 +155,7 @@ export class FederationOnboardingController {
   // Estado do Onboarding & Escolha Livre (FED-MEM-02, FED-MEM-03)
   // =========================================================================
 
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @Get('onboarding')
   @HttpCode(HttpStatus.OK)
   async getOnboarding(
@@ -163,7 +176,7 @@ export class FederationOnboardingController {
   async claimClub(
     @CurrentFederationAccess() access: FederationAccessContext,
     @CurrentUser() user: AuthenticatedUser,
-    @Param('clubId') clubId: string,
+    @Param('clubId', new ParseUUIDPipe()) clubId: string,
     @Body() body: ClaimClubRequestDto,
     @Ip() ipAddress: string,
   ) {
@@ -243,7 +256,7 @@ export class FederationOnboardingController {
   async reviewClubPreference(
     @CurrentFederationAccess() access: FederationAccessContext,
     @CurrentUser() user: AuthenticatedUser,
-    @Param('requestId') requestId: string,
+    @Param('requestId', new ParseUUIDPipe()) requestId: string,
     @Body() body: ReviewClubPreferenceRequestDto,
     @Ip() ipAddress: string,
   ) {
@@ -265,7 +278,7 @@ export class FederationOnboardingController {
   async assignClubToMember(
     @CurrentFederationAccess() access: FederationAccessContext,
     @CurrentUser() user: AuthenticatedUser,
-    @Param('memberId') memberId: string,
+    @Param('memberId', new ParseUUIDPipe()) memberId: string,
     @Body() body: AssignClubToMemberRequestDto,
     @Ip() ipAddress: string,
   ) {
@@ -281,7 +294,7 @@ export class FederationOnboardingController {
   }
 
   // =========================================================================
-  // Sorteio de Clubes Persistido (FED-MEM-05)
+  // Sorteio de Clubes Cego Multi-Rodada & Potes (FED-MEM-05)
   // =========================================================================
 
   @RequireFederationMember()
@@ -298,18 +311,79 @@ export class FederationOnboardingController {
   }
 
   @FederationRoles(FederationMemberRole.OWNER, FederationMemberRole.ADMIN)
-  @Patch('club-draw/seed')
-  @HttpCode(HttpStatus.OK)
-  async updateClubDrawSeed(
+  @Post('club-draw/rounds')
+  @HttpCode(HttpStatus.CREATED)
+  async openClubDrawRound(
     @CurrentFederationAccess() access: FederationAccessContext,
     @CurrentUser() user: AuthenticatedUser,
-    @Body() body: UpdateClubDrawSeedRequestDto,
+    @Body() body: OpenClubDrawRoundRequestDto,
     @Ip() ipAddress: string,
   ) {
-    return this.manageClubDrawUseCase.updateSeed({
+    return this.manageClubDrawUseCase.openNewRound({
       federationId: access.federationId,
-      seed: body.seed,
-      reroll: body.reroll,
+      drawMode: body?.drawMode,
+      actorUserId: user.id,
+      actorName: user.name,
+      actorRole: access.role,
+      ipAddress,
+    });
+  }
+
+  @FederationRoles(FederationMemberRole.OWNER, FederationMemberRole.ADMIN)
+  @Patch('club-draw/mode')
+  @HttpCode(HttpStatus.OK)
+  async updateClubDrawMode(
+    @CurrentFederationAccess() access: FederationAccessContext,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: UpdateClubDrawModeRequestDto,
+    @Ip() ipAddress: string,
+  ) {
+    return this.manageClubDrawUseCase.updateDrawMode({
+      federationId: access.federationId,
+      drawMode: body.drawMode,
+      actorUserId: user.id,
+      actorName: user.name,
+      actorRole: access.role,
+      ipAddress,
+    });
+  }
+
+  @FederationRoles(FederationMemberRole.OWNER, FederationMemberRole.ADMIN)
+  @Patch('club-draw/participants/:memberId/check-in')
+  @HttpCode(HttpStatus.OK)
+  async setClubDrawParticipantCheckin(
+    @CurrentFederationAccess() access: FederationAccessContext,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('memberId', new ParseUUIDPipe()) memberId: string,
+    @Body() body: SetClubDrawParticipantCheckinRequestDto,
+    @Ip() ipAddress: string,
+  ) {
+    return this.manageClubDrawUseCase.setParticipantCheckinByAdmin({
+      federationId: access.federationId,
+      targetMemberId: memberId,
+      checkedIn: body.checkedIn,
+      potDivisionId: body.potDivisionId ?? null,
+      actorUserId: user.id,
+      actorName: user.name,
+      actorRole: access.role,
+      ipAddress,
+    });
+  }
+
+  @FederationRoles(FederationMemberRole.OWNER, FederationMemberRole.ADMIN)
+  @Patch('club-draw/participants/:memberId/pot')
+  @HttpCode(HttpStatus.OK)
+  async setClubDrawParticipantPot(
+    @CurrentFederationAccess() access: FederationAccessContext,
+    @CurrentUser() user: AuthenticatedUser,
+    @Param('memberId', new ParseUUIDPipe()) memberId: string,
+    @Body() body: SetClubDrawParticipantPotRequestDto,
+    @Ip() ipAddress: string,
+  ) {
+    return this.manageClubDrawUseCase.setParticipantPotByAdmin({
+      federationId: access.federationId,
+      targetMemberId: memberId,
+      potDivisionId: body.potDivisionId ?? null,
       actorUserId: user.id,
       actorName: user.name,
       actorRole: access.role,
@@ -328,7 +402,7 @@ export class FederationOnboardingController {
   ) {
     return this.manageClubDrawUseCase.lockDraw({
       federationId: access.federationId,
-      expectedFingerprint: body?.expectedFingerprint,
+      adminTag: body?.adminTag,
       actorUserId: user.id,
       actorName: user.name,
       actorRole: access.role,
@@ -421,7 +495,7 @@ export class FederationOnboardingController {
   async reviewClubChangeRequest(
     @CurrentFederationAccess() access: FederationAccessContext,
     @CurrentUser() user: AuthenticatedUser,
-    @Param('requestId') requestId: string,
+    @Param('requestId', new ParseUUIDPipe()) requestId: string,
     @Body() body: ReviewDecisionDto,
     @Ip() ipAddress: string,
   ) {
@@ -442,7 +516,7 @@ export class FederationOnboardingController {
   async unassignMemberClub(
     @CurrentFederationAccess() access: FederationAccessContext,
     @CurrentUser() user: AuthenticatedUser,
-    @Param('memberId') memberId: string,
+    @Param('memberId', new ParseUUIDPipe()) memberId: string,
     @Ip() ipAddress: string,
   ) {
     return this.manageClubChangesUseCase.unassignMemberClub({

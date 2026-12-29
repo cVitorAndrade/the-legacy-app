@@ -36,7 +36,7 @@ describe('PrismaFederationInviteRepository', () => {
     jest.clearAllMocks();
   });
 
-  it('FED-INV-01: traduz P2002 na criação para FederationInviteConflictError', async () => {
+  it('FED-INV-01 / A12-10: diferencia P2002 de code vs targetClubId em FederationInviteConflictError', async () => {
     const invite = new FederationInvite({
       federationId: 'fed-1',
       createdByUserId: 'u-1',
@@ -46,11 +46,72 @@ describe('PrismaFederationInviteRepository', () => {
       targetRole: FederationMemberRole.MEMBER,
       createdAt: now,
     });
-    create.mockRejectedValueOnce({ code: 'P2002' });
 
+    create.mockRejectedValueOnce({
+      code: 'P2002',
+      meta: { target: ['code'] },
+    });
+    await expect(repo.create(invite)).rejects.toMatchObject({
+      code: 'FEDERATION_INVITE_CONFLICT',
+      conflictField: 'code',
+    });
+
+    create.mockRejectedValueOnce({
+      code: 'P2002',
+      message: 'Unique index federation_invites_active_club_locked_key',
+    });
+    await expect(repo.create(invite)).rejects.toMatchObject({
+      code: 'FEDERATION_INVITE_CONFLICT',
+      conflictField: 'target_club',
+    });
+
+    create.mockRejectedValueOnce({ code: 'P2002' });
     await expect(repo.create(invite)).rejects.toBeInstanceOf(
       FederationInviteConflictError,
     );
+  });
+
+  it('FED-INV-01 (A12-04): listActiveClubLockedByFederation e revokeActiveClubLockedByClubId respeitam isolamento multi-tenant', async () => {
+    findMany.mockResolvedValueOnce([]);
+    expect(await repo.listActiveClubLockedByFederation('fed-1', now)).toEqual(
+      [],
+    );
+    expect(findMany).toHaveBeenCalledWith({
+      where: {
+        federationId: 'fed-1',
+        kind: 'club_locked',
+        targetClubId: { not: null },
+        revokedAt: null,
+        usedCount: { lt: 1 },
+        OR: [{ expiresAt: null }, { expiresAt: { gt: now } }],
+      },
+      orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+    });
+
+    updateMany.mockResolvedValueOnce({ count: 1 });
+    expect(
+      await repo.revokeActiveClubLockedByClubId({
+        federationId: 'fed-1',
+        clubId: 'club-1',
+        revokedByUserId: 'owner-1',
+        revokedAt: now,
+      }),
+    ).toBe(1);
+    expect(updateMany).toHaveBeenLastCalledWith({
+      where: {
+        federationId: 'fed-1',
+        kind: 'club_locked',
+        targetClubId: 'club-1',
+        revokedAt: null,
+        usedCount: { lt: 1 },
+      },
+      data: {
+        revokedAt: now,
+        revokedByUserId: 'owner-1',
+        version: { increment: 1 },
+        updatedAt: now,
+      },
+    });
   });
 
   it('FED-INV-04 & FED-INV-05: revokeWithVersion e incrementUsedCountAtomically aplicam filtros atômicos e retornam booleano', async () => {

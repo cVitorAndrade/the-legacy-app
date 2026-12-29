@@ -5,6 +5,7 @@ import {
   InviteRevokedError,
   InviteVersionConflictError,
 } from 'src/modules/federation/application/errors/federation-invite.errors';
+import { assertFederationAdminRole } from 'src/modules/federation/application/policies/assert-federation-admin-role';
 import { FederationInviteRepository } from 'src/modules/federation/domain/repositories/federation-invite.repository';
 import { EnqueueOutboxEventUseCase } from 'src/modules/outbox/application/use-cases/enqueue-outbox-event/enqueue-outbox-event.use-case';
 import { TransactionManagerService } from 'src/shared/application/database/protocols/transaction-manager.protocol';
@@ -42,6 +43,9 @@ export class RevokeFederationInviteUseCase {
   async execute(
     request: RevokeFederationInviteRequest,
   ): Promise<RevokeFederationInviteResponse> {
+    // Regra: T05-05, FED-INV-03 — defesa em profundidade de RBAC
+    assertFederationAdminRole(request.actorRole);
+
     const existing = await this.federationInviteRepository.findById(
       request.federationId,
       request.inviteId,

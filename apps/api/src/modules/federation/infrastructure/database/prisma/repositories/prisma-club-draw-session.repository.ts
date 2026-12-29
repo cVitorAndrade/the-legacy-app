@@ -21,6 +21,18 @@ export class PrismaClubDrawSessionRepository
 {
   constructor(private readonly prismaService: PrismaService) {}
 
+  async lockSeasonForDrawSession(
+    federationId: string,
+    seasonId: string,
+  ): Promise<void> {
+    // Regra: FED-MEM-05 (A13-05) — serializa criação lazy de lobby e abertura de rodadas na temporada
+    await this.prismaService.$queryRaw`
+      SELECT id FROM seasons
+      WHERE id = ${seasonId} AND "federationId" = ${federationId}
+      FOR UPDATE
+    `;
+  }
+
   async createSession(session: ClubDrawSession): Promise<void> {
     try {
       await this.prismaService.clubDrawSession.create({
@@ -30,9 +42,10 @@ export class PrismaClubDrawSessionRepository
       });
     } catch (error: unknown) {
       if (isUniqueConstraintError(error)) {
+        // Regra: A13-05 — nunca emitir CLUB_DRAW_ALREADY_LOCKED em colisão concorrente de criação
         throw new ClubDrawError(
-          'CLUB_DRAW_ALREADY_LOCKED',
-          'Já existe uma sessão de lobby ativa para esta temporada.',
+          'CLUB_DRAW_SESSION_CONFLICT',
+          'Já existe uma sessão de lobby aberta ou rodada concorrente para esta temporada. Recarregue o lobby.',
           'CONFLICT',
         );
       }
@@ -100,6 +113,19 @@ export class PrismaClubDrawSessionRepository
     return PrismaFederationOnboardingMapper.toDrawSessionDomain(raw);
   }
 
+  async listBySeason(
+    federationId: string,
+    seasonId: string,
+  ): Promise<ClubDrawSession[]> {
+    const rows = await this.prismaService.clubDrawSession.findMany({
+      where: { federationId, seasonId },
+      orderBy: [{ roundNumber: 'asc' }, { createdAt: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map((row) =>
+      PrismaFederationOnboardingMapper.toDrawSessionDomain(row),
+    );
+  }
+
   async findLobbyBySeason(
     federationId: string,
     seasonId: string,
@@ -144,6 +170,52 @@ export class PrismaClubDrawSessionRepository
     }
   }
 
+  async upsertCheckin(checkin: ClubDrawCheckin): Promise<void> {
+    const existing = await this.prismaService.clubDrawCheckin.findFirst({
+      where: {
+        federationId: checkin.federationId,
+        sessionId: checkin.sessionId,
+        memberId: checkin.memberId,
+      },
+      select: { id: true },
+    });
+
+    if (existing) {
+      await this.prismaService.clubDrawCheckin.updateMany({
+        where: {
+          id: existing.id,
+          federationId: checkin.federationId,
+          sessionId: checkin.sessionId,
+        },
+        data: {
+          potDivisionId: checkin.potDivisionId,
+        },
+      });
+      return;
+    }
+
+    await this.addCheckin(checkin);
+  }
+
+  async updateCheckinPotDivision(
+    federationId: string,
+    sessionId: string,
+    memberId: string,
+    potDivisionId: string | null,
+  ): Promise<boolean> {
+    const result = await this.prismaService.clubDrawCheckin.updateMany({
+      where: {
+        federationId,
+        sessionId,
+        memberId,
+      },
+      data: {
+        potDivisionId,
+      },
+    });
+    return result.count === 1;
+  }
+
   async removeCheckin(
     federationId: string,
     sessionId: string,
@@ -157,5 +229,17 @@ export class PrismaClubDrawSessionRepository
       },
     });
     return result.count > 0;
+  }
+
+  async removeCheckinInOpenLobby(
+    federationId: string,
+    seasonId: string,
+    memberId: string,
+  ): Promise<boolean> {
+    const openLobby = await this.findLobbyBySeason(federationId, seasonId);
+    if (!openLobby) {
+      return false;
+    }
+    return this.removeCheckin(federationId, openLobby.id, memberId);
   }
 }

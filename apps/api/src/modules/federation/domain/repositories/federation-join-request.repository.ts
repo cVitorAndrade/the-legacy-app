@@ -14,6 +14,10 @@ export abstract class FederationJoinRequestRepository {
     federationId: string,
     requestId: string,
   ): Promise<FederationJoinRequest | null>;
+  abstract findByIdWithUser(
+    federationId: string,
+    requestId: string,
+  ): Promise<FederationJoinRequestWithUser | null>;
   abstract findPendingByUser(
     federationId: string,
     userId: string,

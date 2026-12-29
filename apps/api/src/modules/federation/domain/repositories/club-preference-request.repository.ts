@@ -14,6 +14,10 @@ export abstract class ClubPreferenceRequestRepository {
     federationId: string,
     requestId: string,
   ): Promise<ClubPreferenceRequest | null>;
+  abstract findByIdWithUser(
+    federationId: string,
+    requestId: string,
+  ): Promise<ClubPreferenceRequestWithUser | null>;
   abstract findPendingByMember(
     federationId: string,
     seasonId: string,

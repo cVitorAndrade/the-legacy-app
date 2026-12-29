@@ -44,4 +44,36 @@ describe('Season Query Use Cases', () => {
     const map = await batch.execute(['fed-1']);
     expect(map.get('fed-1')?.id).toBe('season-1');
   });
+
+  it('CMP-TEM-01 (A12-04): FindActiveSeasonByFederationUseCase retorna null para temporada finished por padrão e permite includeFinished=true', async () => {
+    const finishedSeason = new Season(
+      {
+        federationId: 'fed-1',
+        number: 1,
+        name: 'Temporada 01',
+        status: 'finished',
+        launchMode: 'active_season',
+        setupConfig: {},
+        financesConfig: {},
+        operationsConfig: {},
+        draftConfig: {},
+      },
+      'season-finished',
+    );
+    const finishedRepo: SeasonRepository = {
+      create: jest.fn(),
+      updateConfigs: jest.fn(),
+      findManyByFederation: jest.fn().mockResolvedValue([finishedSeason]),
+      findLatestByFederation: jest.fn().mockResolvedValue(finishedSeason),
+      findLatestByFederationIds: jest
+        .fn()
+        .mockResolvedValue(new Map([['fed-1', finishedSeason]])),
+    };
+
+    const uc = new FindActiveSeasonByFederationUseCase(finishedRepo);
+    expect(await uc.execute('fed-1')).toBeNull();
+    expect((await uc.execute('fed-1', { includeFinished: true }))?.id).toBe(
+      'season-finished',
+    );
+  });
 });

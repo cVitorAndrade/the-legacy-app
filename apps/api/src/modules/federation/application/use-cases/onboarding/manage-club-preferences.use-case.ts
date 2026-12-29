@@ -11,13 +11,18 @@ import { FederationNotFoundError } from 'src/modules/federation/application/erro
 import {
   ActiveSeasonRequiredError,
   ClubAlreadyClaimedError,
+  ClubReservedByInviteError,
   MemberAlreadyHasClubError,
   MemberNotFoundError,
   OnboardingModeNotAllowedError,
   PreferenceRequestNotFoundError,
+  WaitlistError,
 } from 'src/modules/federation/application/errors/federation-onboarding.errors';
+import { assertFederationAdminRole } from 'src/modules/federation/application/policies/assert-federation-admin-role';
 import { ClubPreferenceRequest } from 'src/modules/federation/domain/entities/club-preference-request.entity';
+import { ClubDrawSessionRepository } from 'src/modules/federation/domain/repositories/club-draw-session.repository';
 import { ClubPreferenceRequestRepository } from 'src/modules/federation/domain/repositories/club-preference-request.repository';
+import { FederationInviteRepository } from 'src/modules/federation/domain/repositories/federation-invite.repository';
 import { FederationMemberRepository } from 'src/modules/federation/domain/repositories/federation-member.repository';
 import { FederationRepository } from 'src/modules/federation/domain/repositories/federation.repository';
 import { EnqueueOutboxEventUseCase } from 'src/modules/outbox/application/use-cases/enqueue-outbox-event/enqueue-outbox-event.use-case';
@@ -28,13 +33,15 @@ import { DomainError } from 'src/shared/domain/errors/domain.error';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
 import { Random } from 'src/shared/domain/protocols/random.protocol';
 
-// Regra: FED-MEM-04, FED-MEM-07, FED-MEM-09, FED-MEM-11, FED-MEM-12, PLT-AUD-01
+// Regra: FED-MEM-04, FED-MEM-05, FED-MEM-06, FED-MEM-07, FED-MEM-09, FED-MEM-11, FED-MEM-12, FED-INV-01, PLT-AUD-01, T05-05
 @Injectable()
 export class ManageClubPreferencesUseCase {
   constructor(
     private readonly federationRepository: FederationRepository,
     private readonly federationMemberRepository: FederationMemberRepository,
+    private readonly federationInviteRepository: FederationInviteRepository,
     private readonly clubPreferenceRequestRepository: ClubPreferenceRequestRepository,
+    private readonly clubDrawSessionRepository: ClubDrawSessionRepository,
     private readonly findActiveSeasonByFederationUseCase: FindActiveSeasonByFederationUseCase,
     private readonly listSeasonClubsUseCase: ListSeasonClubsUseCase,
     private readonly findClubsByIdsUseCase: FindClubsByIdsUseCase,
@@ -75,25 +82,62 @@ export class ManageClubPreferencesUseCase {
     const activeSeason = await this.findActiveSeasonByFederationUseCase.execute(
       federation.id,
     );
-    if (!activeSeason) {
+    if (!activeSeason || activeSeason.status === 'finished') {
       throw new ActiveSeasonRequiredError();
     }
 
     return this.transactionManagerService.execute(async () => {
-      const [member, seasonClubs, members] = await Promise.all([
-        this.federationMemberRepository.findByUserAndFederation(
-          params.userId,
-          federation.id,
-        ),
-        this.listSeasonClubsUseCase.execute(federation.id, activeSeason.id),
-        this.federationMemberRepository.findManyByFederation(federation.id),
-      ]);
+      const now = this.clock.now();
+      const [member, seasonClubs, members, activeClubLockedInvites] =
+        await Promise.all([
+          this.federationMemberRepository.findByUserAndFederation(
+            params.userId,
+            federation.id,
+          ),
+          this.listSeasonClubsUseCase.execute(federation.id, activeSeason.id),
+          this.federationMemberRepository.findManyByFederation(federation.id),
+          this.federationInviteRepository.listActiveClubLockedByFederation(
+            federation.id,
+            now,
+          ),
+        ]);
 
       if (!member) {
         throw new MemberNotFoundError();
       }
       if (member.clubId !== null) {
         throw new MemberAlreadyHasClubError();
+      }
+
+      // Regra: A12-08 — impede sobreposição simultânea entre fila FIFO e ClubPreferenceRequest
+      if (member.status === 'waitlist') {
+        throw new WaitlistError(
+          'WAITLIST_CONFLICTS_WITH_PREFERENCE',
+          'Você já está na fila de espera FIFO. Saia da fila antes de enviar um pedido de preferências de clube.',
+          'CONFLICT',
+        );
+      }
+
+      const validClubIds = new Set(seasonClubs.map((c) => c.id));
+      const occupiedClubIds = new Set(
+        members
+          .map((m) => m.member.clubId)
+          .filter((id): id is string => id !== null),
+      );
+      const reservedClubIds = new Set(
+        activeClubLockedInvites
+          .map((invite) => invite.targetClubId)
+          .filter((id): id is string => id !== null),
+      );
+      const hasVacantClubs = seasonClubs.some(
+        (club) =>
+          !occupiedClubIds.has(club.id) && !reservedClubIds.has(club.id),
+      );
+      if (!hasVacantClubs) {
+        throw new DomainError(
+          'Não há clubes vagos disponíveis nesta temporada para envio de preferências. Utilize a fila de espera.',
+          { code: 'NO_VACANT_CLUBS_FOR_PREFERENCE', kind: 'DOMAIN_RULE' },
+        );
       }
 
       const effectivePreferredIds = policy.allowPreferenceList
@@ -103,13 +147,6 @@ export class ManageClubPreferencesUseCase {
         ? params.anyAvailableClub
         : true;
 
-      const validClubIds = new Set(seasonClubs.map((c) => c.id));
-      const occupiedClubIds = new Set(
-        members
-          .map((m) => m.member.clubId)
-          .filter((id): id is string => id !== null),
-      );
-
       for (const clubId of effectivePreferredIds) {
         if (!validClubIds.has(clubId)) {
           throw new ClubNotFoundError();
@@ -118,9 +155,13 @@ export class ManageClubPreferencesUseCase {
           const clubName = seasonClubs.find((c) => c.id === clubId)?.name;
           throw new ClubAlreadyClaimedError(clubName);
         }
+        // Regra: FED-INV-01 — clubes reservados por convite club_locked ativo não podem ser escolhidos em preferências
+        if (reservedClubIds.has(clubId)) {
+          const clubName = seasonClubs.find((c) => c.id === clubId)?.name;
+          throw new ClubReservedByInviteError(clubName);
+        }
       }
 
-      const now = this.clock.now();
       const preferenceRequest = new ClubPreferenceRequest(
         {
           federationId: federation.id,
@@ -159,7 +200,13 @@ export class ManageClubPreferencesUseCase {
           anyAvailableClub: preferenceRequest.anyAvailableClub,
           note: preferenceRequest.note,
         },
-        metadata: { actorName: params.userName, summary },
+        metadata: {
+          actorName: params.userName,
+          targetMemberId: member.id,
+          targetMemberName: params.userName,
+          targetMemberUsername: params.username,
+          summary,
+        },
         ipAddress: params.ipAddress ?? null,
       });
 
@@ -192,7 +239,7 @@ export class ManageClubPreferencesUseCase {
     const activeSeason = await this.findActiveSeasonByFederationUseCase.execute(
       params.federationId,
     );
-    if (!activeSeason) {
+    if (!activeSeason || activeSeason.status === 'finished') {
       throw new ActiveSeasonRequiredError();
     }
 
@@ -238,6 +285,9 @@ export class ManageClubPreferencesUseCase {
         after: { status: cancelled.status },
         metadata: {
           actorName: params.userName,
+          targetMemberId: member.id,
+          targetMemberName: params.userName,
+          targetMemberUsername: params.username,
           summary: `${params.userName} (@${params.username}) cancelou a solicitação de preferências de clube.`,
         },
         ipAddress: params.ipAddress ?? null,
@@ -261,14 +311,34 @@ export class ManageClubPreferencesUseCase {
     status: string;
     assignedClubId: string | null;
   }> {
+    // Regra: T05-05 — defesa em profundidade de RBAC
+    assertFederationAdminRole(params.actorRole);
+
+    const activeSeason = await this.findActiveSeasonByFederationUseCase.execute(
+      params.federationId,
+    );
+    if (!activeSeason || activeSeason.status === 'finished') {
+      throw new ActiveSeasonRequiredError();
+    }
+
     if (params.decision === 'reject') {
       return this.transactionManagerService.execute(async () => {
-        const existing = await this.clubPreferenceRequestRepository.findById(
-          params.federationId,
-          params.requestId,
-        );
-        if (!existing) {
+        const existingWithUser =
+          await this.clubPreferenceRequestRepository.findByIdWithUser(
+            params.federationId,
+            params.requestId,
+          );
+        if (!existingWithUser) {
           throw new PreferenceRequestNotFoundError();
+        }
+        const existing = existingWithUser.request;
+
+        // Regra: A12-04 — não revisar pedido de temporada anterior
+        if (existing.seasonId !== activeSeason.id) {
+          throw new DomainError(
+            'Esta solicitação pertence a uma temporada anterior e não pode ser revisada na temporada atual.',
+            { code: 'REQUEST_SEASON_MISMATCH', kind: 'CONFLICT' },
+          );
         }
 
         const now = this.clock.now();
@@ -285,6 +355,7 @@ export class ManageClubPreferencesUseCase {
           );
         }
 
+        const targetLabel = `${existingWithUser.memberName} (@${existingWithUser.memberUsername})`;
         await this.recordAuditLogUseCase.execute({
           federationId: params.federationId,
           actorUserId: params.actorUserId,
@@ -296,7 +367,10 @@ export class ManageClubPreferencesUseCase {
           after: { status: rejected.status },
           metadata: {
             actorName: params.actorName,
-            summary: `${params.actorName} recusou uma solicitação de preferência de clube.`,
+            targetMemberId: existing.memberId,
+            targetMemberName: existingWithUser.memberName,
+            targetMemberUsername: existingWithUser.memberUsername,
+            summary: `${params.actorName} recusou a solicitação de preferência de clube de ${targetLabel}.`,
           },
           ipAddress: params.ipAddress ?? null,
         });
@@ -320,6 +394,12 @@ export class ManageClubPreferencesUseCase {
     );
     if (!existing) {
       throw new PreferenceRequestNotFoundError();
+    }
+    if (existing.seasonId !== activeSeason.id) {
+      throw new DomainError(
+        'Esta solicitação pertence a uma temporada anterior e não pode ser aprovada na temporada atual.',
+        { code: 'REQUEST_SEASON_MISMATCH', kind: 'CONFLICT' },
+      );
     }
     if (existing.status !== 'pending') {
       throw new DomainError(
@@ -356,16 +436,28 @@ export class ManageClubPreferencesUseCase {
     actorRole: FederationMemberRole;
     ipAddress?: string | null;
   }): Promise<{ clubId: string; memberId: string; version: number }> {
+    // Regra: T05-05 — defesa em profundidade de RBAC
+    assertFederationAdminRole(params.actorRole);
+
     const activeSeason = await this.findActiveSeasonByFederationUseCase.execute(
       params.federationId,
     );
-    if (!activeSeason) {
+    if (!activeSeason || activeSeason.status === 'finished') {
       throw new ActiveSeasonRequiredError();
     }
 
     return this.transactionManagerService.execute(async () => {
-      const [member, clubs, currentOccupant] = await Promise.all([
-        this.federationMemberRepository.findById(
+      // Regra: A12-04, A13-05 — ordem global de locks: federations -> seasons -> ... -> clubs -> members
+      await this.federationMemberRepository.lockFederationForWaitlist(
+        params.federationId,
+      );
+      await this.clubDrawSessionRepository.lockSeasonForDrawSession(
+        params.federationId,
+        activeSeason.id,
+      );
+
+      const [memberWithUser, clubs, currentOccupant] = await Promise.all([
+        this.federationMemberRepository.findByIdWithUser(
           params.federationId,
           params.memberId,
         ),
@@ -380,9 +472,10 @@ export class ManageClubPreferencesUseCase {
         ),
       ]);
 
-      if (!member) {
+      if (!memberWithUser) {
         throw new MemberNotFoundError();
       }
+      const member = memberWithUser.member;
       if (member.clubId !== null) {
         throw new MemberAlreadyHasClubError(
           'Este membro já comanda um clube nesta federação.',
@@ -410,6 +503,12 @@ export class ManageClubPreferencesUseCase {
         if (!pendingPreference) {
           throw new PreferenceRequestNotFoundError();
         }
+        if (pendingPreference.seasonId !== activeSeason.id) {
+          throw new DomainError(
+            'Esta solicitação pertence a uma temporada anterior e não pode ser aprovada na temporada atual.',
+            { code: 'REQUEST_SEASON_MISMATCH', kind: 'CONFLICT' },
+          );
+        }
         const approved = pendingPreference.approve({
           assignedClubId: club.id,
           resolvedByUserId: params.actorUserId,
@@ -425,6 +524,15 @@ export class ManageClubPreferencesUseCase {
         }
       }
 
+      // Regra: FED-INV-01 (A12-04) — auto-revoga convite club_locked pendente na mesma transação
+      const autoRevokedInvitesCount =
+        await this.federationInviteRepository.revokeActiveClubLockedByClubId({
+          federationId: params.federationId,
+          clubId: club.id,
+          revokedByUserId: params.actorUserId,
+          revokedAt: now,
+        });
+
       const updatedClub = await this.updateClubEconomyUseCase.execute({
         federationId: params.federationId,
         clubId: club.id,
@@ -437,7 +545,9 @@ export class ManageClubPreferencesUseCase {
         bindingOrigin: 'admin_assign',
         now,
       });
-      await this.federationMemberRepository.update(boundMember);
+      await this.federationMemberRepository.update(boundMember, {
+        expectedVersion: member.version,
+      });
 
       await this.openClubManagerTenureUseCase.execute({
         federationId: params.federationId,
@@ -465,6 +575,13 @@ export class ManageClubPreferencesUseCase {
         }
       }
 
+      // Regra: FED-MEM-05 (A12-06, A13-05) — limpa check-in órfão de club_draw no lobby aberto
+      await this.clubDrawSessionRepository.removeCheckinInOpenLobby(
+        params.federationId,
+        activeSeason.id,
+        boundMember.id,
+      );
+
       if (wasInWaitlist) {
         await this.federationMemberRepository.compactWaitlistPositions(
           params.federationId,
@@ -472,7 +589,8 @@ export class ManageClubPreferencesUseCase {
         );
       }
 
-      const summary = `${params.actorName} atribuiu o comando de ${club.name} ao técnico selecionado.`;
+      const targetLabel = `${memberWithUser.userName} (@${memberWithUser.username})`;
+      const summary = `${params.actorName} atribuiu o comando de ${club.name} para ${targetLabel}.`;
       await this.recordAuditLogUseCase.execute({
         federationId: params.federationId,
         actorUserId: params.actorUserId,
@@ -486,10 +604,15 @@ export class ManageClubPreferencesUseCase {
           memberId: boundMember.id,
           bindingOrigin: 'admin_assign',
           isEconomyFrozen: false,
+          autoRevokedClubLockedInvites: autoRevokedInvitesCount,
           version: updatedClub.version,
         },
         metadata: {
           clubId: club.id,
+          clubName: club.name,
+          targetMemberId: boundMember.id,
+          targetMemberName: memberWithUser.userName,
+          targetMemberUsername: memberWithUser.username,
           actorName: params.actorName,
           summary,
         },

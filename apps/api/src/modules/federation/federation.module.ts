@@ -7,6 +7,7 @@ import { PlayerModule } from 'src/modules/player/player.module';
 import { SeasonModule } from 'src/modules/season/season.module';
 import { SquadModule } from 'src/modules/squad/squad.module';
 import { DatabaseModule } from 'src/shared/infrastructure/database/database.module';
+import { ActiveDraftSessionCheckerPort } from './application/ports/active-draft-session-checker.port';
 import { DeployFederationUseCase } from './application/use-cases/deploy-federation/deploy-federation.use-case';
 import { GetFederationDashboardUseCase } from './application/use-cases/get-federation-dashboard/get-federation-dashboard.use-case';
 import { CreateFederationInviteUseCase } from './application/use-cases/invites/create-federation-invite.use-case';
@@ -38,6 +39,7 @@ import { FederationInviteRepository } from './domain/repositories/federation-inv
 import { FederationJoinRequestRepository } from './domain/repositories/federation-join-request.repository';
 import { FederationMemberRepository } from './domain/repositories/federation-member.repository';
 import { FederationRepository } from './domain/repositories/federation.repository';
+import { PrismaActiveDraftSessionCheckerAdapter } from './infrastructure/database/prisma/adapters/prisma-active-draft-session-checker.adapter';
 import { PrismaClubChangeRequestRepository } from './infrastructure/database/prisma/repositories/prisma-club-change-request.repository';
 import { PrismaClubDrawSessionRepository } from './infrastructure/database/prisma/repositories/prisma-club-draw-session.repository';
 import { PrismaClubPreferenceRequestRepository } from './infrastructure/database/prisma/repositories/prisma-club-preference-request.repository';
@@ -104,6 +106,10 @@ import { MeFederationsController } from './infrastructure/http/controllers/me-fe
     {
       provide: ClubDrawSessionRepository,
       useClass: PrismaClubDrawSessionRepository,
+    },
+    {
+      provide: ActiveDraftSessionCheckerPort,
+      useClass: PrismaActiveDraftSessionCheckerAdapter,
     },
     DeployFederationUseCase,
     ListPublicFederationsUseCase,

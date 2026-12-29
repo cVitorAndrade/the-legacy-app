@@ -109,6 +109,13 @@ export function mapInviteWithDetailsToResponse(params: {
   };
 }
 
+export const INVITE_AUDIT_ACTION_NAMES: readonly string[] = [
+  'INVITE_CREATED',
+  'INVITE_REVOKED',
+  'INVITE_ROTATED',
+  'INVITE_REDEEMED',
+];
+
 const INVITE_AUDIT_ACTIONS: Readonly<
   Record<string, InviteAuditEntryResponseDto['action']>
 > = {

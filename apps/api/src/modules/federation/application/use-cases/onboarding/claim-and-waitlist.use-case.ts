@@ -1,25 +1,32 @@
 import { Injectable } from '@nestjs/common';
 import { RecordAuditLogUseCase } from 'src/modules/audit/application/use-cases/record-audit-log/record-audit-log.use-case';
 import { ClubNotFoundError } from 'src/modules/club/application/errors/club-not-found.error';
-import { FindClubsByIdsUseCase } from 'src/modules/club/application/use-cases/club-queries/club-queries.use-case';
+import {
+  FindClubsByIdsUseCase,
+  ListSeasonClubsUseCase,
+} from 'src/modules/club/application/use-cases/club-queries/club-queries.use-case';
 import { OpenClubManagerTenureUseCase } from 'src/modules/club/application/use-cases/manage-club-tenure/manage-club-tenure.use-case';
 import { UpdateClubEconomyUseCase } from 'src/modules/club/application/use-cases/update-club-economy/update-club-economy.use-case';
 import { FederationNotFoundError } from 'src/modules/federation/application/errors/federation-not-found.error';
 import {
   ActiveSeasonRequiredError,
   ClubAlreadyClaimedError,
+  ClubReservedByInviteError,
+  DraftInProgressError,
   EnterWithoutClubNotAllowedError,
   MemberAlreadyHasClubError,
   MemberNotFoundError,
   OnboardingModeNotAllowedError,
   WaitlistError,
 } from 'src/modules/federation/application/errors/federation-onboarding.errors';
+import { ActiveDraftSessionCheckerPort } from 'src/modules/federation/application/ports/active-draft-session-checker.port';
+import { ClubDrawSessionRepository } from 'src/modules/federation/domain/repositories/club-draw-session.repository';
 import { ClubPreferenceRequestRepository } from 'src/modules/federation/domain/repositories/club-preference-request.repository';
+import { FederationInviteRepository } from 'src/modules/federation/domain/repositories/federation-invite.repository';
 import { FederationMemberRepository } from 'src/modules/federation/domain/repositories/federation-member.repository';
 import { FederationRepository } from 'src/modules/federation/domain/repositories/federation.repository';
 import { EnqueueOutboxEventUseCase } from 'src/modules/outbox/application/use-cases/enqueue-outbox-event/enqueue-outbox-event.use-case';
 import { FindActiveSeasonByFederationUseCase } from 'src/modules/season/application/use-cases/find-active-season-by-federation/find-active-season-by-federation.use-case';
-import { ListSeasonClubsUseCase } from 'src/modules/club/application/use-cases/club-queries/club-queries.use-case';
 import { TransactionManagerService } from 'src/shared/application/database/protocols/transaction-manager.protocol';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
 
@@ -33,13 +40,16 @@ export interface ClaimClubRequest {
   ipAddress?: string | null;
 }
 
-// Regra: FED-MEM-03, FED-MEM-07, FED-MEM-09, FED-MEM-11, PLT-AUD-01
+// Regra: FED-MEM-03, FED-MEM-06, FED-MEM-07, FED-MEM-09, FED-MEM-11, FED-INV-01, PLT-AUD-01 (A12-04, A12-08)
 @Injectable()
 export class ClaimClubUseCase {
   constructor(
     private readonly federationRepository: FederationRepository,
     private readonly federationMemberRepository: FederationMemberRepository,
+    private readonly federationInviteRepository: FederationInviteRepository,
     private readonly clubPreferenceRequestRepository: ClubPreferenceRequestRepository,
+    private readonly clubDrawSessionRepository: ClubDrawSessionRepository,
+    private readonly activeDraftSessionChecker: ActiveDraftSessionCheckerPort,
     private readonly findActiveSeasonByFederationUseCase: FindActiveSeasonByFederationUseCase,
     private readonly findClubsByIdsUseCase: FindClubsByIdsUseCase,
     private readonly updateClubEconomyUseCase: UpdateClubEconomyUseCase,
@@ -72,11 +82,31 @@ export class ClaimClubUseCase {
     const activeSeason = await this.findActiveSeasonByFederationUseCase.execute(
       federation.id,
     );
-    if (!activeSeason) {
+    if (!activeSeason || activeSeason.status === 'finished') {
       throw new ActiveSeasonRequiredError();
     }
 
     return this.transactionManagerService.execute(async () => {
+      // Regra: FED-MEM-06 (A12-04, A12-08, A13-05) — ordem global de locks: federations -> seasons -> ... -> clubs -> members
+      await this.federationMemberRepository.lockFederationForWaitlist(
+        federation.id,
+      );
+      await this.clubDrawSessionRepository.lockSeasonForDrawSession(
+        federation.id,
+        activeSeason.id,
+      );
+
+      // Regra: FED-MEM-03 (A12-04) — bloqueia claim durante Draft ao Vivo em andamento ou pausado (dentro da transação, anti-TOCTOU)
+      const hasActiveDraft =
+        await this.activeDraftSessionChecker.hasActiveDraftSession(
+          federation.id,
+          activeSeason.id,
+        );
+      if (hasActiveDraft) {
+        throw new DraftInProgressError();
+      }
+
+      const now = this.clock.now();
       const member =
         await this.federationMemberRepository.findByUserAndFederation(
           request.userId,
@@ -89,17 +119,24 @@ export class ClaimClubUseCase {
         throw new MemberAlreadyHasClubError();
       }
 
-      const [clubs, existingOccupant] = await Promise.all([
-        this.findClubsByIdsUseCase.execute(
-          [federation.id],
-          [request.clubId],
-          [activeSeason.id],
-        ),
-        this.federationMemberRepository.findByClubId(
-          federation.id,
-          request.clubId,
-        ),
-      ]);
+      const [clubs, existingOccupant, activeClubLockedInvite, allMembers] =
+        await Promise.all([
+          this.findClubsByIdsUseCase.execute(
+            [federation.id],
+            [request.clubId],
+            [activeSeason.id],
+          ),
+          this.federationMemberRepository.findByClubId(
+            federation.id,
+            request.clubId,
+          ),
+          this.federationInviteRepository.findActiveClubLockedByClubId(
+            federation.id,
+            request.clubId,
+            now,
+          ),
+          this.federationMemberRepository.findManyByFederation(federation.id),
+        ]);
 
       const club = clubs[0] ?? null;
       if (!club) {
@@ -109,7 +146,37 @@ export class ClaimClubUseCase {
         throw new ClubAlreadyClaimedError(club.name);
       }
 
-      const now = this.clock.now();
+      // Regra: FED-INV-01 (A12-04) — convite club_locked ativo reserva o clube no self_pick
+      if (activeClubLockedInvite) {
+        throw new ClubReservedByInviteError(club.name);
+      }
+
+      // Regra: FED-MEM-06 (A12-08) — prioridade estrita da fila FIFO: apenas o #1 da fila pode assumir vaga aberta
+      const waitlistOrdered = allMembers
+        .filter((item) => item.member.status === 'waitlist')
+        .sort((a, b) => {
+          const posA = a.member.waitlistPosition ?? Number.MAX_SAFE_INTEGER;
+          const posB = b.member.waitlistPosition ?? Number.MAX_SAFE_INTEGER;
+          if (posA !== posB) return posA - posB;
+          const timeDiff =
+            a.member.joinedAt.getTime() - b.member.joinedAt.getTime();
+          if (timeDiff !== 0) return timeDiff;
+          return a.member.id < b.member.id
+            ? -1
+            : a.member.id > b.member.id
+              ? 1
+              : 0;
+        });
+
+      const firstInWaitlist = waitlistOrdered[0] ?? null;
+      if (firstInWaitlist && firstInWaitlist.member.id !== member.id) {
+        throw new WaitlistError(
+          'WAITLIST_PRIORITY_BLOCKED',
+          'Existe uma fila de espera ativa. A vaga está reservada prioritariamente para o #1 da fila ou promoção pela comissão.',
+          'CONFLICT',
+        );
+      }
+
       const wasInWaitlist = member.status === 'waitlist';
 
       // Lock otimista em Club.version + descongela economia
@@ -125,7 +192,9 @@ export class ClaimClubUseCase {
         bindingOrigin: 'self_pick',
         now,
       });
-      await this.federationMemberRepository.update(boundMember);
+      await this.federationMemberRepository.update(boundMember, {
+        expectedVersion: member.version,
+      });
 
       await this.openClubManagerTenureUseCase.execute({
         federationId: federation.id,
@@ -140,6 +209,12 @@ export class ClaimClubUseCase {
         activeSeason.id,
         boundMember.id,
         now,
+      );
+
+      await this.clubDrawSessionRepository.removeCheckinInOpenLobby(
+        federation.id,
+        activeSeason.id,
+        boundMember.id,
       );
 
       if (wasInWaitlist) {
@@ -167,6 +242,8 @@ export class ClaimClubUseCase {
         },
         metadata: {
           clubId: club.id,
+          clubName: club.name,
+          memberId: boundMember.id,
           actorName: request.userName,
           summary,
         },
@@ -194,12 +271,13 @@ export class ClaimClubUseCase {
   }
 }
 
-// Regra: FED-MEM-06, FED-MEM-09
+// Regra: FED-MEM-06, FED-MEM-09 (A12-04, A12-07, A12-08)
 @Injectable()
 export class ManageWaitlistAndSpectatorUseCase {
   constructor(
     private readonly federationRepository: FederationRepository,
     private readonly federationMemberRepository: FederationMemberRepository,
+    private readonly clubPreferenceRequestRepository: ClubPreferenceRequestRepository,
     private readonly findActiveSeasonByFederationUseCase: FindActiveSeasonByFederationUseCase,
     private readonly listSeasonClubsUseCase: ListSeasonClubsUseCase,
     private readonly transactionManagerService: TransactionManagerService,
@@ -232,7 +310,7 @@ export class ManageWaitlistAndSpectatorUseCase {
     const activeSeason = await this.findActiveSeasonByFederationUseCase.execute(
       federation.id,
     );
-    if (!activeSeason) {
+    if (!activeSeason || activeSeason.status === 'finished') {
       throw new ActiveSeasonRequiredError();
     }
 
@@ -290,7 +368,17 @@ export class ManageWaitlistAndSpectatorUseCase {
       const nextPosition = maxPosition + 1;
       const now = this.clock.now();
       const updated = member.enterWaitlist({ position: nextPosition, now });
-      await this.federationMemberRepository.update(updated);
+      await this.federationMemberRepository.update(updated, {
+        expectedVersion: member.version,
+      });
+
+      // Regra: A12-08 — impede sobreposição simultânea entre fila FIFO e ClubPreferenceRequest pendente
+      await this.clubPreferenceRequestRepository.cancelPendingByMember(
+        federation.id,
+        activeSeason.id,
+        updated.id,
+        now,
+      );
 
       const summary = `${params.userName} (@${params.username}) entrou na fila de espera FIFO na posição #${nextPosition}.`;
       await this.recordAuditLogUseCase.execute({
@@ -344,7 +432,9 @@ export class ManageWaitlistAndSpectatorUseCase {
 
       const now = this.clock.now();
       const updated = member.leaveWaitlist({ now });
-      await this.federationMemberRepository.update(updated);
+      await this.federationMemberRepository.update(updated, {
+        expectedVersion: member.version,
+      });
       await this.federationMemberRepository.compactWaitlistPositions(
         params.federationId,
         now,
@@ -388,6 +478,11 @@ export class ManageWaitlistAndSpectatorUseCase {
     }
 
     return this.transactionManagerService.execute(async () => {
+      // Regra: A12-04 — serializa remoção da waitlist + atualização otimista de version
+      await this.federationMemberRepository.lockFederationForWaitlist(
+        federation.id,
+      );
+
       const member =
         await this.federationMemberRepository.findByUserAndFederation(
           params.userId,
@@ -407,10 +502,21 @@ export class ManageWaitlistAndSpectatorUseCase {
       }
 
       const now = this.clock.now();
-      let updated = member;
-      if (member.status === 'waitlist') {
-        updated = member.leaveWaitlist({ now });
-        await this.federationMemberRepository.update(updated);
+      const wasInWaitlist = member.status === 'waitlist';
+
+      // Regra: FED-MEM-09 (A12-07) — persiste status 'spectator' para member comum (sobrevive a F5)
+      // e mantém 'staff' para papéis administrativos (owner/admin/commissioner).
+      const updated = member.enterSpectatorMode({ now });
+      const needsPersistence =
+        wasInWaitlist || updated.status !== member.status;
+
+      if (needsPersistence) {
+        await this.federationMemberRepository.update(updated, {
+          expectedVersion: member.version,
+        });
+      }
+
+      if (wasInWaitlist) {
         await this.federationMemberRepository.compactWaitlistPositions(
           federation.id,
           now,
@@ -428,7 +534,7 @@ export class ManageWaitlistAndSpectatorUseCase {
         after: { status: updated.status },
         metadata: {
           actorName: params.userName,
-          summary: `${params.userName} (@${params.username}) acessou a federação sem clube vinculado.`,
+          summary: `${params.userName} (@${params.username}) acessou a federação sem clube vinculado (${updated.status}).`,
         },
         ipAddress: params.ipAddress ?? null,
       });
