@@ -2,6 +2,7 @@
 
 import { useState } from "react";
 import Link from "next/link";
+import { hasCupSemifinals } from "@repo/contracts";
 import {
   AlertTriangle,
   ArrowUpRight,
@@ -77,7 +78,7 @@ export function CupPrizesBlock({
         title="Premiação por Copa"
         description={
           cups.length > 0
-            ? `Define premiações individuais (campeão, vice e semifinalistas opcionais) para cada uma das ${cups.length} ${cups.length === 1 ? "copa criada" : "copas criadas"} no Passo 02.`
+            ? `Define premiações individuais (campeão, vice e semifinalistas opcionais quando a chave eliminatória tiver 4+ clubes) para cada uma das ${cups.length} ${cups.length === 1 ? "copa criada" : "copas criadas"} no Passo 02.`
             : "Configure premiações individuais para cada copa criada no Passo 02."
         }
         icon={<Crown className="size-5" />}
@@ -130,6 +131,12 @@ export function CupPrizesBlock({
                   const prize =
                     config.cupPrizesByCup[cup.id] ??
                     createDefaultCupPrizeConfig(cup);
+                  const hasCupError = Boolean(
+                    cupVal &&
+                      (cupVal.hasChampionZeroError ||
+                        cupVal.hasRunnerUpZeroError ||
+                        cupVal.hasSemifinalistZeroError),
+                  );
 
                   return (
                     <TabsTrigger
@@ -148,11 +155,14 @@ export function CupPrizesBlock({
                       <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
                         ({cup.totalSlots})
                       </span>
-                      {cupVal?.hasChampionZeroError && (
-                        <AlertTriangle
-                          className="size-3.5 text-destructive shrink-0"
-                          aria-label="Prêmio de campeão zerado"
-                        />
+                      {hasCupError && (
+                        <>
+                          <AlertTriangle
+                            className="size-3.5 text-destructive shrink-0"
+                            aria-hidden="true"
+                          />
+                          <span className="sr-only">Possui valor zerado</span>
+                        </>
                       )}
                     </TabsTrigger>
                   );
@@ -164,7 +174,8 @@ export function CupPrizesBlock({
                   config.cupPrizesByCup[cup.id] ??
                   createDefaultCupPrizeConfig(cup);
                 const cupTotal = computeCupPrizeTotal(cup, prize);
-                const hasSemifinals = cup.totalSlots >= 4;
+                // Regra: FIN-PRZ-01, A06-12, T02-06 — usa chave eliminatória efetiva (>= 4)
+                const cupHasSemifinals = hasCupSemifinals(cup);
                 const cupVal = validation.cupPrizeValidations[cup.id];
 
                 return (
@@ -236,7 +247,9 @@ export function CupPrizesBlock({
                         <div
                           className={cn(
                             "grid grid-cols-1 gap-4",
-                            hasSemifinals ? "md:grid-cols-3" : "md:grid-cols-2",
+                            cupHasSemifinals
+                              ? "md:grid-cols-3"
+                              : "md:grid-cols-2",
                           )}
                         >
                           <div className="flex flex-col gap-2">
@@ -256,10 +269,16 @@ export function CupPrizesBlock({
                               prefixSign="+"
                               tone="secondary"
                               invalid={Boolean(cupVal?.hasChampionZeroError)}
+                              describedBy={
+                                cupVal?.hasChampionZeroError
+                                  ? `step3-cup-champion-error-${cup.id}`
+                                  : undefined
+                              }
                               compact
                             />
                             {cupVal?.hasChampionZeroError && (
                               <p
+                                id={`step3-cup-champion-error-${cup.id}`}
                                 role="alert"
                                 className="text-[11px] text-destructive"
                               >
@@ -289,12 +308,27 @@ export function CupPrizesBlock({
                               currencySymbol={activeSymbol}
                               prefixSign="+"
                               placeholder="Sem prêmio para vice"
+                              invalid={Boolean(cupVal?.hasRunnerUpZeroError)}
+                              describedBy={
+                                cupVal?.hasRunnerUpZeroError
+                                  ? `step3-cup-runnerup-error-${cup.id}`
+                                  : undefined
+                              }
                               clearLabel={`Limpar prêmio de vice em ${cup.name}`}
                               compact
                             />
+                            {cupVal?.hasRunnerUpZeroError && (
+                              <p
+                                id={`step3-cup-runnerup-error-${cup.id}`}
+                                role="alert"
+                                className="text-[11px] text-destructive"
+                              >
+                                Informe um valor positivo ou limpe o campo.
+                              </p>
+                            )}
                           </div>
 
-                          {hasSemifinals && (
+                          {cupHasSemifinals && (
                             <div className="flex flex-col gap-2">
                               <div className="flex items-center justify-between gap-2">
                                 <Label
@@ -318,9 +352,26 @@ export function CupPrizesBlock({
                                 currencySymbol={activeSymbol}
                                 prefixSign="+"
                                 placeholder="Sem prêmio na semi"
+                                invalid={Boolean(
+                                  cupVal?.hasSemifinalistZeroError,
+                                )}
+                                describedBy={
+                                  cupVal?.hasSemifinalistZeroError
+                                    ? `step3-cup-semi-error-${cup.id}`
+                                    : undefined
+                                }
                                 clearLabel={`Limpar prêmio de semifinalistas em ${cup.name}`}
                                 compact
                               />
+                              {cupVal?.hasSemifinalistZeroError && (
+                                <p
+                                  id={`step3-cup-semi-error-${cup.id}`}
+                                  role="alert"
+                                  className="text-[11px] text-destructive"
+                                >
+                                  Informe um valor positivo ou limpe o campo.
+                                </p>
+                              )}
                             </div>
                           )}
                         </div>

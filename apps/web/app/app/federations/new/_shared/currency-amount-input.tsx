@@ -1,6 +1,7 @@
 "use client";
 
 import type { ChangeEvent } from "react";
+import { MAX_MONETARY_ENTRY_AMOUNT_NUMBER } from "@repo/contracts";
 import { X } from "lucide-react";
 import { Input } from "@repo/ui/components/ui/input";
 import { cn } from "@repo/ui/lib/utils";
@@ -9,7 +10,7 @@ const PT_BR_INTEGER_FORMATTER = new Intl.NumberFormat("pt-BR", {
   maximumFractionDigits: 0,
 });
 
-const DEFAULT_MAX_AMOUNT = 999_999_999_999;
+const DEFAULT_MAX_AMOUNT = MAX_MONETARY_ENTRY_AMOUNT_NUMBER;
 
 export type CurrencyTone = "default" | "primary" | "secondary" | "destructive";
 

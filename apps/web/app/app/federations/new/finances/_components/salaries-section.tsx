@@ -1,6 +1,9 @@
 "use client";
 
-import { useState } from "react";
+import {
+  MAX_SALARY_CAP_POINTS_DEDUCTION,
+  MIN_SALARY_CAP_POINTS_DEDUCTION,
+} from "@repo/contracts";
 import {
   AlertTriangle,
   ArrowLeftRight,
@@ -15,7 +18,6 @@ import {
   Trash2,
 } from "lucide-react";
 import { Button } from "@repo/ui/components/ui/button";
-import { Input } from "@repo/ui/components/ui/input";
 import { Label } from "@repo/ui/components/ui/label";
 import {
   Table,
@@ -26,8 +28,6 @@ import {
   TableRow,
 } from "@repo/ui/components/ui/table";
 import { cn } from "@repo/ui/lib/utils";
-import { getRating } from "../../../../../../lib/utils";
-import type { PlayerRating } from "../../../../../../types/players";
 import { CurrencyAmountInput } from "../../_shared/currency-amount-input";
 import { NumberStepper } from "../../_shared/number-stepper";
 import { SectionCard } from "../../_shared/section-card";
@@ -42,13 +42,13 @@ import {
   type FinancesConfig,
   type LoanSalaryPayer,
   type OvrSalaryTier,
-  type SalaryBillingCycle,
   type SalaryCapExceedAction,
 } from "./finances-types";
 import {
   formatOvrRange,
   type FinancesValidationSummary,
 } from "./finances-validation";
+import { OvrBoundInput, resolveOvrTierBadge } from "./ovr-bound-input";
 
 interface SalariesSectionProps {
   config: FinancesConfig;
@@ -63,51 +63,6 @@ interface SalariesSectionProps {
   onRemoveOvrTier: (tierId: string) => void;
   onResetOvrTiers: () => void;
 }
-
-const RATING_BADGE_STYLES: Record<
-  PlayerRating,
-  { label: string; dot: string; text: string }
-> = {
-  elite: {
-    label: "Elite",
-    dot: "bg-rating-elite",
-    text: "text-rating-elite",
-  },
-  great: {
-    label: "Destaque",
-    dot: "bg-rating-great",
-    text: "text-rating-great",
-  },
-  good: {
-    label: "Titular",
-    dot: "bg-rating-good",
-    text: "text-rating-good",
-  },
-  common: {
-    label: "Base",
-    dot: "bg-rating-common",
-    text: "text-rating-common",
-  },
-};
-
-const BILLING_CYCLE_OPTIONS: ReadonlyArray<{
-  value: SalaryBillingCycle;
-  title: string;
-  description: string;
-}> = [
-  {
-    value: "per_closed_round",
-    title: "A cada rodada fechada",
-    description:
-      "A folha salarial do elenco é debitada automaticamente ao término de cada rodada.",
-  },
-  {
-    value: "season_upfront",
-    title: "Parcela única no início da temporada",
-    description:
-      "O valor integral dos salários da temporada é cobrado de uma vez antes da abertura.",
-  },
-];
 
 const LOAN_PAYER_OPTIONS: ReadonlyArray<{
   value: LoanSalaryPayer;
@@ -137,96 +92,21 @@ const SALARY_CAP_ACTION_OPTIONS: ReadonlyArray<{
     value: "block_signings",
     title: "Bloquear contratações",
     description:
-      "Impede lances e transferências que fariam a folha ultrapassar o teto definido.",
+      "Impede lances e compras que fariam a folha ultrapassar o teto (tanto no Leilão de Abertura quanto no Mercado pós-draft).",
   },
   {
     value: "fine",
-    title: "Multa",
+    title: "Multa por rodada",
     description:
-      "Permite ultrapassar o teto, mas aplica automaticamente uma multa financeira.",
+      "Permite ultrapassar o teto, mas debita automaticamente uma multa compulsória a cada rodada fechada acima do limite.",
   },
   {
     value: "points_deduction",
     title: "Perda de pontos",
     description:
-      "Permite ultrapassar o teto, descontando pontos do clube na classificação.",
+      "Desconta pontos na tabela da liga 1× por temporada após o prazo de enquadramento/fechamento de janela.",
   },
 ];
-
-interface OvrBoundInputProps {
-  id: string;
-  ariaLabel: string;
-  value: number;
-  invalid: boolean;
-  onChange: (value: number) => void;
-}
-
-function OvrBoundInput({
-  id,
-  ariaLabel,
-  value,
-  invalid,
-  onChange,
-}: OvrBoundInputProps) {
-  const [isEditing, setIsEditing] = useState(false);
-  const [draft, setDraft] = useState(() => String(value));
-
-  const commit = (raw: string) => {
-    const parsed = Number.parseInt(raw, 10);
-    if (Number.isNaN(parsed)) {
-      setDraft(String(value));
-      return;
-    }
-    const clamped = Math.min(MAX_PES_OVERALL, Math.max(MIN_PES_OVERALL, parsed));
-    onChange(clamped);
-    setDraft(String(clamped));
-  };
-
-  return (
-    <Input
-      id={id}
-      type="text"
-      inputMode="numeric"
-      aria-label={ariaLabel}
-      aria-invalid={invalid || undefined}
-      value={isEditing ? draft : String(value)}
-      onFocus={() => {
-        setDraft(String(value));
-        setIsEditing(true);
-      }}
-      onBlur={() => {
-        setIsEditing(false);
-        commit(draft);
-      }}
-      onChange={(e) => {
-        const raw = e.target.value;
-        if (!/^\d{0,2}$/.test(raw)) return;
-        setDraft(raw);
-        if (raw.length === 2) {
-          const parsed = Number.parseInt(raw, 10);
-          if (parsed >= MIN_PES_OVERALL && parsed <= MAX_PES_OVERALL) {
-            onChange(parsed);
-          }
-        }
-      }}
-      onKeyDown={(e) => {
-        if (e.key === "Enter") {
-          commit(draft);
-          setIsEditing(false);
-          e.currentTarget.blur();
-        } else if (e.key === "Escape") {
-          setDraft(String(value));
-          setIsEditing(false);
-          e.currentTarget.blur();
-        }
-      }}
-      className={cn(
-        "h-9 w-16 bg-card text-center font-heading font-bold text-xs tabular-nums px-2",
-        invalid && "border-destructive focus-visible:ring-destructive",
-      )}
-    />
-  );
-}
 
 export function SalariesSection({
   config,
@@ -245,7 +125,7 @@ export function SalariesSection({
     <SectionCard
       id="step3-salaries"
       title="3. Salários"
-      description="Defina se os atletas possuem custo salarial recorrente, as faixas por Overall, o ciclo de cobrança e o teto salarial da federação."
+      description="Defina se os atletas possuem custo salarial recorrente, as faixas contínuas de OVR (1–99), o modelo de contrato vigente e o teto salarial global da federação."
       icon={<Banknote className="w-4 h-4" />}
       headingLevel="h2"
       badge={
@@ -266,7 +146,7 @@ export function SalariesSection({
       <ToggleSettingRow
         id="step3-salaries-enabled"
         title="Jogadores Têm Salário"
-        description="Quando ativado, cada jogador gera custo salarial baseado na sua faixa de Overall e libera todas as regras salariais abaixo."
+        description="Quando ativado, cada jogador gera custo salarial baseado na sua faixa de Overall na assinatura do contrato e libera todas as regras salariais abaixo."
         icon={<Banknote className="size-5" />}
         checked={config.salariesEnabled}
         onCheckedChange={(salariesEnabled) =>
@@ -282,12 +162,13 @@ export function SalariesSection({
           />
           <p className="text-xs text-muted-foreground leading-relaxed">
             Folha salarial desativada. Ative o controle acima para configurar a
-            tabela de salários por OVR, o momento de cobrança e o teto salarial.
+            tabela contínua de salários por OVR (1–99) e o teto salarial da
+            federação.
           </p>
         </div>
       ) : (
         <div className="flex flex-col gap-6 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-1 duration-200">
-          {/* Tabela de faixas de OVR */}
+          {/* Tabela de faixas de OVR (1..99 contínua, sem buracos — FIN-SAL-01, A08-02) */}
           <div
             id="step3-ovr-table"
             className="pt-4 border-t border-border/40 flex flex-col gap-3 scroll-mt-4"
@@ -302,8 +183,9 @@ export function SalariesSection({
                   Tabela de Faixas de OVR → Salário por Rodada
                 </span>
                 <p className="text-xs text-muted-foreground">
-                  Personalize os intervalos de OVR (60–99) e o salário cobrado
-                  por rodada em cada faixa.
+                  Personalize os intervalos contínuos de OVR ({MIN_PES_OVERALL}–
+                  {MAX_PES_OVERALL}) sem buracos nem sobreposição e o salário
+                  cobrado por rodada em cada faixa.
                 </p>
               </div>
 
@@ -334,7 +216,9 @@ export function SalariesSection({
               <TableHeader>
                 <TableRow className="hover:bg-transparent">
                   <TableHead className="px-3 w-32">Nível</TableHead>
-                  <TableHead className="px-3">Faixa de OVR (Mín – Máx)</TableHead>
+                  <TableHead className="px-3">
+                    Faixa de OVR (Mín – Máx)
+                  </TableHead>
                   <TableHead className="px-3 w-64">
                     Salário por Rodada
                   </TableHead>
@@ -345,8 +229,10 @@ export function SalariesSection({
               </TableHeader>
               <TableBody>
                 {tiers.map((tier, index) => {
-                  const rating = getRating(tier.minOverall);
-                  const ratingStyle = RATING_BADGE_STYLES[rating];
+                  const badgeStyle = resolveOvrTierBadge(
+                    tier.minOverall,
+                    tier.maxOverall,
+                  );
                   const isInvalid = validation.invalidOvrTierIds.has(tier.id);
                   const isOverlapping = validation.overlappingOvrTierIds.has(
                     tier.id,
@@ -367,16 +253,16 @@ export function SalariesSection({
                             aria-hidden="true"
                             className={cn(
                               "size-2 rounded-full shrink-0",
-                              hasIssue ? "bg-destructive" : ratingStyle.dot,
+                              hasIssue ? "bg-destructive" : badgeStyle.dot,
                             )}
                           />
                           <span
                             className={cn(
                               "font-heading text-xs font-bold uppercase tracking-wider",
-                              hasIssue ? "text-destructive" : ratingStyle.text,
+                              hasIssue ? "text-destructive" : badgeStyle.text,
                             )}
                           >
-                            {ratingStyle.label}
+                            {badgeStyle.label}
                           </span>
                         </div>
                       </TableCell>
@@ -388,6 +274,11 @@ export function SalariesSection({
                             ariaLabel={`OVR mínimo da faixa ${index + 1}`}
                             value={tier.minOverall}
                             invalid={hasIssue}
+                            describedBy={
+                              hasIssue
+                                ? `step3-ovr-error-${tier.id}`
+                                : undefined
+                            }
                             onChange={(minOverall) =>
                               onUpdateOvrTier(tier.id, { minOverall })
                             }
@@ -403,17 +294,30 @@ export function SalariesSection({
                             ariaLabel={`OVR máximo da faixa ${index + 1}`}
                             value={tier.maxOverall}
                             invalid={hasIssue}
+                            describedBy={
+                              hasIssue
+                                ? `step3-ovr-error-${tier.id}`
+                                : undefined
+                            }
                             onChange={(maxOverall) =>
                               onUpdateOvrTier(tier.id, { maxOverall })
                             }
                           />
                           {isInvalid && (
-                            <span className="font-mono text-[10px] font-bold uppercase text-destructive">
+                            <span
+                              id={`step3-ovr-error-${tier.id}`}
+                              role="alert"
+                              className="font-mono text-[10px] font-bold uppercase text-destructive"
+                            >
                               Intervalo inválido
                             </span>
                           )}
                           {!isInvalid && isOverlapping && (
-                            <span className="font-mono text-[10px] font-bold uppercase text-destructive">
+                            <span
+                              id={`step3-ovr-error-${tier.id}`}
+                              role="alert"
+                              className="font-mono text-[10px] font-bold uppercase text-destructive"
+                            >
                               Sobreposta
                             </span>
                           )}
@@ -481,51 +385,58 @@ export function SalariesSection({
               </div>
             ) : (
               validation.ovrCoverageGaps.length > 0 &&
-              validation.invalidOvrTierIds.size === 0 && (
-                <div className="flex items-start gap-2.5 rounded-md border border-quaternary/35 bg-quaternary/5 px-3.5 py-2.5 text-xs">
+              validation.invalidOvrTierIds.size === 0 &&
+              validation.overlappingOvrTierIds.size === 0 && (
+                <div
+                  role="alert"
+                  className="flex items-start gap-2.5 rounded-md border border-destructive/45 bg-destructive/10 px-3.5 py-2.5 text-xs"
+                >
                   <AlertTriangle
-                    className="size-4 text-quaternary shrink-0 mt-0.5"
+                    className="size-4 text-destructive shrink-0 mt-0.5"
                     aria-hidden="true"
                   />
-                  <span className="text-muted-foreground">
-                    <strong className="text-quaternary font-heading uppercase tracking-wider text-[11px]">
-                      Lacunas fora do pool atual:
+                  <span className="text-foreground/90">
+                    <strong className="text-destructive font-heading uppercase tracking-wider text-[11px]">
+                      Bloqueante — cobertura incompleta ({MIN_PES_OVERALL}–
+                      {MAX_PES_OVERALL}):
                     </strong>{" "}
-                    {validation.ovrCoverageGaps
-                      .map((gap) => formatOvrRange(gap.min, gap.max))
-                      .join(", ")}
-                    . Todos os atletas do Passo 01 estão cobertos, mas novos
-                    atletas nessas faixas teriam salário zerado.
+                    faltam faixas para{" "}
+                    <strong className="text-foreground">
+                      {validation.ovrCoverageGaps
+                        .map((gap) => formatOvrRange(gap.min, gap.max))
+                        .join(", ")}
+                    </strong>
+                    . Toda a escala OVR 1–99 deve estar coberta sem buracos.
                   </span>
                 </div>
               )
             )}
           </div>
 
-          {/* Cobrança */}
+          {/* Cobrança padronizada exclusivamente por rodada fechada da divisão (`FIN-SAL-01`, `A08-05`) */}
           <div className="pt-4 border-t border-border/40">
-            <SelectableOptionGroup
-              id="step3-salary-billing-label"
-              label="Cobrança dos Salários"
-              labelIcon={<CalendarClock className="w-3.5 h-3.5" />}
-              gridClassName="grid-cols-1 md:grid-cols-2 gap-3"
-            >
-              {BILLING_CYCLE_OPTIONS.map((option) => (
-                <SelectableOptionCard
-                  key={option.value}
-                  compact
-                  selected={config.salaryBillingCycle === option.value}
-                  onSelect={() =>
-                    onUpdateConfig({ salaryBillingCycle: option.value })
-                  }
-                  title={option.title}
-                  description={option.description}
-                />
-              ))}
-            </SelectableOptionGroup>
+            <div className="flex items-start gap-3 rounded-lg border border-primary/25 bg-primary/5 px-4 py-3">
+              <CalendarClock
+                className="size-4 text-primary shrink-0 mt-0.5"
+                aria-hidden="true"
+              />
+              <div className="space-y-1">
+                <p className="font-heading text-xs font-bold uppercase tracking-wider text-foreground">
+                  Cobrança Automática a Cada Rodada Fechada da Divisão
+                </p>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  A folha salarial incide automaticamente após cada rodada
+                  encerrada da liga/divisão do clube (nunca em rodadas de copa),
+                  sincronizada com receita fixa e multa de saldo negativo. O
+                  contrato de cada atleta permanece estável durante a temporada
+                  e é renovado pelo novo OVR na virada de temporada (ou em nova
+                  contratação no mercado).
+                </p>
+              </div>
+            </div>
           </div>
 
-          {/* Empréstimo: quem paga o salário (condicional a Operação & Mercado) */}
+          {/* Empréstimo: quem paga o salário (condicional a Operação & Mercado aberto + empréstimos ativos) */}
           {loansEnabled && (
             <div className="pt-4 border-t border-border/40 flex flex-col gap-3 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-1 duration-150">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -562,15 +473,15 @@ export function SalariesSection({
             </div>
           )}
 
-          {/* Teto salarial */}
+          {/* Teto salarial global opcional (`FIN-CAP-01`) */}
           <div
             id="step3-salary-cap"
             className="pt-4 border-t border-border/40 flex flex-col gap-4 scroll-mt-4"
           >
             <ToggleSettingRow
               id="step3-salary-cap-toggle"
-              title="Teto Salarial"
-              description="Estabelece um limite máximo para a folha salarial por rodada de cada clube e define a sanção ao ultrapassar."
+              title="Teto Salarial da Federação"
+              description="Limite global opcional para a folha salarial por rodada de cada clube (desativado por padrão) e sanção aplicável ao ultrapassar."
               icon={<Gauge className="size-5" />}
               checked={config.salaryCapEnabled}
               onCheckedChange={(salaryCapEnabled) =>
@@ -585,7 +496,7 @@ export function SalariesSection({
                     htmlFor="step3-salary-cap-amount"
                     className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
                   >
-                    Valor do Teto Salarial (por rodada)
+                    Valor do Teto Salarial da Federação (por rodada)
                   </Label>
                   <CurrencyAmountInput
                     id="step3-salary-cap-amount"
@@ -640,7 +551,7 @@ export function SalariesSection({
                       htmlFor="step3-salary-cap-fine"
                       className="text-[10px] font-bold text-destructive uppercase tracking-widest"
                     >
-                      Valor da Multa
+                      Valor da Multa por Rodada
                     </Label>
                     <CurrencyAmountInput
                       id="step3-salary-cap-fine"
@@ -668,8 +579,8 @@ export function SalariesSection({
                       </p>
                     ) : (
                       <p className="text-[11px] text-muted-foreground">
-                        Multa debitada automaticamente do caixa do clube que
-                        exceder o teto.
+                        Multa compulsória debitada na cobrança da rodada
+                        enquanto o clube exceder o teto.
                       </p>
                     )}
                   </div>
@@ -681,7 +592,7 @@ export function SalariesSection({
                       htmlFor="step3-salary-cap-points"
                       className="text-[10px] font-bold text-tertiary uppercase tracking-widest"
                     >
-                      Pontos Descontados
+                      Pontos Descontados (1× por temporada)
                     </Label>
                     <NumberStepper
                       id="step3-salary-cap-points"
@@ -690,13 +601,14 @@ export function SalariesSection({
                       onChange={(salaryCapPointsDeduction) =>
                         onUpdateConfig({ salaryCapPointsDeduction })
                       }
-                      min={1}
-                      max={30}
+                      min={MIN_SALARY_CAP_POINTS_DEDUCTION}
+                      max={MAX_SALARY_CAP_POINTS_DEDUCTION}
                       suffix="pts"
                       tone="tertiary"
                     />
                     <p className="text-[11px] text-muted-foreground">
-                      Pontos subtraídos na tabela da liga do clube infrator.
+                      Pontos subtraídos uma única vez por temporada após o prazo
+                      de enquadramento / fechamento de janela.
                     </p>
                   </div>
                 )}

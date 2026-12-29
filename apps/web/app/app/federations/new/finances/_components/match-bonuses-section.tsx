@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Flame,
   Handshake,
+  Info,
   Layers,
   Shield,
   Target,
@@ -56,6 +57,7 @@ export function MatchBonusesSection({
   onCopyGlobalToCompetition,
 }: MatchBonusesSectionProps) {
   const activeSymbol = config.currencySymbol.trim() || "€";
+  const hasCups = cups.length > 0;
 
   const activeCount = [
     config.winBonusEnabled,
@@ -69,6 +71,12 @@ export function MatchBonusesSection({
     activeCount > 0 &&
     !config.matchBonusAppliesTo.leagues &&
     !config.matchBonusAppliesTo.cups;
+
+  const isCupsOnlyWithoutCups =
+    activeCount > 0 &&
+    !config.matchBonusAppliesTo.leagues &&
+    config.matchBonusAppliesTo.cups &&
+    !hasCups;
 
   const toggleScope = (key: "leagues" | "cups") => {
     onUpdateConfig({
@@ -126,8 +134,22 @@ export function MatchBonusesSection({
                   prefixSign="+"
                   tone="primary"
                   invalid={config.winBonusAmount <= 0}
+                  describedBy={
+                    config.winBonusAmount <= 0
+                      ? "step3-bonus-win-error"
+                      : undefined
+                  }
                   compact
                 />
+                {config.winBonusAmount <= 0 && (
+                  <p
+                    id="step3-bonus-win-error"
+                    role="alert"
+                    className="text-[11px] font-medium text-destructive"
+                  >
+                    Informe um valor maior que zero ou desative o bônus.
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -165,8 +187,22 @@ export function MatchBonusesSection({
                   prefixSign="+"
                   tone="secondary"
                   invalid={config.drawBonusAmount <= 0}
+                  describedBy={
+                    config.drawBonusAmount <= 0
+                      ? "step3-bonus-draw-error"
+                      : undefined
+                  }
                   compact
                 />
+                {config.drawBonusAmount <= 0 && (
+                  <p
+                    id="step3-bonus-draw-error"
+                    role="alert"
+                    className="text-[11px] font-medium text-destructive"
+                  >
+                    Informe um valor maior que zero ou desative o bônus.
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -205,8 +241,22 @@ export function MatchBonusesSection({
                   suffix="/gol"
                   tone="primary"
                   invalid={config.goalScoredBonusAmount <= 0}
+                  describedBy={
+                    config.goalScoredBonusAmount <= 0
+                      ? "step3-bonus-goal-error"
+                      : undefined
+                  }
                   compact
                 />
+                {config.goalScoredBonusAmount <= 0 && (
+                  <p
+                    id="step3-bonus-goal-error"
+                    role="alert"
+                    className="text-[11px] font-medium text-destructive"
+                  >
+                    Informe um valor maior que zero ou desative o bônus.
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -244,8 +294,22 @@ export function MatchBonusesSection({
                   prefixSign="+"
                   tone="secondary"
                   invalid={config.cleanSheetBonusAmount <= 0}
+                  describedBy={
+                    config.cleanSheetBonusAmount <= 0
+                      ? "step3-bonus-cleansheet-error"
+                      : undefined
+                  }
                   compact
                 />
+                {config.cleanSheetBonusAmount <= 0 && (
+                  <p
+                    id="step3-bonus-cleansheet-error"
+                    role="alert"
+                    className="text-[11px] font-medium text-destructive"
+                  >
+                    Informe um valor maior que zero ou desative o bônus.
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -256,7 +320,7 @@ export function MatchBonusesSection({
           <ToggleSettingRow
             id="step3-penalty-loss-toggle"
             title="Penalidade por Derrota"
-            description="Debita automaticamente uma penalidade financeira do clube derrotado."
+            description="Debita automaticamente uma penalidade financeira compulsória do clube derrotado."
             icon={<TrendingDown className="size-5" />}
             accent="secondary"
             checked={config.lossPenaltyEnabled}
@@ -283,12 +347,42 @@ export function MatchBonusesSection({
                   prefixSign="-"
                   tone="destructive"
                   invalid={config.lossPenaltyAmount <= 0}
+                  describedBy={
+                    config.lossPenaltyAmount <= 0
+                      ? "step3-penalty-loss-error"
+                      : undefined
+                  }
                   compact
                 />
+                {config.lossPenaltyAmount <= 0 && (
+                  <p
+                    id="step3-penalty-loss-error"
+                    role="alert"
+                    className="text-[11px] font-medium text-destructive"
+                  >
+                    Informe um valor maior que zero ou desative a penalidade.
+                  </p>
+                )}
               </div>
             </div>
           )}
         </div>
+      </div>
+
+      {/* Nota informativa MAT-WO-01 (A08-09) */}
+      <div className="flex items-start gap-2.5 rounded-lg border border-border/60 bg-card/40 px-3.5 py-2.5 text-xs text-muted-foreground">
+        <Info
+          className="size-4 text-secondary shrink-0 mt-0.5"
+          aria-hidden="true"
+        />
+        <p className="leading-relaxed">
+          <strong className="text-foreground">Regra em W.O. unilateral:</strong>{" "}
+          o clube vencedor recebe apenas o{" "}
+          <strong className="text-foreground">bônus por vitória</strong> (sem
+          bônus por gol marcado nem clean sheet) e o clube infrator paga apenas
+          a <strong className="text-foreground">multa de W.O.</strong> do
+          Passo 04 (sem acumular penalidade por derrota).
+        </p>
       </div>
 
       {/* Valem em (multi: Ligas · Copas) */}
@@ -325,7 +419,7 @@ export function MatchBonusesSection({
               "relative flex items-start gap-3 rounded-lg border p-3.5 text-left transition-all motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               config.matchBonusAppliesTo.leagues
                 ? "border-primary bg-primary/5 ring-1 ring-primary/35"
-                : isScopeMissing
+                : isScopeMissing || isCupsOnlyWithoutCups
                   ? "border-destructive/50 bg-destructive/5"
                   : "border-border/50 bg-card/30 hover:bg-muted/20 hover:border-border",
             )}
@@ -346,7 +440,8 @@ export function MatchBonusesSection({
                 Ligas
               </span>
               <span className="block text-[11px] text-muted-foreground mt-0.5 leading-snug">
-                Aplica nas rodadas de pontos corridos e playoffs das divisões.
+                Aplica nas rodadas de pontos corridos e mata-mata final das
+                divisões.
               </span>
             </span>
             {config.matchBonusAppliesTo.leagues && (
@@ -364,10 +459,13 @@ export function MatchBonusesSection({
             className={cn(
               "relative flex items-start gap-3 rounded-lg border p-3.5 text-left transition-all motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
               config.matchBonusAppliesTo.cups
-                ? "border-secondary bg-secondary/5 ring-1 ring-secondary/35"
+                ? isCupsOnlyWithoutCups
+                  ? "border-destructive/60 bg-destructive/5 ring-1 ring-destructive/35"
+                  : "border-secondary bg-secondary/5 ring-1 ring-secondary/35"
                 : isScopeMissing
                   ? "border-destructive/50 bg-destructive/5"
                   : "border-border/50 bg-card/30 hover:bg-muted/20 hover:border-border",
+              !hasCups && !config.matchBonusAppliesTo.cups && "opacity-75",
             )}
           >
             <span
@@ -386,7 +484,9 @@ export function MatchBonusesSection({
                 Copas
               </span>
               <span className="block text-[11px] text-muted-foreground mt-0.5 leading-snug">
-                Aplica nas partidas de fase de grupos e mata-mata das copas.
+                {hasCups
+                  ? "Aplica nas partidas de fase de grupos, fase de liga e mata-mata das copas."
+                  : "Nenhuma copa criada no Passo 02 — passará a valer se adicionar copas."}
               </span>
             </span>
             {config.matchBonusAppliesTo.cups && (
@@ -407,6 +507,19 @@ export function MatchBonusesSection({
             <span>
               Selecione ao menos <strong>Ligas</strong> ou{" "}
               <strong>Copas</strong> enquanto houver bônus global ativado.
+            </span>
+          </div>
+        )}
+
+        {isCupsOnlyWithoutCups && (
+          <div
+            role="alert"
+            className="flex items-center gap-2 rounded-md border border-destructive/40 bg-destructive/10 px-3 py-2 text-xs text-destructive"
+          >
+            <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
+            <span>
+              Não há nenhuma copa configurada no Passo 02. Marque{" "}
+              <strong>Ligas</strong> ou desative os bônus por partida.
             </span>
           </div>
         )}

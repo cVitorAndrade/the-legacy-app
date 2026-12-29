@@ -20,7 +20,10 @@ import {
   CardHeader,
 } from "@repo/ui/components/ui/card";
 import { cn } from "@repo/ui/lib/utils";
-import { ValidationAlertCard } from "../../../../../../components/validation-alert-card";
+import {
+  ValidationAlertCard,
+  type ValidationAlertAction,
+} from "../../../../../../components/validation-alert-card";
 import { WIZARD_ROUTES } from "../../_shared/wizard-steps";
 import {
   BUDGET_MODE_LABELS,
@@ -37,10 +40,14 @@ import type {
 interface FinancesSummarySidebarProps {
   config: FinancesConfig;
   loansEnabled: boolean;
+  isLoadingSnapshot?: boolean;
+  snapshotLoadError?: string | null;
+  isCatalogBusy?: boolean;
   validation: FinancesValidationSummary;
   draftSaved: boolean;
   submitError: string | null;
   onJumpToSection: (sectionId: FinanceSectionId) => void;
+  onClampDivisionPositionPrizes: (divisionId: string) => void;
   onSave: () => void;
 }
 
@@ -54,14 +61,23 @@ const SEVERITY_PRIORITY: Record<FinanceChecklistItem["severity"], number> = {
 export function FinancesSummarySidebar({
   config,
   loansEnabled,
+  isLoadingSnapshot = false,
+  snapshotLoadError = null,
+  isCatalogBusy = false,
   validation,
   draftSaved,
   submitError,
   onJumpToSection,
+  onClampDivisionPositionPrizes,
   onSave,
 }: FinancesSummarySidebarProps) {
   const symbol = config.currencySymbol.trim() || "€";
   const { budgetMetrics, projection } = validation;
+
+  const hasCatalogError = Boolean(snapshotLoadError);
+  const isCatalogLoading =
+    !hasCatalogError && (isLoadingSnapshot || isCatalogBusy);
+  const isBlockedByCatalog = hasCatalogError || isCatalogLoading;
 
   const minCoverage = projection.minPayrollCoverageRounds;
   const maxCoverage = projection.maxPayrollCoverageRounds;
@@ -85,9 +101,10 @@ export function FinancesSummarySidebar({
         ? Math.min(100, Math.round((worstCoverage / coverageTargetRounds) * 100))
         : 100;
 
-  const payrollKpiLabel =
-    minCoverage === null
-      ? "Off"
+  const payrollKpiLabel = !config.salariesEnabled
+    ? "Off"
+    : minCoverage === null
+      ? "Zerada"
       : hasHeterogeneousCoverage
         ? `~${minCoverage}–${maxCoverage} rod.`
         : `~${minCoverage} rod.`;
@@ -104,8 +121,9 @@ export function FinancesSummarySidebar({
     (a, b) => SEVERITY_PRIORITY[a.severity] - SEVERITY_PRIORITY[b.severity],
   );
 
-  const prizesRatioPct = Math.round(projection.prizesToCirculationRatio * 100);
-  const isPrizesHigh = projection.prizesToCirculationRatio >= 0.5;
+  const prizesRatioPct = projection.prizesToCirculationPercent;
+  const isPrizesHigh = projection.isHighPrizesToBudget;
+  const canProceed = validation.isValid && !isBlockedByCatalog;
 
   return (
     <aside
@@ -120,24 +138,37 @@ export function FinancesSummarySidebar({
                 Painel Financeiro
               </h2>
               <p className="mt-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground tabular-nums">
-                {validation.isValid
-                  ? validation.warningCount > 0
-                    ? `${validation.warningCount} ${validation.warningCount === 1 ? "aviso" : "avisos"}`
-                    : "Economia equilibrada"
-                  : `${validation.errorCount} ${validation.errorCount === 1 ? "bloqueante" : "bloqueantes"}`}
+                {hasCatalogError
+                  ? "Catálogo OPT indisponível"
+                  : isCatalogLoading
+                    ? "Carregando catálogo OPT..."
+                    : validation.isValid
+                      ? validation.warningCount > 0
+                        ? `${validation.warningCount} ${validation.warningCount === 1 ? "aviso" : "avisos"}`
+                        : "Economia equilibrada"
+                      : `${validation.errorCount} ${validation.errorCount === 1 ? "bloqueante" : "bloqueantes"}`}
               </p>
             </div>
-            <ShieldCheck
-              aria-hidden="true"
-              className={cn(
-                "w-6 h-6 transition-colors shrink-0",
-                validation.isValid
-                  ? validation.warningCount > 0
-                    ? "text-quaternary"
-                    : "text-primary"
-                  : "text-destructive",
-              )}
-            />
+            {hasCatalogError ? (
+              <AlertTriangle
+                aria-hidden="true"
+                className="w-6 h-6 transition-colors shrink-0 text-destructive"
+              />
+            ) : (
+              <ShieldCheck
+                aria-hidden="true"
+                className={cn(
+                  "w-6 h-6 transition-colors shrink-0",
+                  isCatalogLoading
+                    ? "text-muted-foreground"
+                    : validation.isValid
+                      ? validation.warningCount > 0
+                        ? "text-quaternary"
+                        : "text-primary"
+                      : "text-destructive",
+                )}
+              />
+            )}
           </div>
 
           {/* 3 KPIs principais */}
@@ -148,23 +179,29 @@ export function FinancesSummarySidebar({
                 Circulação
               </div>
               <div
-                title={formatCurrencyAmount(
-                  budgetMetrics.totalInjected,
-                  symbol,
+                title={
+                  isBlockedByCatalog
+                    ? undefined
+                    : formatCurrencyAmount(budgetMetrics.totalInjected, symbol)
+                }
+                className={cn(
+                  "text-sm font-heading font-black truncate max-w-full",
+                  isBlockedByCatalog ? "text-muted-foreground" : "text-primary",
                 )}
-                className="text-sm font-heading font-black text-primary truncate max-w-full"
               >
-                {formatCompactCurrencyAmount(
-                  budgetMetrics.totalInjected,
-                  symbol,
-                )}
+                {isBlockedByCatalog
+                  ? "—"
+                  : formatCompactCurrencyAmount(
+                      budgetMetrics.totalInjected,
+                      symbol,
+                    )}
               </div>
             </div>
 
             <div
               className={cn(
                 "px-2 py-2 flex flex-col items-center justify-center border-b-2 transition-colors",
-                !config.salariesEnabled
+                isBlockedByCatalog || !config.salariesEnabled
                   ? "border-border bg-background/50"
                   : coversFullSeason
                     ? "border-primary bg-primary/5"
@@ -178,32 +215,38 @@ export function FinancesSummarySidebar({
               <div
                 className={cn(
                   "text-sm font-heading font-black truncate max-w-full inline-flex items-center gap-1",
-                  !config.salariesEnabled
+                  isBlockedByCatalog || !config.salariesEnabled
                     ? "text-muted-foreground"
                     : coversFullSeason
                       ? "text-primary"
                       : "text-quaternary",
                 )}
               >
-                {config.salariesEnabled && !coversFullSeason && (
-                  <AlertTriangle
-                    className="w-3.5 h-3.5 shrink-0"
-                    aria-hidden="true"
-                  />
-                )}
-                <span>{payrollKpiLabel}</span>
-                {config.salariesEnabled && !coversFullSeason && (
-                  <span className="sr-only">Abaixo da meta da temporada</span>
-                )}
+                {!isBlockedByCatalog &&
+                  config.salariesEnabled &&
+                  !coversFullSeason && (
+                    <AlertTriangle
+                      className="w-3.5 h-3.5 shrink-0"
+                      aria-hidden="true"
+                    />
+                  )}
+                <span>{isBlockedByCatalog ? "—" : payrollKpiLabel}</span>
+                {!isBlockedByCatalog &&
+                  config.salariesEnabled &&
+                  !coversFullSeason && (
+                    <span className="sr-only">Abaixo da meta da temporada</span>
+                  )}
               </div>
             </div>
 
             <div
               className={cn(
                 "px-2 py-2 flex flex-col items-center justify-center border-b-2 transition-colors",
-                isPrizesHigh
-                  ? "border-quaternary bg-quaternary/5"
-                  : "border-secondary/60 bg-background/50",
+                isBlockedByCatalog
+                  ? "border-border bg-background/50"
+                  : isPrizesHigh
+                    ? "border-quaternary bg-quaternary/5"
+                    : "border-secondary/60 bg-background/50",
               )}
             >
               <div className="text-[9px] font-heading font-semibold uppercase tracking-widest text-muted-foreground flex items-center gap-1 mb-0.5">
@@ -211,19 +254,29 @@ export function FinancesSummarySidebar({
                 Prêmios
               </div>
               <div
-                title={formatCurrencyAmount(
-                  projection.totalSeasonPrizesPool,
-                  symbol,
-                )}
+                title={
+                  isBlockedByCatalog
+                    ? undefined
+                    : formatCurrencyAmount(
+                        projection.totalSeasonPrizesPool,
+                        symbol,
+                      )
+                }
                 className={cn(
                   "text-sm font-heading font-black truncate max-w-full",
-                  isPrizesHigh ? "text-quaternary" : "text-secondary",
+                  isBlockedByCatalog
+                    ? "text-muted-foreground"
+                    : isPrizesHigh
+                      ? "text-quaternary"
+                      : "text-secondary",
                 )}
               >
-                {formatCompactCurrencyAmount(
-                  projection.totalSeasonPrizesPool,
-                  symbol,
-                )}
+                {isBlockedByCatalog
+                  ? "—"
+                  : formatCompactCurrencyAmount(
+                      projection.totalSeasonPrizesPool,
+                      symbol,
+                    )}
               </div>
             </div>
           </div>
@@ -235,8 +288,10 @@ export function FinancesSummarySidebar({
           aria-label="Resumo financeiro e alertas de validação"
           className="flex-1 overflow-y-auto p-4 space-y-6 scrollbar-thin focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
-          {/* Total em circulação + Cobertura da folha */}
-          <section className="space-y-3" aria-label="Cobertura da folha">
+          {!isBlockedByCatalog && (
+            <>
+              {/* Total em circulação + Cobertura da folha */}
+              <section className="space-y-3" aria-label="Cobertura da folha">
             <h3 className="font-heading font-semibold text-xs uppercase tracking-widest flex items-center gap-2 text-muted-foreground">
               <span
                 aria-hidden="true"
@@ -354,7 +409,11 @@ export function FinancesSummarySidebar({
               <div className="flex items-center justify-between gap-2">
                 <span className="text-muted-foreground">Orçamento inicial</span>
                 <span className="font-heading font-bold text-foreground">
-                  + {formatCompactCurrencyAmount(budgetMetrics.averagePerClub, symbol)}
+                  +{" "}
+                  {formatCompactCurrencyAmount(
+                    budgetMetrics.averagePerClub,
+                    symbol,
+                  )}
                 </span>
               </div>
 
@@ -398,7 +457,7 @@ export function FinancesSummarySidebar({
 
               <div className="pl-3 border-l border-border/60 space-y-1 text-[10px] font-mono text-muted-foreground">
                 <div className="flex items-center justify-between gap-2">
-                  <span>Partidas (média liga)</span>
+                  <span>Partidas (jogos efetivos)</span>
                   <span>
                     {formatCompactCurrencyAmount(
                       projection.expectedMatchBonusesPerSeason,
@@ -457,6 +516,8 @@ export function FinancesSummarySidebar({
               </p>
             </div>
           </section>
+            </>
+          )}
 
           {/* Resumo compacto das regras */}
           <section className="space-y-2.5" aria-label="Resumo das regras ativas">
@@ -490,16 +551,18 @@ export function FinancesSummarySidebar({
               <div className="flex items-center justify-between gap-2 px-3 py-2">
                 <dt className="text-muted-foreground">Salários</dt>
                 <dd className="font-heading font-bold text-foreground">
-                  {!config.salariesEnabled
-                    ? "Desligado"
-                    : config.salaryBillingCycle === "per_closed_round"
-                      ? "Por rodada"
-                      : "Parcela única"}
+                  {!config.salariesEnabled ? "Desligado" : "Por rodada"}
                   {config.salariesEnabled && loansEnabled
                     ? config.loanSalaryPayer === "receiving_club"
                       ? " • Emp: Recebe"
                       : " • Emp: Origem"
                     : ""}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-2 px-3 py-2">
+                <dt className="text-muted-foreground">Tabela OVR</dt>
+                <dd className="font-heading font-bold text-foreground">
+                  {config.ovrReferenceValueEnabled ? "Ativa (1–99)" : "Livre (OFF)"}
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-2 px-3 py-2">
@@ -516,10 +579,7 @@ export function FinancesSummarySidebar({
                   {config.balanceVisibility === "public"
                     ? "Público"
                     : "Privado"}{" "}
-                  •{" "}
-                  {config.unassignedClubBehavior === "frozen_economy"
-                    ? "Congela s/ membro"
-                    : "Normal"}
+                  • Congela s/ técnico
                 </dd>
               </div>
             </dl>
@@ -533,61 +593,92 @@ export function FinancesSummarySidebar({
                   aria-hidden="true"
                   className={cn(
                     "w-2 h-2 rounded-full shadow-sm",
-                    validation.errorCount > 0
+                    hasCatalogError
                       ? "bg-destructive"
-                      : validation.warningCount > 0
-                        ? "bg-quaternary"
-                        : "bg-primary",
+                      : isCatalogLoading
+                        ? "bg-muted-foreground"
+                        : validation.errorCount > 0
+                          ? "bg-destructive"
+                          : validation.warningCount > 0
+                            ? "bg-quaternary"
+                            : "bg-primary",
                   )}
                 />
                 Bloqueantes &amp; Avisos
               </h3>
 
-              <div className="flex items-center gap-1.5 font-mono text-[9px] font-bold uppercase tabular-nums">
-                {validation.errorCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-sm bg-destructive/15 text-destructive">
-                    {validation.errorCount} bloq.
-                  </span>
-                )}
-                {validation.warningCount > 0 && (
-                  <span className="px-1.5 py-0.5 rounded-sm bg-quaternary/15 text-quaternary">
-                    {validation.warningCount}{" "}
-                    {validation.warningCount === 1 ? "aviso" : "avisos"}
-                  </span>
-                )}
-              </div>
+              {!isBlockedByCatalog && (
+                <div className="flex items-center gap-1.5 font-mono text-[9px] font-bold uppercase tabular-nums">
+                  {validation.errorCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-sm bg-destructive/15 text-destructive">
+                      {validation.errorCount} bloq.
+                    </span>
+                  )}
+                  {validation.warningCount > 0 && (
+                    <span className="px-1.5 py-0.5 rounded-sm bg-quaternary/15 text-quaternary">
+                      {validation.warningCount}{" "}
+                      {validation.warningCount === 1 ? "aviso" : "avisos"}
+                    </span>
+                  )}
+                </div>
+              )}
 
               <span aria-live="polite" className="sr-only">
-                {validation.errorCount === 0
-                  ? `Configuração válida com ${validation.warningCount} aviso(s).`
-                  : `${validation.errorCount} pendência(s) bloqueante(s) e ${validation.warningCount} aviso(s).`}
+                {hasCatalogError
+                  ? "Catálogo OPT indisponível. Validação pausada."
+                  : isCatalogLoading
+                    ? "Carregando catálogo OPT."
+                    : validation.errorCount === 0
+                      ? `Configuração válida com ${validation.warningCount} aviso(s).`
+                      : `${validation.errorCount} pendência(s) bloqueante(s) e ${validation.warningCount} aviso(s).`}
               </span>
             </div>
 
             <div className="space-y-3">
-              {sortedItems.map((item) => {
-                const targetSection = item.targetSection;
-                const actionLabel = item.actionLabel;
-                return (
-                  <ValidationAlertCard
-                    key={item.id}
-                    severity={item.severity}
-                    title={item.title}
-                    description={item.description}
-                    actions={
-                      targetSection && actionLabel
-                        ? [
-                            {
-                              key: `${item.id}-jump`,
-                              label: actionLabel,
-                              onClick: () => onJumpToSection(targetSection),
-                            },
-                          ]
-                        : undefined
-                    }
-                  />
-                );
-              })}
+              {hasCatalogError ? (
+                <ValidationAlertCard
+                  severity="error"
+                  title="Catálogo OPT Indisponível"
+                  description="Não foi possível carregar os clubes e atletas do Option File. Seu rascunho financeiro salvo permanece preservado — tente recarregar o catálogo acima."
+                />
+              ) : isCatalogLoading ? (
+                <ValidationAlertCard
+                  severity="info"
+                  title="Carregando Catálogo OPT"
+                  description="Aguardando clubes, divisões e atletas do Option File para hidratar e validar as regras financeiras."
+                />
+              ) : (
+                sortedItems.map((item) => {
+                  const actions: ValidationAlertAction[] = [];
+                  if (item.quickFix?.type === "clamp_position_prizes") {
+                    const fix = item.quickFix;
+                    actions.push({
+                      key: `${item.id}-quickfix`,
+                      label: fix.label,
+                      onClick: () =>
+                        onClampDivisionPositionPrizes(fix.divisionId),
+                    });
+                  }
+                  if (item.targetSection && item.actionLabel) {
+                    const targetSection = item.targetSection;
+                    actions.push({
+                      key: `${item.id}-jump`,
+                      label: item.actionLabel,
+                      onClick: () => onJumpToSection(targetSection),
+                    });
+                  }
+
+                  return (
+                    <ValidationAlertCard
+                      key={item.id}
+                      severity={item.severity}
+                      title={item.title}
+                      description={item.description}
+                      actions={actions.length > 0 ? actions : undefined}
+                    />
+                  );
+                })
+              )}
             </div>
           </section>
         </CardContent>
@@ -596,16 +687,16 @@ export function FinancesSummarySidebar({
           <CardFooter className="p-5 flex-col gap-3 bg-transparent z-10 border-none">
             <Button
               type="button"
-              disabled={!validation.isValid}
+              disabled={!canProceed}
               onClick={onSave}
               className={cn(
                 "w-full h-12 font-heading font-bold text-sm uppercase tracking-widest flex items-center justify-center gap-2 transition-all motion-reduce:transition-none duration-300",
-                validation.isValid
+                canProceed
                   ? "bg-primary text-primary-foreground hover:bg-primary/90 shadow-[0_0_15px_color-mix(in_srgb,var(--primary)_45%,transparent)] cursor-pointer"
                   : "bg-muted text-muted-foreground opacity-60 cursor-not-allowed",
               )}
             >
-              {validation.isValid ? (
+              {canProceed ? (
                 <>
                   Avançar para Operação
                   <ArrowRight className="w-4 h-4" aria-hidden="true" />
@@ -613,8 +704,11 @@ export function FinancesSummarySidebar({
               ) : (
                 <>
                   <Lock className="w-4 h-4" aria-hidden="true" />
-                  Corrija {validation.errorCount}{" "}
-                  {validation.errorCount === 1 ? "Bloqueante" : "Bloqueantes"}
+                  {hasCatalogError
+                    ? "Catálogo OPT Indisponível"
+                    : isCatalogLoading
+                      ? "Aguardando Catálogo OPT"
+                      : `Corrija ${validation.errorCount} ${validation.errorCount === 1 ? "Bloqueante" : "Bloqueantes"}`}
                 </>
               )}
             </Button>
@@ -635,20 +729,26 @@ export function FinancesSummarySidebar({
               aria-live="polite"
               className={cn(
                 "text-center font-sans font-bold text-[10px] uppercase tracking-widest",
-                submitError
+                submitError || hasCatalogError
                   ? "text-destructive"
-                  : draftSaved
-                    ? "text-primary"
-                    : "text-muted-foreground",
+                  : isCatalogLoading
+                    ? "text-muted-foreground"
+                    : draftSaved
+                      ? "text-primary"
+                      : "text-muted-foreground",
               )}
             >
               {submitError
                 ? submitError
-                : draftSaved
-                  ? "Rascunho financeiro salvo • Próximo: Operação & Mercado"
-                  : validation.isValid
-                    ? "Passo 03 validado • Próximo: Operação & Mercado"
-                    : "Resolva os itens bloqueantes para liberar"}
+                : hasCatalogError
+                  ? "Resolva o carregamento do catálogo OPT para continuar"
+                  : isCatalogLoading
+                    ? "Sincronizando catálogo OPT • Auto-save aguardando"
+                    : draftSaved
+                      ? "Rascunho financeiro salvo • Próximo: Operação & Mercado"
+                      : validation.isValid
+                        ? "Passo 03 validado • Auto-save ativo"
+                        : "Resolva os itens bloqueantes para liberar"}
             </p>
           </CardFooter>
         </div>

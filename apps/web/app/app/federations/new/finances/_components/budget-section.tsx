@@ -1,6 +1,7 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { CURRENCY_SYMBOL_MAX_LENGTH } from "@repo/contracts";
 import {
   ArrowDownRight,
   ArrowUpDown,
@@ -11,6 +12,7 @@ import {
   Info,
   Layers,
   RefreshCcw,
+  Search,
   Sparkles,
   Wallet,
 } from "lucide-react";
@@ -127,15 +129,52 @@ export function BudgetSection({
     DEFAULT_PLATFORM_BUDGET,
   );
   const [bulkAppliedCount, setBulkAppliedCount] = useState<number | null>(null);
+  const [clubSearch, setClubSearch] = useState("");
+  const [divisionFilter, setDivisionFilter] = useState<string>("all");
 
   const activeMode = config.budgetMode;
   const activeSymbol = config.currencySymbol.trim() || "€";
-  const isSymbolInvalid = config.currencySymbol.trim().length === 0;
+  const isSymbolEmpty = config.currencySymbol.trim().length === 0;
+  const isSymbolTooLong =
+    config.currencySymbol.length > CURRENCY_SYMBOL_MAX_LENGTH;
+  const isSymbolInvalid = isSymbolEmpty || isSymbolTooLong;
+  const isInjectionInvalid =
+    config.seasonInjection !== null && config.seasonInjection <= 0;
+  const isBalanceCapInvalid =
+    config.balanceCap !== null && config.balanceCap <= 0;
+  const isDivisionMovementZero =
+    config.divisionMovementAdjustmentEnabled &&
+    config.promotionBonus <= 0 &&
+    config.relegationPenalty <= 0;
+
+  const activeDivisionFilter =
+    divisionFilter === "all" ||
+    divisions.some((div) => div.id === divisionFilter)
+      ? divisionFilter
+      : "all";
 
   const totalClubBudgets = clubs.reduce(
     (sum, club) => sum + (config.clubBudgets[club.id] ?? 0),
     0,
   );
+
+  // Busca e filtro por divisão na tabela by_club para escalar até 140 clubes (`A08-14`)
+  const filteredClubs = useMemo(() => {
+    const query = clubSearch.trim().toLowerCase();
+    return clubs.filter((club) => {
+      if (
+        activeDivisionFilter !== "all" &&
+        club.divisionId !== activeDivisionFilter
+      ) {
+        return false;
+      }
+      if (!query) return true;
+      return (
+        club.name.toLowerCase().includes(query) ||
+        club.abbreviation.toLowerCase().includes(query)
+      );
+    });
+  }, [clubs, clubSearch, activeDivisionFilter]);
 
   return (
     <SectionCard
@@ -146,7 +185,11 @@ export function BudgetSection({
       headingLevel="h2"
       badge={
         <span className="font-mono text-[10px] font-bold uppercase tracking-widest px-2 py-1 rounded-sm bg-primary/10 text-primary border border-primary/25 tabular-nums">
-          Média: {formatCurrencyAmount(validation.budgetMetrics.averagePerClub, activeSymbol)}
+          Média:{" "}
+          {formatCurrencyAmount(
+            validation.budgetMetrics.averagePerClub,
+            activeSymbol,
+          )}
         </span>
       }
     >
@@ -310,7 +353,7 @@ export function BudgetSection({
                       </span>
                     </div>
 
-                    <div className="pl-2">
+                    <div className="pl-2 space-y-1">
                       <CurrencyAmountInput
                         id={`step3-division-budget-${division.id}`}
                         value={amount}
@@ -320,8 +363,22 @@ export function BudgetSection({
                         currencySymbol={activeSymbol}
                         tone={isInvalid ? "destructive" : "primary"}
                         invalid={isInvalid}
+                        describedBy={
+                          isInvalid
+                            ? `step3-division-budget-error-${division.id}`
+                            : undefined
+                        }
                         compact
                       />
+                      {isInvalid && (
+                        <p
+                          id={`step3-division-budget-error-${division.id}`}
+                          role="alert"
+                          className="text-[11px] font-medium text-destructive"
+                        >
+                          Informe um orçamento maior que zero para esta divisão.
+                        </p>
+                      )}
                     </div>
                   </div>
                 );
@@ -332,6 +389,7 @@ export function BudgetSection({
 
         {activeMode === "by_club" && (
           <div className="pl-4 border-l-2 border-quaternary/50 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-1 duration-150 space-y-3">
+            {/* Preenchimento em lote (bloqueado quando <= 0 — A08-14) */}
             <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 rounded-lg border border-border/60 bg-card/40 p-3.5">
               <div className="flex flex-col gap-1.5 flex-1 max-w-xs">
                 <Label
@@ -348,8 +406,23 @@ export function BudgetSection({
                     setBulkAppliedCount(null);
                   }}
                   currencySymbol={activeSymbol}
+                  invalid={bulkClubBudget <= 0}
+                  describedBy={
+                    bulkClubBudget <= 0
+                      ? "step3-bulk-club-budget-error"
+                      : undefined
+                  }
                   compact
                 />
+                {bulkClubBudget <= 0 && (
+                  <p
+                    id="step3-bulk-club-budget-error"
+                    role="alert"
+                    className="text-[11px] font-medium text-destructive"
+                  >
+                    Informe um valor maior que zero para aplicar em lote.
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-col sm:items-end gap-1 shrink-0">
@@ -357,11 +430,13 @@ export function BudgetSection({
                   type="button"
                   variant="secondary"
                   size="sm"
+                  disabled={bulkClubBudget <= 0 || clubs.length === 0}
                   onClick={() => {
+                    if (bulkClubBudget <= 0) return;
                     onApplyBudgetToAllClubs(bulkClubBudget);
                     setBulkAppliedCount(clubs.length);
                   }}
-                  className="h-9 font-heading font-bold text-xs uppercase tracking-wider cursor-pointer shrink-0"
+                  className="h-9 font-heading font-bold text-xs uppercase tracking-wider cursor-pointer shrink-0 disabled:cursor-not-allowed"
                 >
                   <CopyCheck className="w-4 h-4" aria-hidden="true" />
                   Aplicar a todos ({clubs.length})
@@ -378,78 +453,198 @@ export function BudgetSection({
               </div>
             </div>
 
-            <Table>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead className="px-3">Clube</TableHead>
-                  <TableHead className="px-3 w-24 hidden sm:table-cell">
-                    Sigla
-                  </TableHead>
-                  <TableHead className="px-3 w-64">
-                    Orçamento Inicial
-                  </TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {clubs.map((club) => {
-                  const amount = config.clubBudgets[club.id] ?? 0;
-                  const isInvalid = amount <= 0;
+            {/* Busca por nome/sigla e filtro por divisão (`A08-14`, `T02-04`) */}
+            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
+              <div className="relative flex-1">
+                <Search
+                  className="size-3.5 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                  aria-hidden="true"
+                />
+                <Input
+                  id="step3-by-club-search"
+                  type="search"
+                  value={clubSearch}
+                  onChange={(e) => setClubSearch(e.target.value)}
+                  placeholder="Buscar clube por nome ou sigla..."
+                  aria-label="Buscar clube por nome ou sigla"
+                  className="h-9 pl-8 bg-card text-xs"
+                />
+              </div>
 
-                  return (
-                    <TableRow
-                      key={club.id}
-                      className="hover:bg-accent/20 hover:text-foreground"
-                    >
-                      <TableCell className="px-3 py-2.5">
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <Avatar className="size-7 rounded-sm border border-border/60 bg-background shrink-0">
-                            <AvatarImage src={club.logoUrl} alt={club.name} />
-                            <AvatarFallback className="text-[10px] font-mono font-bold bg-muted text-foreground rounded-sm">
-                              {club.abbreviation.slice(0, 3)}
-                            </AvatarFallback>
-                          </Avatar>
-                          <span className="font-heading font-bold text-sm text-foreground truncate">
-                            {club.name}
+              {divisions.length >= 2 && (
+                <Select
+                  value={activeDivisionFilter}
+                  onValueChange={setDivisionFilter}
+                >
+                  <SelectTrigger
+                    aria-label="Filtrar clubes por divisão"
+                    className="h-9 w-full sm:w-56 bg-card border-border/70 text-xs"
+                  >
+                    <SelectValue placeholder="Todas as divisões" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">
+                      Todas as divisões ({clubs.length})
+                    </SelectItem>
+                    {divisions.map((div) => (
+                      <SelectItem key={div.id} value={div.id}>
+                        {div.name} ({div.clubsCount})
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              )}
+            </div>
+
+            <div className="max-h-[420px] overflow-y-auto rounded-md border border-border/60 scrollbar-thin">
+              <Table>
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead className="px-3">Clube</TableHead>
+                    <TableHead className="px-3 w-36 hidden md:table-cell">
+                      Divisão
+                    </TableHead>
+                    <TableHead className="px-3 w-20 hidden sm:table-cell">
+                      Sigla
+                    </TableHead>
+                    <TableHead className="px-3 w-60">
+                      Orçamento Inicial
+                    </TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {filteredClubs.length === 0 ? (
+                    <TableRow className="hover:bg-transparent">
+                      <TableCell
+                        colSpan={4}
+                        className="px-3 py-6 text-center text-xs text-muted-foreground"
+                      >
+                        <div className="flex flex-col items-center gap-2">
+                          <span>
+                            Nenhum clube encontrado com os filtros informados.
                           </span>
+                          {(clubSearch.trim().length > 0 ||
+                            activeDivisionFilter !== "all") && (
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              onClick={() => {
+                                setClubSearch("");
+                                setDivisionFilter("all");
+                              }}
+                              className="h-7 text-[11px] font-heading font-bold uppercase tracking-wider cursor-pointer"
+                            >
+                              Limpar filtros
+                            </Button>
+                          )}
                         </div>
                       </TableCell>
-                      <TableCell className="px-3 py-2.5 hidden sm:table-cell">
-                        <span className="font-mono text-[10px] font-bold uppercase tracking-widest px-1.5 py-0.5 rounded-sm bg-muted text-muted-foreground">
-                          {club.abbreviation}
-                        </span>
-                      </TableCell>
-                      <TableCell className="px-3 py-2.5">
-                        <CurrencyAmountInput
-                          id={`step3-club-budget-${club.id}`}
-                          ariaLabel={`Orçamento inicial de ${club.name}`}
-                          value={amount}
-                          onChange={(nextAmount) =>
-                            onClubBudgetChange(club.id, nextAmount)
-                          }
-                          currencySymbol={activeSymbol}
-                          invalid={isInvalid}
-                          compact
-                        />
-                      </TableCell>
                     </TableRow>
-                  );
-                })}
-              </TableBody>
-              <TableFooter>
-                <TableRow className="hover:bg-transparent">
-                  <TableCell
-                    colSpan={2}
-                    className="px-3 py-2.5 font-mono text-[10px] uppercase tracking-widest text-muted-foreground"
-                  >
-                    Total distribuído ({clubs.length}{" "}
-                    {clubs.length === 1 ? "clube" : "clubes"})
-                  </TableCell>
-                  <TableCell className="px-3 py-2.5 font-heading font-black text-sm text-primary tabular-nums">
-                    {formatCurrencyAmount(totalClubBudgets, activeSymbol)}
-                  </TableCell>
-                </TableRow>
-              </TableFooter>
-            </Table>
+                  ) : (
+                    filteredClubs.map((club) => {
+                      const amount = config.clubBudgets[club.id] ?? 0;
+                      const isInvalid = amount <= 0;
+
+                      return (
+                        <TableRow
+                          key={club.id}
+                          className="hover:bg-accent/20 hover:text-foreground"
+                        >
+                          <TableCell className="px-3 py-2.5">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <Avatar className="size-7 rounded-sm border border-border/60 bg-background shrink-0">
+                                <AvatarImage
+                                  src={club.logoUrl}
+                                  alt={club.name}
+                                />
+                                <AvatarFallback className="text-[10px] font-mono font-bold bg-muted text-foreground rounded-sm">
+                                  {club.abbreviation.slice(0, 3)}
+                                </AvatarFallback>
+                              </Avatar>
+                              <span className="font-heading font-bold text-sm text-foreground truncate">
+                                {club.name}
+                              </span>
+                            </div>
+                          </TableCell>
+                          <TableCell className="px-3 py-2.5 hidden md:table-cell">
+                            {club.divisionName ? (
+                              <span className="inline-flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground">
+                                <span
+                                  aria-hidden="true"
+                                  className="size-2 rounded-full shrink-0"
+                                  style={{
+                                    backgroundColor:
+                                      club.divisionColor ?? "var(--primary)",
+                                  }}
+                                />
+                                <span className="truncate max-w-[110px]">
+                                  {club.divisionName}
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="font-mono text-[10px] text-muted-foreground/60">
+                                —
+                              </span>
+                            )}
+                          </TableCell>
+                          <TableCell className="px-3 py-2.5 hidden sm:table-cell">
+                            <span className="font-mono text-[10px] font-bold uppercase tracking-widest px-1.5 py-0.5 rounded-sm bg-muted text-muted-foreground">
+                              {club.abbreviation}
+                            </span>
+                          </TableCell>
+                          <TableCell className="px-3 py-2.5">
+                            <div className="space-y-1">
+                              <CurrencyAmountInput
+                                id={`step3-club-budget-${club.id}`}
+                                ariaLabel={`Orçamento inicial de ${club.name}`}
+                                value={amount}
+                                onChange={(nextAmount) =>
+                                  onClubBudgetChange(club.id, nextAmount)
+                                }
+                                currencySymbol={activeSymbol}
+                                invalid={isInvalid}
+                                describedBy={
+                                  isInvalid
+                                    ? `step3-club-budget-error-${club.id}`
+                                    : undefined
+                                }
+                                compact
+                              />
+                              {isInvalid && (
+                                <p
+                                  id={`step3-club-budget-error-${club.id}`}
+                                  role="alert"
+                                  className="text-[10px] font-medium text-destructive"
+                                >
+                                  Informe um valor maior que zero.
+                                </p>
+                              )}
+                            </div>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })
+                  )}
+                </TableBody>
+                <TableFooter>
+                  <TableRow className="hover:bg-transparent">
+                    <TableCell className="px-3 py-2.5 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
+                      Total distribuído ({clubs.length}{" "}
+                      {clubs.length === 1 ? "clube" : "clubes"})
+                      {filteredClubs.length !== clubs.length
+                        ? ` • Exibindo ${filteredClubs.length}`
+                        : ""}
+                    </TableCell>
+                    <TableCell className="hidden md:table-cell" />
+                    <TableCell className="hidden sm:table-cell" />
+                    <TableCell className="px-3 py-2.5 font-heading font-black text-sm text-primary tabular-nums">
+                      {formatCurrencyAmount(totalClubBudgets, activeSymbol)}
+                    </TableCell>
+                  </TableRow>
+                </TableFooter>
+              </Table>
+            </div>
           </div>
         )}
       </div>
@@ -495,7 +690,9 @@ export function BudgetSection({
                     {preset.label}
                   </SelectItem>
                 ))}
-                <SelectItem value="CUSTOM">Personalizada (texto livre)</SelectItem>
+                <SelectItem value="CUSTOM">
+                  Personalizada (texto livre)
+                </SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -510,7 +707,7 @@ export function BudgetSection({
             <Input
               id="step3-currency-symbol"
               value={config.currencySymbol}
-              maxLength={10}
+              maxLength={CURRENCY_SYMBOL_MAX_LENGTH}
               onChange={(e) => onCurrencySymbolChange(e.target.value)}
               placeholder="Ex.: €, R$, LC, PES$"
               aria-invalid={isSymbolInvalid}
@@ -529,7 +726,9 @@ export function BudgetSection({
                 role="alert"
                 className="text-[11px] font-medium text-destructive"
               >
-                Informe pelo menos 1 caractere para a moeda.
+                {isSymbolTooLong
+                  ? `Informe no máximo ${CURRENCY_SYMBOL_MAX_LENGTH} caracteres.`
+                  : "Informe pelo menos 1 caractere para a moeda."}
               </p>
             )}
           </div>
@@ -555,13 +754,21 @@ export function BudgetSection({
       >
         <div className="flex flex-col gap-1.5">
           <div className="flex items-center gap-2 text-[10px] font-bold text-muted-foreground uppercase tracking-widest">
-            <RefreshCcw className="w-3.5 h-3.5 text-primary" aria-hidden="true" />
+            <RefreshCcw
+              className="w-3.5 h-3.5 text-primary"
+              aria-hidden="true"
+            />
             Saldo Contínuo Entre Temporadas
           </div>
           <p className="text-xs text-muted-foreground leading-relaxed">
             O saldo de cada clube é acumulado no ledger financeiro de forma
-            contínua entre temporadas, sem reset automático. Configure abaixo
-            aporte ou teto opcionais para a virada.
+            contínua entre temporadas, sem reset automático. Na virada, os
+            lançamentos seguem a ordem determinística:{" "}
+            <strong className="text-foreground">
+              prêmios finais → acesso/rebaixamento → aporte → corte de teto de
+              saldo
+            </strong>
+            .
           </p>
         </div>
 
@@ -588,8 +795,22 @@ export function BudgetSection({
                 currencySymbol={activeSymbol}
                 prefixSign="+"
                 placeholder="Sem aporte adicional"
+                invalid={isInjectionInvalid}
+                describedBy={
+                  isInjectionInvalid ? "step3-season-injection-error" : undefined
+                }
                 clearLabel="Limpar aporte por temporada"
               />
+              {isInjectionInvalid && (
+                <p
+                  id="step3-season-injection-error"
+                  role="alert"
+                  className="text-[11px] font-medium text-destructive"
+                >
+                  Informe um valor maior que zero ou deixe em branco (sem
+                  aporte).
+                </p>
+              )}
               <p className="text-[11px] text-muted-foreground">
                 Crédito extra concedido a cada clube na abertura de uma nova
                 temporada.
@@ -614,15 +835,13 @@ export function BudgetSection({
                 onChange={(balanceCap) => onUpdateConfig({ balanceCap })}
                 currencySymbol={activeSymbol}
                 placeholder="Sem limite de acúmulo"
-                invalid={config.balanceCap !== null && config.balanceCap <= 0}
+                invalid={isBalanceCapInvalid}
                 describedBy={
-                  config.balanceCap !== null && config.balanceCap <= 0
-                    ? "step3-balance-cap-error"
-                    : undefined
+                  isBalanceCapInvalid ? "step3-balance-cap-error" : undefined
                 }
                 clearLabel="Limpar teto de saldo"
               />
-              {config.balanceCap !== null && config.balanceCap <= 0 && (
+              {isBalanceCapInvalid && (
                 <p
                   id="step3-balance-cap-error"
                   role="alert"
@@ -632,8 +851,9 @@ export function BudgetSection({
                 </p>
               )}
               <p className="text-[11px] text-muted-foreground">
-                Limita o saldo máximo que um clube pode carregar para a próxima
-                temporada.
+                Atua exclusivamente na virada de temporada (nunca bloqueia
+                vendas ou prêmios em andamento), gravando eventual corte como
+                lançamento dedicado no ledger.
               </p>
             </div>
           </div>
@@ -657,7 +877,7 @@ export function BudgetSection({
         />
 
         {config.divisionMovementAdjustmentEnabled && (
-          <div className="pl-4 border-l-2 border-secondary/40 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-1 duration-150">
+          <div className="pl-4 border-l-2 border-secondary/40 space-y-3 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-top-1 duration-150">
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="flex flex-col gap-2">
                 <Label
@@ -676,6 +896,12 @@ export function BudgetSection({
                   currencySymbol={activeSymbol}
                   prefixSign="+"
                   tone="primary"
+                  invalid={isDivisionMovementZero}
+                  describedBy={
+                    isDivisionMovementZero
+                      ? "step3-division-movement-error"
+                      : undefined
+                  }
                 />
                 <p className="text-[11px] text-muted-foreground">
                   Valor creditado no caixa do clube promovido ao encerrar a
@@ -700,13 +926,30 @@ export function BudgetSection({
                   currencySymbol={activeSymbol}
                   prefixSign="-"
                   tone="destructive"
+                  invalid={isDivisionMovementZero}
+                  describedBy={
+                    isDivisionMovementZero
+                      ? "step3-division-movement-error"
+                      : undefined
+                  }
                 />
                 <p className="text-[11px] text-muted-foreground">
-                  Valor descontado do caixa do clube rebaixado na virada de
-                  temporada.
+                  Débito compulsório aplicado ao caixa do clube rebaixado na
+                  virada de temporada.
                 </p>
               </div>
             </div>
+
+            {isDivisionMovementZero && (
+              <p
+                id="step3-division-movement-error"
+                role="alert"
+                className="text-[11px] font-medium text-destructive"
+              >
+                Informe ao menos um valor maior que zero (bônus por subir ou
+                penalidade por cair) ou desative esta regra.
+              </p>
+            )}
           </div>
         )}
       </div>

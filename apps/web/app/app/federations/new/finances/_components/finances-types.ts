@@ -1,12 +1,25 @@
 import {
+  MAX_CLUBS_PER_LEAGUE,
+  MAX_OVR,
+  MIN_OVR,
   formatCompactCurrency,
   formatExactCurrency,
+  hasCupSemifinals,
   type BalanceVisibility,
   type BudgetMode,
+  type CanonicalSalaryBillingCycle,
+  type CompetitionIndividualPrizeOverride,
   type CompetitionMatchBonusOverride,
+  type CupCategory,
+  type CupFormat,
   type CupPrizeConfig,
+  type CupSemifinalsInput,
   type CurrencyPresetId,
   type DivisionPositionPrizeTier,
+  type IndividualPrizeOverrideMode,
+  type IndividualPrizeValues,
+  type LeagueFormat,
+  type LeagueMatchFormat,
   type LoanSalaryPayer,
   type MatchBonusOverrideMode,
   type MatchBonusValues,
@@ -18,18 +31,18 @@ import {
   type SalaryCapExceedAction,
   type SeasonRolloverMode,
 } from "@repo/contracts";
-import type {
-  CupCategory,
-  CupFormat,
-} from "../../competitions/_components/types";
 
 export type {
   BalanceVisibility,
   BudgetMode,
+  CanonicalSalaryBillingCycle,
+  CompetitionIndividualPrizeOverride,
   CompetitionMatchBonusOverride,
   CupPrizeConfig,
   CurrencyPresetId,
   DivisionPositionPrizeTier,
+  IndividualPrizeOverrideMode,
+  IndividualPrizeValues,
   LoanSalaryPayer,
   MatchBonusOverrideMode,
   MatchBonusValues,
@@ -42,88 +55,80 @@ export type {
   SeasonRolloverMode,
 };
 
-// Transitório até remoção de `season_upfront`, `normal` e `dynamicMarketVolatility` no Bloco 3D-1
-export type SalaryBillingCycle = "per_closed_round" | "season_upfront";
-
-export type UnassignedClubBehavior = "frozen_economy" | "normal";
-
-export type DynamicMarketVolatility = "conservative" | "moderate" | "aggressive";
+// Regra: FIN-SAL-01 (A08-05) — cobrança exclusivamente por rodada fechada da liga/divisão
+export type SalaryBillingCycle = CanonicalSalaryBillingCycle;
 
 export type MatchBonusCompetitions = {
   leagues: boolean;
   cups: boolean;
 };
 
-export type FinancesConfig = MatchBonusValues & {
-  // 1. Orçamento
-  budgetMode: BudgetMode;
-  singleBudget: number;
-  divisionBudgets: Record<string, number>;
-  clubBudgets: Record<string, number>;
-  currencyPreset: CurrencyPresetId;
-  currencySymbol: string;
-  seasonRolloverMode: SeasonRolloverMode;
-  seasonInjection: number | null;
-  balanceCap: number | null;
-  divisionMovementAdjustmentEnabled: boolean;
-  promotionBonus: number;
-  relegationPenalty: number;
+export type FinancesConfig = MatchBonusValues &
+  IndividualPrizeValues & {
+    // 1. Orçamento
+    budgetMode: BudgetMode;
+    singleBudget: number;
+    divisionBudgets: Record<string, number>;
+    clubBudgets: Record<string, number>;
+    currencyPreset: CurrencyPresetId;
+    currencySymbol: string;
+    seasonRolloverMode: SeasonRolloverMode;
+    seasonInjection: number | null;
+    balanceCap: number | null;
+    divisionMovementAdjustmentEnabled: boolean;
+    promotionBonus: number;
+    relegationPenalty: number;
 
-  // 2. Gastos e saldo
-  reserveBalanceOnBid: boolean;
-  negativeBalanceMode: NegativeBalanceMode;
-  negativeBalanceLimit: number;
+    // 2. Gastos e saldo
+    reserveBalanceOnBid: boolean;
+    negativeBalanceMode: NegativeBalanceMode;
+    negativeBalanceLimit: number;
 
-  // 3. Salários
-  salariesEnabled: boolean;
-  ovrSalaryTiers: OvrSalaryTier[];
-  salaryBillingCycle: SalaryBillingCycle;
-  loanSalaryPayer: LoanSalaryPayer;
-  salaryCapEnabled: boolean;
-  salaryCapAmount: number;
-  salaryCapExceedAction: SalaryCapExceedAction;
-  salaryCapFineAmount: number;
-  salaryCapPointsDeduction: number;
+    // 3. Salários (exclusivamente per_closed_round, faixa contínua 1..99)
+    salariesEnabled: boolean;
+    ovrSalaryTiers: OvrSalaryTier[];
+    salaryBillingCycle: SalaryBillingCycle;
+    loanSalaryPayer: LoanSalaryPayer;
+    salaryCapEnabled: boolean;
+    salaryCapAmount: number;
+    salaryCapExceedAction: SalaryCapExceedAction;
+    salaryCapFineAmount: number;
+    salaryCapPointsDeduction: number;
 
-  // 4. Bônus por partida (padrão global + sobrescrita opcional por competição)
-  matchBonusAppliesTo: MatchBonusCompetitions;
-  matchBonusOverridesByCompetition: Record<
-    string,
-    CompetitionMatchBonusOverride
-  >;
+    // 4. Bônus por partida (padrão global + sobrescrita opcional por competição)
+    matchBonusAppliesTo: MatchBonusCompetitions;
+    matchBonusOverridesByCompetition: Record<
+      string,
+      CompetitionMatchBonusOverride
+    >;
 
-  // 5. Premiações de fim de temporada
-  positionPrizesEnabled: boolean;
-  positionPrizesByDivision: Record<string, DivisionPositionPrizeTier[]>;
-  cupPrizesEnabled: boolean;
-  cupPrizesByCup: Record<string, CupPrizeConfig>;
-  topScorerPrizeEnabled: boolean;
-  topScorerPrizeAmount: number;
-  bestGoalkeeperPrizeEnabled: boolean;
-  bestGoalkeeperPrizeAmount: number;
-  fairPlayPrizeEnabled: boolean;
-  fairPlayPrizeAmount: number;
-  prizePayoutTiming: PrizePayoutTiming;
+    // 5. Premiações de fim de temporada (incl. 6 prêmios individuais + overrides por competição)
+    positionPrizesEnabled: boolean;
+    positionPrizesByDivision: Record<string, DivisionPositionPrizeTier[]>;
+    cupPrizesEnabled: boolean;
+    cupPrizesByCup: Record<string, CupPrizeConfig>;
+    individualPrizeOverridesByCompetition: Record<
+      string,
+      CompetitionIndividualPrizeOverride
+    >;
+    prizePayoutTiming: PrizePayoutTiming;
 
-  // 6. Controle
-  balanceVisibility: BalanceVisibility;
-  manualAdminAdjustmentEnabled: boolean;
-  unassignedClubBehavior: UnassignedClubBehavior;
+    // 6. Controle (FED-MEM-07: clube sem técnico sempre com economia congelada)
+    balanceVisibility: BalanceVisibility;
+    manualAdminAdjustmentEnabled: boolean;
 
-  // 7. Regras adicionais de economia
-  marketPurchaseTaxEnabled: boolean;
-  marketPurchaseTaxPct: number;
-  playerReleaseRefundMode: PlayerReleaseRefundMode;
-  playerReleaseRefundPct: number;
-  ovrReferenceValueEnabled: boolean;
-  ovrReferenceValueTiers: OvrReferenceValueTier[];
-  fixedRoundRevenueEnabled: boolean;
-  fixedRoundRevenueAmount: number;
-  negativeBalanceRoundFineEnabled: boolean;
-  negativeBalanceRoundFineAmount: number;
-  dynamicMarketValueEnabled: boolean;
-  dynamicMarketVolatility: DynamicMarketVolatility;
-};
+    // 7. Regras adicionais de economia (zero float: percentuais inteiros *Percent)
+    marketPurchaseTaxEnabled: boolean;
+    marketPurchaseTaxPercent: number;
+    playerReleaseRefundMode: PlayerReleaseRefundMode;
+    playerReleaseRefundPercent: number;
+    ovrReferenceValueEnabled: boolean;
+    ovrReferenceValueTiers: OvrReferenceValueTier[];
+    fixedRoundRevenueEnabled: boolean;
+    fixedRoundRevenueAmount: number;
+    negativeBalanceRoundFineEnabled: boolean;
+    negativeBalanceRoundFineAmount: number;
+  };
 
 export type WizardDivisionContext = {
   id: string;
@@ -131,11 +136,20 @@ export type WizardDivisionContext = {
   acronym: string;
   divisionLevel: number;
   clubsCount: number;
+  /** Lista explícita de clubes da divisão (CMP-DIV-01, T02-04). */
+  clubIds?: string[];
   color: string;
+  /** Total de rodadas do calendário da divisão (inclui folgas `bye` em ligas ímpares). */
   roundsCount: number;
+  /** Partidas efetivas disputadas por cada clube (sem folgas `bye` — T02-05). */
+  matchesPerClub?: number;
+  promotionSlots?: number;
+  relegationSlots?: number;
+  leagueFormat?: LeagueFormat;
+  knockoutQualifiers?: number;
 };
 
-export type WizardCupContext = {
+export type WizardCupContext = CupSemifinalsInput & {
   id: string;
   name: string;
   acronym: string;
@@ -143,6 +157,8 @@ export type WizardCupContext = {
   color: string;
   totalSlots: number;
   cupFormat: CupFormat;
+  /** Formato dos jogos da Fase 1 em copas de 2 fases (turno único vs ida e volta — T02-05). */
+  groupStageMatchFormat?: LeagueMatchFormat;
 };
 
 export type WizardClubContext = {
@@ -150,6 +166,10 @@ export type WizardClubContext = {
   name: string;
   abbreviation: string;
   logoUrl?: string;
+  divisionId?: string;
+  divisionName?: string;
+  divisionLevel?: number;
+  divisionColor?: string;
 };
 
 export type FinanceSectionId =
@@ -166,12 +186,20 @@ export type FinanceSectionId =
   | "step3-season-prizes"
   | "step3-position-prizes"
   | "step3-cup-prizes"
+  | "step3-individual-prizes"
+  | "step3-individual-prize-overrides"
   | "step3-control"
   | "step3-extra-economy"
-  | "step3-ovr-reference-table";
+  | "step3-market-tax"
+  | "step3-release-refund"
+  | "step3-ovr-reference-table"
+  | "step3-fixed-round-revenue"
+  | "step3-negative-round-fine";
 
-export const MIN_PES_OVERALL = 60;
-export const MAX_PES_OVERALL = 99;
+// Regra: SQD-OVR-01, FIN-SAL-01 (Premissa #10, A08-02) — escala integral 1..99 sem piso 60
+export const MIN_PES_OVERALL = MIN_OVR;
+export const MAX_PES_OVERALL = MAX_OVR;
+export const MAX_POSITION_PRIZE_RANK = MAX_CLUBS_PER_LEAGUE;
 export const DEFAULT_PLATFORM_BUDGET = 100_000_000;
 
 export const BUDGET_MODE_LABELS: Record<BudgetMode, string> = {
@@ -199,6 +227,7 @@ export const CURRENCY_PRESETS: ReadonlyArray<{
   },
 ];
 
+// Regra: FIN-SAL-01 (A08-02) — cobertura contínua 1..99 sem buracos por padrão
 export const DEFAULT_OVR_SALARY_TIERS: readonly OvrSalaryTier[] = [
   {
     id: "ovr-tier-1",
@@ -226,12 +255,13 @@ export const DEFAULT_OVR_SALARY_TIERS: readonly OvrSalaryTier[] = [
   },
   {
     id: "ovr-tier-5",
-    minOverall: 60,
+    minOverall: MIN_OVR,
     maxOverall: 74,
     salaryPerRound: 20_000,
   },
 ];
 
+// Regra: FIN-VAL-01 (A08-02, A08-03) — cobertura contínua 1..99 sem buracos por padrão (opcional, default OFF)
 export const DEFAULT_OVR_REFERENCE_VALUE_TIERS: readonly OvrReferenceValueTier[] =
   [
     {
@@ -260,11 +290,26 @@ export const DEFAULT_OVR_REFERENCE_VALUE_TIERS: readonly OvrReferenceValueTier[]
     },
     {
       id: "ovr-ref-5",
-      minOverall: 60,
+      minOverall: MIN_OVR,
       maxOverall: 74,
       referenceValue: 1_500_000,
     },
   ];
+
+export const DEFAULT_INDIVIDUAL_PRIZE_VALUES: IndividualPrizeValues = {
+  topScorerPrizeEnabled: false,
+  topScorerPrizeAmount: 3_000_000,
+  bestGoalkeeperPrizeEnabled: false,
+  bestGoalkeeperPrizeAmount: 2_500_000,
+  fairPlayPrizeEnabled: false,
+  fairPlayPrizeAmount: 2_000_000,
+  topAssisterPrizeEnabled: false,
+  topAssisterPrizeAmount: 2_500_000,
+  mostMotmsPrizeEnabled: false,
+  mostMotmsPrizeAmount: 2_000_000,
+  highestAvgRatingPrizeEnabled: false,
+  highestAvgRatingPrizeAmount: 2_000_000,
+};
 
 export function cloneDefaultOvrSalaryTiers(): OvrSalaryTier[] {
   return DEFAULT_OVR_SALARY_TIERS.map((tier) => ({ ...tier }));
@@ -291,12 +336,49 @@ export function extractMatchBonusValues(
   };
 }
 
+export function extractIndividualPrizeValues(
+  source: IndividualPrizeValues,
+): IndividualPrizeValues {
+  return {
+    topScorerPrizeEnabled: source.topScorerPrizeEnabled,
+    topScorerPrizeAmount: source.topScorerPrizeAmount,
+    bestGoalkeeperPrizeEnabled: source.bestGoalkeeperPrizeEnabled,
+    bestGoalkeeperPrizeAmount: source.bestGoalkeeperPrizeAmount,
+    fairPlayPrizeEnabled: source.fairPlayPrizeEnabled,
+    fairPlayPrizeAmount: source.fairPlayPrizeAmount,
+    topAssisterPrizeEnabled: source.topAssisterPrizeEnabled,
+    topAssisterPrizeAmount: source.topAssisterPrizeAmount,
+    mostMotmsPrizeEnabled: source.mostMotmsPrizeEnabled,
+    mostMotmsPrizeAmount: source.mostMotmsPrizeAmount,
+    highestAvgRatingPrizeEnabled: source.highestAvgRatingPrizeEnabled,
+    highestAvgRatingPrizeAmount: source.highestAvgRatingPrizeAmount,
+  };
+}
+
+/**
+ * Regra: FIN-PRZ-01 (A08-07) — Ligas nascem herdando o padrão global de prêmios individuais;
+ * Copas nascem desativadas para evitar distorções em torneios curtos (como Supercopa).
+ */
+export function getDefaultIndividualPrizeModeForKind(
+  kind: "league" | "cup",
+): IndividualPrizeOverrideMode {
+  return kind === "league" ? "inherit" : "disabled";
+}
+
 export function createDefaultDivisionPositionPrizes(
   division: Pick<WizardDivisionContext, "id" | "divisionLevel" | "clubsCount">,
 ): DivisionPositionPrizeTier[] {
-  const scale = Math.max(0.35, 1 - (division.divisionLevel - 1) * 0.3);
-  const scaleAmount = (base: number) =>
-    Math.round((base * scale) / 500_000) * 500_000;
+  // Regra: FIN-LED-03, ADR 0008 — escala inteira em BigInt (zero float) arredondada em degraus de 500k
+  const scalePercent = BigInt(
+    Math.max(35, 100 - (division.divisionLevel - 1) * 30),
+  );
+  const STEP = 500_000n;
+  const scaleAmount = (base: number): number => {
+    const scaled = (BigInt(base) * scalePercent + 50n) / 100n;
+    const roundedSteps = (scaled + STEP / 2n) / STEP;
+    const result = roundedSteps * STEP;
+    return Number(result < STEP ? STEP : result);
+  };
 
   const candidates: Array<{ from: number; to: number; base: number }> = [
     { from: 1, to: 1, base: 15_000_000 },
@@ -319,16 +401,22 @@ export function createDefaultDivisionPositionPrizes(
   return rows;
 }
 
+/**
+ * Regra: FIN-PRZ-01, T02-06, A06-12 — Semifinalistas só existem quando a chave eliminatória
+ * efetiva da copa possuir `>= 4` clubes (`hasCupSemifinals`).
+ */
 export function createDefaultCupPrizeConfig(
-  cup: Pick<WizardCupContext, "category" | "totalSlots">,
+  cup: Pick<WizardCupContext, "category"> & CupSemifinalsInput,
 ): CupPrizeConfig {
+  const cupHasSemifinals = hasCupSemifinals(cup);
+
   switch (cup.category) {
     case "main":
       return {
         enabled: true,
         championAmount: 12_000_000,
         runnerUpAmount: 6_000_000,
-        semifinalistAmount: cup.totalSlots >= 4 ? 2_500_000 : null,
+        semifinalistAmount: cupHasSemifinals ? 2_500_000 : null,
       };
     case "supercup":
       return {
@@ -359,15 +447,18 @@ export function getDefaultDivisionBudget(divisionLevel: number): number {
 }
 
 export function createInitialFinancesConfig(
-  divisions: WizardDivisionContext[],
-  clubs: WizardClubContext[],
-  cups: WizardCupContext[] = [],
+  divisions: readonly WizardDivisionContext[],
+  clubs: readonly WizardClubContext[],
+  cups: readonly WizardCupContext[] = [],
 ): FinancesConfig {
+  const sortedDivisions = [...divisions].sort(
+    (a, b) => a.divisionLevel - b.divisionLevel,
+  );
   const divisionBudgets: Record<string, number> = {};
   const positionPrizesByDivision: Record<string, DivisionPositionPrizeTier[]> =
     {};
 
-  for (const division of divisions) {
+  for (const division of sortedDivisions) {
     divisionBudgets[division.id] = getDefaultDivisionBudget(
       division.divisionLevel,
     );
@@ -438,32 +529,25 @@ export function createInitialFinancesConfig(
     positionPrizesByDivision,
     cupPrizesEnabled: true,
     cupPrizesByCup,
-    topScorerPrizeEnabled: false,
-    topScorerPrizeAmount: 3_000_000,
-    bestGoalkeeperPrizeEnabled: false,
-    bestGoalkeeperPrizeAmount: 2_500_000,
-    fairPlayPrizeEnabled: false,
-    fairPlayPrizeAmount: 2_000_000,
+    ...DEFAULT_INDIVIDUAL_PRIZE_VALUES,
+    individualPrizeOverridesByCompetition: {},
     prizePayoutTiming: "on_competition_end",
 
     // 6. Controle
     balanceVisibility: "public",
     manualAdminAdjustmentEnabled: true,
-    unassignedClubBehavior: "frozen_economy",
 
     // 7. Regras adicionais de economia
     marketPurchaseTaxEnabled: false,
-    marketPurchaseTaxPct: 5,
+    marketPurchaseTaxPercent: 5,
     playerReleaseRefundMode: "none",
-    playerReleaseRefundPct: 50,
+    playerReleaseRefundPercent: 50,
     ovrReferenceValueEnabled: false,
     ovrReferenceValueTiers: cloneDefaultOvrReferenceValueTiers(),
     fixedRoundRevenueEnabled: false,
     fixedRoundRevenueAmount: 500_000,
     negativeBalanceRoundFineEnabled: false,
     negativeBalanceRoundFineAmount: 1_000_000,
-    dynamicMarketValueEnabled: false,
-    dynamicMarketVolatility: "moderate",
   };
 }
 

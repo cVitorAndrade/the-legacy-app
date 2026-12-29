@@ -89,7 +89,7 @@ _\* `7D` é um checkpoint puramente operacional (zero código novo — apenas pr
 | #09  | **`3B-2`** |  O3  | Backend `DeployFederationUseCase` (UUIDs, `DRF-FIN-01`/`VIA-02`, IDOR OPT, `Idempotency-Key`, SHA256)   |    —     | **`SIM`**  | `concluido` |
 | #10  | **`3C-1`** |  O3  | Frontend Wizard: `wizard-storage-schemas.ts` unificado, `WizardStepHeader` & Passo 01 (`setup`)         |    —     | **`SIM`**  | `concluido` |
 | #11  | **`3C-2`** |  O3  | Frontend Wizard: Passo 02 (`competitions` — Ligas `CMP-DIV-01`, Copas `2..140`/DAG, Calendário/TZ)      |    —     |   `NÃO`    | `concluido` |
-| #12  | **`3D-1`** |  O3  | Frontend Wizard: Passo 03 (`finances` — OVR `1..99`, Tabela OVR opcional, `DRF-FIN-01`, Prêmios)        |    —     | **`SIM`**  | `pendente`  |
+| #12  | **`3D-1`** |  O3  | Frontend Wizard: Passo 03 (`finances` — OVR `1..99`, Tabela OVR opcional, `DRF-FIN-01`, Prêmios)        |    —     | **`SIM`**  | `concluido` |
 | #13  | **`3D-2`** |  O3  | Frontend Wizard: Passo 04 (`market`/operações — Súmula/Notas, Disciplina, Prazos/W.O., CT, Janelas)     |    —     |   `NÃO`    | `pendente`  |
 | #14  | **`3D-3`** |  O3  | Frontend Wizard: Passo 05 (`draft` + `opening_auction`), Passo 06 (`review`) & Rota `/f/[slug]`         |    —     | **`SIM`**  | `pendente`  |
 | #15  | **`4A`**   |  O4  | Migração M6 (Onboarding/Convites/`club_draw` multi-rodada) & verificador `club_draw` em `contracts`     |    M6    |   `NÃO`    | `pendente`  |

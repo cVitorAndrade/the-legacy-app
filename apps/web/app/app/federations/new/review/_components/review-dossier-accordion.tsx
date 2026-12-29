@@ -495,7 +495,8 @@ export function ReviewDossierAccordion({
               <span className="rounded-sm border border-border/60 bg-card/55 px-2.5 py-1">
                 Teto salarial:{" "}
                 <strong className="text-foreground">
-                  {snapshot.step3.salaryCapEnabled
+                  {snapshot.step3.salariesEnabled &&
+                  snapshot.step3.salaryCapEnabled
                     ? formatCurrencyAmount(
                         snapshot.step3.salaryCapAmount,
                         currency,

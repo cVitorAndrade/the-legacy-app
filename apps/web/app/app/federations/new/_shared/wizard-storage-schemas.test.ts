@@ -7,11 +7,16 @@ import {
   WIZARD_STORAGE_SCHEMA_VERSION,
   parseStep1SetupStorage,
   parseStep2CompetitionsStorage,
+  parseStep3FinancesStorage,
+  parseStep4MarketStorage,
+  parseStep5DraftStorage,
   publishWizardStepStatus,
   readStep1SetupStorage,
   readStep2CompetitionsStorage,
+  readStep3FinancesStorage,
   readWizardStepStatuses,
   sanitizeStep1SetupForStorage,
+  sanitizeStep3FinancesForStorage,
   step1SetupStorageSchema,
   step2CompetitionsStorageSchema,
   step3FinancesStorageSchema,
@@ -20,6 +25,7 @@ import {
   step6ReviewStorageSchema,
   writeStep1SetupStorage,
   writeStep2CompetitionsStorage,
+  writeStep3FinancesStorage,
 } from "./wizard-storage-schemas";
 
 let installedDom: ReturnType<typeof installTestDom> | null = null;
@@ -386,5 +392,168 @@ describe("wizard-storage-schemas (T05-06, A04-01, A04-03, T04-07)", () => {
     );
     assert.equal(recovered.cups[0]?.awayGoalsRule, false);
     assert.equal(recovered.cups[0]?.thirdPlaceMatch, false);
+  });
+
+  it("FIN-ROL-01 / FIN-SAL-01 / FIN-PRZ-01 / T05-06: parseStep3FinancesStorage migra legados (*Pct, reset, season_upfront, assistLeader/motmLeader), descarta campos removidos e recupera subcampos válidos", () => {
+    const recovered = parseStep3FinancesStorage({
+      config: {
+        budgetMode: "single_value",
+        singleBudget: 95_000_000,
+        currencyPreset: "BRL",
+        currencySymbol: "R$",
+        seasonRolloverMode: "reset",
+        salaryBillingCycle: "season_upfront",
+        unassignedClubBehavior: "normal",
+        dynamicMarketValueEnabled: true,
+        dynamicMarketVolatility: "aggressive",
+        marketPurchaseTaxEnabled: true,
+        marketPurchaseTaxPct: 12,
+        playerReleaseRefundMode: "percentage",
+        playerReleaseRefundPct: 45,
+        assistLeaderPrizeEnabled: true,
+        assistLeaderPrizeAmount: 1_800_000,
+        motmLeaderPrizeEnabled: true,
+        motmLeaderPrizeAmount: 1_200_000,
+        highestAvgRatingPrizeEnabled: true,
+        highestAvgRatingPrizeAmount: 2_000_000,
+        individualPrizeOverridesByCompetition: {
+          "cup-1": {
+            mode: "custom",
+            topScorerPrizeEnabled: true,
+            topScorerPrizeAmount: 1_500_000,
+          },
+        },
+        // Subcampo corrompido propositalmente para provar recuperação resiliente
+        balanceVisibility: "invalid_mode",
+      },
+    });
+
+    assert.ok(recovered?.config);
+    assert.equal(recovered.config.budgetMode, "single_value");
+    assert.equal(recovered.config.singleBudget, 95_000_000);
+    assert.equal(recovered.config.seasonRolloverMode, "accumulate");
+    assert.equal(recovered.config.salaryBillingCycle, "per_closed_round");
+    assert.equal(recovered.config.marketPurchaseTaxPercent, 12);
+    assert.equal(recovered.config.playerReleaseRefundPercent, 45);
+    assert.equal(recovered.config.topAssisterPrizeEnabled, true);
+    assert.equal(recovered.config.topAssisterPrizeAmount, 1_800_000);
+    assert.equal(recovered.config.mostMotmsPrizeEnabled, true);
+    assert.equal(recovered.config.mostMotmsPrizeAmount, 1_200_000);
+    assert.equal(recovered.config.highestAvgRatingPrizeEnabled, true);
+    assert.equal(
+      recovered.config.individualPrizeOverridesByCompetition?.["cup-1"]?.mode,
+      "custom",
+    );
+    assert.equal(recovered.config.balanceVisibility, undefined);
+    assert.equal("unassignedClubBehavior" in recovered.config, false);
+    assert.equal("dynamicMarketValueEnabled" in recovered.config, false);
+
+    assert.equal(writeStep3FinancesStorage(recovered.config), true);
+    const loaded = readStep3FinancesStorage();
+    assert.equal(loaded?.config?.singleBudget, 95_000_000);
+    assert.equal(loaded?.config?.marketPurchaseTaxPercent, 12);
+    assert.equal(loaded?.config?.topAssisterPrizeAmount, 1_800_000);
+
+    const step4 = parseStep4MarketStorage({
+      loansEnabled: false,
+      config: { resultDetailLevel: "score_goals_assists" },
+    });
+    assert.equal(step4?.loansEnabled, false);
+    assert.equal(step4?.config?.resultDetailLevel, "score_and_scorers");
+
+    const step5 = parseStep5DraftStorage({
+      config: { draftMode: "opening_auction", fixedOpeningBid: 2_000_000 },
+    });
+    assert.equal(step5?.config?.draftMode, "opening_auction");
+    assert.equal(step5?.config?.fixedOpeningBid, 2_000_000);
+  });
+
+  it("T05-06 / A08-06 / A08-15: parseStep3FinancesStorage rejeita lixo sem campos válidos, aceita payload plano, tolera opcionais omitidos em copa e recupera itens válidos em coleções corrompidas", () => {
+    // JSON arbitrário sem chaves reconhecidas deve retornar null (nunca objeto vazio válido)
+    assert.equal(parseStep3FinancesStorage({ foo: "bar", count: 42 }), null);
+    assert.equal(parseStep3FinancesStorage({ config: { unknownKey: true } }), null);
+
+    // Payload plano sem envelope { config } recupera campos válidos no fallback
+    const flatRecovered = parseStep3FinancesStorage({
+      budgetMode: "single_value",
+      singleBudget: 72_000_000,
+    });
+    assert.ok(flatRecovered);
+    assert.equal(flatRecovered.config.singleBudget, 72_000_000);
+
+    // Copa omitindo runnerUpAmount / semifinalistAmount (undefined) normaliza para null sem descartar o mapa
+    const optionalCupFields = parseStep3FinancesStorage({
+      config: {
+        cupPrizesByCup: {
+          "cup-1": {
+            enabled: true,
+            championAmount: 10_000_000,
+          },
+        },
+      },
+    });
+    assert.equal(
+      optionalCupFields?.config.cupPrizesByCup?.["cup-1"]?.championAmount,
+      10_000_000,
+    );
+    assert.equal(
+      optionalCupFields?.config.cupPrizesByCup?.["cup-1"]?.runnerUpAmount,
+      null,
+    );
+    assert.equal(
+      optionalCupFields?.config.cupPrizesByCup?.["cup-1"]?.semifinalistAmount,
+      null,
+    );
+
+    // Recuperação item-a-item em arrays/mapas com 1 entrada corrompida
+    const partialRecovered = parseStep3FinancesStorage({
+      config: {
+        clubBudgets: {
+          "club-ok": 50_000_000,
+          "club-bad": -500,
+        },
+        ovrSalaryTiers: [
+          { id: "t1", minOverall: 1, maxOverall: 99, salaryPerRound: 30_000 },
+          { id: "", minOverall: 120, maxOverall: 150, salaryPerRound: -1 },
+        ],
+        cupPrizesByCup: {
+          "cup-ok": {
+            enabled: true,
+            championAmount: 8_000_000,
+            runnerUpAmount: null,
+            semifinalistAmount: null,
+          },
+          "cup-bad": { enabled: "sim", championAmount: "abc" },
+        },
+      },
+    });
+    assert.deepEqual(partialRecovered?.config.clubBudgets, {
+      "club-ok": 50_000_000,
+    });
+    assert.equal(partialRecovered?.config.ovrSalaryTiers?.length, 1);
+    assert.equal(partialRecovered?.config.ovrSalaryTiers?.[0]?.id, "t1");
+    assert.ok(partialRecovered?.config.cupPrizesByCup?.["cup-ok"]);
+    assert.equal(partialRecovered?.config.cupPrizesByCup?.["cup-bad"], undefined);
+
+    // Sanitização desliga salaryCapEnabled quando salariesEnabled = false e limpa zeros em copa desativada
+    const sanitized = sanitizeStep3FinancesForStorage({
+      salariesEnabled: false,
+      salaryCapEnabled: true,
+      cupPrizesEnabled: false,
+      cupPrizesByCup: {
+        "cup-1": {
+          enabled: true,
+          championAmount: 5_000_000,
+          runnerUpAmount: 0,
+          semifinalistAmount: 0,
+        },
+      },
+    });
+    assert.equal(sanitized.config.salaryCapEnabled, false);
+    assert.equal(sanitized.config.cupPrizesByCup?.["cup-1"]?.runnerUpAmount, null);
+    assert.equal(
+      sanitized.config.cupPrizesByCup?.["cup-1"]?.semifinalistAmount,
+      null,
+    );
   });
 });

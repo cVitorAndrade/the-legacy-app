@@ -22,11 +22,14 @@ interface FinancesWizardProps {
 
 export function FinancesWizard({ initialCatalog }: FinancesWizardProps) {
   const {
+    isHydrated,
+    isCatalogReady,
     isLoadingSnapshot,
     snapshotLoadError,
     snapshotFallbackNotice,
     retryCatalog,
     loansEnabled,
+    marketWindowRegime,
     divisions,
     cups,
     clubs,
@@ -49,10 +52,14 @@ export function FinancesWizard({ initialCatalog }: FinancesWizardProps) {
     setCompetitionMatchBonusMode,
     updateCompetitionMatchBonus,
     copyGlobalToCompetitionMatchBonus,
+    setCompetitionIndividualPrizeMode,
+    updateCompetitionIndividualPrize,
+    copyGlobalToCompetitionIndividualPrize,
     addPositionPrizeRow,
     updatePositionPrizeRow,
     removePositionPrizeRow,
     resetDivisionPositionPrizes,
+    clampDivisionPositionPrizes,
     updateCupPrize,
     resetCupPrize,
     addOvrReferenceTier,
@@ -61,6 +68,9 @@ export function FinancesWizard({ initialCatalog }: FinancesWizardProps) {
     resetOvrReferenceTiers,
     saveDraft,
   } = useFinancesWizard(initialCatalog);
+
+  const isCatalogBusy = !isCatalogReady || !isHydrated;
+  const isCatalogPending = !snapshotLoadError && isCatalogBusy;
 
   return (
     <div className="grid grid-cols-1 xl:grid-cols-[minmax(0,1fr)_360px] 2xl:grid-cols-[minmax(0,1fr)_400px] gap-6 mt-2">
@@ -74,88 +84,105 @@ export function FinancesWizard({ initialCatalog }: FinancesWizardProps) {
 
         <FinancesContextBar
           loansEnabled={loansEnabled}
+          marketWindowRegime={marketWindowRegime}
           clubsCount={clubs.length}
           divisionsCount={divisions.length}
           cupsCount={cups.length}
           poolCount={poolCount}
+          disabled={isCatalogBusy}
           onLoansEnabledChange={setLoansEnabled}
         />
 
-        <BudgetSection
-          config={config}
-          divisions={divisions}
-          clubs={clubs}
-          validation={validation}
-          onUpdateConfig={updateConfig}
-          onSelectCurrencyPreset={selectCurrencyPreset}
-          onCurrencySymbolChange={setCurrencySymbol}
-          onDivisionBudgetChange={setDivisionBudget}
-          onClubBudgetChange={setClubBudget}
-          onApplyBudgetToAllClubs={applyBudgetToAllClubs}
-        />
+        <fieldset
+          disabled={isCatalogBusy}
+          className="min-w-0 flex flex-col gap-6 border-0 p-0 m-0 disabled:opacity-60"
+        >
+          <BudgetSection
+            config={config}
+            divisions={divisions}
+            clubs={clubs}
+            validation={validation}
+            onUpdateConfig={updateConfig}
+            onSelectCurrencyPreset={selectCurrencyPreset}
+            onCurrencySymbolChange={setCurrencySymbol}
+            onDivisionBudgetChange={setDivisionBudget}
+            onClubBudgetChange={setClubBudget}
+            onApplyBudgetToAllClubs={applyBudgetToAllClubs}
+          />
 
-        <SpendingBalanceSection
-          config={config}
-          onUpdateConfig={updateConfig}
-        />
+          <SpendingBalanceSection
+            config={config}
+            onUpdateConfig={updateConfig}
+          />
 
-        <SalariesSection
-          config={config}
-          loansEnabled={loansEnabled}
-          validation={validation}
-          onUpdateConfig={updateConfig}
-          onAddOvrTier={addOvrTier}
-          onUpdateOvrTier={updateOvrTier}
-          onRemoveOvrTier={removeOvrTier}
-          onResetOvrTiers={resetOvrTiers}
-        />
+          <SalariesSection
+            config={config}
+            loansEnabled={loansEnabled}
+            validation={validation}
+            onUpdateConfig={updateConfig}
+            onAddOvrTier={addOvrTier}
+            onUpdateOvrTier={updateOvrTier}
+            onRemoveOvrTier={removeOvrTier}
+            onResetOvrTiers={resetOvrTiers}
+          />
 
-        <MatchBonusesSection
-          config={config}
-          divisions={divisions}
-          cups={cups}
-          validation={validation}
-          onUpdateConfig={updateConfig}
-          onSetCompetitionMode={setCompetitionMatchBonusMode}
-          onUpdateCompetitionValues={updateCompetitionMatchBonus}
-          onCopyGlobalToCompetition={copyGlobalToCompetitionMatchBonus}
-        />
+          <MatchBonusesSection
+            config={config}
+            divisions={divisions}
+            cups={cups}
+            validation={validation}
+            onUpdateConfig={updateConfig}
+            onSetCompetitionMode={setCompetitionMatchBonusMode}
+            onUpdateCompetitionValues={updateCompetitionMatchBonus}
+            onCopyGlobalToCompetition={copyGlobalToCompetitionMatchBonus}
+          />
 
-        <SeasonPrizesSection
-          config={config}
-          divisions={divisions}
-          cups={cups}
-          validation={validation}
-          onUpdateConfig={updateConfig}
-          onAddPositionPrizeRow={addPositionPrizeRow}
-          onUpdatePositionPrizeRow={updatePositionPrizeRow}
-          onRemovePositionPrizeRow={removePositionPrizeRow}
-          onResetDivisionPositionPrizes={resetDivisionPositionPrizes}
-          onUpdateCupPrize={updateCupPrize}
-          onResetCupPrize={resetCupPrize}
-        />
+          <SeasonPrizesSection
+            config={config}
+            divisions={divisions}
+            cups={cups}
+            validation={validation}
+            onUpdateConfig={updateConfig}
+            onAddPositionPrizeRow={addPositionPrizeRow}
+            onUpdatePositionPrizeRow={updatePositionPrizeRow}
+            onRemovePositionPrizeRow={removePositionPrizeRow}
+            onResetDivisionPositionPrizes={resetDivisionPositionPrizes}
+            onClampDivisionPositionPrizes={clampDivisionPositionPrizes}
+            onUpdateCupPrize={updateCupPrize}
+            onResetCupPrize={resetCupPrize}
+            onSetIndividualPrizeMode={setCompetitionIndividualPrizeMode}
+            onUpdateIndividualPrizeValues={updateCompetitionIndividualPrize}
+            onCopyGlobalToIndividualPrize={
+              copyGlobalToCompetitionIndividualPrize
+            }
+          />
 
-        <ControlSection config={config} onUpdateConfig={updateConfig} />
+          <ControlSection config={config} onUpdateConfig={updateConfig} />
 
-        <ExtraEconomySection
-          config={config}
-          validation={validation}
-          onUpdateConfig={updateConfig}
-          onAddOvrReferenceTier={addOvrReferenceTier}
-          onUpdateOvrReferenceTier={updateOvrReferenceTier}
-          onRemoveOvrReferenceTier={removeOvrReferenceTier}
-          onResetOvrReferenceTiers={resetOvrReferenceTiers}
-        />
+          <ExtraEconomySection
+            config={config}
+            validation={validation}
+            onUpdateConfig={updateConfig}
+            onAddOvrReferenceTier={addOvrReferenceTier}
+            onUpdateOvrReferenceTier={updateOvrReferenceTier}
+            onRemoveOvrReferenceTier={removeOvrReferenceTier}
+            onResetOvrReferenceTiers={resetOvrReferenceTiers}
+          />
+        </fieldset>
       </div>
 
       <div className="min-w-0">
         <FinancesSummarySidebar
           config={config}
           loansEnabled={loansEnabled}
+          isLoadingSnapshot={isCatalogPending}
+          snapshotLoadError={snapshotLoadError}
+          isCatalogBusy={isCatalogBusy}
           validation={validation}
           draftSaved={draftSaved}
           submitError={submitError}
           onJumpToSection={scrollToFinanceSection}
+          onClampDivisionPositionPrizes={clampDivisionPositionPrizes}
           onSave={saveDraft}
         />
       </div>

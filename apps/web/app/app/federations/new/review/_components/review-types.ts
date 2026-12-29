@@ -1,4 +1,8 @@
 import {
+  calculateLeagueMatchesPerClub,
+  calculateLeagueTotalRounds,
+} from "@repo/contracts";
+import {
   createDefaultClubAssignmentPolicy,
   type ClubAssignmentMode,
   type ClubAssignmentPolicy,
@@ -338,15 +342,26 @@ export function buildFinancesContexts(
       logoUrl: club.logoUrl,
     }));
 
-  const divisions: WizardDivisionContext[] = step2.leagues.map((league) => ({
-    id: league.id,
-    name: league.name.trim() || `${league.divisionLevel}ª Divisão`,
-    acronym: league.acronym,
-    divisionLevel: league.divisionLevel,
-    clubsCount: league.clubsCount,
-    color: league.color,
-    roundsCount: calculateTotalRounds(league.clubsCount, league.format),
-  }));
+  const divisions: WizardDivisionContext[] = [...step2.leagues]
+    .sort((a, b) => a.divisionLevel - b.divisionLevel)
+    .map((league) => ({
+      id: league.id,
+      name: league.name.trim() || `${league.divisionLevel}ª Divisão`,
+      acronym: league.acronym,
+      divisionLevel: league.divisionLevel,
+      clubsCount: league.clubsCount,
+      clubIds: [...league.clubIds],
+      color: league.color,
+      roundsCount: calculateLeagueTotalRounds(league.clubsCount, league.format),
+      matchesPerClub: calculateLeagueMatchesPerClub(
+        league.clubsCount,
+        league.format,
+      ),
+      promotionSlots: league.promotionSlots,
+      relegationSlots: league.relegationSlots,
+      leagueFormat: league.leagueFormat,
+      knockoutQualifiers: league.knockoutQualifiers,
+    }));
 
   const cups: WizardCupContext[] = step2.cups.map((cup) => ({
     id: cup.id,
@@ -356,6 +371,14 @@ export function buildFinancesContexts(
     color: cup.color,
     totalSlots: cup.totalSlots,
     cupFormat: cup.cupFormat,
+    groupStageMatchFormat: cup.groupStageMatchFormat,
+    groupsCount: cup.groupsCount,
+    advancePerGroup: cup.advancePerGroup,
+    leagueStageQualifiers: cup.leagueStageQualifiers,
+    qualificationRules: cup.qualificationRules.map((rule) => ({
+      entryStage: rule.entryStage,
+      slotsCount: rule.slotsCount,
+    })),
   }));
 
   return { divisions, cups, clubs };

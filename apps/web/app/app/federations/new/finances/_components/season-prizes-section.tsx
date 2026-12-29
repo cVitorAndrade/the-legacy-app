@@ -1,17 +1,21 @@
 "use client";
 
-import { useState } from "react";
+import { useRef, useState } from "react";
 import {
   AlertTriangle,
+  Award,
+  BarChart3,
   CalendarCheck,
   Hand,
   Medal,
   Plus,
   RotateCcw,
+  Share2,
   ShieldCheck,
   Star,
   Trash2,
   Trophy,
+  Wrench,
 } from "lucide-react";
 import { Button } from "@repo/ui/components/ui/button";
 import { Input } from "@repo/ui/components/ui/input";
@@ -42,11 +46,14 @@ import { ToggleSettingRow } from "../../_shared/toggle-setting-row";
 import { getDivisionStyle } from "../../competitions/_components/types";
 import { CupPrizesBlock } from "./cup-prizes-block";
 import {
+  MAX_POSITION_PRIZE_RANK,
   formatCompactCurrencyAmount,
   formatCurrencyAmount,
   type CupPrizeConfig,
   type DivisionPositionPrizeTier,
   type FinancesConfig,
+  type IndividualPrizeOverrideMode,
+  type IndividualPrizeValues,
   type PrizePayoutTiming,
   type WizardCupContext,
   type WizardDivisionContext,
@@ -55,6 +62,7 @@ import {
   formatPositionPrizeRange,
   type FinancesValidationSummary,
 } from "./finances-validation";
+import { IndividualPrizeOverridesBlock } from "./individual-prize-overrides-block";
 
 interface SeasonPrizesSectionProps {
   config: FinancesConfig;
@@ -70,8 +78,18 @@ interface SeasonPrizesSectionProps {
   ) => void;
   onRemovePositionPrizeRow: (divisionId: string, rowId: string) => void;
   onResetDivisionPositionPrizes: (divisionId: string) => void;
+  onClampDivisionPositionPrizes: (divisionId: string) => void;
   onUpdateCupPrize: (cupId: string, patch: Partial<CupPrizeConfig>) => void;
   onResetCupPrize: (cupId: string) => void;
+  onSetIndividualPrizeMode: (
+    competitionId: string,
+    mode: IndividualPrizeOverrideMode,
+  ) => void;
+  onUpdateIndividualPrizeValues: (
+    competitionId: string,
+    patch: Partial<IndividualPrizeValues>,
+  ) => void;
+  onCopyGlobalToIndividualPrize: (competitionId: string) => void;
 }
 
 const PAYOUT_TIMING_OPTIONS: ReadonlyArray<{
@@ -98,27 +116,43 @@ interface PositionBoundInputProps {
   ariaLabel: string;
   value: number;
   invalid: boolean;
+  describedBy?: string;
   onChange: (value: number) => void;
 }
 
+/**
+ * Regra: CMP-DIV-01, A08-08, T02-08 — Posições limitadas ao teto oficial de ligas (`1..32`),
+ * com cancelamento real em `Escape` e commit único em `Enter`/`blur`.
+ */
 function PositionBoundInput({
   id,
   ariaLabel,
   value,
   invalid,
+  describedBy,
   onChange,
 }: PositionBoundInputProps) {
   const [isEditing, setIsEditing] = useState(false);
   const [draft, setDraft] = useState(() => String(value));
+  const skipNextBlurRef = useRef(false);
+  const initialValueOnFocusRef = useRef(value);
+  const lastEmittedValueRef = useRef(value);
+
+  const emitChange = (next: number) => {
+    if (next !== lastEmittedValueRef.current) {
+      lastEmittedValueRef.current = next;
+      onChange(next);
+    }
+  };
 
   const commit = (raw: string) => {
     const parsed = Number.parseInt(raw, 10);
     if (Number.isNaN(parsed) || parsed < 1) {
-      setDraft(String(value));
+      setDraft(String(lastEmittedValueRef.current));
       return;
     }
-    const clamped = Math.min(99, Math.max(1, parsed));
-    onChange(clamped);
+    const clamped = Math.min(MAX_POSITION_PRIZE_RANK, Math.max(1, parsed));
+    emitChange(clamped);
     setDraft(String(clamped));
   };
 
@@ -129,13 +163,21 @@ function PositionBoundInput({
       inputMode="numeric"
       aria-label={ariaLabel}
       aria-invalid={invalid || undefined}
+      aria-describedby={describedBy}
       value={isEditing ? draft : String(value)}
       onFocus={() => {
+        initialValueOnFocusRef.current = value;
+        lastEmittedValueRef.current = value;
+        skipNextBlurRef.current = false;
         setDraft(String(value));
         setIsEditing(true);
       }}
       onBlur={() => {
         setIsEditing(false);
+        if (skipNextBlurRef.current) {
+          skipNextBlurRef.current = false;
+          return;
+        }
         commit(draft);
       }}
       onChange={(e) => {
@@ -143,18 +185,28 @@ function PositionBoundInput({
         if (!/^\d{0,2}$/.test(raw)) return;
         setDraft(raw);
         const parsed = Number.parseInt(raw, 10);
-        if (!Number.isNaN(parsed) && parsed >= 1 && parsed <= 99) {
-          onChange(parsed);
+        if (
+          !Number.isNaN(parsed) &&
+          parsed >= 1 &&
+          parsed <= MAX_POSITION_PRIZE_RANK
+        ) {
+          emitChange(parsed);
         }
       }}
       onKeyDown={(e) => {
         if (e.key === "Enter") {
+          e.preventDefault();
+          skipNextBlurRef.current = true;
           commit(draft);
           setIsEditing(false);
           e.currentTarget.blur();
         } else if (e.key === "Escape") {
-          setDraft(String(value));
+          e.preventDefault();
+          skipNextBlurRef.current = true;
+          const previous = initialValueOnFocusRef.current;
+          setDraft(String(previous));
           setIsEditing(false);
+          emitChange(previous);
           e.currentTarget.blur();
         }
       }}
@@ -176,8 +228,12 @@ export function SeasonPrizesSection({
   onUpdatePositionPrizeRow,
   onRemovePositionPrizeRow,
   onResetDivisionPositionPrizes,
+  onClampDivisionPositionPrizes,
   onUpdateCupPrize,
   onResetCupPrize,
+  onSetIndividualPrizeMode,
+  onUpdateIndividualPrizeValues,
+  onCopyGlobalToIndividualPrize,
 }: SeasonPrizesSectionProps) {
   const [selectedDivisionId, setSelectedDivisionId] = useState<string>(
     () => divisions[0]?.id ?? "",
@@ -192,7 +248,7 @@ export function SeasonPrizesSection({
     <SectionCard
       id="step3-season-prizes"
       title="5. Premiações de Fim de Temporada"
-      description="Defina prêmios por colocação final em cada divisão, premiações individuais por copa, prêmios individuais de desempenho e o momento do pagamento."
+      description="Defina prêmios por colocação final em cada divisão, premiações por copa, prêmios individuais de desempenho (com sobrescrita por competição) e o momento do pagamento."
       icon={<Trophy className="w-4 h-4" />}
       headingLevel="h2"
       badge={
@@ -237,6 +293,7 @@ export function SeasonPrizesSection({
                       divVal &&
                         (divVal.outOfBoundsRowIds.size > 0 ||
                           divVal.invalidRowIds.size > 0 ||
+                          divVal.zeroAmountRowIds.size > 0 ||
                           divVal.overlappingRowIds.size > 0),
                     );
 
@@ -256,10 +313,15 @@ export function SeasonPrizesSection({
                           ({division.clubsCount})
                         </span>
                         {hasDivError && (
-                          <AlertTriangle
-                            className="size-3.5 text-destructive shrink-0"
-                            aria-label="Possui erro de configuração"
-                          />
+                          <>
+                            <AlertTriangle
+                              className="size-3.5 text-destructive shrink-0"
+                              aria-hidden="true"
+                            />
+                            <span className="sr-only">
+                              Possui erro de configuração
+                            </span>
+                          </>
                         )}
                       </TabsTrigger>
                     );
@@ -273,6 +335,9 @@ export function SeasonPrizesSection({
                 const divVal =
                   validation.divisionPrizeValidations[division.id];
                 const style = getDivisionStyle(division.divisionLevel);
+                const hasOverflow = Boolean(
+                  divVal && divVal.outOfBoundsRowIds.size > 0,
+                );
 
                 return (
                   <TabsContent
@@ -299,7 +364,24 @@ export function SeasonPrizesSection({
                         </span>
                       </div>
 
-                      <div className="flex items-center gap-2">
+                      <div className="flex flex-wrap items-center gap-2">
+                        {hasOverflow && (
+                          <Button
+                            type="button"
+                            variant="destructive"
+                            size="sm"
+                            onClick={() =>
+                              onClampDivisionPositionPrizes(division.id)
+                            }
+                            className="h-8 text-[11px] font-heading font-bold uppercase tracking-wider cursor-pointer"
+                          >
+                            <Wrench
+                              className="w-3.5 h-3.5"
+                              aria-hidden="true"
+                            />
+                            Ajustar faixas para {division.clubsCount} clubes
+                          </Button>
+                        )}
                         <Button
                           type="button"
                           variant="outline"
@@ -359,14 +441,19 @@ export function SeasonPrizesSection({
                             const isInvalid = Boolean(
                               divVal?.invalidRowIds.has(row.id),
                             );
+                            const isZeroAmount = Boolean(
+                              divVal?.zeroAmountRowIds.has(row.id),
+                            );
                             const isOutOfBounds = Boolean(
                               divVal?.outOfBoundsRowIds.has(row.id),
                             );
                             const isOverlapping = Boolean(
                               divVal?.overlappingRowIds.has(row.id),
                             );
-                            const hasIssue =
+                            const hasPositionIssue =
                               isInvalid || isOutOfBounds || isOverlapping;
+                            const hasRowIssue =
+                              hasPositionIssue || isZeroAmount;
                             const slots =
                               row.positionTo >= row.positionFrom
                                 ? row.positionTo - row.positionFrom + 1
@@ -377,7 +464,7 @@ export function SeasonPrizesSection({
                                 key={row.id}
                                 className={cn(
                                   "hover:bg-accent/20 hover:text-foreground",
-                                  hasIssue &&
+                                  hasRowIssue &&
                                     "bg-destructive/5 even:bg-destructive/5",
                                 )}
                               >
@@ -387,7 +474,12 @@ export function SeasonPrizesSection({
                                       id={`step3-pos-from-${row.id}`}
                                       ariaLabel={`Posição inicial da faixa ${idx + 1} em ${division.name}`}
                                       value={row.positionFrom}
-                                      invalid={hasIssue}
+                                      invalid={hasPositionIssue}
+                                      describedBy={
+                                        hasPositionIssue
+                                          ? `step3-pos-error-${row.id}`
+                                          : undefined
+                                      }
                                       onChange={(positionFrom) =>
                                         onUpdatePositionPrizeRow(
                                           division.id,
@@ -406,7 +498,12 @@ export function SeasonPrizesSection({
                                       id={`step3-pos-to-${row.id}`}
                                       ariaLabel={`Posição final da faixa ${idx + 1} em ${division.name}`}
                                       value={row.positionTo}
-                                      invalid={hasIssue}
+                                      invalid={hasPositionIssue}
+                                      describedBy={
+                                        hasPositionIssue
+                                          ? `step3-pos-error-${row.id}`
+                                          : undefined
+                                      }
                                       onChange={(positionTo) =>
                                         onUpdatePositionPrizeRow(
                                           division.id,
@@ -417,19 +514,31 @@ export function SeasonPrizesSection({
                                     />
 
                                     {isOutOfBounds && (
-                                      <span className="font-mono text-[10px] font-bold uppercase text-destructive">
+                                      <span
+                                        id={`step3-pos-error-${row.id}`}
+                                        role="alert"
+                                        className="font-mono text-[10px] font-bold uppercase text-destructive"
+                                      >
                                         Acima de {division.clubsCount} times
                                       </span>
                                     )}
                                     {!isOutOfBounds && isInvalid && (
-                                      <span className="font-mono text-[10px] font-bold uppercase text-destructive">
+                                      <span
+                                        id={`step3-pos-error-${row.id}`}
+                                        role="alert"
+                                        className="font-mono text-[10px] font-bold uppercase text-destructive"
+                                      >
                                         Faixa inválida
                                       </span>
                                     )}
                                     {!isOutOfBounds &&
                                       !isInvalid &&
                                       isOverlapping && (
-                                        <span className="font-mono text-[10px] font-bold uppercase text-destructive">
+                                        <span
+                                          id={`step3-pos-error-${row.id}`}
+                                          role="alert"
+                                          className="font-mono text-[10px] font-bold uppercase text-destructive"
+                                        >
                                           Posição repetida
                                         </span>
                                       )}
@@ -452,21 +561,38 @@ export function SeasonPrizesSection({
                                 </TableCell>
 
                                 <TableCell className="px-3 py-2.5">
-                                  <CurrencyAmountInput
-                                    id={`step3-pos-amount-${row.id}`}
-                                    ariaLabel={`Prêmio para ${formatPositionPrizeRange(row.positionFrom, row.positionTo)} em ${division.name}`}
-                                    value={row.amount}
-                                    onChange={(amount) =>
-                                      onUpdatePositionPrizeRow(
-                                        division.id,
-                                        row.id,
-                                        { amount },
-                                      )
-                                    }
-                                    currencySymbol={activeSymbol}
-                                    prefixSign="+"
-                                    compact
-                                  />
+                                  <div className="space-y-1">
+                                    <CurrencyAmountInput
+                                      id={`step3-pos-amount-${row.id}`}
+                                      ariaLabel={`Prêmio para ${formatPositionPrizeRange(row.positionFrom, row.positionTo)} em ${division.name}`}
+                                      value={row.amount}
+                                      onChange={(amount) =>
+                                        onUpdatePositionPrizeRow(
+                                          division.id,
+                                          row.id,
+                                          { amount },
+                                        )
+                                      }
+                                      currencySymbol={activeSymbol}
+                                      prefixSign="+"
+                                      invalid={isZeroAmount}
+                                      describedBy={
+                                        isZeroAmount
+                                          ? `step3-pos-amount-error-${row.id}`
+                                          : undefined
+                                      }
+                                      compact
+                                    />
+                                    {isZeroAmount && (
+                                      <p
+                                        id={`step3-pos-amount-error-${row.id}`}
+                                        role="alert"
+                                        className="text-[10px] font-medium text-destructive"
+                                      >
+                                        Informe valor maior que zero.
+                                      </p>
+                                    )}
+                                  </div>
                                 </TableCell>
 
                                 <TableCell className="px-3 py-2.5 text-right">
@@ -495,21 +621,17 @@ export function SeasonPrizesSection({
                         </TableBody>
                         <TableFooter>
                           <TableRow className="hover:bg-transparent">
-                            <TableCell
-                              colSpan={2}
-                              className="px-3 py-2.5 font-mono text-[10px] uppercase tracking-widest text-muted-foreground"
-                            >
+                            <TableCell className="px-3 py-2.5 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">
                               Total em premiação ({division.name})
                             </TableCell>
-                            <TableCell
-                              colSpan={2}
-                              className="px-3 py-2.5 font-heading font-black text-sm text-primary tabular-nums"
-                            >
+                            <TableCell className="hidden sm:table-cell" />
+                            <TableCell className="px-3 py-2.5 font-heading font-black text-sm text-primary tabular-nums">
                               {formatCurrencyAmount(
                                 divVal?.totalDivisionPrizes ?? 0,
                                 activeSymbol,
                               )}
                             </TableCell>
+                            <TableCell />
                           </TableRow>
                         </TableFooter>
                       </Table>
@@ -534,19 +656,33 @@ export function SeasonPrizesSection({
         onResetCupPrize={onResetCupPrize}
       />
 
-      {/* Prêmios Individuais */}
-      <div className="pt-4 border-t border-border/40 flex flex-col gap-3">
-        <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest flex items-center gap-1.5">
-          <Star className="w-3.5 h-3.5 text-secondary" aria-hidden="true" />
-          Prêmios Individuais (creditados ao clube do premiado)
-        </span>
+      {/* Prêmios Individuais (6 prêmios oficiais do MVP — FIN-PRZ-01, A08-07, T04-01) */}
+      <div
+        id="step3-individual-prizes"
+        className="pt-4 border-t border-border/40 flex flex-col gap-3 scroll-mt-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest flex items-center gap-1.5">
+            <Star className="w-3.5 h-3.5 text-secondary" aria-hidden="true" />
+            Prêmios Individuais — Padrão Global (creditados ao clube)
+          </span>
+          <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
+            Total individuais:{" "}
+            <strong className="text-foreground">
+              {formatCompactCurrencyAmount(
+                validation.projection.totalIndividualPrizesPool,
+                activeSymbol,
+              )}
+            </strong>
+          </span>
+        </div>
 
         {/* Artilheiro */}
         <div className="flex flex-col gap-2.5">
           <ToggleSettingRow
             id="step3-prize-topscorer-toggle"
             title="Artilheiro"
-            description="Credita prêmio ao clube do maior goleador da competição."
+            description="Credita prêmio ao clube do maior goleador da competição (requer ao menos Placar + Marcadores na súmula)."
             icon={<Star className="size-5" />}
             accent="secondary"
             checked={config.topScorerPrizeEnabled}
@@ -573,8 +709,22 @@ export function SeasonPrizesSection({
                   prefixSign="+"
                   tone="secondary"
                   invalid={config.topScorerPrizeAmount <= 0}
+                  describedBy={
+                    config.topScorerPrizeAmount <= 0
+                      ? "step3-prize-topscorer-error"
+                      : undefined
+                  }
                   compact
                 />
+                {config.topScorerPrizeAmount <= 0 && (
+                  <p
+                    id="step3-prize-topscorer-error"
+                    role="alert"
+                    className="text-[11px] font-medium text-destructive"
+                  >
+                    Informe um valor maior que zero ou desative este prêmio.
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -584,8 +734,8 @@ export function SeasonPrizesSection({
         <div className="flex flex-col gap-2.5">
           <ToggleSettingRow
             id="step3-prize-goalkeeper-toggle"
-            title="Melhor Goleiro"
-            description="Credita prêmio ao clube do goleiro com menos gols sofridos / mais clean sheets."
+            title="Melhor Goleiro (Luva de Ouro)"
+            description="Credita prêmio ao clube do goleiro com mais clean sheets e menor média de gols sofridos (excluindo W.O.)."
             icon={<Hand className="size-5" />}
             accent="secondary"
             checked={config.bestGoalkeeperPrizeEnabled}
@@ -612,8 +762,22 @@ export function SeasonPrizesSection({
                   prefixSign="+"
                   tone="secondary"
                   invalid={config.bestGoalkeeperPrizeAmount <= 0}
+                  describedBy={
+                    config.bestGoalkeeperPrizeAmount <= 0
+                      ? "step3-prize-goalkeeper-error"
+                      : undefined
+                  }
                   compact
                 />
+                {config.bestGoalkeeperPrizeAmount <= 0 && (
+                  <p
+                    id="step3-prize-goalkeeper-error"
+                    role="alert"
+                    className="text-[11px] font-medium text-destructive"
+                  >
+                    Informe um valor maior que zero ou desative este prêmio.
+                  </p>
+                )}
               </div>
             </div>
           )}
@@ -624,7 +788,7 @@ export function SeasonPrizesSection({
           <ToggleSettingRow
             id="step3-prize-fairplay-toggle"
             title="Fair Play"
-            description="Credita prêmio ao clube com melhor índice disciplinar (menor número de cartões)."
+            description="Credita prêmio ao clube com menor pontuação disciplinar FIFA (requer súmula Completa com cartões)."
             icon={<ShieldCheck className="size-5" />}
             accent="secondary"
             checked={config.fairPlayPrizeEnabled}
@@ -651,12 +815,195 @@ export function SeasonPrizesSection({
                   prefixSign="+"
                   tone="secondary"
                   invalid={config.fairPlayPrizeAmount <= 0}
+                  describedBy={
+                    config.fairPlayPrizeAmount <= 0
+                      ? "step3-prize-fairplay-error"
+                      : undefined
+                  }
                   compact
                 />
+                {config.fairPlayPrizeAmount <= 0 && (
+                  <p
+                    id="step3-prize-fairplay-error"
+                    role="alert"
+                    className="text-[11px] font-medium text-destructive"
+                  >
+                    Informe um valor maior que zero ou desative este prêmio.
+                  </p>
+                )}
               </div>
             </div>
           )}
         </div>
+
+        {/* Líder de Assistências */}
+        <div className="flex flex-col gap-2.5">
+          <ToggleSettingRow
+            id="step3-prize-assists-toggle"
+            title="Líder de Assistências"
+            description="Credita prêmio ao clube do maior garçom da competição (requer súmula Completa no Passo 04)."
+            icon={<Share2 className="size-5" />}
+            accent="secondary"
+            checked={config.topAssisterPrizeEnabled}
+            onCheckedChange={(topAssisterPrizeEnabled) =>
+              onUpdateConfig({ topAssisterPrizeEnabled })
+            }
+          />
+          {config.topAssisterPrizeEnabled && (
+            <div className="pl-4 border-l-2 border-secondary/40 motion-safe:animate-in motion-safe:fade-in duration-150">
+              <div className="flex flex-col gap-1.5 max-w-xs">
+                <Label
+                  htmlFor="step3-prize-assists-amount"
+                  className="text-[10px] font-bold text-secondary uppercase tracking-widest"
+                >
+                  Valor para o clube do líder de assistências
+                </Label>
+                <CurrencyAmountInput
+                  id="step3-prize-assists-amount"
+                  value={config.topAssisterPrizeAmount}
+                  onChange={(topAssisterPrizeAmount) =>
+                    onUpdateConfig({ topAssisterPrizeAmount })
+                  }
+                  currencySymbol={activeSymbol}
+                  prefixSign="+"
+                  tone="secondary"
+                  invalid={config.topAssisterPrizeAmount <= 0}
+                  describedBy={
+                    config.topAssisterPrizeAmount <= 0
+                      ? "step3-prize-assists-error"
+                      : undefined
+                  }
+                  compact
+                />
+                {config.topAssisterPrizeAmount <= 0 && (
+                  <p
+                    id="step3-prize-assists-error"
+                    role="alert"
+                    className="text-[11px] font-medium text-destructive"
+                  >
+                    Informe um valor maior que zero ou desative este prêmio.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Mais MOTMs */}
+        <div className="flex flex-col gap-2.5">
+          <ToggleSettingRow
+            id="step3-prize-motms-toggle"
+            title="Mais MOTMs (Craque do Jogo)"
+            description="Credita prêmio ao clube do jogador mais vezes eleito Craque da Partida (requer súmula Completa)."
+            icon={<Award className="size-5" />}
+            accent="secondary"
+            checked={config.mostMotmsPrizeEnabled}
+            onCheckedChange={(mostMotmsPrizeEnabled) =>
+              onUpdateConfig({ mostMotmsPrizeEnabled })
+            }
+          />
+          {config.mostMotmsPrizeEnabled && (
+            <div className="pl-4 border-l-2 border-secondary/40 motion-safe:animate-in motion-safe:fade-in duration-150">
+              <div className="flex flex-col gap-1.5 max-w-xs">
+                <Label
+                  htmlFor="step3-prize-motms-amount"
+                  className="text-[10px] font-bold text-secondary uppercase tracking-widest"
+                >
+                  Valor para o clube do líder de MOTMs
+                </Label>
+                <CurrencyAmountInput
+                  id="step3-prize-motms-amount"
+                  value={config.mostMotmsPrizeAmount}
+                  onChange={(mostMotmsPrizeAmount) =>
+                    onUpdateConfig({ mostMotmsPrizeAmount })
+                  }
+                  currencySymbol={activeSymbol}
+                  prefixSign="+"
+                  tone="secondary"
+                  invalid={config.mostMotmsPrizeAmount <= 0}
+                  describedBy={
+                    config.mostMotmsPrizeAmount <= 0
+                      ? "step3-prize-motms-error"
+                      : undefined
+                  }
+                  compact
+                />
+                {config.mostMotmsPrizeAmount <= 0 && (
+                  <p
+                    id="step3-prize-motms-error"
+                    role="alert"
+                    className="text-[11px] font-medium text-destructive"
+                  >
+                    Informe um valor maior que zero ou desative este prêmio.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Maior Nota Média */}
+        <div className="flex flex-col gap-2.5">
+          <ToggleSettingRow
+            id="step3-prize-avgrating-toggle"
+            title="Maior Nota Média (PES 6)"
+            description="Credita prêmio ao clube do atleta com maior nota média (5.0–9.0), exigindo corte mínimo de 50% dos jogos e notas obrigatórias no Passo 04."
+            icon={<BarChart3 className="size-5" />}
+            accent="secondary"
+            checked={config.highestAvgRatingPrizeEnabled}
+            onCheckedChange={(highestAvgRatingPrizeEnabled) =>
+              onUpdateConfig({ highestAvgRatingPrizeEnabled })
+            }
+          />
+          {config.highestAvgRatingPrizeEnabled && (
+            <div className="pl-4 border-l-2 border-secondary/40 motion-safe:animate-in motion-safe:fade-in duration-150">
+              <div className="flex flex-col gap-1.5 max-w-xs">
+                <Label
+                  htmlFor="step3-prize-avgrating-amount"
+                  className="text-[10px] font-bold text-secondary uppercase tracking-widest"
+                >
+                  Valor para o clube da maior nota média
+                </Label>
+                <CurrencyAmountInput
+                  id="step3-prize-avgrating-amount"
+                  value={config.highestAvgRatingPrizeAmount}
+                  onChange={(highestAvgRatingPrizeAmount) =>
+                    onUpdateConfig({ highestAvgRatingPrizeAmount })
+                  }
+                  currencySymbol={activeSymbol}
+                  prefixSign="+"
+                  tone="secondary"
+                  invalid={config.highestAvgRatingPrizeAmount <= 0}
+                  describedBy={
+                    config.highestAvgRatingPrizeAmount <= 0
+                      ? "step3-prize-avgrating-error"
+                      : undefined
+                  }
+                  compact
+                />
+                {config.highestAvgRatingPrizeAmount <= 0 && (
+                  <p
+                    id="step3-prize-avgrating-error"
+                    role="alert"
+                    className="text-[11px] font-medium text-destructive"
+                  >
+                    Informe um valor maior que zero ou desative este prêmio.
+                  </p>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Sobrescrita opcional de prêmios individuais por competição (Ligas herdam / Copas desativadas) */}
+        <IndividualPrizeOverridesBlock
+          config={config}
+          divisions={divisions}
+          cups={cups}
+          onSetMode={onSetIndividualPrizeMode}
+          onUpdateValues={onUpdateIndividualPrizeValues}
+          onCopyFromGlobal={onCopyGlobalToIndividualPrize}
+        />
       </div>
 
       {/* Quando pagar */}
