@@ -73,6 +73,33 @@ export class PrismaClubPreferenceRequestRepository
     return PrismaFederationOnboardingMapper.toPreferenceRequestDomain(raw);
   }
 
+  async findByIdWithUser(
+    federationId: string,
+    requestId: string,
+  ): Promise<ClubPreferenceRequestWithUser | null> {
+    const raw = await this.prismaService.clubPreferenceRequest.findFirst({
+      where: {
+        id: requestId,
+        federationId,
+      },
+      include: {
+        member: {
+          include: {
+            user: { select: { name: true, username: true } },
+          },
+        },
+        resolvedBy: { select: { name: true } },
+      },
+    });
+    if (!raw) return null;
+    return {
+      request: PrismaFederationOnboardingMapper.toPreferenceRequestDomain(raw),
+      memberName: raw.member.user.name,
+      memberUsername: raw.member.user.username,
+      resolvedByName: raw.resolvedBy?.name ?? null,
+    };
+  }
+
   async findPendingByMember(
     federationId: string,
     seasonId: string,

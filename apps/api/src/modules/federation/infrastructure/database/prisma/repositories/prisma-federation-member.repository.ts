@@ -3,12 +3,14 @@ import {
   ClubAlreadyClaimedError,
   FederationJoinNotAllowedError,
   MemberNotFoundError,
+  MemberVersionConflictError,
   WaitlistError,
 } from 'src/modules/federation/application/errors/federation-onboarding.errors';
 import { FederationMember } from 'src/modules/federation/domain/entities/federation-member.entity';
 import {
   FederationMemberRepository,
   FederationMemberWithUser,
+  UpdateFederationMemberOptions,
   UserFederationMembershipRecord,
 } from 'src/modules/federation/domain/repositories/federation-member.repository';
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
@@ -89,12 +91,20 @@ export class PrismaFederationMemberRepository
     }
   }
 
-  async update(member: FederationMember): Promise<void> {
+  async update(
+    member: FederationMember,
+    options?: UpdateFederationMemberOptions,
+  ): Promise<void> {
+    const expectedVersion =
+      options?.expectedVersion ?? Math.max(1, member.version - 1);
+
     try {
+      // Regra: A12-04 — controle otimista de concorrência em federation_members.version
       const result = await this.prismaService.federationMember.updateMany({
         where: {
           id: member.id,
           federationId: member.federationId,
+          version: expectedVersion,
         },
         data: {
           clubId: member.clubId,
@@ -107,6 +117,16 @@ export class PrismaFederationMemberRepository
         },
       });
       if (result.count !== 1) {
+        const exists = await this.prismaService.federationMember.findFirst({
+          where: {
+            id: member.id,
+            federationId: member.federationId,
+          },
+          select: { id: true },
+        });
+        if (exists) {
+          throw new MemberVersionConflictError();
+        }
         throw new MemberNotFoundError();
       }
     } catch (error: unknown) {
@@ -139,6 +159,32 @@ export class PrismaFederationMemberRepository
     });
     if (!raw) return null;
     return PrismaFederationMapper.toMemberDomain(raw);
+  }
+
+  async findByIdWithUser(
+    federationId: string,
+    memberId: string,
+  ): Promise<FederationMemberWithUser | null> {
+    const raw = await this.prismaService.federationMember.findFirst({
+      where: {
+        id: memberId,
+        federationId,
+      },
+      include: {
+        user: {
+          select: {
+            name: true,
+            username: true,
+          },
+        },
+      },
+    });
+    if (!raw) return null;
+    return {
+      member: PrismaFederationMapper.toMemberDomain(raw),
+      userName: raw.user.name,
+      username: raw.user.username,
+    };
   }
 
   async findByUserAndFederation(

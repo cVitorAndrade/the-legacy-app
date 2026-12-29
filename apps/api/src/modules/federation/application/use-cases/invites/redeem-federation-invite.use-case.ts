@@ -5,6 +5,7 @@ import { OpenClubManagerTenureUseCase } from 'src/modules/club/application/use-c
 import { UpdateClubEconomyUseCase } from 'src/modules/club/application/use-cases/update-club-economy/update-club-economy.use-case';
 import { ListSeasonCompetitionsUseCase } from 'src/modules/competition/application/use-cases/list-season-competitions/list-season-competitions.use-case';
 import {
+  AlreadyHasStaffRoleError,
   InvalidInviteOperationError,
   InviteAlreadyRedeemedError,
   InviteExhaustedError,
@@ -15,22 +16,30 @@ import {
 import {
   ActiveSeasonRequiredError,
   ClubAlreadyClaimedError,
+  FederationJoinNotAllowedError,
   MemberAlreadyHasClubError,
 } from 'src/modules/federation/application/errors/federation-onboarding.errors';
 import { FederationInviteRedemption } from 'src/modules/federation/domain/entities/federation-invite-redemption.entity';
 import { FederationMember } from 'src/modules/federation/domain/entities/federation-member.entity';
+import { ClubDrawSessionRepository } from 'src/modules/federation/domain/repositories/club-draw-session.repository';
 import { ClubPreferenceRequestRepository } from 'src/modules/federation/domain/repositories/club-preference-request.repository';
 import { FederationInviteRepository } from 'src/modules/federation/domain/repositories/federation-invite.repository';
+import { FederationJoinRequestRepository } from 'src/modules/federation/domain/repositories/federation-join-request.repository';
 import { FederationMemberRepository } from 'src/modules/federation/domain/repositories/federation-member.repository';
 import { FederationRepository } from 'src/modules/federation/domain/repositories/federation.repository';
+import { hasEqualOrHigherStaffRole } from 'src/modules/federation/domain/services/federation-rbac.policy';
 import { normalizeInviteCode } from 'src/modules/federation/domain/services/invite-code.service';
+import { ListFederationClubAccountsUseCase } from 'src/modules/finance/application/use-cases/list-federation-club-accounts/list-federation-club-accounts.use-case';
 import { EnqueueOutboxEventUseCase } from 'src/modules/outbox/application/use-cases/enqueue-outbox-event/enqueue-outbox-event.use-case';
 import { FindActiveSeasonByFederationUseCase } from 'src/modules/season/application/use-cases/find-active-season-by-federation/find-active-season-by-federation.use-case';
 import { TransactionManagerService } from 'src/shared/application/database/protocols/transaction-manager.protocol';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
-import { toSafeMonetaryNumber } from 'src/shared/domain/money/to-safe-monetary-number';
+import { deriveIsLiveDraftPending } from 'src/shared/domain/federation/federation-visibility.policy';
+import { bigIntToSafeMonetaryNumber } from 'src/shared/domain/money/to-safe-monetary-number';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
 import { Random } from 'src/shared/domain/protocols/random.protocol';
+
+const MIN_INVITE_CODE_LENGTH = 6;
 
 export type RedeemInviteRedirectTarget =
   | 'onboarding'
@@ -53,6 +62,7 @@ export interface RedeemFederationInviteResponse {
   memberId: string;
   redirectTarget: RedeemInviteRedirectTarget;
   assignedRole: FederationMemberRole;
+  isLiveDraftPending: boolean;
   assignedClub: {
     id: string;
     name: string;
@@ -63,17 +73,20 @@ export interface RedeemFederationInviteResponse {
   } | null;
 }
 
-// Regra: FED-INV-02, FED-INV-03, FED-INV-05, FED-INV-06, FED-MEM-07, FED-MEM-09, FED-MEM-11, PLT-AUD-01
+// Regra: FED-INV-02, FED-INV-03, FED-INV-05, FED-INV-06, FED-MEM-05, FED-MEM-07, FED-MEM-09, FED-MEM-11, FED-MEM-12, PLT-AUD-01
 @Injectable()
 export class RedeemFederationInviteUseCase {
   constructor(
     private readonly federationInviteRepository: FederationInviteRepository,
     private readonly federationRepository: FederationRepository,
     private readonly federationMemberRepository: FederationMemberRepository,
+    private readonly federationJoinRequestRepository: FederationJoinRequestRepository,
     private readonly clubPreferenceRequestRepository: ClubPreferenceRequestRepository,
+    private readonly clubDrawSessionRepository: ClubDrawSessionRepository,
     private readonly findActiveSeasonByFederationUseCase: FindActiveSeasonByFederationUseCase,
     private readonly findClubsByIdsUseCase: FindClubsByIdsUseCase,
     private readonly listSeasonCompetitionsUseCase: ListSeasonCompetitionsUseCase,
+    private readonly listFederationClubAccountsUseCase: ListFederationClubAccountsUseCase,
     private readonly updateClubEconomyUseCase: UpdateClubEconomyUseCase,
     private readonly openClubManagerTenureUseCase: OpenClubManagerTenureUseCase,
     private readonly transactionManagerService: TransactionManagerService,
@@ -87,7 +100,7 @@ export class RedeemFederationInviteUseCase {
     request: RedeemFederationInviteRequest,
   ): Promise<RedeemFederationInviteResponse> {
     const normalizedCode = normalizeInviteCode(request.rawCode);
-    if (normalizedCode.length < 4) {
+    if (normalizedCode.length < MIN_INVITE_CODE_LENGTH) {
       throw new InviteNotFoundError();
     }
 
@@ -129,15 +142,52 @@ export class RedeemFederationInviteUseCase {
         throw new InviteExhaustedError();
       }
 
-      const existingMember =
-        await this.federationMemberRepository.findByUserAndFederation(
-          request.userId,
+      // Serializa alterações de fila FIFO e vínculos de clube na ordem global (federations -> seasons -> ...)
+      let existingMember: FederationMember | null;
+      const activeSeason =
+        await this.findActiveSeasonByFederationUseCase.execute(federation.id);
+      const isLiveDraftPending = deriveIsLiveDraftPending(activeSeason);
+
+      if (invite.kind === 'club_locked') {
+        await this.federationMemberRepository.lockFederationForWaitlist(
           federation.id,
         );
+        if (activeSeason && activeSeason.status !== 'finished') {
+          // Regra: A13-05 — serializa com check-ins de club_draw na ordem global (federations -> seasons -> ...)
+          await this.clubDrawSessionRepository.lockSeasonForDrawSession(
+            federation.id,
+            activeSeason.id,
+          );
+        }
+        existingMember =
+          await this.federationMemberRepository.findByUserAndFederation(
+            request.userId,
+            federation.id,
+          );
+      } else {
+        const initialExistingMember =
+          await this.federationMemberRepository.findByUserAndFederation(
+            request.userId,
+            federation.id,
+          );
+        if (initialExistingMember?.status === 'waitlist') {
+          await this.federationMemberRepository.lockFederationForWaitlist(
+            federation.id,
+          );
+          existingMember =
+            await this.federationMemberRepository.findByUserAndFederation(
+              request.userId,
+              federation.id,
+            );
+        } else {
+          existingMember = initialExistingMember;
+        }
+      }
 
       let resolvedMember: FederationMember;
       let assignedClub: RedeemFederationInviteResponse['assignedClub'] = null;
       let assignedClubId: string | null = null;
+      let assignedClubWasFrozen = true;
       let redirectTarget: RedeemInviteRedirectTarget = 'onboarding';
 
       if (invite.kind === 'club_locked') {
@@ -154,32 +204,32 @@ export class RedeemFederationInviteUseCase {
           );
         }
 
-        const activeSeason =
-          await this.findActiveSeasonByFederationUseCase.execute(federation.id);
-        if (!activeSeason) {
+        if (!activeSeason || activeSeason.status === 'finished') {
           throw new ActiveSeasonRequiredError();
         }
 
-        const [clubs, currentOccupant, competitions] = await Promise.all([
-          this.findClubsByIdsUseCase.execute(
-            [federation.id],
-            [invite.targetClubId],
-            [activeSeason.id],
-          ),
-          this.federationMemberRepository.findByClubId(
-            federation.id,
-            invite.targetClubId,
-          ),
-          this.listSeasonCompetitionsUseCase.execute(
-            federation.id,
-            activeSeason.id,
-          ),
-        ]);
+        const [clubs, currentOccupant, competitions, clubAccountsById] =
+          await Promise.all([
+            this.findClubsByIdsUseCase.execute(
+              [federation.id],
+              [invite.targetClubId],
+              [activeSeason.id],
+            ),
+            this.federationMemberRepository.findByClubId(
+              federation.id,
+              invite.targetClubId,
+            ),
+            this.listSeasonCompetitionsUseCase.execute(
+              federation.id,
+              activeSeason.id,
+            ),
+            this.listFederationClubAccountsUseCase.execute(federation.id),
+          ]);
 
         const targetClub = clubs[0] ?? null;
         if (!targetClub) {
           throw new InvalidInviteOperationError(
-            'O clube vinculado a este convite não existe nesta federação.',
+            'O clube vinculado a este convite não existe nesta temporada da federação.',
             'CLUB_NOT_FOUND',
             'NOT_FOUND',
           );
@@ -200,6 +250,8 @@ export class RedeemFederationInviteUseCase {
           await this.throwConsumeFailure(federation.id, invite.id, now);
         }
 
+        assignedClubWasFrozen = targetClub.isEconomyFrozen;
+
         // Ordem determinística de locks: descongela economia do clube + versão otimista antes de atualizar membro (FED-MEM-07)
         await this.updateClubEconomyUseCase.execute({
           federationId: federation.id,
@@ -215,7 +267,9 @@ export class RedeemFederationInviteUseCase {
             bindingOrigin: 'club_invite',
             now,
           });
-          await this.federationMemberRepository.update(resolvedMember);
+          await this.federationMemberRepository.update(resolvedMember, {
+            expectedVersion: existingMember.version,
+          });
         } else {
           resolvedMember = new FederationMember(
             {
@@ -249,6 +303,13 @@ export class RedeemFederationInviteUseCase {
           now,
         );
 
+        // Regra: FED-MEM-05 (A13-05) — limpa check-in órfão de club_draw ao assumir clube via convite
+        await this.clubDrawSessionRepository.removeCheckinInOpenLobby(
+          federation.id,
+          activeSeason.id,
+          resolvedMember.id,
+        );
+
         if (wasInWaitlist) {
           await this.federationMemberRepository.compactWaitlistPositions(
             federation.id,
@@ -259,6 +320,9 @@ export class RedeemFederationInviteUseCase {
         const divisionName =
           competitions.find((c) => c.id === targetClub.divisionCompetitionId)
             ?.name ?? 'Divisão Principal';
+        const financialAccount = clubAccountsById.get(targetClub.id) ?? null;
+        const liveBalance =
+          financialAccount?.accountingBalance ?? targetClub.initialBudget;
 
         assignedClubId = targetClub.id;
         assignedClub = {
@@ -266,12 +330,24 @@ export class RedeemFederationInviteUseCase {
           name: targetClub.name,
           abbreviation: targetClub.abbreviation,
           divisionName,
-          budget: toSafeMonetaryNumber(targetClub.initialBudget),
+          budget: bigIntToSafeMonetaryNumber(liveBalance),
           currencySymbol: federation.currencySymbol,
         };
         redirectTarget = 'club_bound';
-      } else {
-        // general ou staff: consome atomicamente primeiro (permite resgates concorrentes até maxUses)
+      } else if (invite.kind === 'staff') {
+        const staffRole =
+          invite.targetRole === FederationMemberRole.ADMIN
+            ? FederationMemberRole.ADMIN
+            : FederationMemberRole.COMMISSIONER;
+
+        // Regra: FED-INV-05 (A12-05) — não queimar usedCount se o membro já possui papel igual ou superior
+        if (
+          existingMember &&
+          hasEqualOrHigherStaffRole(existingMember.role, staffRole)
+        ) {
+          throw new AlreadyHasStaffRoleError();
+        }
+
         const consumed =
           await this.federationInviteRepository.incrementUsedCountAtomically({
             federationId: federation.id,
@@ -283,66 +359,84 @@ export class RedeemFederationInviteUseCase {
           await this.throwConsumeFailure(federation.id, invite.id, now);
         }
 
-        if (invite.kind === 'staff') {
-          const staffRole =
-            invite.targetRole === FederationMemberRole.ADMIN
-              ? FederationMemberRole.ADMIN
-              : FederationMemberRole.COMMISSIONER;
-
-          if (existingMember) {
-            const wasInWaitlist = existingMember.status === 'waitlist';
-            resolvedMember = existingMember.promoteStaffRole({
-              targetRole: staffRole,
+        if (existingMember) {
+          const wasInWaitlist = existingMember.status === 'waitlist';
+          resolvedMember = existingMember.promoteStaffRole({
+            targetRole: staffRole,
+            now,
+          });
+          await this.federationMemberRepository.update(resolvedMember, {
+            expectedVersion: existingMember.version,
+          });
+          if (wasInWaitlist) {
+            await this.federationMemberRepository.compactWaitlistPositions(
+              federation.id,
               now,
-            });
-            await this.federationMemberRepository.update(resolvedMember);
-            if (wasInWaitlist) {
-              await this.federationMemberRepository.compactWaitlistPositions(
-                federation.id,
-                now,
-              );
-            }
-          } else {
-            resolvedMember = new FederationMember(
-              {
-                federationId: federation.id,
-                userId: request.userId,
-                clubId: null,
-                role: staffRole,
-                status: 'staff',
-                joinedAt: now,
-                updatedAt: now,
-              },
-              this.random.uuid(),
             );
-            await this.federationMemberRepository.create(resolvedMember);
           }
-          redirectTarget = 'staff_panel';
         } else {
-          // general
-          if (existingMember) {
-            resolvedMember = existingMember;
-          } else {
-            resolvedMember = new FederationMember(
-              {
-                federationId: federation.id,
-                userId: request.userId,
-                clubId: null,
-                role: FederationMemberRole.MEMBER,
-                status: 'unassigned',
-                joinedAt: now,
-                updatedAt: now,
-              },
-              this.random.uuid(),
-            );
-            await this.federationMemberRepository.create(resolvedMember);
-          }
-          redirectTarget = resolvedMember.clubId
-            ? 'club_bound'
-            : resolvedMember.status === 'staff'
-              ? 'staff_panel'
-              : 'onboarding';
+          resolvedMember = new FederationMember(
+            {
+              federationId: federation.id,
+              userId: request.userId,
+              clubId: null,
+              role: staffRole,
+              status: 'staff',
+              joinedAt: now,
+              updatedAt: now,
+            },
+            this.random.uuid(),
+          );
+          await this.federationMemberRepository.create(resolvedMember);
         }
+        redirectTarget = 'staff_panel';
+      } else {
+        // Regra: FED-INV-05 (A12-05) — membro já filiado não consome usedCount de convite geral
+        if (existingMember) {
+          throw new FederationJoinNotAllowedError(
+            'ALREADY_FEDERATION_MEMBER',
+            'Você já faz parte desta federação e não precisa resgatar um convite geral.',
+            'CONFLICT',
+          );
+        }
+
+        const consumed =
+          await this.federationInviteRepository.incrementUsedCountAtomically({
+            federationId: federation.id,
+            inviteId: invite.id,
+            maxUses: invite.maxUses,
+            now,
+          });
+        if (!consumed) {
+          await this.throwConsumeFailure(federation.id, invite.id, now);
+        }
+
+        resolvedMember = new FederationMember(
+          {
+            federationId: federation.id,
+            userId: request.userId,
+            clubId: null,
+            role: FederationMemberRole.MEMBER,
+            status: 'unassigned',
+            joinedAt: now,
+            updatedAt: now,
+          },
+          this.random.uuid(),
+        );
+        await this.federationMemberRepository.create(resolvedMember);
+        redirectTarget = 'onboarding';
+      }
+
+      // Regra: FED-MEM-12, FED-INV-02 (A12-05) — cancela eventual FederationJoinRequest pendente do usuário
+      const pendingJoinRequest =
+        await this.federationJoinRequestRepository.findPendingByUser(
+          federation.id,
+          request.userId,
+        );
+      if (pendingJoinRequest) {
+        await this.federationJoinRequestRepository.update(
+          pendingJoinRequest.cancel(now),
+        );
       }
 
       const redemption = new FederationInviteRedemption(
@@ -359,6 +453,14 @@ export class RedeemFederationInviteUseCase {
       );
       await this.federationInviteRepository.createRedemption(redemption);
 
+      // Regra: A12-05 — lê usedCount atualizado no banco dentro da transação para auditoria fiel sob concorrência
+      const refreshedInvite = await this.federationInviteRepository.findById(
+        federation.id,
+        invite.id,
+      );
+      const afterUsedCount = refreshedInvite?.usedCount ?? invite.usedCount + 1;
+      const beforeUsedCount = Math.max(0, afterUsedCount - 1);
+
       const summary = assignedClub
         ? `${request.userName} (@${request.username}) resgatou ${invite.code} e assumiu ${assignedClub.name}.`
         : invite.kind === 'staff'
@@ -373,11 +475,11 @@ export class RedeemFederationInviteUseCase {
         entityType: 'federation_invite',
         entityId: invite.id,
         before: {
-          usedCount: invite.usedCount,
+          usedCount: beforeUsedCount,
         },
         after: {
           code: invite.code,
-          usedCount: invite.usedCount + 1,
+          usedCount: afterUsedCount,
           memberId: resolvedMember.id,
           assignedClubId,
           assignedRole: resolvedMember.role,
@@ -398,7 +500,7 @@ export class RedeemFederationInviteUseCase {
           action: 'CLUB_INVITE_CLAIMED',
           entityType: 'club',
           entityId: assignedClub.id,
-          before: { clubId: null, isEconomyFrozen: true },
+          before: { clubId: null, isEconomyFrozen: assignedClubWasFrozen },
           after: {
             clubId: assignedClub.id,
             memberId: resolvedMember.id,
@@ -437,6 +539,7 @@ export class RedeemFederationInviteUseCase {
         memberId: resolvedMember.id,
         redirectTarget,
         assignedRole: resolvedMember.role,
+        isLiveDraftPending,
         assignedClub,
       };
     });

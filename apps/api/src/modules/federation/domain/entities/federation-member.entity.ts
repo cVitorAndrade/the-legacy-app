@@ -249,6 +249,32 @@ export class FederationMember {
     );
   }
 
+  // Regra: FED-MEM-09, FED-MEM-10 — troca atômica de clube preservando role e incrementando version 1x
+  rebindClub(params: {
+    clubId: string;
+    bindingOrigin: ClubBindingOrigin;
+    now: Date;
+  }): FederationMember {
+    if (this.props.clubId === null) {
+      throw new DomainError('Este membro não possui clube vinculado.', {
+        code: 'MEMBER_HAS_NO_CLUB',
+      });
+    }
+
+    return new FederationMember(
+      {
+        ...this.props,
+        clubId: params.clubId,
+        status: 'bound',
+        bindingOrigin: params.bindingOrigin,
+        waitlistPosition: null,
+        version: this.props.version + 1,
+        updatedAt: params.now,
+      },
+      this._id,
+    );
+  }
+
   // Regra: FED-MEM-09, FED-INV-03 — promove papel sem rebaixar OWNER/ADMIN e sem perder clube
   promoteStaffRole(params: {
     targetRole: FederationMemberRole.ADMIN | FederationMemberRole.COMMISSIONER;

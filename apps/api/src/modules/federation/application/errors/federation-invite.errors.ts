@@ -66,9 +66,22 @@ export class InviteVersionConflictError extends ApplicationError {
   }
 }
 
+// Regra: FED-INV-05 (A12-05)
+export class AlreadyHasStaffRoleError extends ApplicationError {
+  constructor(
+    message = 'Você já possui este papel administrativo ou superior nesta federação.',
+  ) {
+    super(message, {
+      code: 'ALREADY_HAS_STAFF_ROLE',
+      kind: 'CONFLICT',
+    });
+  }
+}
+
 export type InvalidInviteOperationCode =
   | 'CLUB_REQUIRED'
   | 'CLUB_NOT_FOUND'
+  | 'CLUB_NOT_ALLOWED'
   | 'CLUB_ALREADY_OCCUPIED'
   | 'CLUB_ALREADY_HAS_ACTIVE_INVITE'
   | 'INVALID_STAFF_ROLE'

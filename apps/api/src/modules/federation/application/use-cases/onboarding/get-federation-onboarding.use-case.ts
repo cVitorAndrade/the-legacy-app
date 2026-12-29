@@ -6,21 +6,32 @@ import {
 } from 'src/modules/club/application/use-cases/club-queries/club-queries.use-case';
 import { ListSeasonCompetitionsUseCase } from 'src/modules/competition/application/use-cases/list-season-competitions/list-season-competitions.use-case';
 import { FederationNotFoundError } from 'src/modules/federation/application/errors/federation-not-found.error';
+import { ActiveDraftSessionCheckerPort } from 'src/modules/federation/application/ports/active-draft-session-checker.port';
 import {
   ClubAssignmentPolicy,
+  ClubDrawMode,
+  FederationMemberStatus,
   FederationStatus,
   FederationVisibility,
 } from 'src/modules/federation/domain/enums/federation.enum';
 import { ClubChangeRequestRepository } from 'src/modules/federation/domain/repositories/club-change-request.repository';
 import { ClubDrawSessionRepository } from 'src/modules/federation/domain/repositories/club-draw-session.repository';
 import { ClubPreferenceRequestRepository } from 'src/modules/federation/domain/repositories/club-preference-request.repository';
+import { FederationInviteRepository } from 'src/modules/federation/domain/repositories/federation-invite.repository';
 import { FederationJoinRequestRepository } from 'src/modules/federation/domain/repositories/federation-join-request.repository';
 import { FederationMemberRepository } from 'src/modules/federation/domain/repositories/federation-member.repository';
 import { FederationRepository } from 'src/modules/federation/domain/repositories/federation.repository';
 import {
   ClubDrawPairRecord,
-  DEFAULT_CLUB_DRAW_SEED,
+  ClubDrawPotValidationResult,
+  validateClubDrawPots,
 } from 'src/modules/federation/domain/services/club-draw.service';
+import { isFederationAdminRole } from 'src/modules/federation/domain/services/federation-rbac.policy';
+import {
+  canViewerSeeOnboardingClubBudget,
+  resolveSeasonBalanceVisibility,
+} from 'src/modules/federation/domain/services/onboarding-club-visibility.policy';
+import { ListFederationClubAccountsUseCase } from 'src/modules/finance/application/use-cases/list-federation-club-accounts/list-federation-club-accounts.use-case';
 import { FindActiveSeasonByFederationUseCase } from 'src/modules/season/application/use-cases/find-active-season-by-federation/find-active-season-by-federation.use-case';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
 import {
@@ -28,7 +39,7 @@ import {
   deriveIsPreDrawnRoster,
   shouldMaskClubRoster,
 } from 'src/shared/domain/federation/federation-visibility.policy';
-import { toSafeMonetaryNumber } from 'src/shared/domain/money/to-safe-monetary-number';
+import { bigIntToSafeMonetaryNumber } from 'src/shared/domain/money/to-safe-monetary-number';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
 
 export interface GetFederationOnboardingRequest {
@@ -47,6 +58,7 @@ export interface OnboardingClubDto {
   divisionName: string;
   divisionLevel: number;
   budget: number;
+  isBudgetMasked: boolean;
   currencySymbol: string;
   averageOvr: number | null;
   squadCount: number;
@@ -59,6 +71,8 @@ export interface OnboardingClubDto {
   }>;
   standing: null;
   isEconomyFrozen: boolean;
+  isOccupied: boolean;
+  isReservedByInvite: boolean;
   managerId: string | null;
   managerName: string | null;
   managerUsername: string | null;
@@ -108,21 +122,60 @@ export interface OnboardingJoinRequestDto {
   createdAtIso: string;
 }
 
+export interface OnboardingUnassignedMemberDto {
+  memberId: string;
+  userId: string;
+  memberName: string;
+  memberUsername: string;
+  role: FederationMemberRole;
+  status: FederationMemberStatus;
+  waitlistPosition: number | null;
+  joinedAtIso: string;
+}
+
+export interface OnboardingDrawParticipantDto {
+  memberId: string;
+  memberName: string;
+  memberUsername: string;
+  role: FederationMemberRole;
+  memberStatus: FederationMemberStatus;
+  checkedIn: boolean;
+  checkedInAtIso: string | null;
+  potDivisionId: string | null;
+}
+
+export interface OnboardingLockedDrawRoundDto {
+  id: string;
+  roundNumber: number;
+  drawMode: ClubDrawMode;
+  seed: string;
+  serverNonce: string | null;
+  adminTag: string | null;
+  fingerprint: string;
+  respectDivisions: boolean;
+  pairs: ClubDrawPairRecord[];
+  unassignedClubIds: string[];
+  unassignedMemberIds: string[];
+  executedAtIso: string;
+}
+
 export interface OnboardingDrawSessionDto {
   id: string | null;
-  seed: string;
+  roundNumber: number;
+  drawMode: ClubDrawMode;
+  /** Regra: FED-MEM-05 (A13-01/02) — sempre `null` enquanto `status === 'lobby'`. */
+  seed: string | null;
+  serverNonce: string | null;
+  adminTag: string | null;
   fingerprint: string | null;
   respectDivisions: boolean;
   status: 'lobby' | 'locked' | 'cancelled';
   pairs: ClubDrawPairRecord[];
+  unassignedClubIds: string[];
+  unassignedMemberIds: string[];
   executedAtIso: string | null;
-  participants: Array<{
-    memberId: string;
-    memberName: string;
-    memberUsername: string;
-    checkedIn: boolean;
-    checkedInAtIso: string | null;
-  }>;
+  participants: OnboardingDrawParticipantDto[];
+  potValidation: ClubDrawPotValidationResult | null;
 }
 
 export interface GetFederationOnboardingResponse {
@@ -139,6 +192,7 @@ export interface GetFederationOnboardingResponse {
     visibility: FederationVisibility;
     status: FederationStatus;
     currencySymbol: string;
+    timezone: string;
     policy: ClubAssignmentPolicy;
   };
   season: {
@@ -148,11 +202,12 @@ export interface GetFederationOnboardingResponse {
     isMidSeason: boolean;
     isPreDrawnRoster: boolean;
     isLiveDraftPending: boolean;
+    hasActiveDraftSession: boolean;
   } | null;
   membership: {
     memberId: string;
     role: FederationMemberRole;
-    status: string;
+    status: FederationMemberStatus;
     clubId: string | null;
     bindingOrigin: string | null;
     waitlistPosition: number | null;
@@ -167,10 +222,12 @@ export interface GetFederationOnboardingResponse {
     clubsCount: number;
   }>;
   clubs: OnboardingClubDto[];
+  unassignedMembers: OnboardingUnassignedMemberDto[];
   preferenceRequests: OnboardingPreferenceRequestDto[];
   clubChangeRequests: OnboardingClubChangeRequestDto[];
   joinRequests: OnboardingJoinRequestDto[];
   drawSession: OnboardingDrawSessionDto | null;
+  drawRounds: OnboardingLockedDrawRoundDto[];
   waitlist: Array<{
     memberId: string;
     memberName: string;
@@ -190,6 +247,7 @@ export interface GetFederationOnboardingResponse {
   nowIso: string;
 }
 
+// Regra: A12-03, A13-08 — mapeamento explícito de todas as ações sem fallback falso para 'admin_assigned'
 function mapOnboardingAuditAction(action: string): string {
   switch (action) {
     case 'CLUB_SELF_PICKED':
@@ -198,62 +256,119 @@ function mapOnboardingAuditAction(action: string): string {
       return 'preference_submitted';
     case 'PREFERENCE_CANCELLED':
       return 'preference_cancelled';
+    case 'PREFERENCE_REJECTED':
+      return 'preference_rejected';
     case 'ADMIN_ASSIGNED':
-    case 'CLUB_CHANGED':
       return 'admin_assigned';
+    case 'CLUB_CHANGED':
+      return 'club_changed';
     case 'CLUB_INVITE_CLAIMED':
       return 'club_invite_claimed';
     case 'CLUB_DRAW_LOCKED':
       return 'club_draw_locked';
+    case 'CLUB_DRAW_ROUND_OPENED':
+      return 'club_draw_round_opened';
+    case 'CLUB_DRAW_MODE_UPDATED':
+      return 'club_draw_mode_updated';
+    case 'CLUB_DRAW_PARTICIPANT_UPDATED':
+      return 'club_draw_participant_updated';
+    case 'CLUB_DRAW_SEED_UPDATED':
+      return 'club_draw_seed_updated';
     case 'WAITLIST_JOINED':
       return 'waitlist_joined';
     case 'WAITLIST_LEFT':
       return 'waitlist_left';
     case 'ENTERED_WITHOUT_CLUB':
       return 'entered_without_club';
+    case 'CLUB_CHANGE_REQUESTED':
+      return 'club_change_requested';
+    case 'CLUB_CHANGE_CANCELLED':
+      return 'club_change_cancelled';
+    case 'CLUB_CHANGE_REJECTED':
+      return 'club_change_rejected';
     case 'CLUB_RELEASED':
       return 'club_released';
+    case 'MEMBER_JOINED':
+      return 'member_joined';
+    case 'JOIN_REQUEST_SUBMITTED':
+      return 'join_request_submitted';
+    case 'JOIN_REQUEST_CANCELLED':
+      return 'join_request_cancelled';
+    case 'JOIN_REQUEST_APPROVED':
+      return 'join_request_approved';
+    case 'JOIN_REQUEST_REJECTED':
+      return 'join_request_rejected';
     default:
-      return 'admin_assigned';
+      return action.toLowerCase();
   }
 }
 
-const ONBOARDING_AUDIT_ACTIONS = new Set<string>([
+// Regra: PLT-TEN-01, A12-03, A13-01 — eventos públicos visíveis a todos os membros
+export const PUBLIC_ONBOARDING_AUDIT_ACTIONS: readonly string[] = [
   'CLUB_SELF_PICKED',
-  'PREFERENCE_SUBMITTED',
-  'PREFERENCE_CANCELLED',
-  'PREFERENCE_REJECTED',
   'ADMIN_ASSIGNED',
   'CLUB_INVITE_CLAIMED',
-  'CLUB_DRAW_SEED_UPDATED',
   'CLUB_DRAW_LOCKED',
   'WAITLIST_JOINED',
   'WAITLIST_LEFT',
   'ENTERED_WITHOUT_CLUB',
-  'CLUB_CHANGE_REQUESTED',
-  'CLUB_CHANGE_CANCELLED',
-  'CLUB_CHANGE_REJECTED',
   'CLUB_RELEASED',
   'CLUB_CHANGED',
   'MEMBER_JOINED',
+];
+
+// Regra: PLT-TEN-01, A12-03 — eventos administrativos/privados restritos a OWNER e ADMIN
+export const ADMIN_ONBOARDING_AUDIT_ACTIONS: readonly string[] = [
+  ...PUBLIC_ONBOARDING_AUDIT_ACTIONS,
+  'PREFERENCE_SUBMITTED',
+  'PREFERENCE_CANCELLED',
+  'PREFERENCE_REJECTED',
+  'CLUB_CHANGE_REQUESTED',
+  'CLUB_CHANGE_CANCELLED',
+  'CLUB_CHANGE_REJECTED',
+  'JOIN_REQUEST_SUBMITTED',
+  'JOIN_REQUEST_CANCELLED',
   'JOIN_REQUEST_APPROVED',
   'JOIN_REQUEST_REJECTED',
-]);
+  'CLUB_DRAW_ROUND_OPENED',
+  'CLUB_DRAW_MODE_UPDATED',
+  'CLUB_DRAW_PARTICIPANT_UPDATED',
+];
 
-// Regra: FED-MEM-01..12, PLT-TEN-01, PLT-TEN-02
+function resolveDefaultDrawMode(
+  policy: ClubAssignmentPolicy,
+  leaguesCount: number,
+): ClubDrawMode {
+  if (leaguesCount <= 1) {
+    return 'random_all';
+  }
+  if (
+    policy.drawMode === 'random_all' ||
+    policy.drawMode === 'top_down_divisions' ||
+    policy.drawMode === 'division_pots'
+  ) {
+    return policy.drawMode;
+  }
+  return policy.respectDivisionsOnDraw ? 'division_pots' : 'top_down_divisions';
+}
+
+// Regra: FED-MEM-01..12, FED-INV-01, FIN-AUT-01, PLT-TEN-01, PLT-TEN-02 (A12-02/03/06/09, A13-01/04/09)
 @Injectable()
 export class GetFederationOnboardingUseCase {
   constructor(
     private readonly federationRepository: FederationRepository,
     private readonly federationMemberRepository: FederationMemberRepository,
+    private readonly federationInviteRepository: FederationInviteRepository,
     private readonly federationJoinRequestRepository: FederationJoinRequestRepository,
     private readonly clubPreferenceRequestRepository: ClubPreferenceRequestRepository,
     private readonly clubChangeRequestRepository: ClubChangeRequestRepository,
     private readonly clubDrawSessionRepository: ClubDrawSessionRepository,
+    private readonly activeDraftSessionChecker: ActiveDraftSessionCheckerPort,
     private readonly findActiveSeasonByFederationUseCase: FindActiveSeasonByFederationUseCase,
     private readonly listSeasonCompetitionsUseCase: ListSeasonCompetitionsUseCase,
     private readonly listSeasonClubsUseCase: ListSeasonClubsUseCase,
     private readonly getClubsRosterStatsUseCase: GetClubsRosterStatsUseCase,
+    private readonly listFederationClubAccountsUseCase: ListFederationClubAccountsUseCase,
     private readonly listFederationAuditLogsUseCase: ListFederationAuditLogsUseCase,
     private readonly clock: Clock,
   ) {}
@@ -284,19 +399,32 @@ export class GetFederationOnboardingUseCase {
 
     const season = await this.findActiveSeasonByFederationUseCase.execute(
       federation.id,
+      { includeFinished: true },
     );
     const isLiveDraftPending = deriveIsLiveDraftPending(season);
     const isPreDrawnRoster = deriveIsPreDrawnRoster(season);
+    const balanceVisibility = resolveSeasonBalanceVisibility(season);
+    const hasActiveDraftSession = season
+      ? await this.activeDraftSessionChecker.hasActiveDraftSession(
+          federation.id,
+          season.id,
+        )
+      : false;
 
     // Visitante autenticado em federação pública ou sob aprovação: retorno mínimo sem vazar membros/pedidos privados
     if (!currentMember) {
-      const pendingJoin =
-        await this.federationJoinRequestRepository.findPendingByUser(
+      const [
+        pendingJoin,
+        competitions,
+        seasonClubs,
+        federationMembers,
+        activeClubLockedInvites,
+        clubAccountsById,
+      ] = await Promise.all([
+        this.federationJoinRequestRepository.findPendingByUser(
           federation.id,
           request.userId,
-        );
-
-      const [competitions, seasonClubs, federationMembers] = await Promise.all([
+        ),
         season
           ? this.listSeasonCompetitionsUseCase.execute(federation.id, season.id)
           : Promise.resolve([]),
@@ -304,6 +432,11 @@ export class GetFederationOnboardingUseCase {
           ? this.listSeasonClubsUseCase.execute(federation.id, season.id)
           : Promise.resolve([]),
         this.federationMemberRepository.findManyByFederation(federation.id),
+        this.federationInviteRepository.listActiveClubLockedByFederation(
+          federation.id,
+          now,
+        ),
+        this.listFederationClubAccountsUseCase.execute(federation.id),
       ]);
 
       const divisions = competitions
@@ -323,13 +456,30 @@ export class GetFederationOnboardingUseCase {
           .map((item) => item.member.clubId)
           .filter((clubId): clubId is string => clubId !== null),
       );
+      const reservedClubIds = new Set(
+        activeClubLockedInvites
+          .map((invite) => invite.targetClubId)
+          .filter((clubId): clubId is string => clubId !== null),
+      );
       const divisionById = new Map(divisions.map((d) => [d.id, d]));
 
-      // Expõe apenas lista básica de clubes com ocupação real sem vazar identidades de membros ou elencos
+      // Regra: A12-09 — sem sentinela 'occupied' em managerId (usa isOccupied) e saldo sob FIN-AUT-01
       const publicClubs: OnboardingClubDto[] = seasonClubs.map((club) => {
         const div = club.divisionCompetitionId
           ? (divisionById.get(club.divisionCompetitionId) ?? divisions[0])
           : divisions[0];
+        const isOccupied = occupiedClubIds.has(club.id);
+        const financialAccount = clubAccountsById.get(club.id) ?? null;
+        const liveBalance =
+          financialAccount?.accountingBalance ?? club.initialBudget;
+        const canSeeBalance = canViewerSeeOnboardingClubBudget({
+          balanceVisibility,
+          viewerRole: null,
+          viewerClubId: null,
+          targetClubId: club.id,
+          isOccupied,
+        });
+
         return {
           id: club.id,
           name: club.name,
@@ -338,14 +488,17 @@ export class GetFederationOnboardingUseCase {
           divisionId: div?.id ?? 'unassigned',
           divisionName: div?.name ?? 'Divisão Principal',
           divisionLevel: div?.divisionLevel ?? 1,
-          budget: toSafeMonetaryNumber(club.initialBudget),
+          budget: canSeeBalance ? bigIntToSafeMonetaryNumber(liveBalance) : 0,
+          isBudgetMasked: !canSeeBalance,
           currencySymbol: federation.currencySymbol,
           averageOvr: null,
           squadCount: 0,
           highlightPlayers: [],
           standing: null,
           isEconomyFrozen: club.isEconomyFrozen,
-          managerId: occupiedClubIds.has(club.id) ? 'occupied' : null,
+          isOccupied,
+          isReservedByInvite: !isOccupied && reservedClubIds.has(club.id),
+          managerId: null,
           managerName: null,
           managerUsername: null,
           version: club.version,
@@ -366,6 +519,7 @@ export class GetFederationOnboardingUseCase {
           visibility: federation.visibility,
           status: federation.status,
           currencySymbol: federation.currencySymbol,
+          timezone: federation.timezone,
           policy: federation.clubAssignmentPolicy,
         },
         season: season
@@ -376,6 +530,7 @@ export class GetFederationOnboardingUseCase {
               isMidSeason: season.status === 'active',
               isPreDrawnRoster,
               isLiveDraftPending,
+              hasActiveDraftSession,
             }
           : null,
         membership: null,
@@ -394,19 +549,22 @@ export class GetFederationOnboardingUseCase {
           : null,
         divisions,
         clubs: publicClubs,
+        unassignedMembers: [],
         preferenceRequests: [],
         clubChangeRequests: [],
         joinRequests: [],
         drawSession: null,
+        drawRounds: [],
         waitlist: [],
         auditLog: [],
         nowIso: now.toISOString(),
       };
     }
 
-    const isAdminViewer =
-      currentMember.role === FederationMemberRole.OWNER ||
-      currentMember.role === FederationMemberRole.ADMIN;
+    const isAdminViewer = isFederationAdminRole(currentMember.role);
+    const allowedAuditActions = isAdminViewer
+      ? ADMIN_ONBOARDING_AUDIT_ACTIONS
+      : PUBLIC_ONBOARDING_AUDIT_ACTIONS;
 
     const [
       members,
@@ -415,7 +573,9 @@ export class GetFederationOnboardingUseCase {
       preferenceRows,
       changeRows,
       joinRows,
-      latestDrawSession,
+      allDrawSessions,
+      activeClubLockedInvites,
+      clubAccountsById,
       auditLogs,
     ] = await Promise.all([
       this.federationMemberRepository.findManyByFederation(federation.id),
@@ -441,30 +601,53 @@ export class GetFederationOnboardingUseCase {
         ? this.federationJoinRequestRepository.listByFederation(federation.id)
         : Promise.resolve([]),
       season
-        ? this.clubDrawSessionRepository.findLatestBySeason(
-            federation.id,
-            season.id,
-          )
-        : Promise.resolve(null),
+        ? this.clubDrawSessionRepository.listBySeason(federation.id, season.id)
+        : Promise.resolve([]),
+      this.federationInviteRepository.listActiveClubLockedByFederation(
+        federation.id,
+        now,
+      ),
+      this.listFederationClubAccountsUseCase.execute(federation.id),
+      // Regra: A12-03 — filtra ações permitidas por papel direto no SQL antes do LIMIT
       this.listFederationAuditLogsUseCase.execute({
         federationId: federation.id,
+        actions: allowedAuditActions,
         limit: 30,
       }),
     ]);
 
-    const [rosterStatsByClub, drawCheckins] = await Promise.all([
-      this.getClubsRosterStatsUseCase.execute(
-        [federation.id],
-        seasonClubs.map((club) => club.id),
-        season ? [season.id] : [],
-      ),
-      latestDrawSession
-        ? this.clubDrawSessionRepository.listCheckins(
-            federation.id,
-            latestDrawSession.id,
-          )
-        : Promise.resolve([]),
-    ]);
+    const activeLobbySession =
+      allDrawSessions.find((sessionItem) => sessionItem.status === 'lobby') ??
+      null;
+    const lockedDrawSessions = allDrawSessions.filter(
+      (sessionItem) => sessionItem.status === 'locked',
+    );
+    const currentDrawSession =
+      activeLobbySession ??
+      lockedDrawSessions[lockedDrawSessions.length - 1] ??
+      null;
+
+    const [rosterStatsByClub, drawCheckins, drawLockedAuditLogs] =
+      await Promise.all([
+        this.getClubsRosterStatsUseCase.execute(
+          [federation.id],
+          seasonClubs.map((club) => club.id),
+          season ? [season.id] : [],
+        ),
+        currentDrawSession
+          ? this.clubDrawSessionRepository.listCheckins(
+              federation.id,
+              currentDrawSession.id,
+            )
+          : Promise.resolve([]),
+        lockedDrawSessions.length > 0
+          ? this.listFederationAuditLogsUseCase.execute({
+              federationId: federation.id,
+              actions: ['CLUB_DRAW_LOCKED'],
+              limit: 50,
+            })
+          : Promise.resolve([]),
+      ]);
 
     const divisions = competitions
       .filter((comp) => comp.kind === 'league')
@@ -490,6 +673,11 @@ export class GetFederationOnboardingUseCase {
     const clubNameById = new Map(
       seasonClubs.map((club) => [club.id, club.name]),
     );
+    const reservedClubIds = new Set(
+      activeClubLockedInvites
+        .map((invite) => invite.targetClubId)
+        .filter((clubId): clubId is string => clubId !== null),
+    );
 
     const policy = federation.clubAssignmentPolicy;
     const clubs: OnboardingClubDto[] = seasonClubs.map((club) => {
@@ -497,9 +685,10 @@ export class GetFederationOnboardingUseCase {
         ? (divisionById.get(club.divisionCompetitionId) ?? divisions[0])
         : divisions[0];
       const manager = memberByClubId.get(club.id) ?? null;
+      const isOccupied = manager !== null;
       const rosterStats = rosterStatsByClub.get(club.id);
 
-      // Máscara server-side real de elenco pré-sorteado (função pura canônica do domínio)
+      // Regra: FED-MEM-02 — máscara server-side apenas em clubes vagos de balanced_auto + pre_deploy
       const shouldMaskRoster = shouldMaskClubRoster({
         hidePreDrawnRoster: policy.hidePreDrawnRoster,
         isPreDrawnRoster,
@@ -507,7 +696,19 @@ export class GetFederationOnboardingUseCase {
         viewerRole: currentMember.role,
         viewerClubId: currentMember.clubId,
         clubId: club.id,
-        isOccupied: manager !== null,
+        isOccupied,
+      });
+
+      // Regra: FIN-AUT-01 (A12-09) — saldo vivo de ClubFinancialAccount sob balanceVisibility
+      const financialAccount = clubAccountsById.get(club.id) ?? null;
+      const liveBalance =
+        financialAccount?.accountingBalance ?? club.initialBudget;
+      const canSeeBalance = canViewerSeeOnboardingClubBudget({
+        balanceVisibility,
+        viewerRole: currentMember.role,
+        viewerClubId: currentMember.clubId,
+        targetClubId: club.id,
+        isOccupied,
       });
 
       return {
@@ -518,7 +719,8 @@ export class GetFederationOnboardingUseCase {
         divisionId: division?.id ?? 'unassigned',
         divisionName: division?.name ?? 'Divisão Principal',
         divisionLevel: division?.divisionLevel ?? 1,
-        budget: toSafeMonetaryNumber(club.initialBudget),
+        budget: canSeeBalance ? bigIntToSafeMonetaryNumber(liveBalance) : 0,
+        isBudgetMasked: !canSeeBalance,
         currencySymbol: federation.currencySymbol,
         averageOvr: shouldMaskRoster ? null : (rosterStats?.averageOvr ?? null),
         squadCount: rosterStats?.squadCount ?? 0,
@@ -533,12 +735,30 @@ export class GetFederationOnboardingUseCase {
             })),
         standing: null,
         isEconomyFrozen: club.isEconomyFrozen,
+        isOccupied,
+        isReservedByInvite: !isOccupied && reservedClubIds.has(club.id),
         managerId: manager?.member.id ?? null,
         managerName: manager?.userName ?? null,
         managerUsername: manager?.username ?? null,
         version: club.version,
       };
     });
+
+    // Regra: A12-06 — expõe lista de membros sem clube exclusivamente para OWNER/ADMIN (Atribuição Direta)
+    const unassignedMembers: OnboardingUnassignedMemberDto[] = isAdminViewer
+      ? members
+          .filter((item) => item.member.clubId === null)
+          .map((item) => ({
+            memberId: item.member.id,
+            userId: item.member.userId,
+            memberName: item.userName,
+            memberUsername: item.username,
+            role: item.member.role,
+            status: item.member.status,
+            waitlistPosition: item.member.waitlistPosition,
+            joinedAtIso: item.member.joinedAt.toISOString(),
+          }))
+      : [];
 
     const visiblePreferences = (
       isAdminViewer
@@ -600,14 +820,47 @@ export class GetFederationOnboardingUseCase {
       }),
     );
 
+    // Extrai adminTag de logs CLUB_DRAW_LOCKED (se informada no lock) para verificação pós-lock no cliente
+    const adminTagBySessionId = new Map<string, string | null>();
+    for (const log of drawLockedAuditLogs) {
+      if (log.action === 'CLUB_DRAW_LOCKED') {
+        const meta = log.metadata ?? {};
+        const tag =
+          typeof meta['adminTag'] === 'string' ? meta['adminTag'] : null;
+        adminTagBySessionId.set(log.entityId, tag);
+      }
+    }
+
+    const drawRounds: OnboardingLockedDrawRoundDto[] = lockedDrawSessions.map(
+      (locked) => ({
+        id: locked.id,
+        roundNumber: locked.roundNumber,
+        drawMode: locked.drawMode,
+        seed: locked.seed,
+        serverNonce: locked.serverNonce,
+        adminTag: adminTagBySessionId.get(locked.id) ?? null,
+        fingerprint: locked.fingerprint ?? '',
+        respectDivisions: locked.respectDivisions,
+        pairs: locked.pairs,
+        unassignedClubIds: locked.unassignedClubIds,
+        unassignedMemberIds: locked.unassignedMemberIds,
+        executedAtIso: (locked.executedAt ?? locked.updatedAt).toISOString(),
+      }),
+    );
+
     const checkinByMemberId = new Map(drawCheckins.map((c) => [c.memberId, c]));
-    // Participantes do sorteio: membros sem clube (ou já sorteados nesta sessão travada)
-    const drawParticipants = members
+    const isCurrentDrawLocked = currentDrawSession?.status === 'locked';
+
+    // Regra: A13-09 — participantes enriquecidos com role, memberStatus e potDivisionId
+    const drawParticipants: OnboardingDrawParticipantDto[] = members
       .filter((item) => {
-        if (latestDrawSession?.status === 'locked') {
+        if (isCurrentDrawLocked && currentDrawSession) {
           return (
             checkinByMemberId.has(item.member.id) ||
-            latestDrawSession.pairs.some((p) => p.memberId === item.member.id)
+            currentDrawSession.pairs.some(
+              (p) => p.memberId === item.member.id,
+            ) ||
+            currentDrawSession.unassignedMemberIds.includes(item.member.id)
           );
         }
         return item.member.clubId === null;
@@ -618,29 +871,76 @@ export class GetFederationOnboardingUseCase {
           memberId: item.member.id,
           memberName: item.userName,
           memberUsername: item.username,
+          role: item.member.role,
+          memberStatus: item.member.status,
           checkedIn: checkin !== null,
           checkedInAtIso: checkin?.checkedInAt.toISOString() ?? null,
+          potDivisionId: checkin?.potDivisionId ?? null,
         };
       });
 
-    const defaultSeedFromSeason =
-      typeof season?.draftConfig['seed'] === 'string' &&
-      season.draftConfig['seed'].trim().length > 0
-        ? season.draftConfig['seed'].trim().slice(0, 40)
-        : DEFAULT_CLUB_DRAW_SEED;
+    const defaultDrawMode = resolveDefaultDrawMode(policy, divisions.length);
+    const activeDrawMode: ClubDrawMode =
+      divisions.length <= 1
+        ? 'random_all'
+        : (currentDrawSession?.drawMode ?? defaultDrawMode);
 
+    const potValidation =
+      season && !isCurrentDrawLocked
+        ? validateClubDrawPots({
+            clubs: clubs.map((club) => ({
+              id: club.id,
+              name: club.name,
+              abbreviation: club.abbreviation,
+              divisionId: club.divisionId,
+              divisionName: club.divisionName,
+              divisionLevel: club.divisionLevel,
+              managerId: club.managerId,
+              isReservedByInvite: club.isReservedByInvite,
+            })),
+            participants: drawParticipants.map((p) => ({
+              memberId: p.memberId,
+              memberName: p.memberName,
+              memberUsername: p.memberUsername,
+              checkedIn: p.checkedIn,
+              potDivisionId: p.potDivisionId,
+            })),
+            drawMode: activeDrawMode,
+          })
+        : null;
+
+    // Regra: FED-MEM-05 (A13-01, A13-02) — sorteio 100% cego pré-lock:
+    // enquanto status === 'lobby', NUNCA retorna seed, serverNonce, fingerprint nem pairs.
     const drawSession: OnboardingDrawSessionDto | null = season
       ? {
-          id: latestDrawSession?.id ?? null,
-          seed: latestDrawSession?.seed ?? defaultSeedFromSeason,
-          fingerprint: latestDrawSession?.fingerprint ?? null,
-          respectDivisions:
-            latestDrawSession?.respectDivisions ??
-            policy.respectDivisionsOnDraw,
-          status: latestDrawSession?.status ?? 'lobby',
-          pairs: latestDrawSession?.pairs ?? [],
-          executedAtIso: latestDrawSession?.executedAt?.toISOString() ?? null,
+          id: currentDrawSession?.id ?? null,
+          roundNumber: currentDrawSession?.roundNumber ?? 1,
+          drawMode: activeDrawMode,
+          seed: isCurrentDrawLocked ? (currentDrawSession?.seed ?? null) : null,
+          serverNonce: isCurrentDrawLocked
+            ? (currentDrawSession?.serverNonce ?? null)
+            : null,
+          adminTag:
+            isCurrentDrawLocked && currentDrawSession
+              ? (adminTagBySessionId.get(currentDrawSession.id) ?? null)
+              : null,
+          fingerprint: isCurrentDrawLocked
+            ? (currentDrawSession?.fingerprint ?? null)
+            : null,
+          respectDivisions: activeDrawMode !== 'random_all',
+          status: currentDrawSession?.status ?? 'lobby',
+          pairs: isCurrentDrawLocked ? (currentDrawSession?.pairs ?? []) : [],
+          unassignedClubIds: isCurrentDrawLocked
+            ? (currentDrawSession?.unassignedClubIds ?? [])
+            : [],
+          unassignedMemberIds: isCurrentDrawLocked
+            ? (currentDrawSession?.unassignedMemberIds ?? [])
+            : [],
+          executedAtIso: isCurrentDrawLocked
+            ? (currentDrawSession?.executedAt?.toISOString() ?? null)
+            : null,
           participants: drawParticipants,
+          potValidation,
         }
       : null;
 
@@ -659,8 +959,9 @@ export class GetFederationOnboardingUseCase {
         position: item.member.waitlistPosition ?? idx + 1,
       }));
 
+    const allowedAuditSet = new Set<string>(allowedAuditActions);
     const mappedAuditLog = auditLogs
-      .filter((log) => ONBOARDING_AUDIT_ACTIONS.has(log.action))
+      .filter((log) => allowedAuditSet.has(log.action))
       .map((log) => {
         const meta = log.metadata ?? {};
         return {
@@ -679,7 +980,12 @@ export class GetFederationOnboardingUseCase {
               : `${log.action} em ${log.entityType}.`,
           timestampIso: log.createdAt.toISOString(),
           clubId: typeof meta['clubId'] === 'string' ? meta['clubId'] : null,
-          seed: typeof meta['seed'] === 'string' ? meta['seed'] : null,
+          // Regra: A13-01 — seed nunca aparece em logs que não sejam CLUB_DRAW_LOCKED
+          seed:
+            log.action === 'CLUB_DRAW_LOCKED' &&
+            typeof meta['seed'] === 'string'
+              ? meta['seed']
+              : null,
         };
       });
 
@@ -697,6 +1003,7 @@ export class GetFederationOnboardingUseCase {
         visibility: federation.visibility,
         status: federation.status,
         currencySymbol: federation.currencySymbol,
+        timezone: federation.timezone,
         policy,
       },
       season: season
@@ -707,6 +1014,7 @@ export class GetFederationOnboardingUseCase {
             isMidSeason: season.status === 'active',
             isPreDrawnRoster,
             isLiveDraftPending,
+            hasActiveDraftSession,
           }
         : null,
       membership: {
@@ -720,10 +1028,12 @@ export class GetFederationOnboardingUseCase {
       pendingJoinRequest: null,
       divisions,
       clubs,
+      unassignedMembers,
       preferenceRequests: visiblePreferences,
       clubChangeRequests: visibleChangeRequests,
       joinRequests: visibleJoinRequests,
       drawSession,
+      drawRounds,
       waitlist,
       auditLog: mappedAuditLog,
       nowIso: now.toISOString(),

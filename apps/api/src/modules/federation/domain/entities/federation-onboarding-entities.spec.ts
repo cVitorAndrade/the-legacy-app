@@ -237,6 +237,23 @@ describe('Federation Onboarding & Invite Domain Entities', () => {
         /espectador/i,
       );
 
+      // FED-MEM-10 (A12-04): rebindClub troca de clube atomicamente incrementando version 1x
+      const rebound = boundForSpectator.rebindClub({
+        clubId: 'club-new-spec',
+        bindingOrigin: 'admin_assign',
+        now,
+      });
+      expect(rebound.clubId).toBe('club-new-spec');
+      expect(rebound.status).toBe('bound');
+      expect(rebound.version).toBe(boundForSpectator.version + 1);
+      expect(() =>
+        left.rebindClub({
+          clubId: 'club-new-spec',
+          bindingOrigin: 'admin_assign',
+          now,
+        }),
+      ).toThrow();
+
       // Staff usando enterSpectatorMode mantém status 'staff'
       const admin = new FederationMember({
         federationId: 'fed-1',

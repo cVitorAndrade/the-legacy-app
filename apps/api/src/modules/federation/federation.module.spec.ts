@@ -6,6 +6,7 @@ import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.
 import { EnvConfig } from 'src/shared/infrastructure/env/protocols/env-config.protocol';
 import { SecurityModule } from 'src/shared/infrastructure/http/security.module';
 import { SharedKernelModule } from 'src/shared/infrastructure/shared-kernel.module';
+import { ActiveDraftSessionCheckerPort } from './application/ports/active-draft-session-checker.port';
 import { DeployFederationUseCase } from './application/use-cases/deploy-federation/deploy-federation.use-case';
 import { GetFederationDashboardUseCase } from './application/use-cases/get-federation-dashboard/get-federation-dashboard.use-case';
 import { CreateFederationInviteUseCase } from './application/use-cases/invites/create-federation-invite.use-case';
@@ -36,6 +37,7 @@ import { DeployIdempotencyRepository } from './domain/repositories/deploy-idempo
 import { FederationJoinRequestRepository } from './domain/repositories/federation-join-request.repository';
 import { FederationRepository } from './domain/repositories/federation.repository';
 import { FederationModule } from './federation.module';
+import { PrismaActiveDraftSessionCheckerAdapter } from './infrastructure/database/prisma/adapters/prisma-active-draft-session-checker.adapter';
 import { PrismaClubChangeRequestRepository } from './infrastructure/database/prisma/repositories/prisma-club-change-request.repository';
 import { PrismaClubDrawSessionRepository } from './infrastructure/database/prisma/repositories/prisma-club-draw-session.repository';
 import { PrismaClubPreferenceRequestRepository } from './infrastructure/database/prisma/repositories/prisma-club-preference-request.repository';
@@ -131,6 +133,9 @@ describe('FederationModule', () => {
     );
     expect(moduleRef.get(ClubDrawSessionRepository)).toBeInstanceOf(
       PrismaClubDrawSessionRepository,
+    );
+    expect(moduleRef.get(ActiveDraftSessionCheckerPort)).toBeInstanceOf(
+      PrismaActiveDraftSessionCheckerAdapter,
     );
     expect(moduleRef.get(ListFederationInvitesUseCase)).toBeInstanceOf(
       ListFederationInvitesUseCase,

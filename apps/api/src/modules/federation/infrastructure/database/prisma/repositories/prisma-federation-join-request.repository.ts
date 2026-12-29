@@ -69,6 +69,29 @@ export class PrismaFederationJoinRequestRepository
     return PrismaFederationOnboardingMapper.toJoinRequestDomain(raw);
   }
 
+  async findByIdWithUser(
+    federationId: string,
+    requestId: string,
+  ): Promise<FederationJoinRequestWithUser | null> {
+    const raw = await this.prismaService.federationJoinRequest.findFirst({
+      where: {
+        id: requestId,
+        federationId,
+      },
+      include: {
+        user: { select: { name: true, username: true } },
+        reviewedBy: { select: { name: true } },
+      },
+    });
+    if (!raw) return null;
+    return {
+      request: PrismaFederationOnboardingMapper.toJoinRequestDomain(raw),
+      userName: raw.user.name,
+      username: raw.user.username,
+      reviewedByName: raw.reviewedBy?.name ?? null,
+    };
+  }
+
   async findPendingByUser(
     federationId: string,
     userId: string,

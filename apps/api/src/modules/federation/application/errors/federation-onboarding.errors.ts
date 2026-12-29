@@ -40,6 +40,59 @@ export class MemberHasNoClubError extends ApplicationError {
   }
 }
 
+// Regra: FED-INV-01, FED-MEM-03 (A12-04)
+export class ClubReservedByInviteError extends ApplicationError {
+  constructor(clubName?: string) {
+    super(
+      clubName
+        ? `${clubName} está reservado por um convite direto ativo. Escolha outro clube vago.`
+        : 'Este clube está reservado por um convite direto ativo no momento.',
+      {
+        code: 'CLUB_RESERVED_BY_INVITE',
+        kind: 'CONFLICT',
+      },
+    );
+  }
+}
+
+// Regra: A12-04 — controle otimista de concorrência em federation_members.version
+export class MemberVersionConflictError extends ApplicationError {
+  constructor() {
+    super(
+      'O estado deste membro foi atualizado simultaneamente por outra operação. Recarregue e tente novamente.',
+      {
+        code: 'MEMBER_VERSION_CONFLICT',
+        kind: 'CONFLICT',
+      },
+    );
+  }
+}
+
+// Regra: FED-MEM-03, FED-MEM-05, FED-MEM-10 (A12-04, A13-05, A13-12)
+export class DraftInProgressError extends ApplicationError {
+  constructor(
+    message = 'Não é possível alterar vínculos de clubes enquanto a Sala de Draft ao vivo estiver em andamento ou pausada.',
+  ) {
+    super(message, {
+      code: 'DRAFT_IN_PROGRESS',
+      kind: 'CONFLICT',
+    });
+  }
+}
+
+// Regra: FED-MEM-10 (A12-04) — admin não pode desvincular o clube do fundador (owner)
+export class CannotUnassignOwnerClubError extends ApplicationError {
+  constructor() {
+    super(
+      'Apenas o próprio fundador (owner) pode desvincular o clube sob seu comando.',
+      {
+        code: 'CANNOT_UNASSIGN_OWNER_CLUB',
+        kind: 'FORBIDDEN',
+      },
+    );
+  }
+}
+
 export class MemberNotFoundError extends ApplicationError {
   constructor() {
     super('Membro não encontrado nesta federação.', {
@@ -73,6 +126,7 @@ export class FederationJoinNotAllowedError extends ApplicationError {
       | 'FEDERATION_PRIVATE'
       | 'FEDERATION_REQUIRES_APPROVAL'
       | 'FEDERATION_IS_PUBLIC'
+      | 'FEDERATION_FULL'
       | 'ALREADY_FEDERATION_MEMBER',
     message: string,
     kind: ErrorKind = 'DOMAIN_RULE',
@@ -149,14 +203,22 @@ export class ClubDrawError extends ApplicationError {
   constructor(
     code:
       | 'CLUB_DRAW_ALREADY_LOCKED'
+      | 'CLUB_DRAW_SESSION_CONFLICT'
+      | 'CLUB_DRAW_LOBBY_ALREADY_OPEN'
       | 'CLUB_DRAW_NO_PARTICIPANTS'
       | 'CLUB_DRAW_NO_VACANT_CLUBS'
       | 'CLUB_DRAW_FINGERPRINT_MISMATCH'
-      | 'CLUB_DRAW_SESSION_NOT_FOUND',
+      | 'CLUB_DRAW_SESSION_NOT_FOUND'
+      | 'CLUB_DRAW_SINGLE_DIVISION_MODE_ONLY'
+      | 'CLUB_DRAW_POT_OVERFLOW'
+      | 'CLUB_DRAW_INVALID_POT_DIVISION'
+      | 'CLUB_DRAW_PARTICIPANT_NOT_CHECKED_IN'
+      | 'CLUB_DRAW_POT_REQUIRES_DIVISION_POTS',
     message: string,
     kind: ErrorKind = 'DOMAIN_RULE',
+    details?: Record<string, unknown>,
   ) {
-    super(message, { code, kind });
+    super(message, { code, kind, ...(details ? { details } : {}) });
   }
 }
 
@@ -166,7 +228,9 @@ export class WaitlistError extends ApplicationError {
     code:
       | 'WAITLIST_DISABLED'
       | 'WAITLIST_REQUIRES_FULL_FEDERATION'
-      | 'WAITLIST_POSITION_CONFLICT',
+      | 'WAITLIST_POSITION_CONFLICT'
+      | 'WAITLIST_PRIORITY_BLOCKED'
+      | 'WAITLIST_CONFLICTS_WITH_PREFERENCE',
     message: string,
     kind: ErrorKind = 'DOMAIN_RULE',
   ) {

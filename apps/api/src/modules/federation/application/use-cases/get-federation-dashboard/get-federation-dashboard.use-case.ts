@@ -183,7 +183,9 @@ export class GetFederationDashboardUseCase {
     }
 
     const [season, auditLogs, clubAccountsById] = await Promise.all([
-      this.findActiveSeasonByFederationUseCase.execute(federation.id),
+      this.findActiveSeasonByFederationUseCase.execute(federation.id, {
+        includeFinished: true,
+      }),
       this.listFederationAuditLogsUseCase.execute({
         federationId: federation.id,
         limit: 15,

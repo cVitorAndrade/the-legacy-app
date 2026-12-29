@@ -6,20 +6,28 @@ import {
 } from 'src/modules/club/application/use-cases/club-queries/club-queries.use-case';
 import { ListSeasonCompetitionsUseCase } from 'src/modules/competition/application/use-cases/list-season-competitions/list-season-competitions.use-case';
 import { FederationNotFoundError } from 'src/modules/federation/application/errors/federation-not-found.error';
+import { assertFederationAdminRole } from 'src/modules/federation/application/policies/assert-federation-admin-role';
 import { ClubAssignmentPolicy } from 'src/modules/federation/domain/enums/federation.enum';
 import { FederationInviteRepository } from 'src/modules/federation/domain/repositories/federation-invite.repository';
 import { FederationMemberRepository } from 'src/modules/federation/domain/repositories/federation-member.repository';
 import { FederationRepository } from 'src/modules/federation/domain/repositories/federation.repository';
+import { canManageFederationInvites } from 'src/modules/federation/domain/services/federation-rbac.policy';
+import {
+  canViewerSeeOnboardingClubBudget,
+  resolveSeasonBalanceVisibility,
+} from 'src/modules/federation/domain/services/onboarding-club-visibility.policy';
+import { ListFederationClubAccountsUseCase } from 'src/modules/finance/application/use-cases/list-federation-club-accounts/list-federation-club-accounts.use-case';
 import { FindActiveSeasonByFederationUseCase } from 'src/modules/season/application/use-cases/find-active-season-by-federation/find-active-season-by-federation.use-case';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
 import {
   deriveIsPreDrawnRoster,
   shouldMaskClubRoster,
 } from 'src/shared/domain/federation/federation-visibility.policy';
-import { toSafeMonetaryNumber } from 'src/shared/domain/money/to-safe-monetary-number';
+import { bigIntToSafeMonetaryNumber } from 'src/shared/domain/money/to-safe-monetary-number';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
 import {
   FederationInviteResponseDto,
+  INVITE_AUDIT_ACTION_NAMES,
   InviteAuditEntryResponseDto,
   InviteClubLookupItem,
   mapAuditLogsToInviteAuditEntries,
@@ -28,7 +36,7 @@ import {
 
 export interface ListFederationInvitesRequest {
   federationId: string;
-  actorRole?: FederationMemberRole;
+  actorRole: FederationMemberRole;
   actorClubId?: string | null;
 }
 
@@ -41,6 +49,7 @@ export interface ListFederationInvitesClubDto {
   divisionName: string;
   divisionLevel: number;
   budget: number;
+  isBudgetMasked: boolean;
   currencySymbol: string;
   averageOvr: number | null;
   squadCount: number;
@@ -53,6 +62,8 @@ export interface ListFederationInvitesClubDto {
   }>;
   standing: null;
   isEconomyFrozen: boolean;
+  isOccupied: boolean;
+  isReservedByInvite: boolean;
   managerId: string | null;
   managerName: string | null;
   managerUsername: string | null;
@@ -60,6 +71,8 @@ export interface ListFederationInvitesClubDto {
 }
 
 export interface ListFederationInvitesResponse {
+  actorRole: FederationMemberRole;
+  canManageInvites: boolean;
   federation: {
     id: string;
     name: string;
@@ -67,6 +80,7 @@ export interface ListFederationInvitesResponse {
     logo?: string;
     patchLabel: string;
     seasonLabel: string;
+    timezone: string;
     policy: ClubAssignmentPolicy;
   };
   clubs: ListFederationInvitesClubDto[];
@@ -75,6 +89,7 @@ export interface ListFederationInvitesResponse {
   nowIso: string;
 }
 
+// Regra: FED-INV-03, PLT-TEN-01, T05-05, A12-01, A12-03, A12-09
 @Injectable()
 export class ListFederationInvitesUseCase {
   constructor(
@@ -85,6 +100,7 @@ export class ListFederationInvitesUseCase {
     private readonly listSeasonCompetitionsUseCase: ListSeasonCompetitionsUseCase,
     private readonly listSeasonClubsUseCase: ListSeasonClubsUseCase,
     private readonly getClubsRosterStatsUseCase: GetClubsRosterStatsUseCase,
+    private readonly listFederationClubAccountsUseCase: ListFederationClubAccountsUseCase,
     private readonly listFederationAuditLogsUseCase: ListFederationAuditLogsUseCase,
     private readonly clock: Clock,
   ) {}
@@ -92,6 +108,9 @@ export class ListFederationInvitesUseCase {
   async execute(
     request: ListFederationInvitesRequest,
   ): Promise<ListFederationInvitesResponse> {
+    // Regra: FED-INV-03, T05-05 — listagem de convites é exclusiva de OWNER e ADMIN
+    assertFederationAdminRole(request.actorRole);
+
     const record = await this.federationRepository.findByIdWithOwner(
       request.federationId,
     );
@@ -102,17 +121,23 @@ export class ListFederationInvitesUseCase {
     const { federation } = record;
     const now = this.clock.now();
 
-    const [members, season, inviteRecords, auditLogs] = await Promise.all([
-      this.federationMemberRepository.findManyByFederation(federation.id),
-      this.findActiveSeasonByFederationUseCase.execute(federation.id),
-      this.federationInviteRepository.listByFederationWithDetails(
-        federation.id,
-      ),
-      this.listFederationAuditLogsUseCase.execute({
-        federationId: federation.id,
-        limit: 50,
-      }),
-    ]);
+    const [members, season, inviteRecords, clubAccountsById, auditLogs] =
+      await Promise.all([
+        this.federationMemberRepository.findManyByFederation(federation.id),
+        this.findActiveSeasonByFederationUseCase.execute(federation.id, {
+          includeFinished: true,
+        }),
+        this.federationInviteRepository.listByFederationWithDetails(
+          federation.id,
+        ),
+        this.listFederationClubAccountsUseCase.execute(federation.id),
+        // Regra: A12-03 — filtra ações de convites direto no SQL antes do LIMIT
+        this.listFederationAuditLogsUseCase.execute({
+          federationId: federation.id,
+          actions: INVITE_AUDIT_ACTION_NAMES,
+          limit: 50,
+        }),
+      ]);
 
     const [competitions, seasonClubs] = season
       ? await Promise.all([
@@ -143,7 +168,22 @@ export class ListFederationInvitesUseCase {
       members.map((item) => [item.member.userId, item.userName]),
     );
 
+    const reservedClubIds = new Set(
+      inviteRecords
+        .filter(
+          (item) =>
+            item.invite.kind === 'club_locked' &&
+            item.invite.targetClubId !== null &&
+            item.invite.getEffectiveStatus({
+              now,
+              targetClubOccupied: memberByClubId.has(item.invite.targetClubId),
+            }) === 'active',
+        )
+        .map((item) => item.invite.targetClubId!),
+    );
+
     const isPreDrawnRoster = deriveIsPreDrawnRoster(season);
+    const balanceVisibility = resolveSeasonBalanceVisibility(season);
 
     const clubLookup = new Map<string, InviteClubLookupItem>();
     const clubs: ListFederationInvitesClubDto[] = seasonClubs.map((club) => {
@@ -151,16 +191,29 @@ export class ListFederationInvitesUseCase {
         ? (divisionById.get(club.divisionCompetitionId) ?? defaultDivision)
         : defaultDivision;
       const manager = memberByClubId.get(club.id) ?? null;
+      const isOccupied = manager !== null;
       const rosterStats = rosterStatsByClub.get(club.id);
       const divisionName = division?.name ?? 'Divisão Principal';
       const maskRoster = shouldMaskClubRoster({
         hidePreDrawnRoster: federation.clubAssignmentPolicy.hidePreDrawnRoster,
         isPreDrawnRoster,
         assignmentMode: federation.clubAssignmentPolicy.mode,
-        viewerRole: request.actorRole ?? null,
+        viewerRole: request.actorRole,
         viewerClubId: request.actorClubId ?? null,
         clubId: club.id,
-        isOccupied: manager !== null,
+        isOccupied,
+      });
+
+      // Regra: FIN-AUT-01, A12-09 — saldo vivo do ledger com fallback seguro
+      const financialAccount = clubAccountsById.get(club.id) ?? null;
+      const liveBalance =
+        financialAccount?.accountingBalance ?? club.initialBudget;
+      const canSeeBalance = canViewerSeeOnboardingClubBudget({
+        balanceVisibility,
+        viewerRole: request.actorRole,
+        viewerClubId: request.actorClubId ?? null,
+        targetClubId: club.id,
+        isOccupied,
       });
 
       clubLookup.set(club.id, {
@@ -168,7 +221,7 @@ export class ListFederationInvitesUseCase {
         name: club.name,
         abbreviation: club.abbreviation,
         divisionName,
-        isOccupied: manager !== null,
+        isOccupied,
       });
 
       return {
@@ -179,7 +232,8 @@ export class ListFederationInvitesUseCase {
         divisionId: division?.id ?? 'unassigned',
         divisionName,
         divisionLevel: division?.divisionLevel ?? 1,
-        budget: toSafeMonetaryNumber(club.initialBudget),
+        budget: canSeeBalance ? bigIntToSafeMonetaryNumber(liveBalance) : 0,
+        isBudgetMasked: !canSeeBalance,
         currencySymbol: federation.currencySymbol,
         averageOvr: maskRoster ? null : (rosterStats?.averageOvr ?? null),
         squadCount: rosterStats?.squadCount ?? 0,
@@ -194,6 +248,8 @@ export class ListFederationInvitesUseCase {
             })),
         standing: null,
         isEconomyFrozen: club.isEconomyFrozen,
+        isOccupied,
+        isReservedByInvite: !isOccupied && reservedClubIds.has(club.id),
         managerId: manager?.member.id ?? null,
         managerName: manager?.userName ?? null,
         managerUsername: manager?.username ?? null,
@@ -215,6 +271,8 @@ export class ListFederationInvitesUseCase {
     });
 
     return {
+      actorRole: request.actorRole,
+      canManageInvites: canManageFederationInvites(request.actorRole),
       federation: {
         id: federation.id,
         name: federation.name,
@@ -222,6 +280,7 @@ export class ListFederationInvitesUseCase {
         logo: federation.logoUrl ?? undefined,
         patchLabel: federation.patchUsed,
         seasonLabel: season?.name ?? 'Temporada 01',
+        timezone: federation.timezone,
         policy: federation.clubAssignmentPolicy,
       },
       clubs,

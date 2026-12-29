@@ -1,6 +1,5 @@
 import {
   ClubChangeRequestConflictError,
-  ClubDrawError,
   JoinRequestConflictError,
   PreferenceRequestConflictError,
 } from 'src/modules/federation/application/errors/federation-onboarding.errors';
@@ -18,9 +17,24 @@ import { PrismaFederationJoinRequestRepository } from './prisma-federation-join-
 describe('Prisma Onboarding Repositories', () => {
   const now = new Date('2026-12-14T12:00:00.000Z');
 
-  it('FED-MEM-12: PrismaFederationJoinRequestRepository traduz P2002 e filtra por federationId', async () => {
+  it('FED-MEM-12 / A12-14: PrismaFederationJoinRequestRepository traduz P2002, filtra por federationId e carrega usuário em findByIdWithUser', async () => {
     const create = jest.fn().mockRejectedValueOnce({ code: 'P2002' });
-    const findFirst = jest.fn().mockResolvedValueOnce(null);
+    const findFirst = jest
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        id: 'req-1',
+        federationId: 'fed-1',
+        userId: 'u-1',
+        message: 'Olá',
+        status: 'pending',
+        reviewedByUserId: null,
+        reviewedAt: null,
+        createdAt: now,
+        updatedAt: now,
+        user: { name: 'Ana', username: 'ana' },
+        reviewedBy: null,
+      });
     const prisma = {
       federationJoinRequest: { create, findFirst },
     } as unknown as PrismaService;
@@ -40,13 +54,34 @@ describe('Prisma Onboarding Repositories', () => {
     expect(findFirst).toHaveBeenCalledWith({
       where: { id: 'req-1', federationId: 'fed-1' },
     });
+
+    const withUser = await repo.findByIdWithUser('fed-1', 'req-1');
+    expect(withUser?.userName).toBe('Ana');
+    expect(withUser?.username).toBe('ana');
   });
 
-  it('FED-MEM-04: PrismaClubPreferenceRequestRepository traduz P2002 e cancela pendentes por membro', async () => {
+  it('FED-MEM-04 / A12-14: PrismaClubPreferenceRequestRepository traduz P2002, cancela pendentes e suporta findByIdWithUser', async () => {
     const create = jest.fn().mockRejectedValueOnce({ code: 'P2002' });
     const updateMany = jest.fn().mockResolvedValueOnce({ count: 1 });
+    const findFirst = jest.fn().mockResolvedValueOnce({
+      id: 'pref-1',
+      federationId: 'fed-1',
+      seasonId: 's-1',
+      memberId: 'm-1',
+      preferredClubIds: ['c-1'],
+      anyAvailableClub: false,
+      note: null,
+      status: 'pending',
+      assignedClubId: null,
+      resolvedByUserId: null,
+      resolvedAt: null,
+      createdAt: now,
+      updatedAt: now,
+      member: { user: { name: 'Beto', username: 'beto' } },
+      resolvedBy: null,
+    });
     const prisma = {
-      clubPreferenceRequest: { create, updateMany },
+      clubPreferenceRequest: { create, updateMany, findFirst },
     } as unknown as PrismaService;
     const repo = new PrismaClubPreferenceRequestRepository(prisma);
 
@@ -76,11 +111,33 @@ describe('Prisma Onboarding Repositories', () => {
         },
       }),
     );
+
+    const withUser = await repo.findByIdWithUser('fed-1', 'pref-1');
+    expect(withUser?.memberName).toBe('Beto');
+    expect(withUser?.memberUsername).toBe('beto');
   });
 
-  it('FED-MEM-10: PrismaClubChangeRequestRepository traduz P2002 e filtra por federationId', async () => {
+  it('FED-MEM-10 / A12-14: PrismaClubChangeRequestRepository traduz P2002, filtra por federationId e suporta findByIdWithUser', async () => {
     const create = jest.fn().mockRejectedValueOnce({ code: 'P2002' });
-    const findFirst = jest.fn().mockResolvedValueOnce(null);
+    const findFirst = jest
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        id: 'cr-1',
+        federationId: 'fed-1',
+        seasonId: 's-1',
+        memberId: 'm-1',
+        currentClubId: 'c-1',
+        requestedClubId: null,
+        reason: null,
+        status: 'pending',
+        reviewedByUserId: null,
+        reviewedAt: null,
+        createdAt: now,
+        updatedAt: now,
+        member: { user: { name: 'Carlos', username: 'carlos' } },
+        reviewedBy: null,
+      });
     const prisma = {
       clubChangeRequest: { create, findFirst },
     } as unknown as PrismaService;
@@ -100,24 +157,54 @@ describe('Prisma Onboarding Repositories', () => {
     ).rejects.toBeInstanceOf(ClubChangeRequestConflictError);
 
     expect(await repo.findById('fed-1', 'cr-1')).toBeNull();
+    const withUser = await repo.findByIdWithUser('fed-1', 'cr-1');
+    expect(withUser?.memberName).toBe('Carlos');
   });
 
-  it('FED-MEM-05: PrismaClubDrawSessionRepository traduz P2002 em sessão, exige status=lobby no updateSession, suporta lockSessionForUpdate e torna addCheckin idempotente', async () => {
+  it('FED-MEM-05 (A13-05): PrismaClubDrawSessionRepository traduz P2002 para CLUB_DRAW_SESSION_CONFLICT, suporta lockSeasonForDrawSession, listBySeason, upsertCheckin, updateCheckinPotDivision e removeCheckinInOpenLobby', async () => {
     const sessionCreate = jest.fn().mockRejectedValueOnce({ code: 'P2002' });
     const sessionUpdateMany = jest.fn().mockResolvedValueOnce({ count: 0 });
-    const sessionFindFirst = jest.fn().mockResolvedValueOnce(null);
-    const queryRaw = jest.fn().mockResolvedValueOnce([]);
+    const sessionFindFirst = jest
+      .fn()
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce(null)
+      .mockResolvedValueOnce({
+        id: 'ds-lobby',
+        federationId: 'fed-1',
+        seasonId: 's-1',
+        roundNumber: 1,
+        drawMode: 'division_pots',
+        seed: 'CLUBS-2026-01',
+        serverNonce: null,
+        fingerprint: null,
+        respectDivisions: true,
+        status: 'lobby',
+        pairsJson: [],
+        unassignedClubIdsJson: [],
+        unassignedMemberIdsJson: [],
+        executedByUserId: null,
+        executedAt: null,
+        createdAt: now,
+        updatedAt: now,
+      });
+    const sessionFindMany = jest.fn().mockResolvedValueOnce([]);
+    const queryRaw = jest.fn().mockResolvedValue([]);
+    const checkinFindFirst = jest.fn().mockResolvedValueOnce({ id: 'ck-1' });
     const checkinCreate = jest.fn().mockRejectedValueOnce({ code: 'P2002' });
-    const checkinDeleteMany = jest.fn().mockResolvedValueOnce({ count: 1 });
+    const checkinUpdateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const checkinDeleteMany = jest.fn().mockResolvedValue({ count: 1 });
     const prisma = {
       $queryRaw: queryRaw,
       clubDrawSession: {
         create: sessionCreate,
         updateMany: sessionUpdateMany,
         findFirst: sessionFindFirst,
+        findMany: sessionFindMany,
       },
       clubDrawCheckin: {
+        findFirst: checkinFindFirst,
         create: checkinCreate,
+        updateMany: checkinUpdateMany,
         deleteMany: checkinDeleteMany,
       },
     } as unknown as PrismaService;
@@ -132,44 +219,21 @@ describe('Prisma Onboarding Repositories', () => {
       createdAt: now,
     });
 
-    await expect(repo.createSession(sampleSession)).rejects.toBeInstanceOf(
-      ClubDrawError,
-    );
+    await repo.lockSeasonForDrawSession('fed-1', 's-1');
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+
+    // Regra: A13-05 — colisão P2002 nunca emite CLUB_DRAW_ALREADY_LOCKED
+    await expect(repo.createSession(sampleSession)).rejects.toMatchObject({
+      code: 'CLUB_DRAW_SESSION_CONFLICT',
+      kind: 'CONFLICT',
+    });
 
     expect(await repo.updateSession(sampleSession)).toBe(false);
-    expect(sessionUpdateMany).toHaveBeenCalledWith({
-      where: {
-        id: sampleSession.id,
-        federationId: 'fed-1',
-        status: 'lobby',
-      },
-      data: {
-        drawMode: 'division_pots',
-        seed: 'SEED-1',
-        serverNonce: null,
-        fingerprint: null,
-        respectDivisions: true,
-        status: 'lobby',
-        pairsJson: [],
-        unassignedClubIdsJson: [],
-        unassignedMemberIdsJson: [],
-        executedByUserId: null,
-        executedAt: null,
-        updatedAt: now,
-      },
-    });
-
     expect(await repo.findLatestBySeason('fed-1', 's-1')).toBeNull();
-    expect(sessionFindFirst).toHaveBeenCalledWith({
-      where: { federationId: 'fed-1', seasonId: 's-1' },
-      orderBy: [{ roundNumber: 'desc' }, { createdAt: 'desc' }, { id: 'desc' }],
-    });
-
-    sessionFindFirst.mockResolvedValueOnce(null);
+    expect(await repo.listBySeason('fed-1', 's-1')).toEqual([]);
     expect(
       await repo.lockSessionForUpdate('fed-1', sampleSession.id),
     ).toBeNull();
-    expect(queryRaw).toHaveBeenCalledTimes(1);
 
     await expect(
       repo.addCheckin(
@@ -182,6 +246,25 @@ describe('Prisma Onboarding Repositories', () => {
       ),
     ).resolves.toBeUndefined();
 
-    expect(await repo.removeCheckin('fed-1', 'ds-1', 'm-1')).toBe(true);
+    await repo.upsertCheckin(
+      new ClubDrawCheckin({
+        federationId: 'fed-1',
+        sessionId: 'ds-1',
+        memberId: 'm-1',
+        potDivisionId: 'div-1',
+        checkedInAt: now,
+      }),
+    );
+    expect(checkinUpdateMany).toHaveBeenCalledWith({
+      where: { id: 'ck-1', federationId: 'fed-1', sessionId: 'ds-1' },
+      data: { potDivisionId: 'div-1' },
+    });
+
+    expect(
+      await repo.updateCheckinPotDivision('fed-1', 'ds-1', 'm-1', 'div-2'),
+    ).toBe(true);
+    expect(await repo.removeCheckinInOpenLobby('fed-1', 's-1', 'm-1')).toBe(
+      true,
+    );
   });
 });

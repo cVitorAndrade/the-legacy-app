@@ -29,6 +29,13 @@ export interface IncrementInviteUsageInput {
   now: Date;
 }
 
+export interface RevokeActiveClubLockedByClubInput {
+  federationId: string;
+  clubId: string;
+  revokedByUserId: string;
+  revokedAt: Date;
+}
+
 export abstract class FederationInviteRepository {
   abstract create(invite: FederationInvite): Promise<void>;
   abstract findById(
@@ -47,6 +54,13 @@ export abstract class FederationInviteRepository {
     clubId: string,
     now: Date,
   ): Promise<FederationInvite | null>;
+  abstract listActiveClubLockedByFederation(
+    federationId: string,
+    now: Date,
+  ): Promise<FederationInvite[]>;
+  abstract revokeActiveClubLockedByClubId(
+    input: RevokeActiveClubLockedByClubInput,
+  ): Promise<number>;
   abstract revokeExpiredClubLockedByClubId(
     federationId: string,
     clubId: string,
