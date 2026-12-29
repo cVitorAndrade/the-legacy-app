@@ -395,6 +395,7 @@ export function useDraftSetupWizard(
   initialCatalog?: OptionFileCatalogResponse,
 ) {
   const router = useRouter();
+  const isMountedRef = useRef(true);
   const nextIdCounterRef = useRef(10);
   const hydratedSnapshotKeyRef = useRef<string | null>(null);
   const latestPersistableRef = useRef<Step1SetupStorageInput | null>(null);
@@ -438,10 +439,20 @@ export function useDraftSetupWizard(
     positionCounts: state.positionCounts,
     overallRules: state.overallRules,
   });
-  latestRulesAndCountsRef.current = {
-    positionCounts: state.positionCounts,
-    overallRules: state.overallRules,
-  };
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    latestRulesAndCountsRef.current = {
+      positionCounts: state.positionCounts,
+      overallRules: state.overallRules,
+    };
+  }, [state.positionCounts, state.overallRules]);
 
   // Regra: A04-02 — nunca executa hidratação destrutiva enquanto carrega ou quando o snapshot falhou;
   // `hasHydrated` vive no estado do reducer para impedir auto-save pré-hidratação no mesmo commit.
@@ -766,6 +777,9 @@ export function useDraftSetupWizard(
 
   const resetToDefaultCatalog = useCallback(() => {
     void resetToDefault().then((resolvedDefault) => {
+      if (!isMountedRef.current) {
+        return;
+      }
       // Só descarta customizações/pré-alocações após confirmação real do catálogo padrão
       if (
         !resolvedDefault ||

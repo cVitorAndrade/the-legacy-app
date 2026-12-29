@@ -31,6 +31,8 @@ export abstract class OptionFileSnapshotRepository {
   ): Promise<OptionFileSnapshot | null>;
   abstract findBySha256(sha256: string): Promise<OptionFileSnapshot | null>;
   abstract findDefaultTemplate(): Promise<OptionFileSnapshot | null>;
+  /** Checagem ultraleve (`SELECT id LIMIT 1`) sem carregar JSONBs para verificar existência de template padrão. */
+  abstract hasDefaultTemplate(): Promise<boolean>;
   /** Projeção leve sem squadsJson, formationsJson nem containerMeta (A03-12). */
   abstract findDefaultTemplateCatalog(): Promise<OptionFileCatalogProjection | null>;
   /** Projeção leve com checagem de autorização na mesma consulta (A03-01, A03-12). */

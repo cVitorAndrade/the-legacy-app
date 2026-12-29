@@ -32,6 +32,7 @@ import {
   formatFinanceCompact,
   formatFinanceCurrency,
   formatLedgerTimestampBr,
+  resolvePolicySalaryCapAmount,
   SALARY_CAP_ACTION_LABELS,
   type ClubFinanceState,
   type FederationFinancePolicy,
@@ -45,8 +46,10 @@ interface FinancesLeagueViewProps {
   policy: FederationFinancePolicy;
   financeState: ClubFinanceState | null;
   recentAuditLogs: FinanceAuditEntry[];
+  federationTimezone: string;
   selectedClubId: string | null;
   isDraftLocked: boolean;
+  isSeasonFinished?: boolean;
   canWriteTreasury: boolean;
   isEconomyFrozen: boolean;
   isMutating: boolean;
@@ -63,8 +66,10 @@ export function FinancesLeagueView({
   policy,
   financeState,
   recentAuditLogs,
+  federationTimezone,
   selectedClubId,
   isDraftLocked,
+  isSeasonFinished = false,
   canWriteTreasury,
   isEconomyFrozen,
   isMutating,
@@ -75,18 +80,33 @@ export function FinancesLeagueView({
   onReconcileAccount,
 }: FinancesLeagueViewProps) {
   const [selectedDivisionId, setSelectedDivisionId] = useState<string>("all");
+  const effectiveDivisionId =
+    selectedDivisionId === "all" ||
+    divisions.some((div) => div.id === selectedDivisionId)
+      ? selectedDivisionId
+      : "all";
   const symbol = policy.currencySymbol;
+  const effectiveSalaryCap = resolvePolicySalaryCapAmount(policy);
+  const taxPercent =
+    typeof policy.marketPurchaseTaxPercent === "number"
+      ? policy.marketPurchaseTaxPercent
+      : policy.marketPurchaseTaxPct;
+  const refundPercent =
+    typeof policy.playerReleaseRefundPercent === "number"
+      ? policy.playerReleaseRefundPercent
+      : policy.playerReleaseRefundPct;
 
   const filteredRows = useMemo(() => {
-    if (selectedDivisionId === "all") return leagueRows;
-    return leagueRows.filter((row) => row.divisionId === selectedDivisionId);
-  }, [leagueRows, selectedDivisionId]);
+    if (effectiveDivisionId === "all") return leagueRows;
+    return leagueRows.filter((row) => row.divisionId === effectiveDivisionId);
+  }, [leagueRows, effectiveDivisionId]);
 
   const canAdjustClub =
     canWriteTreasury &&
     policy.economyEnabled &&
     policy.manualAdminAdjustmentEnabled &&
     !isDraftLocked &&
+    !isSeasonFinished &&
     !isEconomyFrozen &&
     Boolean(financeState);
 
@@ -94,6 +114,7 @@ export function FinancesLeagueView({
     canWriteTreasury &&
     policy.economyEnabled &&
     !isDraftLocked &&
+    !isSeasonFinished &&
     (policy.salariesEnabled ||
       policy.fixedRoundRevenueEnabled ||
       policy.negativeBalanceRoundFineEnabled);
@@ -109,6 +130,12 @@ export function FinancesLeagueView({
       ? financeState.auditLog
       : recentAuditLogs;
 
+  // Regra: A15-11 — após reparo bem-sucedido (`repaired: true`), o card fica verde e oculta o botão de reparo
+  const isReconciliationHealthy = Boolean(
+    lastReconciliation &&
+      (lastReconciliation.repaired || lastReconciliation.diff.isConsistent),
+  );
+
   return (
     <div className="flex flex-col gap-5">
       {/* Ranking Financeiro da Federação */}
@@ -123,10 +150,11 @@ export function FinancesLeagueView({
               <h2 className="font-heading text-xs font-black uppercase tracking-widest text-foreground">
                 Panorama Financeiro dos Clubes ({filteredRows.length})
               </h2>
+              {/* Regra: FIN-AUT-01 (A15-01) — sob club_and_admins, apenas owner/admin veem rivais */}
               <p className="mt-0.5 font-sans text-xs text-muted-foreground">
                 {policy.balanceVisibility === "public"
                   ? "Transparência pública ativa: saldos visíveis para toda a federação. Clique em um clube para inspecionar o extrato."
-                  : "Privacidade restrita: apenas a administração e comissários visualizam o caixa dos clubes rivais."}
+                  : "Privacidade restrita: apenas a administração (owner/admin) visualiza o caixa dos clubes rivais. Comissários e técnicos visualizam apenas o próprio clube."}
               </p>
             </div>
           </div>
@@ -139,11 +167,11 @@ export function FinancesLeagueView({
             >
               <button
                 type="button"
-                aria-pressed={selectedDivisionId === "all"}
+                aria-pressed={effectiveDivisionId === "all"}
                 onClick={() => setSelectedDivisionId("all")}
                 className={cn(
                   "cursor-pointer rounded-sm border px-2.5 py-1 font-heading text-[10px] font-bold uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                  selectedDivisionId === "all"
+                  effectiveDivisionId === "all"
                     ? "border-secondary/60 bg-secondary/15 text-secondary"
                     : "border-border/75 bg-background/60 text-muted-foreground hover:text-foreground",
                 )}
@@ -154,11 +182,11 @@ export function FinancesLeagueView({
                 <button
                   key={div.id}
                   type="button"
-                  aria-pressed={selectedDivisionId === div.id}
+                  aria-pressed={effectiveDivisionId === div.id}
                   onClick={() => setSelectedDivisionId(div.id)}
                   className={cn(
                     "cursor-pointer rounded-sm border px-2.5 py-1 font-heading text-[10px] font-bold uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
-                    selectedDivisionId === div.id
+                    effectiveDivisionId === div.id
                       ? "border-secondary/60 bg-secondary/15 text-secondary"
                       : "border-border/75 bg-background/60 text-muted-foreground hover:text-foreground",
                   )}
@@ -187,7 +215,7 @@ export function FinancesLeagueView({
                   Divisão
                 </th>
                 <th scope="col" className="px-3 py-3 text-right">
-                  Saldo Contábil
+                  Saldo Contábil / Escrow
                 </th>
                 <th scope="col" className="px-3 py-3 text-right">
                   Folha Est. / Rod.
@@ -205,6 +233,7 @@ export function FinancesLeagueView({
                 const safeLogo = getSafeImageUrl(row.logoUrl);
                 const isSelected = selectedClubId === row.clubId;
                 const canClickInspect = Boolean(row.canInspect && !row.isMasked);
+                const hasEscrow = !row.isMasked && (row.escrowReserved ?? 0) > 0;
 
                 return (
                   <tr
@@ -275,6 +304,7 @@ export function FinancesLeagueView({
                       {row.divisionName}
                     </td>
 
+                    {/* Regra: A15-15 — sinaliza Escrow e Caixa Livre na tabela da Liga */}
                     <td className="px-3 py-3 text-right font-mono font-bold">
                       {row.isMasked ? (
                         <span className="inline-flex items-center gap-1 text-muted-foreground">
@@ -282,28 +312,54 @@ export function FinancesLeagueView({
                           <span>Privado</span>
                         </span>
                       ) : (
-                        <span
-                          className={
-                            (row.accountingBalance ?? 0) >= 0
-                              ? "text-primary"
-                              : "text-tertiary"
-                          }
-                        >
-                          {formatFinanceCompact(
-                            row.accountingBalance ?? 0,
-                            symbol,
+                        <div className="flex flex-col items-end">
+                          <span
+                            className={
+                              (row.accountingBalance ?? 0) >= 0
+                                ? "text-primary"
+                                : "text-tertiary"
+                            }
+                          >
+                            {formatFinanceCompact(
+                              row.accountingBalance ?? 0,
+                              symbol,
+                            )}
+                          </span>
+                          {hasEscrow && (
+                            <span className="mt-0.5 inline-flex items-center gap-1 text-[10px] font-medium text-quaternary">
+                              <Lock className="size-2.5" aria-hidden="true" />
+                              <span>
+                                Escrow{" "}
+                                {formatFinanceCompact(
+                                  row.escrowReserved ?? 0,
+                                  symbol,
+                                )}{" "}
+                                • Livre{" "}
+                                {formatFinanceCompact(
+                                  row.availableBalance ?? 0,
+                                  symbol,
+                                )}
+                              </span>
+                            </span>
                           )}
-                        </span>
+                        </div>
                       )}
                     </td>
 
                     <td className="px-3 py-3 text-right font-mono text-foreground">
-                      {row.isMasked
-                        ? "—"
-                        : formatFinanceCompact(
-                            row.estimatedRoundPayroll ?? 0,
-                            symbol,
-                          )}
+                      {row.isMasked ? (
+                        "—"
+                      ) : row.isRosterMasked ? (
+                        <span className="inline-flex items-center gap-1 text-[10px] text-muted-foreground">
+                          <EyeOff className="size-3" aria-hidden="true" />
+                          <span>Mascarado</span>
+                        </span>
+                      ) : (
+                        formatFinanceCompact(
+                          row.estimatedRoundPayroll ?? 0,
+                          symbol,
+                        )
+                      )}
                     </td>
 
                     <td className="px-3 py-3 text-right font-mono text-secondary">
@@ -353,9 +409,9 @@ export function FinancesLeagueView({
         </div>
       </section>
 
-      {/* Grid Inferior: Regras Econômicas Ativas + Tesouraria & Auditoria */}
+      {/* Grid Inferior: Regulamento Econômico Completo (T03-08) + Tesouraria & Auditoria */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-2 lg:group-data-[state=expanded]/sidebar-wrapper:grid-cols-1 xl:group-data-[state=expanded]/sidebar-wrapper:grid-cols-2">
-        {/* Cartilha de Regras Econômicas */}
+        {/* Cartilha Completa de Regras Econômicas Ativas */}
         <section className="overflow-hidden rounded-2xl border border-border/85 bg-bento-card shadow-xl">
           <div className="flex items-center gap-2 border-b border-border/75 bg-card/60 px-5 py-4">
             <ScrollText className="size-4 text-primary" aria-hidden="true" />
@@ -376,38 +432,76 @@ export function FinancesLeagueView({
               <dd className="font-heading font-bold uppercase text-primary">
                 {policy.reserveBalanceOnBid
                   ? "Ativo (reserva saldo no lance)"
-                  : "Desligado"}
+                  : "Desligado no mercado"}
               </dd>
             </div>
             <div className="flex items-center justify-between gap-3 py-3">
               <dt className="text-muted-foreground">Saldo Negativo</dt>
               <dd className="font-heading font-bold uppercase text-foreground">
                 {policy.negativeBalanceMode === "block"
-                  ? "Bloqueado"
+                  ? "Bloqueado (gastos voluntários)"
                   : `Tolerância até -${formatFinanceCompact(policy.negativeBalanceLimit, symbol)}`}
               </dd>
             </div>
             <div className="flex items-center justify-between gap-3 py-3">
-              <dt className="text-muted-foreground">Teto Salarial</dt>
+              <dt className="text-muted-foreground">
+                Multa Saldo Negativo / Rod.
+              </dt>
+              <dd className="text-right font-mono font-bold text-foreground">
+                {policy.negativeBalanceRoundFineEnabled
+                  ? `${formatFinanceCurrency(policy.negativeBalanceRoundFineAmount, symbol)} (se contábil < 0)`
+                  : "Desativada"}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-3 py-3">
+              <dt className="text-muted-foreground">
+                Salário de Atleta Emprestado
+              </dt>
               <dd className="text-right font-heading font-bold uppercase text-foreground">
-                {policy.salaryCapEnabled
-                  ? `${formatFinanceCurrency(policy.salaryCapAmount, symbol)}/rod.`
+                {policy.salariesEnabled
+                  ? policy.loanSalaryPayer === "origin_club"
+                    ? "Clube de origem paga"
+                    : "Clube receptor paga"
+                  : "Salários desativados"}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-3 py-3">
+              <dt className="text-muted-foreground">
+                Teto Salarial da Federação
+              </dt>
+              <dd className="text-right font-heading font-bold uppercase text-foreground">
+                {effectiveSalaryCap !== null
+                  ? `${formatFinanceCurrency(effectiveSalaryCap, symbol)}/rod.`
                   : "Sem teto fixo"}
               </dd>
             </div>
-            {policy.salaryCapEnabled && (
+            {effectiveSalaryCap !== null && (
               <div className="flex items-center justify-between gap-3 py-3">
                 <dt className="text-muted-foreground">Penalidade de Teto</dt>
                 <dd className="text-right font-sans text-muted-foreground">
-                  {SALARY_CAP_ACTION_LABELS[policy.salaryCapExceedAction]}
+                  {policy.salaryCapExceedAction === "fine"
+                    ? `Multa de ${formatFinanceCurrency(policy.salaryCapFineAmount, symbol)}/rod.`
+                    : policy.salaryCapExceedAction === "points_deduction"
+                      ? `Dedução de ${policy.salaryCapPointsDeduction} ponto(s) na tabela`
+                      : SALARY_CAP_ACTION_LABELS[policy.salaryCapExceedAction]}
                 </dd>
               </div>
             )}
             <div className="flex items-center justify-between gap-3 py-3">
+              <dt className="text-muted-foreground">
+                Receita Fixa / Cota por Rodada
+              </dt>
+              <dd className="font-mono font-bold text-foreground">
+                {policy.fixedRoundRevenueEnabled
+                  ? `+${formatFinanceCurrency(policy.fixedRoundRevenueAmount, symbol)}/rod.`
+                  : "Desativada"}
+              </dd>
+            </div>
+            <div className="flex items-center justify-between gap-3 py-3">
               <dt className="text-muted-foreground">Taxa de Mercado</dt>
               <dd className="font-mono font-bold text-foreground">
                 {policy.marketPurchaseTaxEnabled
-                  ? `${policy.marketPurchaseTaxPct}% por compra`
+                  ? `${taxPercent}% por compra`
                   : "Isento"}
               </dd>
             </div>
@@ -415,10 +509,60 @@ export function FinancesLeagueView({
               <dt className="text-muted-foreground">Reembolso de Dispensa</dt>
               <dd className="font-mono font-bold text-foreground">
                 {policy.playerReleaseRefundMode === "percentage"
-                  ? `${policy.playerReleaseRefundPct}% do valor`
+                  ? `${refundPercent}% da base`
                   : "Sem reembolso"}
               </dd>
             </div>
+            <div className="flex items-center justify-between gap-3 py-3">
+              <dt className="text-muted-foreground">
+                Tabela de Valor OVR (Mercado)
+              </dt>
+              <dd className="font-heading font-bold uppercase text-foreground">
+                {policy.ovrReferenceValueEnabled
+                  ? `Ativa (${policy.ovrReferenceValueTiers.length} faixas)`
+                  : "Desativada (Mercado Livre)"}
+              </dd>
+            </div>
+            {policy.woFineEnabled && policy.woFineAmount > 0 && (
+              <div className="flex items-center justify-between gap-3 py-3">
+                <dt className="text-muted-foreground">Multa por W.O.</dt>
+                <dd className="font-mono font-bold text-tertiary">
+                  {formatFinanceCurrency(policy.woFineAmount, symbol)}{" "}
+                  (compulsória)
+                </dd>
+              </div>
+            )}
+            <div className="flex items-center justify-between gap-3 py-3">
+              <dt className="text-muted-foreground">
+                Teto de Acúmulo (Virada)
+              </dt>
+              <dd className="font-mono font-bold text-foreground">
+                {policy.balanceCap !== null
+                  ? formatFinanceCurrency(policy.balanceCap, symbol)
+                  : "Sem teto de saldo"}
+              </dd>
+            </div>
+            {policy.seasonInjection !== null && policy.seasonInjection > 0 && (
+              <div className="flex items-center justify-between gap-3 py-3">
+                <dt className="text-muted-foreground">
+                  Injeção de Nova Temporada
+                </dt>
+                <dd className="font-mono font-bold text-primary">
+                  +{formatFinanceCurrency(policy.seasonInjection, symbol)}
+                </dd>
+              </div>
+            )}
+            {policy.divisionMovementAdjustmentEnabled && (
+              <div className="flex items-center justify-between gap-3 py-3">
+                <dt className="text-muted-foreground">
+                  Ajuste de Acesso / Descenso
+                </dt>
+                <dd className="text-right font-mono font-bold text-foreground">
+                  +{formatFinanceCompact(policy.promotionBonus, symbol)} / -
+                  {formatFinanceCompact(policy.relegationPenalty, symbol)}
+                </dd>
+              </div>
+            )}
             <div className="flex items-center justify-between gap-3 py-3">
               <dt className="text-muted-foreground">Virada de Temporada</dt>
               <dd className="font-heading font-bold uppercase text-foreground">
@@ -463,6 +607,11 @@ export function FinancesLeagueView({
                     Os controles de tesouraria (ajustes manuais, cobrança de
                     folha e reconciliação) serão liberados após a conclusão do
                     Draft.
+                  </p>
+                ) : isSeasonFinished ? (
+                  <p className="rounded-lg border border-border/80 bg-background/70 px-3 py-2 font-sans text-[11px] text-muted-foreground">
+                    Temporada encerrada em modo somente leitura: ajustes
+                    manuais, estornos e cobrança de folha estão bloqueados.
                   </p>
                 ) : (
                   <div className="flex flex-wrap items-center gap-2 pt-1">
@@ -512,16 +661,17 @@ export function FinancesLeagueView({
 
                 {lastReconciliation && (
                   <div
+                    role="status"
                     className={cn(
                       "mt-2 flex flex-col gap-2 rounded-lg border p-3 text-xs",
-                      lastReconciliation.diff.isConsistent
+                      isReconciliationHealthy
                         ? "border-primary/45 bg-primary/10 text-foreground"
                         : "border-tertiary/55 bg-tertiary/12 text-foreground",
                     )}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="inline-flex items-center gap-1.5 font-heading text-[11px] font-black uppercase tracking-wider">
-                        {lastReconciliation.diff.isConsistent ? (
+                        {isReconciliationHealthy ? (
                           <CheckCircle2
                             className="size-3.5 text-primary"
                             aria-hidden="true"
@@ -533,16 +683,18 @@ export function FinancesLeagueView({
                           />
                         )}
                         <span>
-                          {lastReconciliation.diff.isConsistent
-                            ? "Projeção 100% Consistente com o Ledger"
-                            : "Divergência Detectada na Projeção"}
+                          {lastReconciliation.repaired
+                            ? "Projeção Reparada e Sincronizada com o Ledger"
+                            : lastReconciliation.diff.isConsistent
+                              ? "Projeção 100% Consistente com o Ledger"
+                              : "Divergência Detectada na Projeção"}
                         </span>
                       </span>
                       <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
                         Seq #{lastReconciliation.diff.expectedLastSequence}
                       </span>
                     </div>
-                    {!lastReconciliation.diff.isConsistent && (
+                    {!isReconciliationHealthy && (
                       <div className="flex items-center justify-between gap-2">
                         <span className="text-[11px] text-muted-foreground">
                           Diferença detectada em saldo/sequência. Reconstrua a
@@ -573,7 +725,10 @@ export function FinancesLeagueView({
             {/* Trilha de Auditoria */}
             <div className="space-y-2.5">
               <h3 className="flex items-center gap-1.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
-                <History className="size-3.5 text-secondary" aria-hidden="true" />
+                <History
+                  className="size-3.5 text-secondary"
+                  aria-hidden="true"
+                />
                 <span>Auditoria Financeira Recente</span>
               </h3>
 
@@ -589,7 +744,10 @@ export function FinancesLeagueView({
                           {item.actorName}
                         </span>
                         <span className="font-mono text-muted-foreground tabular-nums">
-                          {formatLedgerTimestampBr(item.timestampIso)}
+                          {formatLedgerTimestampBr(
+                            item.timestampIso,
+                            federationTimezone,
+                          )}
                         </span>
                       </div>
                       <p className="mt-1 font-sans text-[11px] leading-relaxed text-muted-foreground">

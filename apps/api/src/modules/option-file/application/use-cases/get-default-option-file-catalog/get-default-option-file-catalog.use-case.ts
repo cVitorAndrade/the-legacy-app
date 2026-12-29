@@ -13,6 +13,11 @@ export class GetDefaultOptionFileCatalogUseCase {
     return this.optionFileSnapshotRepository.findDefaultTemplate();
   }
 
+  /** Checagem leve (`SELECT id LIMIT 1`) sem carregar JSONBs. */
+  async hasDefaultTemplate(): Promise<boolean> {
+    return this.optionFileSnapshotRepository.hasDefaultTemplate();
+  }
+
   /** Retorna projeção leve do template padrão para a borda HTTP (A03-12). */
   async executeCatalog(): Promise<OptionFileCatalogProjection | null> {
     return this.optionFileSnapshotRepository.findDefaultTemplateCatalog();

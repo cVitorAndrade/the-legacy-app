@@ -4,6 +4,7 @@ import { AxiosError, AxiosHeaders } from "axios";
 import { api } from "./api";
 import {
   billPayrollRoundClient,
+  exportClubFinanceLedgerCsvClient,
   extractFinanceApiError,
   getClubFinanceLedgerClient,
   getFederationFinancesOverviewClient,
@@ -18,7 +19,7 @@ import {
   type ClubFinanceLedgerApiResponse,
 } from "./finances.api";
 
-function makeAxiosError(status: number, data: Record<string, unknown>) {
+function makeAxiosError(status: number, data: Record<string, unknown> | string) {
   return new AxiosError(
     "Request failed",
     "ERR_BAD_REQUEST",
@@ -35,23 +36,32 @@ function makeAxiosError(status: number, data: Record<string, unknown>) {
 }
 
 describe("finances.api", () => {
-  it("FIN-AUT-01 & contratos-de-api: mapeia códigos estáveis em pt-BR e nunca vaza message cru em erros 5xx ou desconhecidos", () => {
+  it("FIN-AUT-01 & contratos-de-api: mapeia códigos estáveis em pt-BR (incluindo 5B) e nunca vaza message cru em erros 5xx ou desconhecidos", () => {
     const cases: Array<[string, number, string]> = [
       ["FINANCE_ACCOUNT_NOT_FOUND", 404, "Conta financeira"],
+      ["FINANCE_SEASON_NOT_FOUND", 404, "temporada"],
+      ["FINANCE_SEASON_NOT_ACTIVE", 422, "temporada esteja em andamento"],
       ["ECONOMY_DISABLED", 422, "economia desta federação está desativada"],
       ["ECONOMY_FROZEN", 422, "congelada"],
       ["MANUAL_ADJUSTMENT_DISABLED", 422, "desabilitados"],
       ["NEGATIVE_LIMIT_EXCEEDED", 422, "piso de saldo negativo"],
       ["INSUFFICIENT_AVAILABLE_BALANCE", 422, "Saldo disponível insuficiente"],
       ["INSUFFICIENT_ESCROW_RESERVED", 422, "escrow insuficiente"],
+      ["MONETARY_RANGE_OVERFLOW", 422, "limite monetário seguro"],
       ["ENTRY_NOT_FOUND", 404, "não encontrado"],
-      ["ENTRY_NOT_REVERSIBLE", 422, "não podem ser estornados"],
+      ["ENTRY_NOT_REVERSIBLE", 422, "não permite estorno manual"],
       ["ALREADY_REVERSED", 409, "já possui um estorno"],
       ["IDEMPOTENCY_KEY_CONFLICT", 409, "chave de idempotência"],
-      ["FINANCE_VISIBILITY_RESTRICTED", 403, "restringe o extrato"],
+      ["LEDGER_SEQUENCE_CONFLICT", 409, "Conflito concorrente"],
+      ["ACCOUNT_VERSION_CONFLICT", 409, "atualizada concorrentemente"],
+      ["FINANCE_VISIBILITY_RESTRICTED", 403, "owner/admin"],
       ["PAYROLL_ALREADY_BILLED", 409, "já foi cobrada"],
       ["SALARIES_DISABLED", 422, "desativados"],
+      ["INVALID_DIRECTION", 422, "direção selecionada"],
+      ["INVALID_DIVISION_SCOPE", 422, "Divisão inválida"],
       ["INVALID_TRANSFER_CLUBS", 422, "distintos"],
+      ["VALIDATION_ERROR", 400, "Verifique os campos"],
+      ["RATE_LIMIT_EXCEEDED", 429, "Muitas requisições"],
       ["INSUFFICIENT_FEDERATION_ROLE", 403, "owner/admin"],
     ];
 
@@ -67,6 +77,28 @@ describe("finances.api", () => {
         new RegExp(expectedSubstring.toLowerCase()),
       );
     }
+
+    // Resposta JSON serializada como string (caso do export.csv com responseType: 'text')
+    const stringified403 = extractFinanceApiError(
+      makeAxiosError(
+        403,
+        JSON.stringify({
+          code: "FINANCE_VISIBILITY_RESTRICTED",
+          message: "raw message",
+        }),
+      ),
+      "Erro padrão",
+    );
+    assert.equal(stringified403.statusCode, 403);
+    assert.equal(stringified403.code, "FINANCE_VISIBILITY_RESTRICTED");
+    assert.match(stringified403.message, /owner\/admin/i);
+
+    const malformedString400 = extractFinanceApiError(
+      makeAxiosError(400, "not-json-payload"),
+      "Erro amigável fallback",
+    );
+    assert.equal(malformedString400.code, null);
+    assert.equal(malformedString400.message, "Erro amigável fallback");
 
     // Erro 500 ou código desconhecido nunca vaza payload.message cru
     const server500 = extractFinanceApiError(
@@ -95,7 +127,7 @@ describe("finances.api", () => {
     );
   });
 
-  it("encaminha rotas codificadas, query params e cabeçalho Idempotency-Key nos 6 clientes HTTP", async () => {
+  it("A15-07 / A15-17 / FIN-SAL-01: encaminha rotas codificadas, filtros server-side, divisionCompetitionId, export.csv com BOM e Idempotency-Key nos 7 clientes HTTP", async () => {
     const calls: Array<{
       method: "get" | "post";
       url: string;
@@ -110,6 +142,15 @@ describe("finances.api", () => {
       config?: unknown,
     ) => {
       calls.push({ method: "get", url, config });
+      if (url.endsWith("/export.csv")) {
+        return {
+          data: "Sequencia,Valor\n1,100",
+          headers: {
+            "content-disposition": 'attachment; filename="ledger-juventus.csv"',
+            "x-export-truncated": "true",
+          },
+        };
+      }
       return { data: { ok: true } };
     }) as typeof api.get;
     (api as unknown as { post: typeof api.post }).post = (async (
@@ -123,11 +164,27 @@ describe("finances.api", () => {
 
     try {
       await getFederationFinancesOverviewClient("fed/1", "season-2");
+      const overlongSearch = `  ${"x".repeat(140)}  `;
       await getClubFinanceLedgerClient("fed/1", "club/2", {
         seasonId: "season-2",
+        direction: "debit",
+        group: "salaries",
+        roundNumber: 4,
+        search: overlongSearch,
         limit: 50,
         cursorSequence: 120,
       });
+      const csvExport = await exportClubFinanceLedgerCsvClient(
+        "fed/1",
+        "club/2",
+        {
+          seasonId: "season-2",
+          direction: "debit",
+          group: "salaries",
+          roundNumber: 4,
+          search: "folha",
+        },
+      );
       await postAdminAdjustmentClient("fed/1", "club/2", {
         direction: "credit",
         category: "admin_adjustment",
@@ -141,56 +198,89 @@ describe("finances.api", () => {
       });
       await billPayrollRoundClient("fed/1", {
         roundNumber: 3,
-        clubId: "club/2",
+        divisionCompetitionId: "div-a",
         idempotencyKey: "idem-pay-001",
       });
       await reconcileClubAccountClient("fed/1", "club/2", { repair: true });
+
+      assert.equal(csvExport.filename, "ledger-juventus.csv");
+      assert.equal(csvExport.truncated, true);
+      assert.equal(csvExport.csvContent.startsWith("\uFEFF"), true);
     } finally {
       (api as unknown as { get: typeof api.get }).get = origGet;
       (api as unknown as { post: typeof api.post }).post = origPost;
     }
 
-    assert.equal(calls.length, 6);
+    assert.equal(calls.length, 7);
     assert.equal(calls[0]?.url, "/federations/fed%2F1/finances");
     assert.deepEqual(calls[0]?.config, { params: { seasonId: "season-2" } });
 
     assert.equal(calls[1]?.url, "/federations/fed%2F1/finances/clubs/club%2F2");
     assert.deepEqual(calls[1]?.config, {
-      params: { seasonId: "season-2", limit: 50, cursorSequence: 120 },
+      params: {
+        seasonId: "season-2",
+        direction: "debit",
+        group: "salaries",
+        roundNumber: 4,
+        search: "x".repeat(100),
+        limit: 50,
+        cursorSequence: 120,
+      },
     });
 
     assert.equal(
       calls[2]?.url,
-      "/federations/fed%2F1/finances/clubs/club%2F2/adjustments",
+      "/federations/fed%2F1/finances/clubs/club%2F2/export.csv",
     );
     assert.deepEqual(calls[2]?.config, {
-      headers: { "Idempotency-Key": "idem-adj-001" },
+      params: {
+        seasonId: "season-2",
+        direction: "debit",
+        group: "salaries",
+        roundNumber: 4,
+        search: "folha",
+      },
+      responseType: "text",
+      headers: { Accept: "text/csv" },
     });
 
     assert.equal(
       calls[3]?.url,
-      "/federations/fed%2F1/finances/clubs/club%2F2/entries/entry%2F9/reverse",
+      "/federations/fed%2F1/finances/clubs/club%2F2/adjustments",
     );
     assert.deepEqual(calls[3]?.config, {
-      headers: { "Idempotency-Key": "idem-rev-001" },
+      headers: { "Idempotency-Key": "idem-adj-001" },
     });
 
     assert.equal(
       calls[4]?.url,
-      "/federations/fed%2F1/finances/payroll/bill-round",
+      "/federations/fed%2F1/finances/clubs/club%2F2/entries/entry%2F9/reverse",
     );
     assert.deepEqual(calls[4]?.config, {
-      headers: { "Idempotency-Key": "idem-pay-001" },
+      headers: { "Idempotency-Key": "idem-rev-001" },
     });
 
     assert.equal(
       calls[5]?.url,
+      "/federations/fed%2F1/finances/payroll/bill-round",
+    );
+    assert.deepEqual(calls[5]?.body, {
+      roundNumber: 3,
+      divisionCompetitionId: "div-a",
+      idempotencyKey: "idem-pay-001",
+    });
+    assert.deepEqual(calls[5]?.config, {
+      headers: { "Idempotency-Key": "idem-pay-001" },
+    });
+
+    assert.equal(
+      calls[6]?.url,
       "/federations/fed%2F1/finances/clubs/club%2F2/reconcile",
     );
-    assert.deepEqual(calls[5]?.body, { repair: true });
+    assert.deepEqual(calls[6]?.body, { repair: true });
   });
 
-  it("FIN-LED-05 & FIN-LED-08: projeta resposta da API mantendo ordem crescente, estornos e topEarners", () => {
+  it("FIN-LED-05 / FIN-VAL-01 / FIN-SAL-01 (T03-02): projeta resposta 5B mantendo ordem crescente, carryOverBalance, contrato vigente + projeção, isLoanedOut e resolvedMarketValue nulo", () => {
     const apiResponse: ClubFinanceLedgerApiResponse = {
       club: {
         id: "club-1",
@@ -204,6 +294,9 @@ describe("finances.api", () => {
         managerName: "Alex",
         managerUsername: "alex",
       },
+      isRosterMasked: false,
+      participatedInSeason: true,
+      seasonRoundNumber: 2,
       policy: {
         federationId: "fed-1",
         economyEnabled: true,
@@ -213,7 +306,11 @@ describe("finances.api", () => {
         budgetMode: "single_value",
         initialClubBudget: 100_000_000,
         seasonRolloverMode: "accumulate",
+        seasonInjection: null,
         balanceCap: null,
+        divisionMovementAdjustmentEnabled: false,
+        promotionBonus: 0,
+        relegationPenalty: 0,
         reserveBalanceOnBid: true,
         negativeBalanceMode: "block",
         negativeBalanceLimit: 0,
@@ -221,13 +318,14 @@ describe("finances.api", () => {
         negativeBalanceRoundFineAmount: 0,
         salariesEnabled: true,
         salaryBillingCycle: "per_closed_round",
-        loanSalaryPayer: "receiving_club",
+        loanSalaryPayer: "origin_club",
         ovrSalaryTiers: [],
-        salaryCapEnabled: true,
-        salaryCapAmount: 2_500_000,
+        salaryCapEnabled: false,
+        salaryCapAmount: 0,
+        resolvedSalaryCapAmount: null,
         salaryCapExceedAction: "fine",
         salaryCapFineAmount: 500_000,
-        salaryCapPointsDeduction: 0,
+        salaryCapPointsDeduction: 3,
         winBonusEnabled: true,
         winBonusAmount: 500_000,
         drawBonusEnabled: true,
@@ -238,12 +336,22 @@ describe("finances.api", () => {
         cleanSheetBonusAmount: 0,
         lossPenaltyEnabled: false,
         lossPenaltyAmount: 0,
+        matchBonusAppliesTo: { leagues: true, cups: false },
+        matchBonusOverridesByCompetition: {},
+        woFineEnabled: false,
+        woFineAmount: 0,
+        woFineLedgerCategory: "fine",
+        loansEnabled: true,
         fixedRoundRevenueEnabled: true,
         fixedRoundRevenueAmount: 500_000,
         marketPurchaseTaxEnabled: false,
+        marketPurchaseTaxPercent: 0,
         marketPurchaseTaxPct: 0,
         playerReleaseRefundMode: "none",
+        playerReleaseRefundPercent: 0,
         playerReleaseRefundPct: 0,
+        ovrReferenceValueEnabled: false,
+        ovrReferenceValueTiers: [],
         positionPrizesEnabled: false,
         divisionPositionPrizes: [],
         cupPrizesEnabled: false,
@@ -254,6 +362,13 @@ describe("finances.api", () => {
         bestGoalkeeperPrizeAmount: 0,
         fairPlayPrizeEnabled: false,
         fairPlayPrizeAmount: 0,
+        topAssisterPrizeEnabled: false,
+        topAssisterPrizeAmount: 0,
+        mostMotmsPrizeEnabled: false,
+        mostMotmsPrizeAmount: 0,
+        highestAvgRatingPrizeEnabled: false,
+        highestAvgRatingPrizeAmount: 0,
+        individualPrizeOverridesByCompetition: {},
         prizePayoutTiming: "on_season_close",
         balanceVisibility: "public",
         manualAdminAdjustmentEnabled: true,
@@ -269,7 +384,7 @@ describe("finances.api", () => {
         escrowReserved: 0,
         maxBidPower: 100_000_000,
         lastSequence: 3,
-        currentRoundNumber: 1,
+        currentRoundNumber: 2,
         version: 3,
         updatedAtIso: "2026-12-14T10:00:00.000Z",
       },
@@ -279,13 +394,14 @@ describe("finances.api", () => {
         accountingBalance: 100_000_000,
         maxBidPower: 100_000_000,
         openingBalance: 100_000_000,
+        carryOverBalance: 12_000_000,
         totalOperationalCredits: 10_000_000,
         totalOperationalDebits: 10_000_000,
         netSeasonFlow: 0,
         entriesCount: 3,
         reversalsCount: 1,
         integrityVerified: true,
-        ledgerChecksum: "LGCY-ABCDEF12",
+        ledgerChecksum: "LGCY-ABCDEF1234567890",
       },
       entries: [
         {
@@ -366,6 +482,8 @@ describe("finances.api", () => {
       ],
       totalFilteredCount: 3,
       nextCursorSequence: null,
+      categoryBreakdown: [],
+      cashflowTimeline: [],
       payroll: {
         players: [
           {
@@ -376,48 +494,39 @@ describe("finances.api", () => {
             positionCategory: "FWD",
             overall: 92,
             age: 31,
-            roundSalary: 250_000,
-            seasonSalary: 3_500_000,
-            remainingSeasonSalary: 3_250_000,
+            roundSalary: 150_000,
+            seasonSalary: 2_100_000,
+            remainingSeasonSalary: 1_800_000,
             payrollSharePercent: 100,
-            marketValue: 25_000_000,
+            marketValue: 0,
+            resolvedMarketValue: null,
             contractOrigin: "draft",
             isOnLoan: false,
-            loanFromClubId: null,
-            tierLabel: "OVR 90–99",
+            isLoanedOut: true,
+            loanFromClubId: "club-1",
+            tierLabel: "OVR 85–89",
+            contractTierLabel: "OVR 85–89",
+            projectedNextSeasonSalary: 250_000,
+            projectedTierLabel: "OVR 90–99",
+            hasRenewalSalaryChange: true,
           },
         ],
         totalPlayersCount: 1,
-        totalRoundSalary: 250_000,
-        totalSeasonSalary: 3_500_000,
-        remainingSeasonSalary: 3_250_000,
-        salaryCapAmount: 2_500_000,
-        salaryCapUsagePercent: 10,
-        salaryCapHeadroom: 2_250_000,
+        totalRoundSalary: 150_000,
+        totalSeasonSalary: 2_100_000,
+        remainingSeasonSalary: 1_800_000,
+        salaryCapAmount: 0,
+        resolvedSalaryCapAmount: null,
+        salaryCapUsagePercent: 0,
+        salaryCapHeadroom: 0,
+        resolvedSalaryCapHeadroom: null,
         isOverSalaryCap: false,
-        payrollCoverageRounds: 400,
-        totalMarketValue: 25_000_000,
+        payrollCoverageRounds: 666,
+        totalMarketValue: 0,
+        resolvedTotalMarketValue: null,
+        marketValueBasis: "disabled",
         sectorBreakdown: [],
-        topEarners: [
-          {
-            playerId: "p-1",
-            shirtNumber: 10,
-            name: "Del Piero",
-            position: "SS",
-            positionCategory: "FWD",
-            overall: 92,
-            age: 31,
-            roundSalary: 250_000,
-            seasonSalary: 3_500_000,
-            remainingSeasonSalary: 3_250_000,
-            payrollSharePercent: 100,
-            marketValue: 25_000_000,
-            contractOrigin: "draft",
-            isOnLoan: false,
-            loanFromClubId: null,
-            tierLabel: "OVR 90–99",
-          },
-        ],
+        topEarners: [],
       },
       auditLogs: [],
     };
@@ -427,14 +536,33 @@ describe("finances.api", () => {
       state.entries.map((e) => e.sequence),
       [1, 2, 3],
     );
+    assert.equal(state.currentRoundNumber, 2);
 
     const summary = mapApiLedgerToBalanceSummary(apiResponse);
+    assert.equal(summary.carryOverBalance, 12_000_000);
     assert.equal(summary.reversedEntryIds.has("e-2"), true);
     assert.equal(summary.runningBalanceById.get("e-2"), 90_000_000);
     assert.equal(summary.runningBalanceById.get("e-3"), 100_000_000);
 
     const payroll = mapApiPayrollToClubPayrollSummary(apiResponse.payroll);
+    assert.equal(payroll.resolvedSalaryCapAmount, null);
+    assert.equal(payroll.resolvedTotalMarketValue, null);
+    assert.equal(payroll.marketValueBasis, "disabled");
+
+    const ovrRefPayroll = mapApiPayrollToClubPayrollSummary({
+      ...apiResponse.payroll,
+      totalMarketValue: 25_000_000,
+      resolvedTotalMarketValue: 25_000_000,
+      marketValueBasis: "ovr_reference",
+    });
+    assert.equal(ovrRefPayroll.marketValueBasis, "ovr_reference");
+    assert.equal(ovrRefPayroll.resolvedTotalMarketValue, 25_000_000);
     assert.equal(payroll.topEarners[0]?.playerId, "p-1");
+    assert.equal(payroll.players[0]?.resolvedMarketValue, null);
+    assert.equal(payroll.players[0]?.isLoanedOut, true);
+    assert.equal(payroll.players[0]?.contractTierLabel, "OVR 85–89");
+    assert.equal(payroll.players[0]?.projectedTierLabel, "OVR 90–99");
+    assert.equal(payroll.players[0]?.hasRenewalSalaryChange, true);
 
     const leagueRows = mapApiOverviewClubsToLeagueRows([
       {
@@ -450,6 +578,7 @@ describe("finances.api", () => {
         isCurrentUserClub: false,
         isEconomyFrozen: false,
         isMasked: true,
+        isRosterMasked: true,
         canInspect: false,
         accountingBalance: null,
         availableBalance: null,
@@ -457,13 +586,14 @@ describe("finances.api", () => {
         estimatedRoundPayroll: null,
         transferMargin: null,
         salaryCapUsagePercent: null,
-        averageOvr: 82,
-        squadCount: 18,
+        averageOvr: null,
+        squadCount: 0,
         currentRoundNumber: 1,
         standingPosition: null,
       },
     ]);
     assert.equal(leagueRows[0]?.isMasked, true);
+    assert.equal(leagueRows[0]?.isRosterMasked, true);
     assert.equal(leagueRows[0]?.accountingBalance, null);
     assert.equal(leagueRows[0]?.canInspect, false);
   });

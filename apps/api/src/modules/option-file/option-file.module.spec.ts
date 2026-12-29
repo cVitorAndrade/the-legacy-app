@@ -10,7 +10,10 @@ import { OptionFileSnapshotRepository } from './domain/repositories/option-file-
 import { Pes6OptionFileParserAdapter } from './infrastructure/adapters/pes6-option-file-parser.adapter';
 import { LocalOptionFileBinaryStorage } from './infrastructure/storage/local-option-file-binary.storage';
 import { PrismaOptionFileSnapshotRepository } from './infrastructure/database/prisma/repositories/prisma-option-file-snapshot.repository';
+import { GetDefaultOptionFileCatalogUseCase } from './application/use-cases/get-default-option-file-catalog/get-default-option-file-catalog.use-case';
+import { GetOptionFileSnapshotUseCase } from './application/use-cases/get-option-file-snapshot/get-option-file-snapshot.use-case';
 import { ParseAndStoreOptionFileUseCase } from './application/use-cases/parse-and-store-option-file/parse-and-store-option-file.use-case';
+import { DefaultOptionFileTemplateBootstrapService } from './infrastructure/bootstrap/default-option-file-template.bootstrap';
 import { OptionFileController } from './infrastructure/http/controllers/option-file.controller';
 
 const envConfigStub: EnvConfig = {
@@ -49,6 +52,8 @@ describe('OptionFileModule', () => {
       .useValue(prismaStub)
       .compile();
 
+    await moduleRef.init();
+
     expect(moduleRef.get(OptionFileParser)).toBeInstanceOf(
       Pes6OptionFileParserAdapter,
     );
@@ -61,9 +66,18 @@ describe('OptionFileModule', () => {
     expect(moduleRef.get(ParseAndStoreOptionFileUseCase)).toBeInstanceOf(
       ParseAndStoreOptionFileUseCase,
     );
+    expect(moduleRef.get(GetDefaultOptionFileCatalogUseCase)).toBeInstanceOf(
+      GetDefaultOptionFileCatalogUseCase,
+    );
+    expect(moduleRef.get(GetOptionFileSnapshotUseCase)).toBeInstanceOf(
+      GetOptionFileSnapshotUseCase,
+    );
     expect(moduleRef.get(OptionFileController)).toBeInstanceOf(
       OptionFileController,
     );
+    expect(
+      moduleRef.get(DefaultOptionFileTemplateBootstrapService),
+    ).toBeInstanceOf(DefaultOptionFileTemplateBootstrapService);
 
     await moduleRef.close();
   });

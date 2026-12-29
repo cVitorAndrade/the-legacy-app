@@ -36,6 +36,7 @@ import {
   BUDGET_MODES,
   BalanceVisibility,
   BudgetMode,
+  ClubMarketValueBasis,
   INDIVIDUAL_PRIZE_OVERRIDE_MODES,
   IndividualPrizeOverrideMode,
   LEDGER_CATEGORY_GROUP_BY_CATEGORY,
@@ -175,6 +176,8 @@ export interface FederationFinancePolicy {
   woFineEnabled: boolean;
   woFineAmount: bigint;
   woFineLedgerCategory: typeof WO_FINE_LEDGER_CATEGORY;
+  /** Regra: MKT-LOA-01 (A15-10) — espelha `operationsConfig.loansEnabled` (exige `directProposalsEnabled`). */
+  loansEnabled: boolean;
   fixedRoundRevenueEnabled: boolean;
   fixedRoundRevenueAmount: bigint;
   marketPurchaseTaxEnabled: boolean;
@@ -300,10 +303,7 @@ export interface ComputedPayrollSectorBreakdown {
   averageOverall: number;
 }
 
-export type ClubMarketValueBasis =
-  | 'ovr_reference'
-  | 'acquisition_cost'
-  | 'disabled';
+export type { ClubMarketValueBasis };
 
 export interface ComputedClubPayrollSummary {
   players: ComputedPayrollPlayerRow[];
@@ -1320,6 +1320,14 @@ export function parseFederationFinancePolicy(
   const woFineAmount = woFineEnabled
     ? readNonNegativeBigInt(rawOps, 'woFineAmount', 0n)
     : 0n;
+  // Regra: MKT-LOA-01 (A15-10) — empréstimos dependem de propostas diretas ativas
+  const directProposalsEnabled = readBoolean(
+    rawOps,
+    'directProposalsEnabled',
+    true,
+  );
+  const loansEnabled =
+    directProposalsEnabled && readBoolean(rawOps, 'loansEnabled', true);
 
   const marketPurchaseTaxEnabled = readBoolean(
     raw,
@@ -1493,6 +1501,7 @@ export function parseFederationFinancePolicy(
     woFineEnabled,
     woFineAmount,
     woFineLedgerCategory: WO_FINE_LEDGER_CATEGORY,
+    loansEnabled,
     fixedRoundRevenueEnabled: readBoolean(
       raw,
       'fixedRoundRevenueEnabled',

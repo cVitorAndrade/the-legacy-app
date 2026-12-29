@@ -1,8 +1,11 @@
 import {
+  ALLOWED_ADMIN_ADJUSTMENT_CATEGORIES,
+  ALLOWED_DIRECTIONS_BY_ADMIN_ADJUSTMENT_CATEGORY,
   BALANCE_VISIBILITIES,
   BUDGET_MODES,
   CANONICAL_SALARY_BILLING_CYCLES,
   CANONICAL_UNASSIGNED_CLUB_BEHAVIORS,
+  CLUB_MARKET_VALUE_BASES,
   FINANCE_DEFAULT_LEDGER_PAGE_LIMIT,
   FINANCE_MAX_CAUSE_REF_LENGTH,
   FINANCE_MAX_COUNTERPARTY_LABEL_LENGTH,
@@ -32,10 +35,13 @@ import {
   PRIZE_PAYOUT_TIMINGS,
   SALARY_CAP_EXCEED_ACTIONS,
   WO_FINE_LEDGER_CATEGORY,
+  isAllowedAdminAdjustmentDirection,
+  type AllowedAdminAdjustmentCategory,
   type BalanceVisibility,
   type BudgetMode,
   type CanonicalSalaryBillingCycle,
   type CanonicalUnassignedClubBehavior,
+  type ClubMarketValueBasis,
   type IndividualPrizeOverrideMode,
   type LedgerCategory,
   type LedgerCategoryGroup,
@@ -51,8 +57,11 @@ import {
 } from '@repo/contracts';
 
 export {
+  ALLOWED_ADMIN_ADJUSTMENT_CATEGORIES,
+  ALLOWED_DIRECTIONS_BY_ADMIN_ADJUSTMENT_CATEGORY,
   BALANCE_VISIBILITIES,
   BUDGET_MODES,
+  CLUB_MARKET_VALUE_BASES,
   INDIVIDUAL_PRIZE_OVERRIDE_MODES,
   LEDGER_CATEGORY_GROUPS,
   LEDGER_CATEGORY_GROUP_BY_CATEGORY,
@@ -68,10 +77,13 @@ export {
   PRIZE_PAYOUT_TIMINGS,
   SALARY_CAP_EXCEED_ACTIONS,
   WO_FINE_LEDGER_CATEGORY,
+  isAllowedAdminAdjustmentDirection,
 };
 export type {
+  AllowedAdminAdjustmentCategory,
   BalanceVisibility,
   BudgetMode,
+  ClubMarketValueBasis,
   IndividualPrizeOverrideMode,
   LedgerCategoryGroup,
   LedgerDirection,
@@ -88,36 +100,6 @@ export type {
 // Regra: fonte-unica-de-regras — re-exporta categorias canônicas de @repo/contracts (incl. balance_cap_adjustment)
 export const LEDGER_ENTRY_CATEGORIES = LEDGER_CATEGORIES;
 export type LedgerEntryCategory = LedgerCategory;
-
-export const ALLOWED_ADMIN_ADJUSTMENT_CATEGORIES = [
-  'admin_adjustment',
-  'fine',
-  'match_bonus',
-  'season_prize',
-  'cup_prize',
-] as const;
-export type AllowedAdminAdjustmentCategory =
-  (typeof ALLOWED_ADMIN_ADJUSTMENT_CATEGORIES)[number];
-
-// Regra: FIN-LED-03 / A15-06 — direções estritamente coerentes por categoria em lançamentos manuais
-export const ALLOWED_DIRECTIONS_BY_ADMIN_ADJUSTMENT_CATEGORY: Readonly<
-  Record<AllowedAdminAdjustmentCategory, readonly LedgerDirection[]>
-> = {
-  admin_adjustment: ['credit', 'debit'],
-  fine: ['debit'],
-  match_bonus: ['credit'],
-  season_prize: ['credit'],
-  cup_prize: ['credit'],
-};
-
-export function isAllowedAdminAdjustmentDirection(
-  category: AllowedAdminAdjustmentCategory,
-  direction: LedgerDirection,
-): boolean {
-  return ALLOWED_DIRECTIONS_BY_ADMIN_ADJUSTMENT_CATEGORY[category].includes(
-    direction,
-  );
-}
 
 export const LEDGER_CATEGORY_GROUP_LABELS: Readonly<
   Record<LedgerCategoryGroup, string>

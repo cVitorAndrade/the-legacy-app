@@ -11,6 +11,10 @@ interface ClubSelectionTableProps {
   onSelectedClubIdsChange: (clubIds: string[]) => void;
 }
 
+function getClubRowId(row: FederationClub): string {
+  return row.id;
+}
+
 export function ClubSelectionTable({
   clubs,
   selectedClubIds,
@@ -24,7 +28,7 @@ export function ClubSelectionTable({
       selectedRowIds={selectedClubIds}
       isLoading={isLoading}
       onSelectedRowIdsChange={onSelectedClubIdsChange}
-      getRowId={(row) => row.id}
+      getRowId={getClubRowId}
     />
   );
 }

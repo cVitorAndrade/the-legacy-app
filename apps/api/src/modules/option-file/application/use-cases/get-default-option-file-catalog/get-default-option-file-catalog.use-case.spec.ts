@@ -4,6 +4,7 @@ import { GetDefaultOptionFileCatalogUseCase } from './get-default-option-file-ca
 
 describe('GetDefaultOptionFileCatalogUseCase', () => {
   const findDefaultMock = jest.fn();
+  const hasDefaultMock = jest.fn();
   const findDefaultCatalogMock = jest.fn();
 
   const repo: OptionFileSnapshotRepository = {
@@ -12,6 +13,7 @@ describe('GetDefaultOptionFileCatalogUseCase', () => {
     findByIdForUser: jest.fn(),
     findBySha256: jest.fn(),
     findDefaultTemplate: findDefaultMock,
+    hasDefaultTemplate: hasDefaultMock,
     findDefaultTemplateCatalog: findDefaultCatalogMock,
     findCatalogByIdForUser: jest.fn(),
     canUserAccessSnapshot: jest.fn(),
@@ -67,5 +69,10 @@ describe('GetDefaultOptionFileCatalogUseCase', () => {
     };
     findDefaultCatalogMock.mockResolvedValueOnce(lightCatalog);
     expect(await useCase.executeCatalog()).toBe(lightCatalog);
+
+    hasDefaultMock.mockResolvedValueOnce(false);
+    expect(await useCase.hasDefaultTemplate()).toBe(false);
+    hasDefaultMock.mockResolvedValueOnce(true);
+    expect(await useCase.hasDefaultTemplate()).toBe(true);
   });
 });

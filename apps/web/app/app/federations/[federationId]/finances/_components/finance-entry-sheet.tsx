@@ -8,6 +8,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Fingerprint,
+  Info,
   Loader2,
   Lock,
   ReceiptText,
@@ -33,6 +34,7 @@ import {
   formatLedgerTimestampBr,
   formatSignedFinanceCurrency,
   getLedgerCategoryMeta,
+  isManuallyReversibleLedgerCategory,
   type FederationFinancePolicy,
   type FinancialLedgerEntry,
   type LedgerBalanceSummary,
@@ -59,7 +61,11 @@ interface FinanceEntrySheetProps {
   entry: FinancialLedgerEntry | null;
   policy: FederationFinancePolicy | null;
   balances: LedgerBalanceSummary | null;
+  federationTimezone: string;
+  canWriteTreasury?: boolean;
   canReverse: boolean;
+  isEconomyFrozen?: boolean;
+  isSeasonFinished?: boolean;
   isSubmitting: boolean;
   onClose: () => void;
   onReverseEntry: (
@@ -72,7 +78,11 @@ export function FinanceEntrySheet({
   entry,
   policy,
   balances,
+  federationTimezone,
+  canWriteTreasury = false,
   canReverse,
+  isEconomyFrozen = false,
+  isSeasonFinished = false,
   isSubmitting,
   onClose,
   onReverseEntry,
@@ -115,8 +125,47 @@ export function FinanceEntrySheet({
   const displayed =
     entry && policy && balances ? { entry, policy, balances } : cached;
 
+  const isAlreadyReversed = Boolean(
+    displayed &&
+      (displayed.entry.isReversed ||
+        displayed.balances.reversedEntryIds.has(displayed.entry.id)),
+  );
+  // Regra: FIN-LED-02 (A15-02) — estorno manual restrito exclusivamente às 10 categorias unilaterais
+  const isCategoryManuallyReversible = Boolean(
+    displayed && isManuallyReversibleLedgerCategory(displayed.entry.category),
+  );
+  const canExecuteManualReversal =
+    canReverse &&
+    isCategoryManuallyReversible &&
+    !isAlreadyReversed &&
+    !isEconomyFrozen &&
+    !isSeasonFinished;
+
+  const manualReversalBlockedReason = (() => {
+    if (!displayed || isAlreadyReversed || !canWriteTreasury) return null;
+    if (isSeasonFinished) {
+      return "Estornos manuais ficam bloqueados em temporadas encerradas (histórico congelado).";
+    }
+    if (isEconomyFrozen) {
+      return "Estornos manuais ficam bloqueados enquanto a economia do clube estiver congelada (clube vago).";
+    }
+    if (!isCategoryManuallyReversible) {
+      if (displayed.entry.category === "salary_payroll") {
+        return "Lançamentos de Folha Salarial não permitem estorno manual. Caso precise corrigir um valor pontual, registre um Ajuste Administrativo auditado.";
+      }
+      if (
+        displayed.entry.category === "opening_balance" ||
+        displayed.entry.category === "reversal"
+      ) {
+        return "Lançamentos de abertura e estornos não podem ser estornados manualmente.";
+      }
+      return "Esta categoria é acoplada a estado de mercado/leilão/escrow e não permite estorno unilateral na tesouraria.";
+    }
+    return null;
+  })();
+
   const onValidSubmit = async (values: ReverseEntryFormValues) => {
-    if (!displayed || isSubmitting) return;
+    if (!displayed || isSubmitting || !canExecuteManualReversal) return;
     setServerError(null);
 
     // Passo explícito de confirmação para ação irreversível (estados-de-interface.md)
@@ -159,7 +208,8 @@ export function FinanceEntrySheet({
               <span className="inline-flex items-center gap-1 rounded-sm border border-secondary/45 bg-secondary/12 px-2 py-0.5 font-mono text-[10px] font-bold uppercase text-secondary">
                 <ReceiptText className="size-3" aria-hidden="true" />
                 <span>
-                  Lançamento #{String(displayed.entry.sequence).padStart(3, "0")}
+                  Lançamento #
+                  {String(displayed.entry.sequence).padStart(3, "0")}
                 </span>
               </span>
               <span className="rounded-sm border border-border/80 bg-background/75 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider text-muted-foreground">
@@ -233,8 +283,7 @@ export function FinanceEntrySheet({
             </div>
 
             {/* Status de Estorno */}
-            {(displayed.entry.isReversed ||
-              displayed.balances.reversedEntryIds.has(displayed.entry.id)) && (
+            {isAlreadyReversed && (
               <div className="flex items-start gap-2.5 rounded-xl border border-quaternary/50 bg-quaternary/12 p-3.5 text-xs">
                 <RotateCcw
                   className="mt-0.5 size-4 shrink-0 text-quaternary"
@@ -294,7 +343,10 @@ export function FinanceEntrySheet({
                 <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
                   <dt className="text-muted-foreground">Data / Hora</dt>
                   <dd className="font-mono text-[11px] text-foreground tabular-nums">
-                    {formatLedgerTimestampBr(displayed.entry.createdAtIso)}
+                    {formatLedgerTimestampBr(
+                      displayed.entry.createdAtIso,
+                      federationTimezone,
+                    )}
                   </dd>
                 </div>
                 <div className="flex items-center justify-between gap-3 px-3.5 py-2.5">
@@ -327,104 +379,76 @@ export function FinanceEntrySheet({
               </dl>
             </section>
 
-            {/* Fluxo de Estorno para owner/admin com confirmação explícita em 2 etapas */}
-            {canReverse &&
-              displayed.entry.category !== "opening_balance" &&
-              displayed.entry.category !== "reversal" &&
-              !displayed.entry.isReversed &&
-              !displayed.balances.reversedEntryIds.has(displayed.entry.id) && (
-                <form
-                  onSubmit={handleSubmit(onValidSubmit)}
-                  className="space-y-3 rounded-xl border border-quaternary/45 bg-quaternary/8 p-4"
-                >
-                  <div className="flex items-start gap-2">
-                    <RotateCcw
-                      className="mt-0.5 size-4 shrink-0 text-quaternary"
-                      aria-hidden="true"
-                    />
-                    <div>
-                      <h3 className="font-heading text-xs font-black uppercase tracking-wider text-foreground">
-                        Emitir Estorno Auditado
-                      </h3>
-                      <p className="mt-0.5 font-sans text-[11px] text-muted-foreground">
-                        Cria um novo lançamento inverso de{" "}
-                        <strong className="font-mono text-foreground">
-                          {formatSignedFinanceCurrency(
-                            -displayed.entry.signedAmount,
-                            displayed.policy.currencySymbol,
-                          )}
-                        </strong>{" "}
-                        mantendo o histórico intacto.
-                      </p>
-                    </div>
+            {/* Aviso explícito quando estorno manual é bloqueado pela regra FIN-LED-02 / FED-MEM-07 */}
+            {!canExecuteManualReversal && manualReversalBlockedReason && (
+              <div className="flex items-start gap-2.5 rounded-xl border border-border/80 bg-background/60 p-3.5 text-xs text-muted-foreground">
+                <Info
+                  className="mt-0.5 size-4 shrink-0 text-secondary"
+                  aria-hidden="true"
+                />
+                <p className="font-sans leading-relaxed">
+                  {manualReversalBlockedReason}
+                </p>
+              </div>
+            )}
+
+            {/* Fluxo de Estorno para owner/admin restrito às 10 categorias unilaterais */}
+            {canExecuteManualReversal && (
+              <form
+                onSubmit={handleSubmit(onValidSubmit)}
+                className="space-y-3 rounded-xl border border-quaternary/45 bg-quaternary/8 p-4"
+              >
+                <div className="flex items-start gap-2">
+                  <RotateCcw
+                    className="mt-0.5 size-4 shrink-0 text-quaternary"
+                    aria-hidden="true"
+                  />
+                  <div>
+                    <h3 className="font-heading text-xs font-black uppercase tracking-wider text-foreground">
+                      Emitir Estorno Auditado
+                    </h3>
+                    <p className="mt-0.5 font-sans text-[11px] text-muted-foreground">
+                      Cria um novo lançamento inverso de{" "}
+                      <strong className="font-mono text-foreground">
+                        {formatSignedFinanceCurrency(
+                          -displayed.entry.signedAmount,
+                          displayed.policy.currencySymbol,
+                        )}
+                      </strong>{" "}
+                      mantendo o histórico intacto.
+                    </p>
                   </div>
+                </div>
 
-                  <div className="space-y-1.5">
-                    <Label
-                      htmlFor="reverse-reason-input"
-                      className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground"
-                    >
-                      Justificativa Obrigatória ({FINANCE_MIN_DESCRIPTION_LENGTH}
-                      –{FINANCE_MAX_DESCRIPTION_LENGTH} caracteres)
-                    </Label>
-                    <Input
-                      id="reverse-reason-input"
-                      disabled={isSubmitting}
-                      aria-invalid={Boolean(errors.reason) || undefined}
-                      aria-describedby={
-                        errors.reason ? "reverse-reason-error" : undefined
-                      }
-                      placeholder="Ex.: Correção de lançamento aprovada pela administração"
-                      className="h-9 border-border/80 bg-background/85 text-xs"
-                      {...register("reason", {
-                        onChange: () => {
-                          if (awaitingFinalConfirm) {
-                            setAwaitingFinalConfirm(false);
-                          }
-                          if (serverError) setServerError(null);
-                        },
-                      })}
-                    />
-                    {errors.reason && (
-                      <p
-                        id="reverse-reason-error"
-                        role="alert"
-                        className="flex items-center gap-1.5 font-sans text-[11px] text-tertiary"
-                      >
-                        <AlertTriangle
-                          className="size-3.5 shrink-0"
-                          aria-hidden="true"
-                        />
-                        <span>{errors.reason.message}</span>
-                      </p>
-                    )}
-                  </div>
-
-                  {awaitingFinalConfirm && (
-                    <div
-                      role="status"
-                      className="rounded-lg border border-tertiary/50 bg-tertiary/10 p-3 text-[11px] text-foreground"
-                    >
-                      <p className="font-heading font-black uppercase tracking-wider text-tertiary">
-                        Ação Irreversível — Confirme o Estorno
-                      </p>
-                      <p className="mt-1 font-sans text-muted-foreground">
-                        Um estorno gravado no ledger append-only não pode ser
-                        apagado nem estornado novamente. Clique em confirmar
-                        para registrar{" "}
-                        <strong className="font-mono text-foreground">
-                          {formatSignedFinanceCurrency(
-                            -displayed.entry.signedAmount,
-                            displayed.policy.currencySymbol,
-                          )}
-                        </strong>
-                        .
-                      </p>
-                    </div>
-                  )}
-
-                  {serverError && (
+                <div className="space-y-1.5">
+                  <Label
+                    htmlFor="reverse-reason-input"
+                    className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground"
+                  >
+                    Justificativa Obrigatória ({FINANCE_MIN_DESCRIPTION_LENGTH}–
+                    {FINANCE_MAX_DESCRIPTION_LENGTH} caracteres)
+                  </Label>
+                  <Input
+                    id="reverse-reason-input"
+                    disabled={isSubmitting}
+                    aria-invalid={Boolean(errors.reason) || undefined}
+                    aria-describedby={
+                      errors.reason ? "reverse-reason-error" : undefined
+                    }
+                    placeholder="Ex.: Correção de lançamento aprovada pela administração"
+                    className="h-9 border-border/80 bg-background/85 text-xs"
+                    {...register("reason", {
+                      onChange: () => {
+                        if (awaitingFinalConfirm) {
+                          setAwaitingFinalConfirm(false);
+                        }
+                        if (serverError) setServerError(null);
+                      },
+                    })}
+                  />
+                  {errors.reason && (
                     <p
+                      id="reverse-reason-error"
                       role="alert"
                       className="flex items-center gap-1.5 font-sans text-[11px] text-tertiary"
                     >
@@ -432,52 +456,89 @@ export function FinanceEntrySheet({
                         className="size-3.5 shrink-0"
                         aria-hidden="true"
                       />
-                      <span>{serverError}</span>
+                      <span>{errors.reason.message}</span>
                     </p>
                   )}
+                </div>
 
-                  <div className="flex items-center gap-2">
-                    {awaitingFinalConfirm && (
-                      <Button
-                        type="button"
-                        variant="outline"
-                        disabled={isSubmitting}
-                        onClick={() => setAwaitingFinalConfirm(false)}
-                        className="h-9 cursor-pointer border-border/80 bg-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest"
-                      >
-                        Voltar
-                      </Button>
-                    )}
+                {awaitingFinalConfirm && (
+                  <div
+                    role="status"
+                    className="rounded-lg border border-tertiary/50 bg-tertiary/10 p-3 text-[11px] text-foreground"
+                  >
+                    <p className="font-heading font-black uppercase tracking-wider text-tertiary">
+                      Ação Irreversível — Confirme o Estorno
+                    </p>
+                    <p className="mt-1 font-sans text-muted-foreground">
+                      Um estorno gravado no ledger append-only não pode ser
+                      apagado nem estornado novamente. Clique em confirmar para
+                      registrar{" "}
+                      <strong className="font-mono text-foreground">
+                        {formatSignedFinanceCurrency(
+                          -displayed.entry.signedAmount,
+                          displayed.policy.currencySymbol,
+                        )}
+                      </strong>
+                      .
+                    </p>
+                  </div>
+                )}
+
+                {serverError && (
+                  <p
+                    role="alert"
+                    className="flex items-center gap-1.5 font-sans text-[11px] text-tertiary"
+                  >
+                    <AlertTriangle
+                      className="size-3.5 shrink-0"
+                      aria-hidden="true"
+                    />
+                    <span>{serverError}</span>
+                  </p>
+                )}
+
+                <div className="flex items-center gap-2">
+                  {awaitingFinalConfirm && (
                     <Button
-                      type="submit"
+                      type="button"
                       variant="outline"
                       disabled={isSubmitting}
-                      className={cn(
-                        "h-9 flex-1 cursor-pointer gap-1.5 font-heading text-[11px] font-black uppercase tracking-widest",
-                        awaitingFinalConfirm
-                          ? "border-tertiary/65 bg-tertiary/20 text-tertiary hover:bg-tertiary/30 hover:text-tertiary"
-                          : "border-quaternary/60 bg-quaternary/15 text-quaternary hover:bg-quaternary/25 hover:text-quaternary",
-                      )}
+                      onClick={() => setAwaitingFinalConfirm(false)}
+                      className="h-9 cursor-pointer border-border/80 bg-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest"
                     >
-                      {isSubmitting ? (
-                        <Loader2
-                          className="size-3.5 motion-safe:animate-spin"
-                          aria-hidden="true"
-                        />
-                      ) : (
-                        <RotateCcw className="size-3.5" aria-hidden="true" />
-                      )}
-                      <span>
-                        {isSubmitting
-                          ? "Registrando Estorno..."
-                          : awaitingFinalConfirm
-                            ? "Confirmar Estorno Irreversível"
-                            : "Revisar Estorno"}
-                      </span>
+                      Voltar
                     </Button>
-                  </div>
-                </form>
-              )}
+                  )}
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    disabled={isSubmitting}
+                    className={cn(
+                      "h-9 flex-1 cursor-pointer gap-1.5 font-heading text-[11px] font-black uppercase tracking-widest",
+                      awaitingFinalConfirm
+                        ? "border-tertiary bg-tertiary text-tertiary-foreground hover:bg-tertiary/90 hover:text-tertiary-foreground"
+                        : "border-quaternary/60 bg-quaternary/15 text-quaternary hover:bg-quaternary/25 hover:text-quaternary",
+                    )}
+                  >
+                    {isSubmitting ? (
+                      <Loader2
+                        className="size-3.5 motion-safe:animate-spin"
+                        aria-hidden="true"
+                      />
+                    ) : (
+                      <RotateCcw className="size-3.5" aria-hidden="true" />
+                    )}
+                    <span>
+                      {isSubmitting
+                        ? "Registrando Estorno..."
+                        : awaitingFinalConfirm
+                          ? "Confirmar Estorno Irreversível"
+                          : "Revisar Estorno"}
+                    </span>
+                  </Button>
+                </div>
+              </form>
+            )}
           </div>
         </SheetContent>
       )}

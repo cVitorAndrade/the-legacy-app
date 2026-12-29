@@ -4,8 +4,11 @@ import { describe, it } from "node:test";
 import {
   AGING_PHYSICAL_ATTRIBUTES,
   AGING_TECHNICAL_ATTRIBUTES,
+  ALLOWED_ADMIN_ADJUSTMENT_CATEGORIES,
+  ALLOWED_DIRECTIONS_BY_ADMIN_ADJUSTMENT_CATEGORY,
   CLUB_DRAW_FINGERPRINT_PATTERN,
   CLUB_DRAW_SESSION_STATUSES,
+  CLUB_MARKET_VALUE_BASES,
   DEFAULT_AGING_POLICY_CONFIG,
   DEFAULT_CLUB_DRAW_SEED,
   FEDERATION_MEMBER_STATUSES,
@@ -90,6 +93,7 @@ import {
   getEffectiveCupKnockoutSlots,
   getPositionTrainingBaseCycles,
   hasCupSemifinals,
+  isAllowedAdminAdjustmentDirection,
   isCenterBackRoleCode,
   isStrictUtcIsoDateTime,
   isValidBasisPoints,
@@ -118,6 +122,31 @@ describe("@repo/contracts — Constantes e Enums Canônicos (ADR 0008)", () => {
     assert.equal(MIN_SQUAD_SIZE, 11);
     assert.equal(MAX_SQUAD_SIZE, 32);
     assert.equal(MIN_OVR, 1);
+    assert.deepEqual(CLUB_MARKET_VALUE_BASES, [
+      "ovr_reference",
+      "acquisition_cost",
+      "disabled",
+    ]);
+    assert.deepEqual(ALLOWED_ADMIN_ADJUSTMENT_CATEGORIES, [
+      "admin_adjustment",
+      "fine",
+      "match_bonus",
+      "season_prize",
+      "cup_prize",
+    ]);
+    assert.deepEqual(ALLOWED_DIRECTIONS_BY_ADMIN_ADJUSTMENT_CATEGORY.fine, [
+      "debit",
+    ]);
+    assert.equal(isAllowedAdminAdjustmentDirection("fine", "debit"), true);
+    assert.equal(isAllowedAdminAdjustmentDirection("fine", "credit"), false);
+    assert.equal(
+      isAllowedAdminAdjustmentDirection("season_prize", "credit"),
+      true,
+    );
+    assert.equal(
+      isAllowedAdminAdjustmentDirection("season_prize", "debit"),
+      false,
+    );
     assert.equal(MAX_OVR, 99);
     assert.equal(MIN_CLUBS, 2);
     assert.equal(MAX_CLUBS, 140);

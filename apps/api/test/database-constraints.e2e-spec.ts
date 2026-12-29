@@ -22,6 +22,143 @@ import { SquadGamePlanRepository } from './../src/modules/squad/domain/repositor
 import { TransactionManagerService } from './../src/shared/application/database/protocols/transaction-manager.protocol';
 import { PrismaService } from './../src/shared/infrastructure/database/prisma/prisma.service';
 
+async function cleanupSyntheticFederation(
+  prisma: PrismaService,
+  params: { federationId: string; userIds: readonly string[] },
+): Promise<void> {
+  // Guarda de segurança: nunca executa em produção e só aceita IDs estritamente sintéticos
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error('Refusing to run test cleanup with NODE_ENV=production');
+  }
+  if (
+    !params.federationId.startsWith('test-fed-') &&
+    !params.federationId.startsWith('fed-5b-')
+  ) {
+    throw new Error(
+      `Refusing to cleanup non-synthetic federationId: ${params.federationId}`,
+    );
+  }
+  for (const userId of params.userIds) {
+    if (!userId.startsWith('test-') && !userId.startsWith('owner-5b-')) {
+      throw new Error(`Refusing to cleanup non-synthetic userId: ${userId}`);
+    }
+  }
+
+  await prisma.$transaction(async (tx) => {
+    // Em ambiente de teste (requer role superuser ou GRANT SET ON PARAMETER session_replication_role no PG 15+),
+    // session_replication_role='replica' fica ativo ESTRITAMENTE para remover registros sintéticos das
+    // 2 tabelas append-only (ledger e audit_logs), restaurando 'origin' logo em seguida para preservar
+    // integridade integral das FKs (ON DELETE CASCADE / ON DELETE RESTRICT) nas demais tabelas.
+    await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
+    await tx.financialLedgerEntry.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.auditLog.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.$executeRaw`SET LOCAL session_replication_role = 'origin'`;
+
+    await tx.outboxEvent.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.deployIdempotencyRecord.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.seasonDivisionPayrollBilling.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.financeIdempotencyRecord.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.clubFinancialAccount.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.draftAuctionBid.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.draftAuctionLot.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.draftPick.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.draftShortlist.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.draftRoomEvent.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.draftSession.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.clubDrawCheckin.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.clubDrawSession.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.clubChangeRequest.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.clubPreferenceRequest.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.federationJoinRequest.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.clubManagerTenure.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.federationInviteRedemption.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.federationInvite.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.squadGamePlan.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.clubPlayer.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.seasonClub.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.competitionQualificationRule.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.competitionStage.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.competition.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.competitionSeries.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.federationMember.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.player.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.club.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.season.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.federation.deleteMany({
+      where: { id: params.federationId },
+    });
+    if (params.userIds.length > 0) {
+      await tx.user.deleteMany({
+        where: { id: { in: [...params.userIds] } },
+      });
+    }
+  });
+}
+
 describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integration)', () => {
   let moduleFixture: TestingModule;
   let prisma: PrismaService;
@@ -237,33 +374,9 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
 
   afterAll(async () => {
     if (prisma) {
-      // Remove na ordem segura respeitando ON DELETE RESTRICT
-      await prisma.clubDrawCheckin.deleteMany({ where: { federationId } });
-      await prisma.clubDrawSession.deleteMany({ where: { federationId } });
-      await prisma.clubChangeRequest.deleteMany({ where: { federationId } });
-      await prisma.clubPreferenceRequest.deleteMany({
-        where: { federationId },
-      });
-      await prisma.federationJoinRequest.deleteMany({
-        where: { federationId },
-      });
-      await prisma.clubManagerTenure.deleteMany({ where: { federationId } });
-      await prisma.federationInviteRedemption.deleteMany({
-        where: { federationId },
-      });
-      await prisma.federationInvite.deleteMany({ where: { federationId } });
-      await prisma.clubPlayer.deleteMany({ where: { federationId } });
-      await prisma.financeIdempotencyRecord.deleteMany({
-        where: { federationId },
-      });
-      await prisma.clubFinancialAccount.deleteMany({
-        where: { federationId },
-      });
-      await prisma.seasonClub.deleteMany({ where: { federationId } });
-      await prisma.federationMember.deleteMany({ where: { federationId } });
-      await prisma.federation.deleteMany({ where: { id: federationId } });
-      await prisma.user.deleteMany({
-        where: { id: { in: [ownerId, memberUserId] } },
+      await cleanupSyntheticFederation(prisma, {
+        federationId,
+        userIds: [ownerId, memberUserId],
       });
     }
     if (moduleFixture) {
@@ -6259,441 +6372,458 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
     const cClubId = `club-${cSuffix}`;
     const cPlayerId = `player-${cSuffix}`;
 
-    await prisma.user.create({
-      data: {
-        id: cOwnerId,
-        name: 'Tesoureiro Concorrência',
-        email: `treasury-${cSuffix}@constraints.test`,
-        username: `treasury_${suffix}`,
-        role: 'USER',
-        status: 'ACTIVE',
-        createdAt: now,
-        updatedAt: now,
-      },
-    });
-
-    await prisma.federation.create({
-      data: {
-        id: cFedId,
-        ownerId: cOwnerId,
-        name: `Fed Finance Concurrency ${suffix}`,
-        slug: `fed-fin-conc-${suffix}`,
-        visibility: 'private',
-        isPublic: false,
-        status: 'closed',
-        clubAssignmentMode: 'self_pick',
-        clubAssignmentPolicy: {
-          mode: 'self_pick',
-          hidePreDrawnRoster: false,
-        },
-        patchUsed: 'PES 6 Vanilla',
-        currencySymbol: '€',
-        currencyPreset: 'EUR',
-        timezone: 'America/Sao_Paulo',
-        createdAt: now,
-        updatedAt: now,
-      },
-    });
-
-    await prisma.season.create({
-      data: {
-        id: cSeasonId,
-        federationId: cFedId,
-        number: 1,
-        name: 'Temporada 01',
-        status: 'active',
-        launchMode: 'active_season',
-        rulesVersion: 1,
-        setupConfig: {},
-        financesConfig: {
-          economyEnabled: true,
-          salariesEnabled: true,
-          salaryBillingCycle: 'per_closed_round',
-          fixedRoundRevenueEnabled: true,
-          fixedRoundRevenueAmount: 200_000,
-          manualAdminAdjustmentEnabled: true,
-          negativeBalanceMode: 'block',
-        },
-        operationsConfig: {},
-        draftConfig: {},
-        createdAt: now,
-        updatedAt: now,
-      },
-    });
-
-    await prisma.competitionSeries.create({
-      data: {
-        id: cSeriesId,
-        federationId: cFedId,
-        kind: 'league',
-        name: 'Série A',
-        acronym: 'SRA',
-        color: '#9cff93',
-        divisionLevel: 1,
-        createdAt: now,
-        updatedAt: now,
-      },
-    });
-
-    await prisma.competition.create({
-      data: {
-        id: cCompId,
-        federationId: cFedId,
-        seasonId: cSeasonId,
-        seriesId: cSeriesId,
-        kind: 'league',
-        name: 'Série A',
-        acronym: 'SRA',
-        color: '#9cff93',
-        divisionLevel: 1,
-        clubsCount: 4,
-        format: 'points',
-        scheduleConfig: {},
-        status: 'active',
-        createdAt: now,
-        updatedAt: now,
-      },
-    });
-
-    await prisma.club.create({
-      data: {
-        id: cClubId,
-        federationId: cFedId,
-        optClubIndex: 1,
-        name: 'Concurrency FC',
-        abbreviation: 'CFC',
-        isEconomyFrozen: false,
-        version: 1,
-        createdAt: now,
-        updatedAt: now,
-      },
-    });
-
-    await prisma.seasonClub.create({
-      data: {
-        id: `sc-${cSuffix}`,
-        federationId: cFedId,
-        seasonId: cSeasonId,
-        clubId: cClubId,
-        divisionCompetitionId: cCompId,
-        initialBudget: 50_000_000n,
-        createdAt: now,
-        updatedAt: now,
-      },
-    });
-
-    await prisma.player.create({
-      data: {
-        id: cPlayerId,
-        federationId: cFedId,
-        optPlayerId: 501,
-        name: 'Craque Concorrente',
-        nationality: 'Brazil',
-        nationalityCode: 45,
-        age: 26,
-        heightCm: 180,
-        weightKg: 78,
-        preferredFoot: 'R',
-        favouredSide: 'S',
-        injuryTolerance: 'A',
-        registeredPosition: 'CF',
-        playablePositions: ['CF'],
-        basePlayablePositions: ['CF'],
-        attributes99: { attack: 90 },
-        baseAttributes99: { attack: 90 },
-        attributes8: { condition: 7 },
-        baseAttributes8: { condition: 7 },
-        specialSkills: [],
-        baseSpecialSkills: [],
-        growthType: 42,
-        overall: 90,
-        baseOverall: 90,
-        createdAt: now,
-        updatedAt: now,
-      },
-    });
-
-    await prisma.clubPlayer.create({
-      data: {
-        id: `cp-${cSuffix}`,
-        federationId: cFedId,
-        seasonId: cSeasonId,
-        clubId: cClubId,
-        playerId: cPlayerId,
-        shirtNumber: 9,
-        acquiredPrice: 0n,
-        salary: 350_000n,
-        isPreAllocated: false,
-        isOnLoan: false,
-        transferListing: 'none',
-        createdAt: now,
-        updatedAt: now,
-      },
-    });
-
-    await prisma.clubFinancialAccount.create({
-      data: {
-        id: `acc-${cSuffix}`,
-        federationId: cFedId,
-        clubId: cClubId,
-        accountingBalance: 50_000_000n,
-        availableBalance: 50_000_000n,
-        escrowReserved: 0n,
-        lastSequence: 1,
-        currentRoundNumber: 0,
-        version: 1,
-        createdAt: now,
-        updatedAt: now,
-      },
-    });
-
-    await prisma.financialLedgerEntry.create({
-      data: {
-        id: `open-${cSuffix}`,
-        federationId: cFedId,
-        clubId: cClubId,
-        seasonId: cSeasonId,
-        sequence: 1,
-        direction: 'credit',
-        amount: 50_000_000n,
-        signedAmount: 50_000_000n,
-        escrowDelta: 0n,
-        category: 'opening_balance',
-        description: 'Orçamento inicial Concurrency FC',
-        causeRef: `opening:${cSeasonId}`,
-        counterpartyLabel: 'Tesouraria',
-        actorUserId: cOwnerId,
-        actorRole: 'system',
-        idempotencyKey: `opening:${cFedId}:${cSeasonId}:${cClubId}`,
-        requestPayloadHash: 'a'.repeat(64),
-        roundNumber: 0,
-        metadata: { actorName: 'Sistema' },
-        createdAt: now,
-      },
-    });
-
-    const billUc = moduleFixture.get(BillPayrollRoundUseCase);
-    const adjUc = moduleFixture.get(PostAdminAdjustmentUseCase);
-    const revUc = moduleFixture.get(ReverseLedgerEntryUseCase);
-    const accountRepo = moduleFixture.get(ClubFinancialAccountRepository);
-    const ledgerRepo = moduleFixture.get(FinancialLedgerRepository);
-    const auditRepo = moduleFixture.get(AuditLogRepository);
-
-    // 1. A15-03: 3 chamadas paralelas com a MESMA clientIdempotencyKey em BillPayrollRoundUseCase
-    // Serializam sem TOCTOU nem 25P02: 1 executa + 2 recebem replay idempotente fiel com os mesmos contadores!
-    const sameKeyResults = await Promise.all([
-      billUc.execute({
-        federationId: cFedId,
-        actorUserId: cOwnerId,
-        actorName: 'Tesoureiro Concorrência',
-        actorRole: FederationMemberRole.OWNER,
-        roundNumber: 1,
-        divisionCompetitionId: cCompId,
-        clientIdempotencyKey: `conc-r1-same-key-${suffix}`,
-      }),
-      billUc.execute({
-        federationId: cFedId,
-        actorUserId: cOwnerId,
-        actorName: 'Tesoureiro Concorrência',
-        actorRole: FederationMemberRole.OWNER,
-        roundNumber: 1,
-        divisionCompetitionId: cCompId,
-        clientIdempotencyKey: `conc-r1-same-key-${suffix}`,
-      }),
-      billUc.execute({
-        federationId: cFedId,
-        actorUserId: cOwnerId,
-        actorName: 'Tesoureiro Concorrência',
-        actorRole: FederationMemberRole.OWNER,
-        roundNumber: 1,
-        divisionCompetitionId: cCompId,
-        clientIdempotencyKey: `conc-r1-same-key-${suffix}`,
-      }),
-    ]);
-
-    expect(sameKeyResults.filter((r) => !r.idempotentHit)).toHaveLength(1);
-    expect(sameKeyResults.filter((r) => r.idempotentHit)).toHaveLength(2);
-    for (const res of sameKeyResults) {
-      expect(res.billedClubsCount).toBe(1);
-      expect(res.totalEntriesPosted).toBe(2);
-      expect(res.billedDivisionIds).toEqual([cCompId]);
-    }
-
-    const r1Entries = await prisma.financialLedgerEntry.findMany({
-      where: { federationId: cFedId, clubId: cClubId, roundNumber: 1 },
-    });
-    expect(r1Entries).toHaveLength(2);
-
-    // 2. Corrida paralela em BillPayrollRoundUseCase na Rodada 2 com chaves distintas -> 1 sucesso + 1 PAYROLL_ALREADY_BILLED
-    const diffKeyRace = await Promise.allSettled([
-      billUc.execute({
-        federationId: cFedId,
-        actorUserId: cOwnerId,
-        actorName: 'Tesoureiro Concorrência',
-        actorRole: FederationMemberRole.OWNER,
-        roundNumber: 2,
-        divisionCompetitionId: cCompId,
-        clientIdempotencyKey: `conc-r2-key-a-${suffix}`,
-      }),
-      billUc.execute({
-        federationId: cFedId,
-        actorUserId: cOwnerId,
-        actorName: 'Tesoureiro Concorrência',
-        actorRole: FederationMemberRole.OWNER,
-        roundNumber: 2,
-        divisionCompetitionId: cCompId,
-        clientIdempotencyKey: `conc-r2-key-b-${suffix}`,
-      }),
-    ]);
-    expect(diffKeyRace.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-    const rejectedPayroll = diffKeyRace.filter(
-      (r): r is PromiseRejectedResult => r.status === 'rejected',
-    );
-    expect(rejectedPayroll).toHaveLength(1);
-    expect(rejectedPayroll[0].reason).toBeInstanceOf(PayrollAlreadyBilledError);
-
-    // 3. Corrida paralela em ReverseLedgerEntryUseCase -> 1 estorno + 1 ALREADY_REVERSED
-    const adj = await adjUc.execute({
-      federationId: cFedId,
-      clubId: cClubId,
-      actorUserId: cOwnerId,
-      actorName: 'Tesoureiro Concorrência',
-      actorRole: FederationMemberRole.OWNER,
-      direction: 'credit',
-      category: 'admin_adjustment',
-      amount: 1_000_000,
-      description: 'Ajuste para teste de corrida de estorno',
-      idempotencyKey: `conc-adj-${suffix}`,
-    });
-
-    const reverseRace = await Promise.allSettled([
-      revUc.execute({
-        federationId: cFedId,
-        clubId: cClubId,
-        entryId: adj.entry.id,
-        actorUserId: cOwnerId,
-        actorName: 'Tesoureiro Concorrência',
-        actorRole: FederationMemberRole.OWNER,
-        reason: 'Estorno concorrente A',
-        idempotencyKey: `conc-rev-a-${suffix}`,
-      }),
-      revUc.execute({
-        federationId: cFedId,
-        clubId: cClubId,
-        entryId: adj.entry.id,
-        actorUserId: cOwnerId,
-        actorName: 'Tesoureiro Concorrência',
-        actorRole: FederationMemberRole.OWNER,
-        reason: 'Estorno concorrente B',
-        idempotencyKey: `conc-rev-b-${suffix}`,
-      }),
-    ]);
-    expect(reverseRace.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
-    const rejectedRev = reverseRace.filter(
-      (r): r is PromiseRejectedResult => r.status === 'rejected',
-    );
-    expect(rejectedRev).toHaveLength(1);
-    expect(rejectedRev[0].reason).toBeInstanceOf(
-      LedgerEntryAlreadyReversedError,
-    );
-
-    // 4. A15-12: guarda otimista de versão em PrismaClubFinancialAccountRepository.save()
-    // Simula snapshot desatualizado (versão anterior à já persistida no banco) -> count === 0 -> 409 ACCOUNT_VERSION_CONFLICT
-    const currentAccount = (await accountRepo.findByClubId(cFedId, cClubId))!;
-    const staleSnapshot = new ClubFinancialAccount(
-      {
-        federationId: currentAccount.federationId,
-        clubId: currentAccount.clubId,
-        accountingBalance: currentAccount.accountingBalance,
-        availableBalance: currentAccount.availableBalance,
-        escrowReserved: currentAccount.escrowReserved,
-        lastSequence: currentAccount.lastSequence,
-        currentRoundNumber: currentAccount.currentRoundNumber,
-        version: currentAccount.version - 1,
-        createdAt: currentAccount.createdAt,
-        updatedAt: currentAccount.updatedAt,
-      },
-      currentAccount.id,
-    );
-    const staleMutation = staleSnapshot.applyDelta({
-      signedAmount: 1n,
-      escrowDelta: 0n,
-      nextSequence: staleSnapshot.lastSequence + 1,
-      updatedAt: now,
-    });
-    await expect(accountRepo.save(staleMutation)).rejects.toBeInstanceOf(
-      AccountVersionConflictError,
-    );
-
-    // 5. A15-07 & A15-08: SQL indexado real em findClubLedgerPage, computeClubPeriodAnalytics, exportClubLedgerRows e audit_logs
-    const sqlPage = await ledgerRepo.findClubLedgerPage({
-      federationId: cFedId,
-      clubId: cClubId,
-      seasonId: cSeasonId,
-      search: 'corrida de estorno',
-      limit: 10,
-    });
-    expect(sqlPage.totalFilteredCount).toBe(1);
-    expect(sqlPage.items[0].entry.id).toBe(adj.entry.id);
-    expect(sqlPage.items[0].isReversed).toBe(true);
-    expect(sqlPage.items[0].actorName).toBe('Tesoureiro Concorrência');
-
-    const analytics = await ledgerRepo.computeClubPeriodAnalytics({
-      federationId: cFedId,
-      clubId: cClubId,
-      seasonId: cSeasonId,
-    });
-    expect(analytics.period.reversalsCount).toBe(1);
-    // 50M inicial + 2 * (200k cota - 350k folha) = 49_700_000 (ajuste +1M e estorno -1M se anulam!)
-    expect(analytics.period.periodEndAccountingBalance).toBe(49_700_000n);
-    expect(analytics.period.netSeasonFlow).toBe(-300_000n);
-    expect(analytics.period.totalOperationalCredits).toBe(400_000n);
-    expect(analytics.period.totalOperationalDebits).toBe(700_000n);
-
-    const exported = await ledgerRepo.exportClubLedgerRows({
-      federationId: cFedId,
-      clubId: cClubId,
-      seasonId: cSeasonId,
-      maxRows: 100,
-    });
-    expect(exported.length).toBe(analytics.period.entriesCount);
-
-    // Grava 20 logs não financeiros para provar que audit_logs financeiros NÃO somem com LIMIT 15 (A15-08)
-    for (let i = 0; i < 20; i += 1) {
-      await prisma.auditLog.create({
+    try {
+      await prisma.user.create({
         data: {
-          id: `noise-audit-${i}-${cSuffix}`,
-          federationId: cFedId,
-          actorUserId: cOwnerId,
-          actorRole: 'owner',
-          action: 'SQUAD_TACTIC_UPDATED',
-          entityType: 'squad_game_plan',
-          entityId: cClubId,
-          metadata: { clubId: cClubId },
-          createdAt: new Date(now.getTime() + 60_000 + i * 1_000),
+          id: cOwnerId,
+          name: 'Tesoureiro Concorrência',
+          email: `treasury-${cSuffix}@constraints.test`,
+          username: `treasury_${suffix}`,
+          role: 'USER',
+          status: 'ACTIVE',
+          createdAt: now,
+          updatedAt: now,
         },
       });
-    }
-    const filteredAudit = await auditRepo.findManyByFederation({
-      federationId: cFedId,
-      actions: ['FEDERATION_DEPLOYED'],
-      actionPrefixes: ['FINANCE_'],
-      clubScope: {
+
+      await prisma.federation.create({
+        data: {
+          id: cFedId,
+          ownerId: cOwnerId,
+          name: `Fed Finance Concurrency ${suffix}`,
+          slug: `fed-fin-conc-${suffix}`,
+          visibility: 'private',
+          isPublic: false,
+          status: 'closed',
+          clubAssignmentMode: 'self_pick',
+          clubAssignmentPolicy: {
+            mode: 'self_pick',
+            hidePreDrawnRoster: false,
+          },
+          patchUsed: 'PES 6 Vanilla',
+          currencySymbol: '€',
+          currencyPreset: 'EUR',
+          timezone: 'America/Sao_Paulo',
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      await prisma.season.create({
+        data: {
+          id: cSeasonId,
+          federationId: cFedId,
+          number: 1,
+          name: 'Temporada 01',
+          status: 'active',
+          launchMode: 'active_season',
+          rulesVersion: 1,
+          setupConfig: {},
+          financesConfig: {
+            economyEnabled: true,
+            salariesEnabled: true,
+            salaryBillingCycle: 'per_closed_round',
+            fixedRoundRevenueEnabled: true,
+            fixedRoundRevenueAmount: 200_000,
+            manualAdminAdjustmentEnabled: true,
+            negativeBalanceMode: 'block',
+          },
+          operationsConfig: {},
+          draftConfig: {},
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      await prisma.competitionSeries.create({
+        data: {
+          id: cSeriesId,
+          federationId: cFedId,
+          kind: 'league',
+          name: 'Série A',
+          acronym: 'SRA',
+          color: '#9cff93',
+          divisionLevel: 1,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      await prisma.competition.create({
+        data: {
+          id: cCompId,
+          federationId: cFedId,
+          seasonId: cSeasonId,
+          seriesId: cSeriesId,
+          kind: 'league',
+          name: 'Série A',
+          acronym: 'SRA',
+          color: '#9cff93',
+          divisionLevel: 1,
+          clubsCount: 4,
+          format: 'points',
+          scheduleConfig: {},
+          status: 'active',
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      await prisma.club.create({
+        data: {
+          id: cClubId,
+          federationId: cFedId,
+          optClubIndex: 1,
+          name: 'Concurrency FC',
+          abbreviation: 'CFC',
+          isEconomyFrozen: false,
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      await prisma.seasonClub.create({
+        data: {
+          id: `sc-${cSuffix}`,
+          federationId: cFedId,
+          seasonId: cSeasonId,
+          clubId: cClubId,
+          divisionCompetitionId: cCompId,
+          initialBudget: 50_000_000n,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      await prisma.player.create({
+        data: {
+          id: cPlayerId,
+          federationId: cFedId,
+          optPlayerId: 501,
+          name: 'Craque Concorrente',
+          nationality: 'Brazil',
+          nationalityCode: 45,
+          age: 26,
+          heightCm: 180,
+          weightKg: 78,
+          preferredFoot: 'R',
+          favouredSide: 'S',
+          injuryTolerance: 'A',
+          registeredPosition: 'CF',
+          playablePositions: ['CF'],
+          basePlayablePositions: ['CF'],
+          attributes99: { attack: 90 },
+          baseAttributes99: { attack: 90 },
+          attributes8: { condition: 7 },
+          baseAttributes8: { condition: 7 },
+          specialSkills: [],
+          baseSpecialSkills: [],
+          growthType: 42,
+          overall: 90,
+          baseOverall: 90,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      await prisma.clubPlayer.create({
+        data: {
+          id: `cp-${cSuffix}`,
+          federationId: cFedId,
+          seasonId: cSeasonId,
+          clubId: cClubId,
+          playerId: cPlayerId,
+          shirtNumber: 9,
+          acquiredPrice: 0n,
+          salary: 350_000n,
+          isPreAllocated: false,
+          isOnLoan: false,
+          transferListing: 'none',
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      await prisma.clubFinancialAccount.create({
+        data: {
+          id: `acc-${cSuffix}`,
+          federationId: cFedId,
+          clubId: cClubId,
+          accountingBalance: 50_000_000n,
+          availableBalance: 50_000_000n,
+          escrowReserved: 0n,
+          lastSequence: 1,
+          currentRoundNumber: 0,
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      await prisma.financialLedgerEntry.create({
+        data: {
+          id: `open-${cSuffix}`,
+          federationId: cFedId,
+          clubId: cClubId,
+          seasonId: cSeasonId,
+          sequence: 1,
+          direction: 'credit',
+          amount: 50_000_000n,
+          signedAmount: 50_000_000n,
+          escrowDelta: 0n,
+          category: 'opening_balance',
+          description: 'Orçamento inicial Concurrency FC',
+          causeRef: `opening:${cSeasonId}`,
+          counterpartyLabel: 'Tesouraria',
+          actorUserId: cOwnerId,
+          actorRole: 'system',
+          idempotencyKey: `opening:${cFedId}:${cSeasonId}:${cClubId}`,
+          requestPayloadHash: 'a'.repeat(64),
+          roundNumber: 0,
+          metadata: { actorName: 'Sistema' },
+          createdAt: now,
+        },
+      });
+
+      const billUc = moduleFixture.get(BillPayrollRoundUseCase);
+      const adjUc = moduleFixture.get(PostAdminAdjustmentUseCase);
+      const revUc = moduleFixture.get(ReverseLedgerEntryUseCase);
+      const accountRepo = moduleFixture.get(ClubFinancialAccountRepository);
+      const ledgerRepo = moduleFixture.get(FinancialLedgerRepository);
+      const auditRepo = moduleFixture.get(AuditLogRepository);
+
+      // 1. A15-03: 3 chamadas paralelas com a MESMA clientIdempotencyKey em BillPayrollRoundUseCase
+      // Serializam sem TOCTOU nem 25P02: 1 executa + 2 recebem replay idempotente fiel com os mesmos contadores!
+      const sameKeyResults = await Promise.all([
+        billUc.execute({
+          federationId: cFedId,
+          actorUserId: cOwnerId,
+          actorName: 'Tesoureiro Concorrência',
+          actorRole: FederationMemberRole.OWNER,
+          roundNumber: 1,
+          divisionCompetitionId: cCompId,
+          clientIdempotencyKey: `conc-r1-same-key-${suffix}`,
+        }),
+        billUc.execute({
+          federationId: cFedId,
+          actorUserId: cOwnerId,
+          actorName: 'Tesoureiro Concorrência',
+          actorRole: FederationMemberRole.OWNER,
+          roundNumber: 1,
+          divisionCompetitionId: cCompId,
+          clientIdempotencyKey: `conc-r1-same-key-${suffix}`,
+        }),
+        billUc.execute({
+          federationId: cFedId,
+          actorUserId: cOwnerId,
+          actorName: 'Tesoureiro Concorrência',
+          actorRole: FederationMemberRole.OWNER,
+          roundNumber: 1,
+          divisionCompetitionId: cCompId,
+          clientIdempotencyKey: `conc-r1-same-key-${suffix}`,
+        }),
+      ]);
+
+      expect(sameKeyResults.filter((r) => !r.idempotentHit)).toHaveLength(1);
+      expect(sameKeyResults.filter((r) => r.idempotentHit)).toHaveLength(2);
+      for (const res of sameKeyResults) {
+        expect(res.billedClubsCount).toBe(1);
+        expect(res.totalEntriesPosted).toBe(2);
+        expect(res.billedDivisionIds).toEqual([cCompId]);
+      }
+
+      const r1Entries = await prisma.financialLedgerEntry.findMany({
+        where: { federationId: cFedId, clubId: cClubId, roundNumber: 1 },
+      });
+      expect(r1Entries).toHaveLength(2);
+
+      // 2. Corrida paralela em BillPayrollRoundUseCase na Rodada 2 com chaves distintas -> 1 sucesso + 1 PAYROLL_ALREADY_BILLED
+      const diffKeyRace = await Promise.allSettled([
+        billUc.execute({
+          federationId: cFedId,
+          actorUserId: cOwnerId,
+          actorName: 'Tesoureiro Concorrência',
+          actorRole: FederationMemberRole.OWNER,
+          roundNumber: 2,
+          divisionCompetitionId: cCompId,
+          clientIdempotencyKey: `conc-r2-key-a-${suffix}`,
+        }),
+        billUc.execute({
+          federationId: cFedId,
+          actorUserId: cOwnerId,
+          actorName: 'Tesoureiro Concorrência',
+          actorRole: FederationMemberRole.OWNER,
+          roundNumber: 2,
+          divisionCompetitionId: cCompId,
+          clientIdempotencyKey: `conc-r2-key-b-${suffix}`,
+        }),
+      ]);
+      expect(diffKeyRace.filter((r) => r.status === 'fulfilled')).toHaveLength(
+        1,
+      );
+      const rejectedPayroll = diffKeyRace.filter(
+        (r): r is PromiseRejectedResult => r.status === 'rejected',
+      );
+      expect(rejectedPayroll).toHaveLength(1);
+      expect(rejectedPayroll[0].reason).toBeInstanceOf(
+        PayrollAlreadyBilledError,
+      );
+
+      // 3. Corrida paralela em ReverseLedgerEntryUseCase -> 1 estorno + 1 ALREADY_REVERSED
+      const adj = await adjUc.execute({
+        federationId: cFedId,
         clubId: cClubId,
-        includeActions: ['FEDERATION_DEPLOYED'],
-        includeActionEntityPairs: [
-          { action: 'FINANCE_PAYROLL_ROUND_BILLED', entityType: 'season' },
-        ],
-      },
-      limit: 15,
-    });
-    expect(filteredAudit.length).toBeGreaterThanOrEqual(4);
-    expect(
-      filteredAudit.every(
-        (log) =>
-          log.action.startsWith('FINANCE_') ||
-          log.action === 'FEDERATION_DEPLOYED',
-      ),
-    ).toBe(true);
+        actorUserId: cOwnerId,
+        actorName: 'Tesoureiro Concorrência',
+        actorRole: FederationMemberRole.OWNER,
+        direction: 'credit',
+        category: 'admin_adjustment',
+        amount: 1_000_000,
+        description: 'Ajuste para teste de corrida de estorno',
+        idempotencyKey: `conc-adj-${suffix}`,
+      });
+
+      const reverseRace = await Promise.allSettled([
+        revUc.execute({
+          federationId: cFedId,
+          clubId: cClubId,
+          entryId: adj.entry.id,
+          actorUserId: cOwnerId,
+          actorName: 'Tesoureiro Concorrência',
+          actorRole: FederationMemberRole.OWNER,
+          reason: 'Estorno concorrente A',
+          idempotencyKey: `conc-rev-a-${suffix}`,
+        }),
+        revUc.execute({
+          federationId: cFedId,
+          clubId: cClubId,
+          entryId: adj.entry.id,
+          actorUserId: cOwnerId,
+          actorName: 'Tesoureiro Concorrência',
+          actorRole: FederationMemberRole.OWNER,
+          reason: 'Estorno concorrente B',
+          idempotencyKey: `conc-rev-b-${suffix}`,
+        }),
+      ]);
+      expect(reverseRace.filter((r) => r.status === 'fulfilled')).toHaveLength(
+        1,
+      );
+      const rejectedRev = reverseRace.filter(
+        (r): r is PromiseRejectedResult => r.status === 'rejected',
+      );
+      expect(rejectedRev).toHaveLength(1);
+      expect(rejectedRev[0].reason).toBeInstanceOf(
+        LedgerEntryAlreadyReversedError,
+      );
+
+      // 4. A15-12: guarda otimista de versão em PrismaClubFinancialAccountRepository.save()
+      // Simula snapshot desatualizado (versão anterior à já persistida no banco) -> count === 0 -> 409 ACCOUNT_VERSION_CONFLICT
+      const currentAccount = (await accountRepo.findByClubId(cFedId, cClubId))!;
+      const staleSnapshot = new ClubFinancialAccount(
+        {
+          federationId: currentAccount.federationId,
+          clubId: currentAccount.clubId,
+          accountingBalance: currentAccount.accountingBalance,
+          availableBalance: currentAccount.availableBalance,
+          escrowReserved: currentAccount.escrowReserved,
+          lastSequence: currentAccount.lastSequence,
+          currentRoundNumber: currentAccount.currentRoundNumber,
+          version: currentAccount.version - 1,
+          createdAt: currentAccount.createdAt,
+          updatedAt: currentAccount.updatedAt,
+        },
+        currentAccount.id,
+      );
+      const staleMutation = staleSnapshot.applyDelta({
+        signedAmount: 1n,
+        escrowDelta: 0n,
+        nextSequence: staleSnapshot.lastSequence + 1,
+        updatedAt: now,
+      });
+      await expect(accountRepo.save(staleMutation)).rejects.toBeInstanceOf(
+        AccountVersionConflictError,
+      );
+
+      // 5. A15-07 & A15-08: SQL indexado real em findClubLedgerPage, computeClubPeriodAnalytics, exportClubLedgerRows e audit_logs
+      const sqlPage = await ledgerRepo.findClubLedgerPage({
+        federationId: cFedId,
+        clubId: cClubId,
+        seasonId: cSeasonId,
+        search: 'corrida de estorno',
+        limit: 10,
+      });
+      expect(sqlPage.totalFilteredCount).toBe(1);
+      expect(sqlPage.items[0].entry.id).toBe(adj.entry.id);
+      expect(sqlPage.items[0].isReversed).toBe(true);
+      expect(sqlPage.items[0].actorName).toBe('Tesoureiro Concorrência');
+
+      const analytics = await ledgerRepo.computeClubPeriodAnalytics({
+        federationId: cFedId,
+        clubId: cClubId,
+        seasonId: cSeasonId,
+      });
+      expect(analytics.period.reversalsCount).toBe(1);
+      // 50M inicial + 2 * (200k cota - 350k folha) = 49_700_000 (ajuste +1M e estorno -1M se anulam!)
+      expect(analytics.period.periodEndAccountingBalance).toBe(49_700_000n);
+      expect(analytics.period.netSeasonFlow).toBe(-300_000n);
+      expect(analytics.period.totalOperationalCredits).toBe(400_000n);
+      expect(analytics.period.totalOperationalDebits).toBe(700_000n);
+
+      const exported = await ledgerRepo.exportClubLedgerRows({
+        federationId: cFedId,
+        clubId: cClubId,
+        seasonId: cSeasonId,
+        maxRows: 100,
+      });
+      expect(exported.length).toBe(analytics.period.entriesCount);
+
+      // Grava 20 logs não financeiros para provar que audit_logs financeiros NÃO somem com LIMIT 15 (A15-08)
+      for (let i = 0; i < 20; i += 1) {
+        await prisma.auditLog.create({
+          data: {
+            id: `noise-audit-${i}-${cSuffix}`,
+            federationId: cFedId,
+            actorUserId: cOwnerId,
+            actorRole: 'owner',
+            action: 'SQUAD_TACTIC_UPDATED',
+            entityType: 'squad_game_plan',
+            entityId: cClubId,
+            metadata: { clubId: cClubId },
+            createdAt: new Date(now.getTime() + 60_000 + i * 1_000),
+          },
+        });
+      }
+      const filteredAudit = await auditRepo.findManyByFederation({
+        federationId: cFedId,
+        actions: ['FEDERATION_DEPLOYED'],
+        actionPrefixes: ['FINANCE_'],
+        clubScope: {
+          clubId: cClubId,
+          includeActions: ['FEDERATION_DEPLOYED'],
+          includeActionEntityPairs: [
+            { action: 'FINANCE_PAYROLL_ROUND_BILLED', entityType: 'season' },
+          ],
+        },
+        limit: 15,
+      });
+      expect(filteredAudit.length).toBeGreaterThanOrEqual(4);
+      expect(
+        filteredAudit.every(
+          (log) =>
+            log.action.startsWith('FINANCE_') ||
+            log.action === 'FEDERATION_DEPLOYED',
+        ),
+      ).toBe(true);
+    } finally {
+      await cleanupSyntheticFederation(prisma, {
+        federationId: cFedId,
+        userIds: [cOwnerId],
+      });
+      const roleRows = await prisma.$queryRaw<
+        Array<{ session_replication_role: string }>
+      >`SHOW session_replication_role`;
+      expect(roleRows[0]?.session_replication_role).toBe('origin');
+    }
   });
 });

@@ -1,7 +1,11 @@
 import axios from "axios";
+import { FINANCE_MAX_LEDGER_SEARCH_LENGTH } from "@repo/contracts";
 import { api } from "./api";
 import type {
+  AllowedAdminAdjustmentCategory,
+  CategoryBreakdownItem,
   ClubFinanceState,
+  ClubMarketValueBasis,
   ClubPayrollSummary,
   FederationFinancePolicy,
   FinanceAuditEntry,
@@ -14,6 +18,7 @@ import type {
   LedgerEntryCategory,
   PayrollContractOrigin,
   PayrollPlayerRow,
+  RoundCashflowPoint,
 } from "../types/finances";
 import type { PositionCategory } from "../types/players";
 
@@ -32,6 +37,8 @@ export interface FinanceDivisionApi {
   divisionLevel: number;
   color: string;
   clubsCount: number;
+  totalSeasonRounds: number;
+  lastBilledRoundNumber: number;
 }
 
 export interface LeagueClubFinanceRowApi {
@@ -47,6 +54,7 @@ export interface LeagueClubFinanceRowApi {
   isCurrentUserClub: boolean;
   isEconomyFrozen: boolean;
   isMasked: boolean;
+  isRosterMasked: boolean;
   canInspect: boolean;
   accountingBalance: number | null;
   availableBalance: number | null;
@@ -71,6 +79,7 @@ export interface FederationFinancesOverviewApiResponse {
     economyModel: string | null;
     patchUsed: string;
     organizerName: string;
+    timezone: string;
   };
   viewer: {
     role: FinanceRole;
@@ -141,10 +150,16 @@ export interface ClubPayrollPlayerApi {
   remainingSeasonSalary: number;
   payrollSharePercent: number;
   marketValue: number;
+  resolvedMarketValue: number | null;
   contractOrigin: PayrollContractOrigin;
   isOnLoan: boolean;
+  isLoanedOut: boolean;
   loanFromClubId: string | null;
   tierLabel: string;
+  contractTierLabel: string;
+  projectedNextSeasonSalary: number;
+  projectedTierLabel: string;
+  hasRenewalSalaryChange: boolean;
 }
 
 export interface ClubPayrollSummaryApi {
@@ -154,11 +169,15 @@ export interface ClubPayrollSummaryApi {
   totalSeasonSalary: number;
   remainingSeasonSalary: number;
   salaryCapAmount: number;
+  resolvedSalaryCapAmount: number | null;
   salaryCapUsagePercent: number;
   salaryCapHeadroom: number;
+  resolvedSalaryCapHeadroom: number | null;
   isOverSalaryCap: boolean;
   payrollCoverageRounds: number | null;
   totalMarketValue: number;
+  resolvedTotalMarketValue: number | null;
+  marketValueBasis: ClubMarketValueBasis;
   sectorBreakdown: Array<{
     category: PositionCategory;
     label: string;
@@ -183,6 +202,9 @@ export interface ClubFinanceLedgerApiResponse {
     managerName: string | null;
     managerUsername: string | null;
   };
+  isRosterMasked: boolean;
+  participatedInSeason: boolean;
+  seasonRoundNumber: number;
   policy: FederationFinancePolicy;
   account: ClubFinancialAccountApi;
   summary: {
@@ -191,6 +213,7 @@ export interface ClubFinanceLedgerApiResponse {
     accountingBalance: number;
     maxBidPower: number;
     openingBalance: number;
+    carryOverBalance: number;
     totalOperationalCredits: number;
     totalOperationalDebits: number;
     netSeasonFlow: number;
@@ -202,18 +225,29 @@ export interface ClubFinanceLedgerApiResponse {
   entries: FinancialLedgerEntryApi[];
   totalFilteredCount: number;
   nextCursorSequence: number | null;
+  categoryBreakdown: CategoryBreakdownItem[];
+  cashflowTimeline: RoundCashflowPoint[];
   payroll: ClubPayrollSummaryApi;
   auditLogs: FinanceAuditEntry[];
 }
 
+export interface ClubLedgerFilterQuery {
+  seasonId?: string | null;
+  direction?: LedgerDirection;
+  group?: LedgerCategoryGroup;
+  roundNumber?: number;
+  search?: string;
+}
+
+export interface ExportClubFinanceLedgerCsvApiResponse {
+  csvContent: string;
+  filename: string;
+  truncated: boolean;
+}
+
 export interface PostAdminAdjustmentApiPayload {
   direction: LedgerDirection;
-  category:
-    | "admin_adjustment"
-    | "fine"
-    | "match_bonus"
-    | "season_prize"
-    | "cup_prize";
+  category: AllowedAdminAdjustmentCategory;
   amount: number;
   description: string;
   causeRef?: string;
@@ -241,6 +275,7 @@ export interface ReverseLedgerEntryApiResponse {
 export interface BillPayrollRoundApiPayload {
   roundNumber: number;
   clubId?: string;
+  divisionCompetitionId?: string;
   idempotencyKey?: string;
 }
 
@@ -259,6 +294,9 @@ export interface BillPayrollRoundApiResponse {
   idempotentHit: boolean;
   seasonId: string;
   roundNumber: number;
+  divisionCompetitionId: string | null;
+  billedDivisionIds: string[];
+  skippedOutOfRangeDivisionsCount: number;
   billedClubsCount: number;
   alreadyBilledClubsCount: number;
   skippedFrozenClubsCount: number;
@@ -306,6 +344,8 @@ export function mapFinanceApiErrorMessage(
       return "Federação não encontrada ou você não possui acesso a este módulo financeiro.";
     case "FINANCE_SEASON_NOT_FOUND":
       return "Nenhuma temporada ativa encontrada para operações financeiras.";
+    case "FINANCE_SEASON_NOT_ACTIVE":
+      return "Esta operação financeira exige que a temporada esteja em andamento (ativa).";
     case "ECONOMY_DISABLED":
       return "A economia desta federação está desativada para lançamentos financeiros.";
     case "ECONOMY_FROZEN":
@@ -318,32 +358,46 @@ export function mapFinanceApiErrorMessage(
       return "Saldo disponível insuficiente para concluir esta movimentação.";
     case "INSUFFICIENT_ESCROW_RESERVED":
       return "Saldo reservado em escrow insuficiente para liberar ou estornar este valor.";
+    case "MONETARY_RANGE_OVERFLOW":
+      return "Operação bloqueada: o valor ou saldo resultante ultrapassa o limite monetário seguro permitido.";
     case "ENTRY_NOT_FOUND":
       return "Lançamento financeiro não encontrado no extrato deste clube.";
     case "ENTRY_NOT_REVERSIBLE":
-      return "Lançamentos de abertura ou estornos não podem ser estornados novamente.";
+      return "Esta categoria de lançamento não permite estorno manual na tesouraria. Use um Ajuste Administrativo auditado quando necessário.";
     case "ALREADY_REVERSED":
       return "Este lançamento já possui um estorno registrado no ledger.";
     case "IDEMPOTENCY_KEY_CONFLICT":
       return "Esta chave de idempotência já foi utilizada com dados diferentes. Recarregue e tente novamente.";
+    case "LEDGER_SEQUENCE_CONFLICT":
+      return "Conflito concorrente no livro-razão. Repita a operação para preservar a consistência.";
+    case "ACCOUNT_VERSION_CONFLICT":
+      return "A conta financeira foi atualizada concorrentemente. Recarregue os dados e tente novamente.";
     case "FINANCE_VISIBILITY_RESTRICTED":
-      return "A política desta federação restringe o extrato e o saldo de outros clubes apenas ao próprio técnico e à administração.";
+      return "A política desta federação restringe o extrato e o saldo de outros clubes apenas ao próprio técnico e à administração (owner/admin).";
     case "PAYROLL_ALREADY_BILLED":
       return "A folha salarial desta rodada já foi cobrada anteriormente.";
     case "SALARIES_DISABLED":
       return "Salários e receita fixa por rodada estão desativados na política desta federação.";
     case "INVALID_AMOUNT":
-      return "Informe um valor monetário inteiro positivo válido.";
+      return "Informe um valor monetário inteiro positivo dentro do limite permitido.";
     case "INVALID_REASON":
       return "Informe uma justificativa válida (entre 4 e 240 caracteres).";
     case "INVALID_CATEGORY":
       return "Categoria de lançamento inválida para esta operação.";
+    case "INVALID_DIRECTION":
+      return "A direção selecionada (crédito/débito) não é permitida para esta categoria.";
     case "INVALID_ROUND_NUMBER":
-      return "Número de rodada inválido para cobrança de folha.";
+      return "Número de rodada inválido para o limite de rodadas da divisão selecionada.";
+    case "INVALID_DIVISION_SCOPE":
+      return "Divisão inválida para cobrança de folha nesta temporada.";
     case "INVALID_IDEMPOTENCY_KEY":
       return "Chave de idempotência ausente ou inválida.";
     case "INVALID_TRANSFER_CLUBS":
       return "Clube de origem e destino da transferência devem ser distintos.";
+    case "VALIDATION_ERROR":
+      return "Verifique os campos informados antes de enviar a operação.";
+    case "RATE_LIMIT_EXCEEDED":
+      return "Muitas requisições financeiras em sequência. Aguarde alguns instantes e tente novamente.";
     case "INSUFFICIENT_FEDERATION_ROLE":
       return "Apenas organizadores e administradores (owner/admin) podem executar escritas na tesouraria.";
     case "UNAUTHENTICATED":
@@ -365,9 +419,20 @@ export function extractFinanceApiError(
     if (statusCode !== null && statusCode >= 500) {
       return { statusCode, code: null, message: fallback };
     }
-    const payload = error.response?.data as
-      | { code?: unknown }
-      | undefined;
+    const rawData: unknown = error.response?.data;
+    let payload: { code?: unknown } | undefined;
+    if (typeof rawData === "string") {
+      try {
+        const parsed: unknown = JSON.parse(rawData);
+        if (parsed && typeof parsed === "object") {
+          payload = parsed as { code?: unknown };
+        }
+      } catch {
+        payload = undefined;
+      }
+    } else if (rawData && typeof rawData === "object") {
+      payload = rawData as { code?: unknown };
+    }
     const code = typeof payload?.code === "string" ? payload.code : null;
     return {
       statusCode,
@@ -376,6 +441,29 @@ export function extractFinanceApiError(
     };
   }
   return { statusCode: null, code: null, message: fallback };
+}
+
+function buildLedgerQueryParams(
+  query?: ClubLedgerFilterQuery & {
+    limit?: number;
+    cursorSequence?: number;
+  },
+): Record<string, string | number> {
+  const params: Record<string, string | number> = {};
+  if (query?.seasonId) params.seasonId = query.seasonId;
+  if (query?.direction) params.direction = query.direction;
+  if (query?.group) params.group = query.group;
+  if (query?.roundNumber !== undefined) params.roundNumber = query.roundNumber;
+  if (query?.search?.trim()) {
+    params.search = query.search
+      .trim()
+      .slice(0, FINANCE_MAX_LEDGER_SEARCH_LENGTH);
+  }
+  if (query?.limit !== undefined) params.limit = query.limit;
+  if (query?.cursorSequence !== undefined) {
+    params.cursorSequence = query.cursorSequence;
+  }
+  return params;
 }
 
 export async function getFederationFinancesOverviewClient(
@@ -393,32 +481,65 @@ export async function getFederationFinancesOverviewClient(
 export async function getClubFinanceLedgerClient(
   federationId: string,
   clubId: string,
-  query?: {
-    seasonId?: string | null;
-    direction?: LedgerDirection;
-    group?: LedgerCategoryGroup;
-    roundNumber?: number;
-    search?: string;
+  query?: ClubLedgerFilterQuery & {
     limit?: number;
     cursorSequence?: number;
   },
 ): Promise<ClubFinanceLedgerApiResponse> {
-  const params: Record<string, string | number> = {};
-  if (query?.seasonId) params.seasonId = query.seasonId;
-  if (query?.direction) params.direction = query.direction;
-  if (query?.group) params.group = query.group;
-  if (query?.roundNumber !== undefined) params.roundNumber = query.roundNumber;
-  if (query?.search?.trim()) params.search = query.search.trim();
-  if (query?.limit !== undefined) params.limit = query.limit;
-  if (query?.cursorSequence !== undefined) {
-    params.cursorSequence = query.cursorSequence;
-  }
-
+  const params = buildLedgerQueryParams(query);
   const { data } = await api.get<ClubFinanceLedgerApiResponse>(
     `/federations/${encodeURIComponent(federationId)}/finances/clubs/${encodeURIComponent(clubId)}`,
     { params },
   );
   return data;
+}
+
+function extractFilenameFromContentDisposition(
+  headerValue: unknown,
+  fallbackFilename: string,
+): string {
+  if (typeof headerValue !== "string") return fallbackFilename;
+  const match = headerValue.match(/filename="?([^";]+)"?/i);
+  const candidate = match?.[1]?.trim();
+  return candidate && candidate.length > 0 ? candidate : fallbackFilename;
+}
+
+/**
+ * Regra: A15-07 / A15-17 — exporta o conjunto filtrado completo diretamente do servidor em CSV UTF-8 com BOM.
+ */
+export async function exportClubFinanceLedgerCsvClient(
+  federationId: string,
+  clubId: string,
+  query?: ClubLedgerFilterQuery,
+): Promise<ExportClubFinanceLedgerCsvApiResponse> {
+  const params = buildLedgerQueryParams(query);
+  const response = await api.get<string>(
+    `/federations/${encodeURIComponent(federationId)}/finances/clubs/${encodeURIComponent(clubId)}/export.csv`,
+    {
+      params,
+      responseType: "text",
+      headers: {
+        Accept: "text/csv",
+      },
+    },
+  );
+
+  const rawCsv = typeof response.data === "string" ? response.data : "";
+  const csvContent = rawCsv.startsWith("\uFEFF") ? rawCsv : `\uFEFF${rawCsv}`;
+  const headers = (response.headers ?? {}) as Record<string, unknown>;
+  const contentDisposition =
+    headers["content-disposition"] ?? headers["Content-Disposition"];
+  const truncatedHeader =
+    headers["x-export-truncated"] ?? headers["X-Export-Truncated"];
+
+  return {
+    csvContent,
+    filename: extractFilenameFromContentDisposition(
+      contentDisposition,
+      `ledger-${clubId}.csv`,
+    ),
+    truncated: String(truncatedHeader ?? "").toLowerCase() === "true",
+  };
 }
 
 export async function postAdminAdjustmentClient(
@@ -522,7 +643,10 @@ export function mapApiLedgerToClubFinanceState(
     clubId: response.club.id,
     clubName: response.club.name,
     currencySymbol: response.policy.currencySymbol,
-    currentRoundNumber: response.account.currentRoundNumber,
+    currentRoundNumber:
+      typeof response.seasonRoundNumber === "number"
+        ? response.seasonRoundNumber
+        : response.account.currentRoundNumber,
     entries: orderedAsc,
     auditLog: response.auditLogs,
     version: response.account.version,
@@ -551,6 +675,7 @@ export function mapApiLedgerToBalanceSummary(
     accountingBalance: response.summary.accountingBalance,
     maxBidPower: response.summary.maxBidPower,
     openingBalance: response.summary.openingBalance,
+    carryOverBalance: response.summary.carryOverBalance ?? 0,
     totalOperationalCredits: response.summary.totalOperationalCredits,
     totalOperationalDebits: response.summary.totalOperationalDebits,
     netSeasonFlow: response.summary.netSeasonFlow,
@@ -579,10 +704,24 @@ export function mapApiPayrollToClubPayrollSummary(
     remainingSeasonSalary: row.remainingSeasonSalary,
     payrollSharePercent: row.payrollSharePercent,
     marketValue: row.marketValue,
+    resolvedMarketValue:
+      row.resolvedMarketValue !== undefined
+        ? row.resolvedMarketValue
+        : row.marketValue > 0
+          ? row.marketValue
+          : null,
     contractOrigin: row.contractOrigin,
     isOnLoan: row.isOnLoan,
+    isLoanedOut: Boolean(row.isLoanedOut),
     loanFromClubId: row.loanFromClubId,
     tierLabel: row.tierLabel,
+    contractTierLabel: row.contractTierLabel ?? row.tierLabel,
+    projectedNextSeasonSalary:
+      typeof row.projectedNextSeasonSalary === "number"
+        ? row.projectedNextSeasonSalary
+        : row.roundSalary,
+    projectedTierLabel: row.projectedTierLabel ?? row.tierLabel,
+    hasRenewalSalaryChange: Boolean(row.hasRenewalSalaryChange),
   });
 
   const players = payroll.players.map(mapRow);
@@ -598,11 +737,32 @@ export function mapApiPayrollToClubPayrollSummary(
     totalSeasonSalary: payroll.totalSeasonSalary,
     remainingSeasonSalary: payroll.remainingSeasonSalary,
     salaryCapAmount: payroll.salaryCapAmount,
+    resolvedSalaryCapAmount:
+      payroll.resolvedSalaryCapAmount !== undefined
+        ? payroll.resolvedSalaryCapAmount
+        : payroll.salaryCapAmount > 0
+          ? payroll.salaryCapAmount
+          : null,
     salaryCapUsagePercent: payroll.salaryCapUsagePercent,
     salaryCapHeadroom: payroll.salaryCapHeadroom,
+    resolvedSalaryCapHeadroom:
+      payroll.resolvedSalaryCapHeadroom !== undefined
+        ? payroll.resolvedSalaryCapHeadroom
+        : payroll.salaryCapAmount > 0
+          ? payroll.salaryCapHeadroom
+          : null,
     isOverSalaryCap: payroll.isOverSalaryCap,
     payrollCoverageRounds: payroll.payrollCoverageRounds,
     totalMarketValue: payroll.totalMarketValue,
+    resolvedTotalMarketValue:
+      payroll.resolvedTotalMarketValue !== undefined
+        ? payroll.resolvedTotalMarketValue
+        : payroll.totalMarketValue > 0
+          ? payroll.totalMarketValue
+          : null,
+    marketValueBasis:
+      payroll.marketValueBasis ??
+      (payroll.totalMarketValue > 0 ? "acquisition_cost" : "disabled"),
     sectorBreakdown: payroll.sectorBreakdown,
     topEarners,
   };
@@ -623,6 +783,7 @@ export function mapApiOverviewClubsToLeagueRows(
     isCurrentUserClub: club.isCurrentUserClub,
     isEconomyFrozen: club.isEconomyFrozen,
     isMasked: club.isMasked,
+    isRosterMasked: Boolean(club.isRosterMasked),
     canInspect: club.canInspect,
     accountingBalance: club.accountingBalance,
     availableBalance: club.availableBalance,
@@ -631,6 +792,7 @@ export function mapApiOverviewClubsToLeagueRows(
     transferMargin: club.transferMargin,
     salaryCapUsagePercent: club.salaryCapUsagePercent,
     averageOvr: club.averageOvr,
+    squadCount: club.squadCount ?? 0,
     standingPosition: club.standingPosition,
   }));
 }

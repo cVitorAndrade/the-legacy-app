@@ -104,6 +104,15 @@ describe('PrismaOptionFileSnapshotRepository', () => {
       orderBy: { updatedAt: 'desc' },
     });
 
+    findFirstMock.mockResolvedValueOnce({ id: 'snap-1' });
+    expect(await repository.hasDefaultTemplate()).toBe(true);
+    expect(findFirstMock).toHaveBeenLastCalledWith({
+      where: { isDefaultTemplate: true },
+      select: { id: true },
+    });
+    findFirstMock.mockResolvedValueOnce(null);
+    expect(await repository.hasDefaultTemplate()).toBe(false);
+
     // Projeção leve sem squadsJson, formationsJson nem containerMeta (A03-12)
     findFirstMock.mockResolvedValueOnce(raw);
     const catalogProj = await repository.findDefaultTemplateCatalog();

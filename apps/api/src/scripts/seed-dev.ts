@@ -6,6 +6,7 @@ import { DeployFederationUseCase } from 'src/modules/federation/application/use-
 import { FederationSlugAlreadyExistsError } from 'src/modules/federation/application/errors/federation-slug-already-exists.error';
 import { GetDefaultOptionFileCatalogUseCase } from 'src/modules/option-file/application/use-cases/get-default-option-file-catalog/get-default-option-file-catalog.use-case';
 import { ParseAndStoreOptionFileUseCase } from 'src/modules/option-file/application/use-cases/parse-and-store-option-file/parse-and-store-option-file.use-case';
+import { DEFAULT_OFFICIAL_OPT_TEMPLATE_NAME } from 'src/modules/option-file/domain/constants/opt-limits.constants';
 import { CreateIdentityUseCase } from 'src/modules/identity/application/use-cases/create-identity/create-identity.use-case';
 import { CreateUserUseCase } from 'src/modules/user/application/use-cases/create-user/create-user.use-case';
 import { FindUserByEmailUseCase } from 'src/modules/user/application/use-cases/find-user-by-email/find-user-by-email.use-case';
@@ -69,7 +70,7 @@ async function runSeed(): Promise<void> {
         const buffer = await readFile(defaultOptPath);
         const imported = await parseAndStoreOpt.execute({
           fileName: 'KONAMI-WIN32PES6OPT',
-          name: 'PES 6 Original (Vanilla)',
+          name: DEFAULT_OFFICIAL_OPT_TEMPLATE_NAME,
           buffer,
           setAsDefaultTemplate: true,
           isOfficialTemplate: true,

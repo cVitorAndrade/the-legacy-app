@@ -177,8 +177,13 @@ export function useOptCatalogLoader(
   options?: { enabled?: boolean },
 ): WizardOptCatalogState {
   const enabled = options?.enabled ?? true;
-  const isAuthHydrated = useAuthStore((state) => state.isHydrated);
-  const hasAccessToken = useAuthStore((state) => Boolean(state.accessToken));
+  // Quando desabilitado (consumidor já dentro do Provider), evita inscrição reativa no AuthStore
+  const isAuthHydrated = useAuthStore((state) =>
+    enabled ? state.isHydrated : true,
+  );
+  const hasAccessToken = useAuthStore((state) =>
+    enabled ? Boolean(state.accessToken) : true,
+  );
 
   const [catalog, setCatalogState] =
     useState<OptionFileCatalogResponse>(initialCatalog);
@@ -208,22 +213,24 @@ export function useOptCatalogLoader(
   );
   const hasLoadedDefaultRef = useRef<boolean>(Boolean(initialCatalog.snapshot));
   const defaultCatalogRef = useRef<OptionFileCatalogResponse>(initialCatalog);
-  const catalogRef = useRef<OptionFileCatalogResponse>(initialCatalog);
 
   useEffect(() => {
     defaultCatalogRef.current = defaultCatalog;
   }, [defaultCatalog]);
 
   useEffect(() => {
-    catalogRef.current = catalog;
-  }, [catalog]);
+    return () => {
+      requestSeqRef.current += 1;
+      activeAbortRef.current?.abort();
+      activeAbortRef.current = null;
+    };
+  }, []);
 
   const setCatalog = useCallback((nextCatalog: OptionFileCatalogResponse) => {
     requestSeqRef.current += 1;
     activeAbortRef.current?.abort();
     activeAbortRef.current = null;
     loadedSnapshotIdRef.current = nextCatalog.snapshot?.id ?? null;
-    catalogRef.current = nextCatalog;
     setCatalogState(nextCatalog);
     setSnapshotLoadError(null);
     setSnapshotErrorCode(null);
@@ -260,7 +267,6 @@ export function useOptCatalogLoader(
         hasLoadedDefaultRef.current = true;
         defaultCatalogRef.current = loadedDefault;
         loadedSnapshotIdRef.current = loadedDefault.snapshot?.id ?? null;
-        catalogRef.current = loadedDefault;
         setDefaultCatalog(loadedDefault);
         setCatalogState(loadedDefault);
         return loadedDefault;
@@ -349,7 +355,6 @@ export function useOptCatalogLoader(
           );
           if (cancelled || requestSeqRef.current !== seq) return;
           loadedSnapshotIdRef.current = loaded.snapshot?.id ?? null;
-          catalogRef.current = loaded;
           setCatalogState(loaded);
           if (loaded.snapshot?.isDefaultTemplate) {
             hasLoadedDefaultRef.current = true;
@@ -376,7 +381,6 @@ export function useOptCatalogLoader(
               defaultCatalogRef.current = fallbackDefault;
               loadedSnapshotIdRef.current =
                 fallbackDefault.snapshot?.id ?? null;
-              catalogRef.current = fallbackDefault;
               setDefaultCatalog(fallbackDefault);
               setCatalogState(fallbackDefault);
               setSnapshotLoadError(null);
@@ -407,7 +411,6 @@ export function useOptCatalogLoader(
         hasLoadedDefaultRef.current = true;
         defaultCatalogRef.current = defaultLoaded;
         loadedSnapshotIdRef.current = defaultLoaded.snapshot?.id ?? null;
-        catalogRef.current = defaultLoaded;
         setDefaultCatalog(defaultLoaded);
         setCatalogState(defaultLoaded);
       } catch (error) {

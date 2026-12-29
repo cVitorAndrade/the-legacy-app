@@ -550,7 +550,7 @@ describe('Finance Policy Domain Service (FIN-AUT-01, FIN-SAL-01, FIN-VAL-01, FIN
     expect(exactMinBoundary.playerReleaseRefundPct).toBe(5);
   });
 
-  it('MAT-WO-01 / FIN-PRZ-01 / FIN-ROL-01 (T04-02, A15-05, A15-17): parseia e resolve integralmente bônus/overrides, W.O. fine, virada de temporada, percentuais canônicos e 6 prêmios individuais', () => {
+  it('MAT-WO-01 / FIN-PRZ-01 / FIN-ROL-01 / MKT-LOA-01 (T04-02, A15-05, A15-10, A15-17): parseia e resolve integralmente bônus/overrides, W.O. fine, loansEnabled, virada de temporada, percentuais canônicos e 6 prêmios individuais', () => {
     const policy = parseFederationFinancePolicy({
       federationId: 'fed-1',
       currencySymbol: 'R$',
@@ -628,10 +628,13 @@ describe('Finance Policy Domain Service (FIN-AUT-01, FIN-SAL-01, FIN-VAL-01, FIN
       operationsConfig: {
         woFineEnabled: true,
         woFineAmount: 1_200_000,
+        directProposalsEnabled: true,
+        loansEnabled: false,
       },
     });
 
     expect(policy.economyEnabled).toBe(true);
+    expect(policy.loansEnabled).toBe(false);
     expect(policy.seasonInjection).toBe(25_000_000n);
     expect(policy.balanceCap).toBe(200_000_000n);
     expect(policy.divisionMovementAdjustmentEnabled).toBe(true);
@@ -691,6 +694,19 @@ describe('Finance Policy Domain Service (FIN-AUT-01, FIN-SAL-01, FIN-VAL-01, FIN
     expect(cup1Ind.topScorerPrizeEnabled).toBe(true);
     expect(cup1Ind.topScorerPrizeAmount).toBe(2_500_000n);
     expect(cup1Ind.topAssisterPrizeEnabled).toBe(false);
+
+    // MKT-LOA-01: directProposalsEnabled = false força loansEnabled = false mesmo se loansEnabled vier true
+    const noDirectProposalsPolicy = parseFederationFinancePolicy({
+      federationId: 'fed-1',
+      currencySymbol: '€',
+      economyModel: 'Ledger + Salários',
+      financesConfig: {},
+      operationsConfig: {
+        directProposalsEnabled: false,
+        loansEnabled: true,
+      },
+    });
+    expect(noDirectProposalsPolicy.loansEnabled).toBe(false);
   });
 
   it('FIN-SAL-01 / FIN-VAL-01 (T03-02, A15-04, A15-05): folha cobra contrato vigente, projeta renovação separada, inclui cedidos na origem e respeita FIN-VAL-01 híbrido', () => {

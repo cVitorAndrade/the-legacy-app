@@ -564,3 +564,41 @@ export interface OvrReferenceValueTier {
   maxOverall: number;
   referenceValue: number;
 }
+
+// Regra: FIN-VAL-01 (A15-05, fonte-unica-de-regras) — base de cálculo híbrida do Valor do Elenco
+export const CLUB_MARKET_VALUE_BASES = [
+  "ovr_reference",
+  "acquisition_cost",
+  "disabled",
+] as const;
+export type ClubMarketValueBasis = (typeof CLUB_MARKET_VALUE_BASES)[number];
+
+// Regra: FIN-LED-03 (A15-06, fonte-unica-de-regras) — categorias e direções permitidas em lançamentos manuais
+export const ALLOWED_ADMIN_ADJUSTMENT_CATEGORIES = [
+  "admin_adjustment",
+  "fine",
+  "match_bonus",
+  "season_prize",
+  "cup_prize",
+] as const satisfies readonly LedgerCategory[];
+export type AllowedAdminAdjustmentCategory =
+  (typeof ALLOWED_ADMIN_ADJUSTMENT_CATEGORIES)[number];
+
+export const ALLOWED_DIRECTIONS_BY_ADMIN_ADJUSTMENT_CATEGORY: Readonly<
+  Record<AllowedAdminAdjustmentCategory, readonly LedgerDirection[]>
+> = {
+  admin_adjustment: ["credit", "debit"],
+  fine: ["debit"],
+  match_bonus: ["credit"],
+  season_prize: ["credit"],
+  cup_prize: ["credit"],
+};
+
+export function isAllowedAdminAdjustmentDirection(
+  category: AllowedAdminAdjustmentCategory,
+  direction: LedgerDirection,
+): boolean {
+  return ALLOWED_DIRECTIONS_BY_ADMIN_ADJUSTMENT_CATEGORY[category].includes(
+    direction,
+  );
+}
