@@ -1,19 +1,85 @@
 import {
+  BALANCE_VISIBILITIES,
+  BUDGET_MODES,
+  CANONICAL_SALARY_BILLING_CYCLES,
+  CANONICAL_UNASSIGNED_CLUB_BEHAVIORS,
+  FINANCE_DEFAULT_LEDGER_PAGE_LIMIT,
+  FINANCE_MAX_CAUSE_REF_LENGTH,
+  FINANCE_MAX_COUNTERPARTY_LABEL_LENGTH,
+  FINANCE_MAX_DESCRIPTION_LENGTH,
+  FINANCE_MAX_IDEMPOTENCY_KEY_LENGTH,
+  FINANCE_MAX_LEDGER_PAGE_LIMIT,
+  FINANCE_MAX_LEDGER_SEARCH_LENGTH,
+  FINANCE_MAX_ROUND_NUMBER,
+  FINANCE_MIN_DESCRIPTION_LENGTH,
+  FINANCE_MIN_IDEMPOTENCY_KEY_LENGTH,
+  FINANCE_MIN_LEDGER_PAGE_LIMIT,
+  FINANCE_MIN_POSITIVE_LEDGER_AMOUNT,
+  FINANCE_MIN_ROUND_NUMBER,
+  INDIVIDUAL_PRIZE_OVERRIDE_MODES,
   LEDGER_CATEGORIES,
   LEDGER_CATEGORY_GROUPS,
   LEDGER_CATEGORY_GROUP_BY_CATEGORY,
   LEDGER_DIRECTIONS,
+  LOAN_SALARY_PAYERS,
+  MANUALLY_REVERSIBLE_LEDGER_CATEGORIES,
+  MATCH_BONUS_OVERRIDE_MODES,
+  NEGATIVE_BALANCE_MODES,
+  PAYROLL_BILLING_SOURCES,
+  PLAYER_RELEASE_REFUND_MODES,
+  PRIZE_PAYOUT_TIMINGS,
+  SALARY_CAP_EXCEED_ACTIONS,
+  WO_FINE_LEDGER_CATEGORY,
+  type BalanceVisibility,
+  type BudgetMode,
+  type CanonicalSalaryBillingCycle,
+  type CanonicalUnassignedClubBehavior,
+  type IndividualPrizeOverrideMode,
   type LedgerCategory,
   type LedgerCategoryGroup,
   type LedgerDirection,
+  type LoanSalaryPayer,
+  type ManuallyReversibleLedgerCategory,
+  type MatchBonusOverrideMode,
+  type NegativeBalanceMode,
+  type PayrollBillingSource,
+  type PlayerReleaseRefundMode,
+  type PrizePayoutTiming,
+  type SalaryCapExceedAction,
 } from '@repo/contracts';
 
 export {
+  BALANCE_VISIBILITIES,
+  BUDGET_MODES,
+  INDIVIDUAL_PRIZE_OVERRIDE_MODES,
   LEDGER_CATEGORY_GROUPS,
   LEDGER_CATEGORY_GROUP_BY_CATEGORY,
   LEDGER_DIRECTIONS,
+  LOAN_SALARY_PAYERS,
+  MANUALLY_REVERSIBLE_LEDGER_CATEGORIES,
+  MATCH_BONUS_OVERRIDE_MODES,
+  NEGATIVE_BALANCE_MODES,
+  PAYROLL_BILLING_SOURCES,
+  PLAYER_RELEASE_REFUND_MODES,
+  PRIZE_PAYOUT_TIMINGS,
+  SALARY_CAP_EXCEED_ACTIONS,
+  WO_FINE_LEDGER_CATEGORY,
 };
-export type { LedgerCategoryGroup, LedgerDirection };
+export type {
+  BalanceVisibility,
+  BudgetMode,
+  IndividualPrizeOverrideMode,
+  LedgerCategoryGroup,
+  LedgerDirection,
+  LoanSalaryPayer,
+  ManuallyReversibleLedgerCategory,
+  MatchBonusOverrideMode,
+  NegativeBalanceMode,
+  PayrollBillingSource,
+  PlayerReleaseRefundMode,
+  PrizePayoutTiming,
+  SalaryCapExceedAction,
+};
 
 // Regra: fonte-unica-de-regras — re-exporta categorias canônicas de @repo/contracts (incl. balance_cap_adjustment)
 export const LEDGER_ENTRY_CATEGORIES = LEDGER_CATEGORIES;
@@ -32,6 +98,16 @@ export type AllowedAdminAdjustmentCategory =
 export const NON_REVERSIBLE_CATEGORIES: ReadonlySet<LedgerEntryCategory> =
   new Set<LedgerEntryCategory>(['opening_balance', 'reversal']);
 
+// Regra: FIN-LED-02 (A15-02) — conjunto canônico das 10 categorias unilaterais permitidas para estorno manual
+export const MANUALLY_REVERSIBLE_CATEGORIES: ReadonlySet<LedgerEntryCategory> =
+  new Set<LedgerEntryCategory>(MANUALLY_REVERSIBLE_LEDGER_CATEGORIES);
+
+export function isManuallyReversibleCategory(
+  category: LedgerEntryCategory,
+): boolean {
+  return MANUALLY_REVERSIBLE_CATEGORIES.has(category);
+}
+
 export const LEDGER_ACTOR_ROLES = [
   'owner',
   'admin',
@@ -41,60 +117,26 @@ export const LEDGER_ACTOR_ROLES = [
 ] as const;
 export type LedgerActorRole = (typeof LEDGER_ACTOR_ROLES)[number];
 
-export const BALANCE_VISIBILITIES = ['public', 'club_and_admins'] as const;
-export type BalanceVisibility = (typeof BALANCE_VISIBILITIES)[number];
+// Regra: FIN-SAL-01 (A15-04) — cobrança exclusivamente por rodada fechada da liga/divisão (sem season_upfront)
+export const SALARY_BILLING_CYCLES = CANONICAL_SALARY_BILLING_CYCLES;
+export type SalaryBillingCycle = CanonicalSalaryBillingCycle;
 
-export const BUDGET_MODES = [
-  'platform_default',
-  'single_value',
-  'by_division',
-  'by_club',
-] as const;
-export type BudgetMode = (typeof BUDGET_MODES)[number];
+// Regra: FED-MEM-07 (A15-04) — clube vago permanece sempre com economia congelada (sem 'normal')
+export const UNASSIGNED_CLUB_BEHAVIORS = CANONICAL_UNASSIGNED_CLUB_BEHAVIORS;
+export type UnassignedClubBehavior = CanonicalUnassignedClubBehavior;
 
-export const NEGATIVE_BALANCE_MODES = ['block', 'allow_up_to_limit'] as const;
-export type NegativeBalanceMode = (typeof NEGATIVE_BALANCE_MODES)[number];
-
-export const SALARY_BILLING_CYCLES = [
-  'per_closed_round',
-  'season_upfront',
-] as const;
-export type SalaryBillingCycle = (typeof SALARY_BILLING_CYCLES)[number];
-
-export const LOAN_SALARY_PAYERS = ['receiving_club', 'origin_club'] as const;
-export type LoanSalaryPayer = (typeof LOAN_SALARY_PAYERS)[number];
-
-export const SALARY_CAP_EXCEED_ACTIONS = [
-  'block_signings',
-  'fine',
-  'points_deduction',
-] as const;
-export type SalaryCapExceedAction = (typeof SALARY_CAP_EXCEED_ACTIONS)[number];
-
-export const PRIZE_PAYOUT_TIMINGS = [
-  'on_competition_end',
-  'on_season_close',
-] as const;
-export type PrizePayoutTiming = (typeof PRIZE_PAYOUT_TIMINGS)[number];
-
-export const UNASSIGNED_CLUB_BEHAVIORS = ['frozen_economy', 'normal'] as const;
-export type UnassignedClubBehavior = (typeof UNASSIGNED_CLUB_BEHAVIORS)[number];
-
-export const PLAYER_RELEASE_REFUND_MODES = ['none', 'percentage'] as const;
-export type PlayerReleaseRefundMode =
-  (typeof PLAYER_RELEASE_REFUND_MODES)[number];
-
-// Constantes canônicas de validação (fonte única de verdade entre domínio e DTOs HTTP)
-export const MIN_LEDGER_DESCRIPTION_LENGTH = 4;
-export const MAX_LEDGER_DESCRIPTION_LENGTH = 240;
-export const MAX_CAUSE_REF_LENGTH = 120;
-export const MAX_COUNTERPARTY_LABEL_LENGTH = 120;
-export const MIN_IDEMPOTENCY_KEY_LENGTH = 4;
-export const MAX_IDEMPOTENCY_KEY_LENGTH = 160;
-export const MIN_ROUND_NUMBER = 1;
-export const MAX_ROUND_NUMBER = 100;
-export const MIN_LEDGER_PAGE_LIMIT = 1;
-export const MAX_LEDGER_PAGE_LIMIT = 200;
-export const DEFAULT_LEDGER_PAGE_LIMIT = 100;
-export const MAX_LEDGER_SEARCH_LENGTH = 100;
-export const MIN_POSITIVE_LEDGER_AMOUNT = 1;
+// Constantes canônicas de validação (fonte única de verdade via @repo/contracts)
+export const MIN_LEDGER_DESCRIPTION_LENGTH = FINANCE_MIN_DESCRIPTION_LENGTH;
+export const MAX_LEDGER_DESCRIPTION_LENGTH = FINANCE_MAX_DESCRIPTION_LENGTH;
+export const MAX_CAUSE_REF_LENGTH = FINANCE_MAX_CAUSE_REF_LENGTH;
+export const MAX_COUNTERPARTY_LABEL_LENGTH =
+  FINANCE_MAX_COUNTERPARTY_LABEL_LENGTH;
+export const MIN_IDEMPOTENCY_KEY_LENGTH = FINANCE_MIN_IDEMPOTENCY_KEY_LENGTH;
+export const MAX_IDEMPOTENCY_KEY_LENGTH = FINANCE_MAX_IDEMPOTENCY_KEY_LENGTH;
+export const MIN_ROUND_NUMBER = FINANCE_MIN_ROUND_NUMBER;
+export const MAX_ROUND_NUMBER = FINANCE_MAX_ROUND_NUMBER;
+export const MIN_LEDGER_PAGE_LIMIT = FINANCE_MIN_LEDGER_PAGE_LIMIT;
+export const MAX_LEDGER_PAGE_LIMIT = FINANCE_MAX_LEDGER_PAGE_LIMIT;
+export const DEFAULT_LEDGER_PAGE_LIMIT = FINANCE_DEFAULT_LEDGER_PAGE_LIMIT;
+export const MAX_LEDGER_SEARCH_LENGTH = FINANCE_MAX_LEDGER_SEARCH_LENGTH;
+export const MIN_POSITIVE_LEDGER_AMOUNT = FINANCE_MIN_POSITIVE_LEDGER_AMOUNT;

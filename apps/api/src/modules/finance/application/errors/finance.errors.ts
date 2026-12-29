@@ -222,7 +222,8 @@ export class InvalidFinanceOperationError extends ApplicationError {
       | 'INVALID_CATEGORY'
       | 'INVALID_ROUND_NUMBER'
       | 'INVALID_TRANSFER_CLUBS'
-      | 'INVALID_IDEMPOTENCY_KEY',
+      | 'INVALID_IDEMPOTENCY_KEY'
+      | 'INVALID_DIVISION_SCOPE',
     message: string,
     details?: Record<string, unknown>,
   ) {

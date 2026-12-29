@@ -390,6 +390,32 @@ export const LEDGER_CATEGORIES = [
 ] as const;
 export type LedgerCategory = (typeof LEDGER_CATEGORIES)[number];
 
+// Regra: FIN-LED-02 (A15-02) — exatamente as 10 categorias unilaterais permitidas para estorno manual na Tesouraria
+export const MANUALLY_REVERSIBLE_LEDGER_CATEGORIES = [
+  "admin_adjustment",
+  "fine",
+  "match_bonus",
+  "match_penalty",
+  "season_prize",
+  "cup_prize",
+  "fixed_revenue",
+  "division_movement_adjustment",
+  "season_rollover_injection",
+  "balance_cap_adjustment",
+] as const satisfies readonly LedgerCategory[];
+export type ManuallyReversibleLedgerCategory =
+  (typeof MANUALLY_REVERSIBLE_LEDGER_CATEGORIES)[number];
+
+// Regra: MAT-WO-01 (T04-02) — multa de W.O. sempre registrada como débito compulsório na categoria 'fine'
+export const WO_FINE_LEDGER_CATEGORY: LedgerCategory = "fine";
+
+// Regra: FIN-SAL-01 (A15-04) — origem do disparo da cobrança de folha salarial por divisão
+export const PAYROLL_BILLING_SOURCES = [
+  "auto_round_close",
+  "manual_admin",
+] as const;
+export type PayrollBillingSource = (typeof PAYROLL_BILLING_SOURCES)[number];
+
 export const LEDGER_CATEGORY_GROUPS = [
   "opening",
   "transfers_auctions",

@@ -222,7 +222,9 @@ describe('Finance Read Use Cases (FIN-AUT-01, FIN-LED-05, FIN-LED-08, PLT-TEN-02
             color: '#9cff93',
             divisionLevel: 1,
             clubsCount: 2,
-            format: 'round_trip',
+            format: 'points',
+            matchFormat: 'round_trip',
+            totalRounds: 2,
             status: 'active',
           },
         ]),
@@ -301,7 +303,7 @@ describe('Finance Read Use Cases (FIN-AUT-01, FIN-LED-05, FIN-LED-08, PLT-TEN-02
       'log-batch-payroll',
     ]);
 
-    // Commissioner: vê todos os clubes e todos os logs, mas canWriteTreasury=false (FIN-AUT-01)
+    // FIN-AUT-01 (A15-01): sob club_and_admins, COMMISSIONER sem clube NÃO vê rivais nem logs individuais de rivais
     const commissionerView = await overviewUc.execute({
       federationId: 'fed-1',
       viewerUserId: 'u-comm',
@@ -309,9 +311,44 @@ describe('Finance Read Use Cases (FIN-AUT-01, FIN-LED-05, FIN-LED-08, PLT-TEN-02
       viewerClubId: null,
     });
     expect(commissionerView.viewer.canWriteTreasury).toBe(false);
-    expect(commissionerView.viewer.canInspectAllClubs).toBe(true);
-    expect(commissionerView.clubs.every((c) => !c.isMasked)).toBe(true);
-    expect(commissionerView.recentAuditLogs).toHaveLength(3);
+    expect(commissionerView.viewer.canInspectAllClubs).toBe(false);
+    expect(commissionerView.clubs.every((c) => c.isMasked)).toBe(true);
+    expect(commissionerView.recentAuditLogs.map((l) => l.id)).toEqual([
+      'log-batch-payroll',
+    ]);
+
+    // COMMISSIONER vinculado ao club-1 vê apenas o próprio clube sob club_and_admins
+    const commissionerWithClubView = await overviewUc.execute({
+      federationId: 'fed-1',
+      viewerUserId: 'u-comm-club',
+      viewerRole: FederationMemberRole.COMMISSIONER,
+      viewerClubId: 'club-1',
+    });
+    expect(commissionerWithClubView.viewer.canInspectAllClubs).toBe(false);
+    expect(
+      commissionerWithClubView.clubs.find((c) => c.clubId === 'club-1')
+        ?.isMasked,
+    ).toBe(false);
+    expect(
+      commissionerWithClubView.clubs.find((c) => c.clubId === 'club-2')
+        ?.isMasked,
+    ).toBe(true);
+    expect(commissionerWithClubView.recentAuditLogs.map((l) => l.id)).toEqual([
+      'log-own-adj',
+      'log-batch-payroll',
+    ]);
+
+    // ADMIN vê todos os clubes e todos os logs sob club_and_admins (FIN-AUT-01)
+    const adminView = await overviewUc.execute({
+      federationId: 'fed-1',
+      viewerUserId: 'u-admin',
+      viewerRole: FederationMemberRole.ADMIN,
+      viewerClubId: null,
+    });
+    expect(adminView.viewer.canWriteTreasury).toBe(true);
+    expect(adminView.viewer.canInspectAllClubs).toBe(true);
+    expect(adminView.clubs.every((c) => !c.isMasked)).toBe(true);
+    expect(adminView.recentAuditLogs).toHaveLength(3);
   });
 
   it('FIN-LED-05 & FIN-LED-08 & PLT-TEN-02: GetClubFinanceLedger bloqueia rival antes de ler ledger, valida seasonId desconhecido, filtra paginação/auditoria e exclui estorno de escrow do fluxo operacional', async () => {

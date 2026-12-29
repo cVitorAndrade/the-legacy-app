@@ -253,12 +253,15 @@ export class BillPayrollRoundUseCase {
       currencySymbol: meta.currencySymbol,
       economyModel: meta.economyModel,
       financesConfig: activeSeason.financesConfig,
+      operationsConfig: activeSeason.operationsConfig,
       targetDivision: firstLeague
         ? {
             id: firstLeague.id,
             divisionLevel: firstLeague.divisionLevel ?? 1,
             clubsCount: firstLeague.clubsCount,
             format: firstLeague.format,
+            matchFormat: firstLeague.matchFormat,
+            totalRounds: firstLeague.totalRounds,
           }
         : null,
     });
@@ -332,10 +335,13 @@ export class BillPayrollRoundUseCase {
     });
 
     return this.transactionManagerService.execute(async () => {
-      // Regra: FIN-LED-04 — valida idempotência no nível do comando HTTP (incluindo conflito 409 com parâmetros distintos)
+      // Regra: FIN-LED-04, PLT-TEN-01 — valida idempotência escopada por tenant no nível do comando HTTP
       if (trimmedClientKey !== null) {
         const existingCommand =
-          await this.ledgerRepository.findCommandIdempotency(trimmedClientKey);
+          await this.ledgerRepository.findCommandIdempotency(
+            request.federationId,
+            trimmedClientKey,
+          );
         if (existingCommand) {
           if (
             existingCommand.federationId !== request.federationId ||
@@ -447,8 +453,10 @@ export class BillPayrollRoundUseCase {
         }
       }
 
-      const existingEntries =
-        await this.ledgerRepository.findByIdempotencyKeys(allCandidateKeys);
+      const existingEntries = await this.ledgerRepository.findByIdempotencyKeys(
+        request.federationId,
+        allCandidateKeys,
+      );
       const existingByClubId = new Map<string, FinancialLedgerEntry[]>();
       for (const entry of existingEntries) {
         const list = existingByClubId.get(entry.clubId) ?? [];
@@ -510,6 +518,7 @@ export class BillPayrollRoundUseCase {
           currencySymbol: meta.currencySymbol,
           economyModel: meta.economyModel,
           financesConfig: activeSeason.financesConfig,
+          operationsConfig: activeSeason.operationsConfig,
           clubInitialBudget: club.initialBudget,
           targetDivision: division
             ? {
@@ -517,6 +526,8 @@ export class BillPayrollRoundUseCase {
                 divisionLevel: division.divisionLevel ?? 1,
                 clubsCount: division.clubsCount,
                 format: division.format,
+                matchFormat: division.matchFormat,
+                totalRounds: division.totalRounds,
               }
             : null,
         });
@@ -561,21 +572,15 @@ export class BillPayrollRoundUseCase {
           });
         }
 
-        const salaryDebitAmount =
-          clubPolicy.salaryBillingCycle === 'season_upfront'
-            ? payrollSummary.totalSeasonSalary
-            : payrollSummary.totalRoundSalary;
+        // Regra: FIN-SAL-01 (A15-04) — folha salarial cobrada exclusivamente por rodada fechada (per_closed_round)
+        const salaryDebitAmount = payrollSummary.totalRoundSalary;
         if (clubPolicy.salariesEnabled && salaryDebitAmount > 0n) {
-          const cycleLabel =
-            clubPolicy.salaryBillingCycle === 'season_upfront'
-              ? `temporada completa (${payrollSummary.totalPlayersCount} atletas)`
-              : `Rodada ${request.roundNumber} (${payrollSummary.totalPlayersCount} atletas)`;
           plannedLines.push({
             suffix: 'salary',
             direction: 'debit',
             amount: salaryDebitAmount,
             category: 'salary_payroll',
-            description: `Folha salarial — ${cycleLabel}.`,
+            description: `Folha salarial — Rodada ${request.roundNumber} (${payrollSummary.totalPlayersCount} atletas).`,
             counterpartyLabel: `Folha do Elenco (${payrollSummary.totalPlayersCount} atletas)`,
           });
         }

@@ -107,6 +107,7 @@ export class ReverseLedgerEntryUseCase {
       currencySymbol: meta.currencySymbol,
       economyModel: meta.economyModel,
       financesConfig: activeSeason?.financesConfig ?? null,
+      operationsConfig: activeSeason?.operationsConfig ?? null,
     });
     if (!policy.economyEnabled) {
       throw new EconomyDisabledError(policy.disabledReason ?? undefined);
@@ -135,9 +136,11 @@ export class ReverseLedgerEntryUseCase {
         throw new FinanceAccountNotFoundError(request.clubId);
       }
 
-      // Checa idempotência antes do bloqueio de duplo estorno
-      const existingByKey =
-        await this.ledgerRepository.findByIdempotencyKey(idempotencyKey);
+      // Checa idempotência escopada por tenant antes do bloqueio de duplo estorno (FIN-LED-04, PLT-TEN-01)
+      const existingByKey = await this.ledgerRepository.findByIdempotencyKey(
+        request.federationId,
+        idempotencyKey,
+      );
       if (existingByKey) {
         const matchesExactPayload =
           existingByKey.federationId === request.federationId &&

@@ -34,8 +34,9 @@ model User {
   resolvedPreferenceReqs    ClubPreferenceRequest[]      @relation("PreferenceRequestResolver")
   reviewedChangeRequests    ClubChangeRequest[]          @relation("ChangeRequestReviewer")
   executedClubDrawSessions  ClubDrawSession[]            @relation("ClubDrawExecutor")
-  authoredLedgerEntries     FinancialLedgerEntry[]       @relation("LedgerEntryActor")
-  authoredDraftPicks        DraftPick[]                  @relation("DraftPickActor")
+  authoredLedgerEntries     FinancialLedgerEntry[]         @relation("LedgerEntryActor")
+  billedPayrollRounds       SeasonDivisionPayrollBilling[] @relation("PayrollRoundBiller")
+  authoredDraftPicks        DraftPick[]                    @relation("DraftPickActor")
   authoredDraftBids         DraftAuctionBid[]            @relation("DraftBidActor")
   updatedDraftShortlists    DraftShortlist[]             @relation("DraftShortlistUpdater")
   authoredDraftRoomEvents   DraftRoomEvent[]             @relation("DraftRoomEventActor")
@@ -219,10 +220,11 @@ model Federation {
   players                Player[]
   clubPlayers               ClubPlayer[]
   squadGamePlans            SquadGamePlan[]
-  clubFinancialAccounts     ClubFinancialAccount[]
-  financialLedgerEntries    FinancialLedgerEntry[]
-  financeIdempotencyRecords FinanceIdempotencyRecord[]
-  draftSessions             DraftSession[]
+  clubFinancialAccounts         ClubFinancialAccount[]
+  financialLedgerEntries        FinancialLedgerEntry[]
+  financeIdempotencyRecords     FinanceIdempotencyRecord[]
+  seasonDivisionPayrollBillings SeasonDivisionPayrollBilling[]
+  draftSessions                 DraftSession[]
   draftPicks                DraftPick[]
   draftAuctionLots          DraftAuctionLot[]
   draftAuctionBids          DraftAuctionBid[]
@@ -493,8 +495,9 @@ model Season {
   preferenceRequests ClubPreferenceRequest[]
   clubChangeRequests     ClubChangeRequest[]
   clubDrawSessions       ClubDrawSession[]
-  financialLedgerEntries FinancialLedgerEntry[]
-  draftSessions          DraftSession[]
+  financialLedgerEntries  FinancialLedgerEntry[]
+  divisionPayrollBillings SeasonDivisionPayrollBilling[]
+  draftSessions           DraftSession[]
   draftPicks             DraftPick[]
 
   @@unique([federationId, id])
@@ -562,8 +565,10 @@ model Competition {
   sourceQualifications     CompetitionQualificationRule[] @relation("SourceCompetition")
   divisionSeasonClubs      SeasonClub[]                   @relation("SeasonClubDivision")
   clubDrawPotCheckins      ClubDrawCheckin[]              @relation("ClubDrawCheckinPotDivision")
+  payrollRoundBillings     SeasonDivisionPayrollBilling[] @relation("PayrollRoundBillingDivision")
 
   @@unique([federationId, id])
+  @@unique([federationId, seasonId, id])
   @@unique([seasonId, seriesId])
   @@index([federationId, seasonId])
   @@index([seasonId, kind])
@@ -814,7 +819,7 @@ model FinancialLedgerEntry {
   counterpartyLabel  String
   actorUserId        String?
   actorRole          String
-  idempotencyKey     String   @unique
+  idempotencyKey     String
   requestPayloadHash String
   reversedEntryId    String?
   roundNumber        Int?
@@ -825,9 +830,11 @@ model FinancialLedgerEntry {
   club          Club                   @relation(fields: [clubId], references: [id], onDelete: Restrict)
   season        Season                 @relation(fields: [seasonId], references: [id], onDelete: Restrict)
   actorUser     User?                  @relation("LedgerEntryActor", fields: [actorUserId], references: [id], onDelete: Restrict)
-  reversedEntry FinancialLedgerEntry?  @relation("LedgerReversal", fields: [reversedEntryId], references: [id], onDelete: Restrict)
+  reversedEntry FinancialLedgerEntry?  @relation("LedgerReversal", fields: [federationId, clubId, reversedEntryId], references: [federationId, clubId, id], onDelete: Restrict, onUpdate: Restrict)
   reversals     FinancialLedgerEntry[] @relation("LedgerReversal")
 
+  @@unique([federationId, clubId, id])
+  @@unique([federationId, idempotencyKey])
   @@unique([clubId, sequence])
   @@index([federationId, clubId, sequence])
   @@index([federationId, seasonId, clubId, sequence])
@@ -838,7 +845,7 @@ model FinancialLedgerEntry {
 }
 
 model FinanceIdempotencyRecord {
-  idempotencyKey     String   @id
+  idempotencyKey     String
   federationId       String
   operation          String
   requestPayloadHash String
@@ -847,8 +854,33 @@ model FinanceIdempotencyRecord {
 
   federation Federation @relation(fields: [federationId], references: [id], onDelete: Restrict)
 
+  @@id([federationId, idempotencyKey])
   @@index([federationId, createdAt])
   @@map("finance_idempotency_records")
+}
+
+model SeasonDivisionPayrollBilling {
+  id                    String   @id
+  federationId          String
+  seasonId              String
+  divisionCompetitionId String
+  roundNumber           Int
+  billedClubsCount      Int      @default(0)
+  skippedFrozenCount    Int      @default(0)
+  totalEntriesPosted    Int      @default(0)
+  source                String   @default("manual_admin")
+  billedByUserId        String?
+  billedAt              DateTime @db.Timestamptz(3)
+
+  federation          Federation  @relation(fields: [federationId], references: [id], onDelete: Restrict)
+  season              Season      @relation(fields: [federationId, seasonId], references: [federationId, id], onDelete: Restrict)
+  divisionCompetition Competition @relation("PayrollRoundBillingDivision", fields: [federationId, seasonId, divisionCompetitionId], references: [federationId, seasonId, id], onDelete: Restrict, map: "sdpr_tenant_season_div_fkey")
+  billedBy            User?       @relation("PayrollRoundBiller", fields: [billedByUserId], references: [id], onDelete: Restrict)
+
+  @@unique([federationId, seasonId, divisionCompetitionId, roundNumber], map: "sdpr_tenant_season_div_round_key")
+  @@index([federationId, seasonId, divisionCompetitionId], map: "sdpr_tenant_season_div_idx")
+  @@index([billedByUserId])
+  @@map("season_division_payroll_billings")
 }
 
 model DeployIdempotencyRecord {

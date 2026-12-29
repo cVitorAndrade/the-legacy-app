@@ -1,6 +1,7 @@
 import {
   calculateCupStage1TotalRounds,
   calculateLeagueTotalRounds,
+  getEffectiveCupKnockoutSlots,
   type CupFormat,
   type LeagueMatchFormat,
 } from '@repo/contracts';
@@ -15,7 +16,7 @@ import {
 import { JsonObject } from 'src/shared/domain/types/json.type';
 
 /**
- * Regra: CMP-SER-01, CMP-FMT-01, CMP-ZON-01, CMP-CAL-02 (A05-16, A07-05, T02-01)
+ * Regra: CMP-SER-01, CMP-FMT-01, CMP-ZON-01, CMP-CAL-02, FIN-PRZ-01 (A05-16, A07-05, T02-01, T02-06)
  */
 export interface CompetitionSummaryDto {
   id: string;
@@ -33,6 +34,8 @@ export interface CompetitionSummaryDto {
   format: CompetitionFormat;
   matchFormat: LeagueMatchFormat | null;
   totalRounds: number | null;
+  /** Quantidade efetiva de clubes na Stage KNOCKOUT (para hasCupSemifinals / T02-06). */
+  knockoutSlots?: number | null;
   promotionSlots: number;
   relegationSlots: number;
   promotionDestinationId: string | null;
@@ -90,6 +93,60 @@ function resolveTotalRounds(
   });
 }
 
+function resolveKnockoutSlots(
+  competition: Competition,
+  stages: readonly CompetitionStage[] | undefined,
+): number | null {
+  const knockoutStage = stages?.find((stage) => stage.type === 'KNOCKOUT');
+
+  if (competition.kind === 'league') {
+    if (competition.format !== 'points_knockout') {
+      return null;
+    }
+    return readPositiveInt(knockoutStage?.config['qualifiersCount']) ?? null;
+  }
+
+  // Copa: prioriza totalKnockoutClubs / totalSlots compilados na stage KNOCKOUT
+  const compiledKnockoutSlots =
+    readPositiveInt(knockoutStage?.config['totalKnockoutClubs']) ??
+    readPositiveInt(knockoutStage?.config['totalSlots']);
+  if (compiledKnockoutSlots !== undefined) {
+    return compiledKnockoutSlots;
+  }
+
+  if (competition.format === 'knockout') {
+    return competition.clubsCount;
+  }
+
+  const stage1 = stages?.find((stage) => stage.order === 1);
+  if (!stage1) {
+    return null;
+  }
+
+  const advancementRule = stage1.config['advancementRule'];
+  const advancementRecord =
+    typeof advancementRule === 'object' &&
+    advancementRule !== null &&
+    !Array.isArray(advancementRule)
+      ? (advancementRule as Record<string, unknown>)
+      : null;
+
+  const computed = getEffectiveCupKnockoutSlots({
+    cupFormat: competition.format as CupFormat,
+    totalSlots: competition.clubsCount,
+    groupsCount: readPositiveInt(stage1.config['groupsCount']),
+    advancePerGroup:
+      readPositiveInt(stage1.config['advancePerGroup']) ??
+      readPositiveInt(advancementRecord?.['advancePerGroup']),
+    leagueStageQualifiers:
+      readPositiveInt(stage1.config['leagueStageQualifiers']) ??
+      readPositiveInt(advancementRecord?.['qualifiersCount']),
+    byeSlots: readPositiveInt(knockoutStage?.config['byeSlotsCount']) ?? 0,
+  });
+
+  return computed > 0 ? computed : null;
+}
+
 export function toCompetitionSummaryDto(
   competition: Competition,
   stages?: readonly CompetitionStage[],
@@ -97,6 +154,7 @@ export function toCompetitionSummaryDto(
   const stage1 = stages?.find((stage) => stage.order === 1);
   const matchFormat = extractMatchFormat(stage1);
   const totalRounds = resolveTotalRounds(competition, stage1, matchFormat);
+  const knockoutSlots = resolveKnockoutSlots(competition, stages);
 
   return {
     id: competition.id,
@@ -114,6 +172,7 @@ export function toCompetitionSummaryDto(
     format: competition.format,
     matchFormat,
     totalRounds,
+    knockoutSlots,
     promotionSlots: competition.promotionSlots,
     relegationSlots: competition.relegationSlots,
     promotionDestinationId: competition.promotionDestinationId,

@@ -16,6 +16,7 @@ import {
   IdempotencyKeyConflictError,
   InvalidFinanceOperationError,
   LedgerEntryAlreadyReversedError,
+  LedgerEntryNotFoundError,
   LedgerSequenceConflictError,
 } from '../application/errors/finance.errors';
 import { BillPayrollRoundUseCase } from '../application/use-cases/bill-payroll-round/bill-payroll-round.use-case';
@@ -149,10 +150,14 @@ describe('Finance Infrastructure (Mapper, Repositories, DTOs, Controller, Module
     });
   });
 
-  it('PrismaFinancialLedgerRepository: traduz P2002 (idempotencyKey, reversedEntryId, sequence) e gerencia command idempotency com filtro federationId', async () => {
+  it('PrismaFinancialLedgerRepository: traduz P2002/P2003 (idempotencyKey, reversedEntry, sequence, division FK), escopa idempotência por federationId e consulta cobranças de folha por divisão/temporada', async () => {
     const createMany = jest.fn();
     const findFirst = jest.fn().mockResolvedValue(null);
+    const findUnique = jest.fn().mockResolvedValue(null);
     const findMany = jest.fn().mockResolvedValue([]);
+    const queryRaw = jest
+      .fn()
+      .mockResolvedValue([{ clubId: 'club-1', maxRound: 4 }]);
     const aggregate = jest.fn().mockResolvedValue({
       _sum: { signedAmount: 100n, escrowDelta: 20n },
       _max: { sequence: 3 },
@@ -167,11 +172,28 @@ describe('Finance Infrastructure (Mapper, Repositories, DTOs, Controller, Module
       createdAt: now,
     });
     const cmdCreate = jest.fn().mockResolvedValue(undefined);
+    const divBillingCreateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const divBillingGroupBy = jest
+      .fn()
+      .mockResolvedValue([
+        { divisionCompetitionId: 'div-a', _max: { roundNumber: 5 } },
+      ]);
     const repo = new PrismaFinancialLedgerRepository({
-      financialLedgerEntry: { createMany, aggregate, findFirst, findMany },
+      $queryRaw: queryRaw,
+      financialLedgerEntry: {
+        createMany,
+        aggregate,
+        findFirst,
+        findUnique,
+        findMany,
+      },
       financeIdempotencyRecord: {
         findUnique: cmdFindUnique,
         create: cmdCreate,
+      },
+      seasonDivisionPayrollBilling: {
+        createMany: divBillingCreateMany,
+        groupBy: divBillingGroupBy,
       },
     } as unknown as PrismaService);
 
@@ -233,10 +255,35 @@ describe('Finance Infrastructure (Mapper, Repositories, DTOs, Controller, Module
       LedgerSequenceConflictError,
     );
 
-    // Filtros multi-tenant explícitos (PLT-TEN-02)
+    createMany.mockRejectedValueOnce({
+      code: 'P2003',
+      meta: {
+        field_name:
+          'financial_ledger_entries_federationId_clubId_reversedEntry_fkey',
+      },
+    });
+    await expect(repo.appendEntries([entry])).rejects.toBeInstanceOf(
+      LedgerEntryNotFoundError,
+    );
+
+    // Filtros multi-tenant explícitos (PLT-TEN-01, FIN-LED-04)
     await repo.findById('fed-1', 'e-1');
     expect(findFirst).toHaveBeenCalledWith({
       where: { id: 'e-1', federationId: 'fed-1' },
+    });
+    await repo.findByIdempotencyKey('fed-1', 'dup-key');
+    expect(findUnique).toHaveBeenCalledWith({
+      where: {
+        federationId_idempotencyKey: {
+          federationId: 'fed-1',
+          idempotencyKey: 'dup-key',
+        },
+      },
+    });
+    await repo.findByIdempotencyKeys('fed-1', ['k1', 'k2']);
+    expect(findMany).toHaveBeenCalledWith({
+      where: { federationId: 'fed-1', idempotencyKey: { in: ['k1', 'k2'] } },
+      orderBy: { sequence: 'asc' },
     });
     await repo.listByClub({
       federationId: 'fed-1',
@@ -256,13 +303,21 @@ describe('Finance Infrastructure (Mapper, Repositories, DTOs, Controller, Module
       entriesCount: 3,
     });
 
-    // Command idempotency (FIN-LED-04)
-    const foundCmd = await repo.findCommandIdempotency('cmd-1');
+    // Command idempotency escopado por tenant (FIN-LED-04, A15-03)
+    const foundCmd = await repo.findCommandIdempotency('fed-1', 'cmd-1');
     expect(foundCmd?.operation).toBe('bill_payroll_round');
+    expect(cmdFindUnique).toHaveBeenCalledWith({
+      where: {
+        federationId_idempotencyKey: {
+          federationId: 'fed-1',
+          idempotencyKey: 'cmd-1',
+        },
+      },
+    });
 
     cmdCreate.mockRejectedValueOnce({
       code: 'P2002',
-      meta: { target: ['idempotencyKey'] },
+      meta: { target: ['federationId', 'idempotencyKey'] },
     });
     await expect(
       repo.recordCommandIdempotency({
@@ -274,6 +329,78 @@ describe('Finance Infrastructure (Mapper, Repositories, DTOs, Controller, Module
         createdAt: now,
       }),
     ).rejects.toBeInstanceOf(IdempotencyKeyConflictError);
+
+    // Rastreamento estritamente idempotente por (federationId, seasonId, divisionCompetitionId, roundNumber) (FIN-SAL-01, A15-04)
+    await repo.recordDivisionPayrollBilling({
+      id: 'bill-1',
+      federationId: 'fed-1',
+      seasonId: 'season-1',
+      divisionCompetitionId: 'div-a',
+      roundNumber: 5,
+      billedClubsCount: 8,
+      skippedFrozenCount: 2,
+      totalEntriesPosted: 16,
+      source: 'manual_admin',
+      billedByUserId: 'u-1',
+      billedAt: now,
+    });
+    expect(divBillingCreateMany).toHaveBeenCalledWith({
+      data: [
+        expect.objectContaining({
+          id: 'bill-1',
+          federationId: 'fed-1',
+          seasonId: 'season-1',
+          divisionCompetitionId: 'div-a',
+          roundNumber: 5,
+        }),
+      ],
+      skipDuplicates: true,
+    });
+
+    divBillingCreateMany.mockRejectedValueOnce({
+      code: 'P2003',
+      meta: { field_name: 'sdpr_tenant_season_div_fkey' },
+    });
+    await expect(
+      repo.recordDivisionPayrollBilling({
+        id: 'bill-bad',
+        federationId: 'fed-1',
+        seasonId: 'season-2',
+        divisionCompetitionId: 'div-a',
+        roundNumber: 1,
+        billedClubsCount: 1,
+        skippedFrozenCount: 0,
+        totalEntriesPosted: 1,
+        source: 'manual_admin',
+        billedByUserId: 'u-1',
+        billedAt: now,
+      }),
+    ).rejects.toMatchObject({
+      code: 'INVALID_DIVISION_SCOPE',
+    });
+
+    const lastByDiv = await repo.findLastBilledRoundByDivision(
+      'fed-1',
+      'season-1',
+    );
+    expect(lastByDiv.get('div-a')).toBe(5);
+
+    const lastByClub = await repo.findClubLastBilledRoundBySeason(
+      'fed-1',
+      'season-1',
+      ['club-1'],
+    );
+    expect(lastByClub.get('club-1')).toBe(4);
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+
+    await repo.findClubLastBilledRoundBySeason('fed-1', 'season-1');
+    expect(queryRaw).toHaveBeenCalledTimes(2);
+
+    expect(
+      (await repo.findClubLastBilledRoundBySeason('fed-1', 'season-1', []))
+        .size,
+    ).toBe(0);
+    expect(queryRaw).toHaveBeenCalledTimes(2);
   });
 
   it('PrismaFinanceFederationReadAdapter: consulta metadados, técnicos, valida papel persistido e resolve nomes de usuários', async () => {
@@ -359,6 +486,16 @@ describe('Finance Infrastructure (Mapper, Repositories, DTOs, Controller, Module
       roundNumber: 0,
     });
     expect(await validate(badPayroll)).toHaveLength(1);
+
+    const payrollAboveMax = plainToInstance(BillPayrollRoundRequestDto, {
+      roundNumber: 63,
+    });
+    expect(await validate(payrollAboveMax)).toHaveLength(1);
+
+    const payrollAtMax = plainToInstance(BillPayrollRoundRequestDto, {
+      roundNumber: 62,
+    });
+    expect(await validate(payrollAtMax)).toHaveLength(0);
 
     const badQuery = plainToInstance(GetClubFinanceLedgerQueryDto, {
       limit: 201,

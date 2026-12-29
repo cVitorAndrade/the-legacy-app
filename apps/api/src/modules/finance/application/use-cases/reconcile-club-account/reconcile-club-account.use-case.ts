@@ -77,6 +77,7 @@ export class ReconcileClubAccountUseCase {
       currencySymbol: meta.currencySymbol,
       economyModel: meta.economyModel,
       financesConfig: activeSeason?.financesConfig ?? null,
+      operationsConfig: activeSeason?.operationsConfig ?? null,
     });
 
     return this.transactionManagerService.execute(async () => {

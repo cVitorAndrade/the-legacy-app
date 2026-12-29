@@ -10,6 +10,7 @@ import { ListSeasonCompetitionsUseCase } from 'src/modules/competition/applicati
 import { ClubFinancialAccountRepository } from 'src/modules/finance/domain/repositories/club-financial-account.repository';
 import {
   ClubPayrollPlayerInput,
+  canViewerInspectAllClubs,
   canViewerSeeClubFinance,
   canViewerSeeFinanceAuditLog,
   computeClubPayrollSummary,
@@ -209,6 +210,8 @@ export class GetFederationFinancesOverviewUseCase {
         color: comp.color,
         clubsCount: comp.clubsCount,
         format: comp.format,
+        matchFormat: comp.matchFormat,
+        totalRounds: comp.totalRounds,
       }));
     const divisionById = new Map(divisions.map((div) => [div.id, div]));
     const cups = competitions
@@ -219,6 +222,8 @@ export class GetFederationFinancesOverviewUseCase {
         acronym: comp.acronym,
         category: comp.category,
         clubsCount: comp.clubsCount,
+        format: comp.format,
+        knockoutSlots: comp.knockoutSlots ?? null,
       }));
 
     const accountByClubId = new Map(
@@ -262,6 +267,7 @@ export class GetFederationFinancesOverviewUseCase {
       currencySymbol: meta.currencySymbol,
       economyModel: meta.economyModel,
       financesConfig: selectedSeasonRaw?.financesConfig ?? null,
+      operationsConfig: selectedSeasonRaw?.operationsConfig ?? null,
       clubInitialBudget: viewerClub?.initialBudget,
       targetDivision: defaultDivision,
       cups,
@@ -324,6 +330,7 @@ export class GetFederationFinancesOverviewUseCase {
           currencySymbol: meta.currencySymbol,
           economyModel: meta.economyModel,
           financesConfig: selectedSeasonRaw?.financesConfig ?? null,
+          operationsConfig: selectedSeasonRaw?.operationsConfig ?? null,
           clubInitialBudget: club.initialBudget,
           targetDivision: division,
           cups,
@@ -383,10 +390,11 @@ export class GetFederationFinancesOverviewUseCase {
       });
 
     const canWriteTreasury = isTreasuryWriterRole(request.viewerRole);
-    const canInspectAllClubs =
-      canWriteTreasury ||
-      request.viewerRole === FederationMemberRole.COMMISSIONER ||
-      federationPolicy.balanceVisibility === 'public';
+    // Regra: FIN-AUT-01 (A15-01) — COMMISSIONER não inspeciona rivais sob club_and_admins
+    const canInspectAllClubs = canViewerInspectAllClubs({
+      balanceVisibility: federationPolicy.balanceVisibility,
+      viewerRole: request.viewerRole,
+    });
 
     const defaultInspectClubId =
       request.viewerClubId &&

@@ -164,9 +164,11 @@ export class PostLedgerEntriesUseCase {
         }
       }
 
-      // 2) Verificação de idempotência (FIN-LED-04) dentro da seção crítica
-      const existingEntries =
-        await this.ledgerRepository.findByIdempotencyKeys(keys);
+      // 2) Verificação de idempotência escopada por tenant (FIN-LED-04, PLT-TEN-01) dentro da seção crítica
+      const existingEntries = await this.ledgerRepository.findByIdempotencyKeys(
+        request.federationId,
+        keys,
+      );
       if (existingEntries.length > 0) {
         if (existingEntries.length !== keys.length) {
           throw new IdempotencyKeyConflictError(

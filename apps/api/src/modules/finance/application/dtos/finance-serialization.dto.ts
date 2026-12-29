@@ -3,18 +3,22 @@ import { FinancialLedgerEntry } from 'src/modules/finance/domain/entities/financ
 import {
   BalanceVisibility,
   BudgetMode,
+  IndividualPrizeOverrideMode,
   LedgerActorRole,
   LedgerDirection,
   LedgerEntryCategory,
   LoanSalaryPayer,
+  MatchBonusOverrideMode,
   NegativeBalanceMode,
   PlayerReleaseRefundMode,
   PrizePayoutTiming,
   SalaryBillingCycle,
   SalaryCapExceedAction,
   UnassignedClubBehavior,
+  WO_FINE_LEDGER_CATEGORY,
 } from 'src/modules/finance/domain/enums/finance.enum';
 import {
+  ClubMarketValueBasis,
   ComputedClubPayrollSummary,
   FederationFinancePolicy,
   ReconciliationDiffResult,
@@ -23,6 +27,36 @@ import {
 import { bigIntToSafeMonetaryNumber } from 'src/modules/finance/domain/value-objects/money.vo';
 import { Pes6PositionCategory } from 'src/shared/domain/pes6/pes6-player.constants';
 import { JsonObject } from 'src/shared/domain/types/json.type';
+
+export interface SerializedCompetitionMatchBonusOverrideDto {
+  mode: MatchBonusOverrideMode;
+  winBonusEnabled: boolean;
+  winBonusAmount: number;
+  drawBonusEnabled: boolean;
+  drawBonusAmount: number;
+  goalScoredBonusEnabled: boolean;
+  goalScoredBonusAmount: number;
+  cleanSheetBonusEnabled: boolean;
+  cleanSheetBonusAmount: number;
+  lossPenaltyEnabled: boolean;
+  lossPenaltyAmount: number;
+}
+
+export interface SerializedCompetitionIndividualPrizeOverrideDto {
+  mode: IndividualPrizeOverrideMode;
+  topScorerPrizeEnabled: boolean;
+  topScorerPrizeAmount: number;
+  bestGoalkeeperPrizeEnabled: boolean;
+  bestGoalkeeperPrizeAmount: number;
+  fairPlayPrizeEnabled: boolean;
+  fairPlayPrizeAmount: number;
+  topAssisterPrizeEnabled: boolean;
+  topAssisterPrizeAmount: number;
+  mostMotmsPrizeEnabled: boolean;
+  mostMotmsPrizeAmount: number;
+  highestAvgRatingPrizeEnabled: boolean;
+  highestAvgRatingPrizeAmount: number;
+}
 
 export interface SerializedFederationFinancePolicyDto {
   federationId: string;
@@ -33,7 +67,11 @@ export interface SerializedFederationFinancePolicyDto {
   budgetMode: BudgetMode;
   initialClubBudget: number;
   seasonRolloverMode: 'accumulate';
+  seasonInjection: number | null;
   balanceCap: number | null;
+  divisionMovementAdjustmentEnabled: boolean;
+  promotionBonus: number;
+  relegationPenalty: number;
   reserveBalanceOnBid: boolean;
   negativeBalanceMode: NegativeBalanceMode;
   negativeBalanceLimit: number;
@@ -49,7 +87,9 @@ export interface SerializedFederationFinancePolicyDto {
     salaryPerRound: number;
   }>;
   salaryCapEnabled: boolean;
+  /** Mantido numérico (`0` quando desativado) por retrocompatibilidade aditiva até o Bloco 5C; use `resolvedSalaryCapAmount` para semântica `number | null`. */
   salaryCapAmount: number;
+  resolvedSalaryCapAmount: number | null;
   salaryCapExceedAction: SalaryCapExceedAction;
   salaryCapFineAmount: number;
   salaryCapPointsDeduction: number;
@@ -63,12 +103,32 @@ export interface SerializedFederationFinancePolicyDto {
   cleanSheetBonusAmount: number;
   lossPenaltyEnabled: boolean;
   lossPenaltyAmount: number;
+  matchBonusAppliesTo: {
+    leagues: boolean;
+    cups: boolean;
+  };
+  matchBonusOverridesByCompetition: Record<
+    string,
+    SerializedCompetitionMatchBonusOverrideDto
+  >;
+  woFineEnabled: boolean;
+  woFineAmount: number;
+  woFineLedgerCategory: typeof WO_FINE_LEDGER_CATEGORY;
   fixedRoundRevenueEnabled: boolean;
   fixedRoundRevenueAmount: number;
   marketPurchaseTaxEnabled: boolean;
+  marketPurchaseTaxPercent: number;
   marketPurchaseTaxPct: number;
   playerReleaseRefundMode: PlayerReleaseRefundMode;
+  playerReleaseRefundPercent: number;
   playerReleaseRefundPct: number;
+  ovrReferenceValueEnabled: boolean;
+  ovrReferenceValueTiers: Array<{
+    id: string;
+    minOverall: number;
+    maxOverall: number;
+    referenceValue: number;
+  }>;
   positionPrizesEnabled: boolean;
   divisionPositionPrizes: Array<{
     id: string;
@@ -81,6 +141,7 @@ export interface SerializedFederationFinancePolicyDto {
     cupId: string;
     cupName: string;
     acronym: string;
+    hasSemifinals: boolean;
     config: {
       enabled: boolean;
       championAmount: number;
@@ -94,6 +155,16 @@ export interface SerializedFederationFinancePolicyDto {
   bestGoalkeeperPrizeAmount: number;
   fairPlayPrizeEnabled: boolean;
   fairPlayPrizeAmount: number;
+  topAssisterPrizeEnabled: boolean;
+  topAssisterPrizeAmount: number;
+  mostMotmsPrizeEnabled: boolean;
+  mostMotmsPrizeAmount: number;
+  highestAvgRatingPrizeEnabled: boolean;
+  highestAvgRatingPrizeAmount: number;
+  individualPrizeOverridesByCompetition: Record<
+    string,
+    SerializedCompetitionIndividualPrizeOverrideDto
+  >;
   prizePayoutTiming: PrizePayoutTiming;
   balanceVisibility: BalanceVisibility;
   manualAdminAdjustmentEnabled: boolean;
@@ -153,11 +224,18 @@ export interface SerializedPayrollPlayerRowDto {
   seasonSalary: number;
   remainingSeasonSalary: number;
   payrollSharePercent: number;
+  /** Mantido numérico (`0` quando sem tabela/custo) por retrocompatibilidade aditiva até o Bloco 5C; use `resolvedMarketValue` para `number | null` (FIN-VAL-01). */
   marketValue: number;
+  resolvedMarketValue: number | null;
   contractOrigin: 'draft' | 'pre_allocated' | 'loan';
   isOnLoan: boolean;
+  isLoanedOut: boolean;
   loanFromClubId: string | null;
   tierLabel: string;
+  contractTierLabel: string;
+  projectedNextSeasonSalary: number;
+  projectedTierLabel: string;
+  hasRenewalSalaryChange: boolean;
 }
 
 export interface SerializedClubPayrollSummaryDto {
@@ -167,11 +245,15 @@ export interface SerializedClubPayrollSummaryDto {
   totalSeasonSalary: number;
   remainingSeasonSalary: number;
   salaryCapAmount: number;
+  resolvedSalaryCapAmount: number | null;
   salaryCapUsagePercent: number;
   salaryCapHeadroom: number;
+  resolvedSalaryCapHeadroom: number | null;
   isOverSalaryCap: boolean;
   payrollCoverageRounds: number | null;
   totalMarketValue: number;
+  resolvedTotalMarketValue: number | null;
+  marketValueBasis: ClubMarketValueBasis;
   sectorBreakdown: Array<{
     category: Pes6PositionCategory;
     label: string;
@@ -202,6 +284,62 @@ export interface SerializedReconciliationDiffDto {
 export function serializeFinancePolicy(
   policy: FederationFinancePolicy,
 ): SerializedFederationFinancePolicyDto {
+  const matchBonusOverridesByCompetition: Record<
+    string,
+    SerializedCompetitionMatchBonusOverrideDto
+  > = {};
+  for (const [compId, ov] of Object.entries(
+    policy.matchBonusOverridesByCompetition,
+  )) {
+    matchBonusOverridesByCompetition[compId] = {
+      mode: ov.mode,
+      winBonusEnabled: ov.winBonusEnabled,
+      winBonusAmount: bigIntToSafeMonetaryNumber(ov.winBonusAmount),
+      drawBonusEnabled: ov.drawBonusEnabled,
+      drawBonusAmount: bigIntToSafeMonetaryNumber(ov.drawBonusAmount),
+      goalScoredBonusEnabled: ov.goalScoredBonusEnabled,
+      goalScoredBonusAmount: bigIntToSafeMonetaryNumber(
+        ov.goalScoredBonusAmount,
+      ),
+      cleanSheetBonusEnabled: ov.cleanSheetBonusEnabled,
+      cleanSheetBonusAmount: bigIntToSafeMonetaryNumber(
+        ov.cleanSheetBonusAmount,
+      ),
+      lossPenaltyEnabled: ov.lossPenaltyEnabled,
+      lossPenaltyAmount: bigIntToSafeMonetaryNumber(ov.lossPenaltyAmount),
+    };
+  }
+
+  const individualPrizeOverridesByCompetition: Record<
+    string,
+    SerializedCompetitionIndividualPrizeOverrideDto
+  > = {};
+  for (const [compId, ov] of Object.entries(
+    policy.individualPrizeOverridesByCompetition,
+  )) {
+    individualPrizeOverridesByCompetition[compId] = {
+      mode: ov.mode,
+      topScorerPrizeEnabled: ov.topScorerPrizeEnabled,
+      topScorerPrizeAmount: bigIntToSafeMonetaryNumber(ov.topScorerPrizeAmount),
+      bestGoalkeeperPrizeEnabled: ov.bestGoalkeeperPrizeEnabled,
+      bestGoalkeeperPrizeAmount: bigIntToSafeMonetaryNumber(
+        ov.bestGoalkeeperPrizeAmount,
+      ),
+      fairPlayPrizeEnabled: ov.fairPlayPrizeEnabled,
+      fairPlayPrizeAmount: bigIntToSafeMonetaryNumber(ov.fairPlayPrizeAmount),
+      topAssisterPrizeEnabled: ov.topAssisterPrizeEnabled,
+      topAssisterPrizeAmount: bigIntToSafeMonetaryNumber(
+        ov.topAssisterPrizeAmount,
+      ),
+      mostMotmsPrizeEnabled: ov.mostMotmsPrizeEnabled,
+      mostMotmsPrizeAmount: bigIntToSafeMonetaryNumber(ov.mostMotmsPrizeAmount),
+      highestAvgRatingPrizeEnabled: ov.highestAvgRatingPrizeEnabled,
+      highestAvgRatingPrizeAmount: bigIntToSafeMonetaryNumber(
+        ov.highestAvgRatingPrizeAmount,
+      ),
+    };
+  }
+
   return {
     federationId: policy.federationId,
     economyEnabled: policy.economyEnabled,
@@ -211,10 +349,17 @@ export function serializeFinancePolicy(
     budgetMode: policy.budgetMode,
     initialClubBudget: bigIntToSafeMonetaryNumber(policy.initialClubBudget),
     seasonRolloverMode: policy.seasonRolloverMode,
+    seasonInjection:
+      policy.seasonInjection !== null
+        ? bigIntToSafeMonetaryNumber(policy.seasonInjection)
+        : null,
     balanceCap:
       policy.balanceCap !== null
         ? bigIntToSafeMonetaryNumber(policy.balanceCap)
         : null,
+    divisionMovementAdjustmentEnabled: policy.divisionMovementAdjustmentEnabled,
+    promotionBonus: bigIntToSafeMonetaryNumber(policy.promotionBonus),
+    relegationPenalty: bigIntToSafeMonetaryNumber(policy.relegationPenalty),
     reserveBalanceOnBid: policy.reserveBalanceOnBid,
     negativeBalanceMode: policy.negativeBalanceMode,
     negativeBalanceLimit: bigIntToSafeMonetaryNumber(
@@ -234,7 +379,14 @@ export function serializeFinancePolicy(
       salaryPerRound: bigIntToSafeMonetaryNumber(tier.salaryPerRound),
     })),
     salaryCapEnabled: policy.salaryCapEnabled,
-    salaryCapAmount: bigIntToSafeMonetaryNumber(policy.salaryCapAmount),
+    salaryCapAmount:
+      policy.salaryCapAmount !== null
+        ? bigIntToSafeMonetaryNumber(policy.salaryCapAmount)
+        : 0,
+    resolvedSalaryCapAmount:
+      policy.salaryCapAmount !== null
+        ? bigIntToSafeMonetaryNumber(policy.salaryCapAmount)
+        : null,
     salaryCapExceedAction: policy.salaryCapExceedAction,
     salaryCapFineAmount: bigIntToSafeMonetaryNumber(policy.salaryCapFineAmount),
     salaryCapPointsDeduction: policy.salaryCapPointsDeduction,
@@ -252,14 +404,31 @@ export function serializeFinancePolicy(
     ),
     lossPenaltyEnabled: policy.lossPenaltyEnabled,
     lossPenaltyAmount: bigIntToSafeMonetaryNumber(policy.lossPenaltyAmount),
+    matchBonusAppliesTo: {
+      leagues: policy.matchBonusAppliesTo.leagues,
+      cups: policy.matchBonusAppliesTo.cups,
+    },
+    matchBonusOverridesByCompetition,
+    woFineEnabled: policy.woFineEnabled,
+    woFineAmount: bigIntToSafeMonetaryNumber(policy.woFineAmount),
+    woFineLedgerCategory: policy.woFineLedgerCategory,
     fixedRoundRevenueEnabled: policy.fixedRoundRevenueEnabled,
     fixedRoundRevenueAmount: bigIntToSafeMonetaryNumber(
       policy.fixedRoundRevenueAmount,
     ),
     marketPurchaseTaxEnabled: policy.marketPurchaseTaxEnabled,
+    marketPurchaseTaxPercent: policy.marketPurchaseTaxPercent,
     marketPurchaseTaxPct: policy.marketPurchaseTaxPct,
     playerReleaseRefundMode: policy.playerReleaseRefundMode,
+    playerReleaseRefundPercent: policy.playerReleaseRefundPercent,
     playerReleaseRefundPct: policy.playerReleaseRefundPct,
+    ovrReferenceValueEnabled: policy.ovrReferenceValueEnabled,
+    ovrReferenceValueTiers: policy.ovrReferenceValueTiers.map((tier) => ({
+      id: tier.id,
+      minOverall: tier.minOverall,
+      maxOverall: tier.maxOverall,
+      referenceValue: bigIntToSafeMonetaryNumber(tier.referenceValue),
+    })),
     positionPrizesEnabled: policy.positionPrizesEnabled,
     divisionPositionPrizes: policy.divisionPositionPrizes.map((tier) => ({
       id: tier.id,
@@ -272,6 +441,7 @@ export function serializeFinancePolicy(
       cupId: cup.cupId,
       cupName: cup.cupName,
       acronym: cup.acronym,
+      hasSemifinals: cup.hasSemifinals,
       config: {
         enabled: cup.config.enabled,
         championAmount: bigIntToSafeMonetaryNumber(cup.config.championAmount),
@@ -295,6 +465,19 @@ export function serializeFinancePolicy(
     ),
     fairPlayPrizeEnabled: policy.fairPlayPrizeEnabled,
     fairPlayPrizeAmount: bigIntToSafeMonetaryNumber(policy.fairPlayPrizeAmount),
+    topAssisterPrizeEnabled: policy.topAssisterPrizeEnabled,
+    topAssisterPrizeAmount: bigIntToSafeMonetaryNumber(
+      policy.topAssisterPrizeAmount,
+    ),
+    mostMotmsPrizeEnabled: policy.mostMotmsPrizeEnabled,
+    mostMotmsPrizeAmount: bigIntToSafeMonetaryNumber(
+      policy.mostMotmsPrizeAmount,
+    ),
+    highestAvgRatingPrizeEnabled: policy.highestAvgRatingPrizeEnabled,
+    highestAvgRatingPrizeAmount: bigIntToSafeMonetaryNumber(
+      policy.highestAvgRatingPrizeAmount,
+    ),
+    individualPrizeOverridesByCompetition,
     prizePayoutTiming: policy.prizePayoutTiming,
     balanceVisibility: policy.balanceVisibility,
     manualAdminAdjustmentEnabled: policy.manualAdminAdjustmentEnabled,
@@ -382,11 +565,25 @@ export function serializePayrollSummary(
       row.remainingSeasonSalary,
     ),
     payrollSharePercent: row.payrollSharePercent,
-    marketValue: bigIntToSafeMonetaryNumber(row.marketValue),
+    marketValue:
+      row.marketValue !== null
+        ? bigIntToSafeMonetaryNumber(row.marketValue)
+        : 0,
+    resolvedMarketValue:
+      row.marketValue !== null
+        ? bigIntToSafeMonetaryNumber(row.marketValue)
+        : null,
     contractOrigin: row.contractOrigin,
     isOnLoan: row.isOnLoan,
+    isLoanedOut: row.isLoanedOut,
     loanFromClubId: row.loanFromClubId,
     tierLabel: row.tierLabel,
+    contractTierLabel: row.contractTierLabel,
+    projectedNextSeasonSalary: bigIntToSafeMonetaryNumber(
+      row.projectedNextSeasonSalary,
+    ),
+    projectedTierLabel: row.projectedTierLabel,
+    hasRenewalSalaryChange: row.hasRenewalSalaryChange,
   });
 
   const players = summary.players.map(mapRow);
@@ -398,12 +595,34 @@ export function serializePayrollSummary(
     remainingSeasonSalary: bigIntToSafeMonetaryNumber(
       summary.remainingSeasonSalary,
     ),
-    salaryCapAmount: bigIntToSafeMonetaryNumber(summary.salaryCapAmount),
+    salaryCapAmount:
+      summary.salaryCapAmount !== null
+        ? bigIntToSafeMonetaryNumber(summary.salaryCapAmount)
+        : 0,
+    resolvedSalaryCapAmount:
+      summary.salaryCapAmount !== null
+        ? bigIntToSafeMonetaryNumber(summary.salaryCapAmount)
+        : null,
     salaryCapUsagePercent: summary.salaryCapUsagePercent,
-    salaryCapHeadroom: bigIntToSafeMonetaryNumber(summary.salaryCapHeadroom),
+    salaryCapHeadroom:
+      summary.salaryCapHeadroom !== null
+        ? bigIntToSafeMonetaryNumber(summary.salaryCapHeadroom)
+        : 0,
+    resolvedSalaryCapHeadroom:
+      summary.salaryCapHeadroom !== null
+        ? bigIntToSafeMonetaryNumber(summary.salaryCapHeadroom)
+        : null,
     isOverSalaryCap: summary.isOverSalaryCap,
     payrollCoverageRounds: summary.payrollCoverageRounds,
-    totalMarketValue: bigIntToSafeMonetaryNumber(summary.totalMarketValue),
+    totalMarketValue:
+      summary.totalMarketValue !== null
+        ? bigIntToSafeMonetaryNumber(summary.totalMarketValue)
+        : 0,
+    resolvedTotalMarketValue:
+      summary.totalMarketValue !== null
+        ? bigIntToSafeMonetaryNumber(summary.totalMarketValue)
+        : null,
+    marketValueBasis: summary.marketValueBasis,
     sectorBreakdown: summary.sectorBreakdown.map((sector) => ({
       category: sector.category,
       label: sector.label,
