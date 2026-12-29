@@ -7,9 +7,10 @@ import {
   isTreasuryWriterRole,
   parseFederationFinancePolicy,
 } from 'src/modules/finance/domain/services/finance-policy.service';
-import { FindActiveSeasonByFederationUseCase } from 'src/modules/season/application/use-cases/find-active-season-by-federation/find-active-season-by-federation.use-case';
+import { ListFederationSeasonsUseCase } from 'src/modules/season/application/use-cases/list-federation-seasons/list-federation-seasons.use-case';
 import { TransactionManagerService } from 'src/shared/application/database/protocols/transaction-manager.protocol';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
+import { selectActiveOrDraftSeason } from 'src/shared/domain/federation/federation-visibility.policy';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
 import {
   ClubFinancialAccountDto,
@@ -48,7 +49,7 @@ export interface ReconcileClubAccountResponse {
 export class ReconcileClubAccountUseCase {
   constructor(
     private readonly financeFederationReadPort: FinanceFederationReadPort,
-    private readonly findActiveSeasonByFederationUseCase: FindActiveSeasonByFederationUseCase,
+    private readonly listFederationSeasonsUseCase: ListFederationSeasonsUseCase,
     private readonly accountRepository: ClubFinancialAccountRepository,
     private readonly ledgerRepository: FinancialLedgerRepository,
     private readonly recordAuditLogUseCase: RecordAuditLogUseCase,
@@ -64,13 +65,14 @@ export class ReconcileClubAccountUseCase {
       throw new TreasuryRoleForbiddenError();
     }
 
-    const [meta, activeSeason] = await Promise.all([
+    const [meta, seasons] = await Promise.all([
       this.financeFederationReadPort.findFederationMeta(request.federationId),
-      this.findActiveSeasonByFederationUseCase.execute(request.federationId),
+      this.listFederationSeasonsUseCase.execute(request.federationId),
     ]);
     if (!meta) {
       throw new FinanceFederationNotFoundError();
     }
+    const activeSeason = selectActiveOrDraftSeason(seasons);
 
     const policy = parseFederationFinancePolicy({
       federationId: request.federationId,

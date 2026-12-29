@@ -28,6 +28,15 @@ export interface ClubSquadPayrollPlayerRecord {
   isOnLoan: boolean;
   loanFromClubId: string | null;
   isPreAllocated: boolean;
+  /**
+   * Regra: FIN-SAL-01 (A15-04) — indica que este registro foi projetado para o clube de origem
+   * do empréstimo (`loanFromClubId`), permitindo cobrar o salário na origem quando `loanSalaryPayer = 'origin_club'`.
+   */
+  isLoanedOutByClub?: boolean;
+}
+
+export interface ListSeasonPayrollPlayersOptions {
+  includeLoanedOutByOriginClub?: boolean;
 }
 
 export abstract class ClubPlayerRepository {
@@ -42,5 +51,6 @@ export abstract class ClubPlayerRepository {
     federationId: string,
     seasonId: string,
     clubIds?: string[],
+    options?: ListSeasonPayrollPlayersOptions,
   ): Promise<ClubSquadPayrollPlayerRecord[]>;
 }

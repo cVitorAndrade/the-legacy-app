@@ -1,3 +1,4 @@
+import { MAX_SAFE_MONETARY_BIGINT } from '@repo/contracts';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
 import { ClubFinancialAccount } from './club-financial-account.entity';
 import { FinancialLedgerEntry } from './financial-ledger-entry.entity';
@@ -19,6 +20,7 @@ describe('Finance Domain Entities (FIN-LED-02, FIN-LED-03, FIN-LED-05, FIN-LED-0
       expect(opened.escrowReserved).toBe(0n);
       expect(opened.lastSequence).toBe(0);
       expect(opened.version).toBe(1);
+      expect(opened.persistedVersion).toBe(1);
 
       const credited = opened.applyDelta({
         signedAmount: 100_000_000n,
@@ -30,8 +32,9 @@ describe('Finance Domain Entities (FIN-LED-02, FIN-LED-03, FIN-LED-05, FIN-LED-0
       expect(credited.availableBalance).toBe(100_000_000n);
       expect(credited.accountingBalance).toBe(100_000_000n);
       expect(credited.version).toBe(2);
+      expect(credited.persistedVersion).toBe(1);
 
-      // Escrow hold reduz disponível, aumenta escrow e preserva saldo contábil
+      // Escrow hold reduz disponível, aumenta escrow e preserva saldo contábil (e persistedVersion até markPersisted)
       const held = credited.applyDelta({
         signedAmount: -15_000_000n,
         escrowDelta: 15_000_000n,
@@ -41,8 +44,14 @@ describe('Finance Domain Entities (FIN-LED-02, FIN-LED-03, FIN-LED-05, FIN-LED-0
       expect(held.availableBalance).toBe(85_000_000n);
       expect(held.escrowReserved).toBe(15_000_000n);
       expect(held.accountingBalance).toBe(100_000_000n);
+      expect(held.version).toBe(3);
+      expect(held.persistedVersion).toBe(1);
 
-      const reconciled = held.reconcile({
+      const persisted = held.markPersisted();
+      expect(persisted.version).toBe(3);
+      expect(persisted.persistedVersion).toBe(3);
+
+      const reconciled = persisted.reconcile({
         availableBalance: 90_000_000n,
         escrowReserved: 5_000_000n,
         lastSequence: 3,
@@ -51,6 +60,7 @@ describe('Finance Domain Entities (FIN-LED-02, FIN-LED-03, FIN-LED-05, FIN-LED-0
       expect(reconciled.accountingBalance).toBe(95_000_000n);
       expect(reconciled.lastSequence).toBe(3);
       expect(reconciled.version).toBe(4);
+      expect(reconciled.persistedVersion).toBe(3);
     });
 
     it('FIN-LED-05 & FIN-LED-07 & FIN-ESC-01: rejeita invariantes violados na construção e em deltas', () => {
@@ -98,6 +108,49 @@ describe('Finance Domain Entities (FIN-LED-02, FIN-LED-03, FIN-LED-05, FIN-LED-0
         clubId: 'club-1',
         createdAt: now,
       });
+
+      // FIN-LED-03 (A15-06): bloqueia saldos acima de Number.MAX_SAFE_INTEGER na entidade antes de gravar
+      expect(
+        () =>
+          new ClubFinancialAccount(
+            {
+              federationId: 'fed-1',
+              clubId: 'club-1',
+              accountingBalance: MAX_SAFE_MONETARY_BIGINT + 1n,
+              availableBalance: MAX_SAFE_MONETARY_BIGINT + 1n,
+              escrowReserved: 0n,
+              lastSequence: 1,
+              currentRoundNumber: 0,
+              version: 1,
+              createdAt: now,
+              updatedAt: now,
+            },
+            'acc-overflow',
+          ),
+      ).toThrow(DomainError);
+
+      expect(() =>
+        new ClubFinancialAccount(
+          {
+            federationId: 'fed-1',
+            clubId: 'club-1',
+            accountingBalance: MAX_SAFE_MONETARY_BIGINT - 5n,
+            availableBalance: MAX_SAFE_MONETARY_BIGINT - 5n,
+            escrowReserved: 0n,
+            lastSequence: 1,
+            currentRoundNumber: 0,
+            version: 1,
+            createdAt: now,
+            updatedAt: now,
+          },
+          'acc-near-max',
+        ).applyDelta({
+          signedAmount: 10n,
+          escrowDelta: 0n,
+          nextSequence: 2,
+          updatedAt: now,
+        }),
+      ).toThrow(DomainError);
 
       // Sequência pulada
       expect(() =>

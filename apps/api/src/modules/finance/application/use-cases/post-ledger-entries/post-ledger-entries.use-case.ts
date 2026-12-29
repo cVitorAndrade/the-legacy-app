@@ -1,3 +1,7 @@
+import {
+  MAX_SAFE_MONETARY_BIGINT,
+  MIN_SAFE_MONETARY_BIGINT,
+} from '@repo/contracts';
 import { Injectable } from '@nestjs/common';
 import { RecordAuditLogUseCase } from 'src/modules/audit/application/use-cases/record-audit-log/record-audit-log.use-case';
 import { ClubFinancialAccount } from 'src/modules/finance/domain/entities/club-financial-account.entity';
@@ -6,6 +10,7 @@ import {
   LedgerActorRole,
   LedgerDirection,
   LedgerEntryCategory,
+  MAX_LEDGER_ENTRY_AMOUNT,
 } from 'src/modules/finance/domain/enums/finance.enum';
 import { ClubFinancialAccountRepository } from 'src/modules/finance/domain/repositories/club-financial-account.repository';
 import { FinancialLedgerRepository } from 'src/modules/finance/domain/repositories/financial-ledger.repository';
@@ -21,6 +26,7 @@ import {
   InsufficientAvailableBalanceError,
   InsufficientEscrowReservedError,
   InvalidFinanceOperationError,
+  MonetaryRangeOverflowError,
   NegativeBalanceLimitExceededError,
 } from '../../errors/finance.errors';
 
@@ -146,7 +152,7 @@ export class PostLedgerEntriesUseCase {
 
     const uniqueSortedClubIds = Array.from(
       new Set(request.lines.map((line) => line.clubId)),
-    ).sort((a, b) => a.localeCompare(b));
+    ).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 
     return this.transactionManagerService.execute(async () => {
       // 1) Lock pessimista em ordem lexicográfica determinística de clubId (anti-deadlock)
@@ -221,6 +227,14 @@ export class PostLedgerEntriesUseCase {
             'O valor do lançamento deve ser um inteiro positivo maior que zero.',
           );
         }
+        // Regra: FIN-LED-03 (A15-06) — teto seguro de 1 trilhão por lançamento
+        if (line.amount > MAX_LEDGER_ENTRY_AMOUNT) {
+          throw new InvalidFinanceOperationError(
+            'INVALID_AMOUNT',
+            `O valor do lançamento excede o teto máximo permitido de ${MAX_LEDGER_ENTRY_AMOUNT.toString()}.`,
+            { maxAmount: MAX_LEDGER_ENTRY_AMOUNT.toString() },
+          );
+        }
 
         const currentAccount = accountsByClubId.get(line.clubId)!;
         const nextSequence = currentAccount.lastSequence + 1;
@@ -251,12 +265,28 @@ export class PostLedgerEntriesUseCase {
         const nextAvailable =
           currentAccount.availableBalance + entry.signedAmount;
         const nextEscrow = currentAccount.escrowReserved + entry.escrowDelta;
+        const nextAccounting = nextAvailable + nextEscrow;
 
         if (nextEscrow < 0n) {
           throw new InsufficientEscrowReservedError({
             clubId: line.clubId,
             escrowReserved: currentAccount.escrowReserved.toString(),
             requestedDelta: entry.escrowDelta.toString(),
+          });
+        }
+
+        // Regra: FIN-LED-03 (A15-06) — impede que o saldo cumulativo exceda Number.MAX_SAFE_INTEGER antes de gravar
+        if (
+          nextAvailable < MIN_SAFE_MONETARY_BIGINT ||
+          nextAvailable > MAX_SAFE_MONETARY_BIGINT ||
+          nextAccounting < MIN_SAFE_MONETARY_BIGINT ||
+          nextAccounting > MAX_SAFE_MONETARY_BIGINT ||
+          nextEscrow > MAX_SAFE_MONETARY_BIGINT
+        ) {
+          throw new MonetaryRangeOverflowError(undefined, {
+            clubId: line.clubId,
+            nextAvailableBalance: nextAvailable.toString(),
+            nextAccountingBalance: nextAccounting.toString(),
           });
         }
 

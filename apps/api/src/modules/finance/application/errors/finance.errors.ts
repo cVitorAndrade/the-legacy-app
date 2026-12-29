@@ -189,6 +189,56 @@ export class LedgerSequenceConflictError extends ApplicationError {
   }
 }
 
+/**
+ * Regra: consistencia-e-concorrencia.md / A15-12 — proteção contra Lost Update em club_financial_accounts.
+ */
+export class AccountVersionConflictError extends ApplicationError {
+  constructor(clubId?: string) {
+    super(
+      'A conta financeira foi alterada concorrentemente. Recarregue e tente novamente.',
+      {
+        code: 'ACCOUNT_VERSION_CONFLICT',
+        kind: 'CONFLICT',
+        details: clubId ? { clubId } : undefined,
+      },
+    );
+  }
+}
+
+/**
+ * Regra: FIN-LED-03 / A15-06 — impede gravação que ultrapasse o intervalo seguro de inteiros JSON.
+ */
+export class MonetaryRangeOverflowError extends ApplicationError {
+  constructor(message?: string, details?: Record<string, unknown>) {
+    super(
+      message ??
+        'Operação bloqueada: o valor ou saldo resultante ultrapassa o limite monetário seguro permitido.',
+      {
+        code: 'MONETARY_RANGE_OVERFLOW',
+        kind: 'DOMAIN_RULE',
+        details,
+      },
+    );
+  }
+}
+
+/**
+ * Regra: FIN-SAL-01 / FIN-LED-02 (A15-02, A15-04) — bloqueia escritas em temporadas fora do estado permitido.
+ */
+export class FinanceSeasonNotActiveError extends ApplicationError {
+  constructor(message?: string, details?: Record<string, unknown>) {
+    super(
+      message ??
+        'Esta operação financeira exige que a temporada esteja em andamento (status active).',
+      {
+        code: 'FINANCE_SEASON_NOT_ACTIVE',
+        kind: 'DOMAIN_RULE',
+        details,
+      },
+    );
+  }
+}
+
 export class PayrollAlreadyBilledError extends ApplicationError {
   constructor(message?: string, details?: Record<string, unknown>) {
     super(
@@ -220,6 +270,7 @@ export class InvalidFinanceOperationError extends ApplicationError {
       | 'INVALID_AMOUNT'
       | 'INVALID_REASON'
       | 'INVALID_CATEGORY'
+      | 'INVALID_DIRECTION'
       | 'INVALID_ROUND_NUMBER'
       | 'INVALID_TRANSFER_CLUBS'
       | 'INVALID_IDEMPOTENCY_KEY'

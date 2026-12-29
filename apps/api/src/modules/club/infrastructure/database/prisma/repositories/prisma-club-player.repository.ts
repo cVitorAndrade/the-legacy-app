@@ -5,6 +5,7 @@ import {
   ClubRosterHighlight,
   ClubRosterStats,
   ClubSquadPayrollPlayerRecord,
+  ListSeasonPayrollPlayersOptions,
 } from 'src/modules/club/domain/repositories/club-player.repository';
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
 import { PrismaClubPlayerMapper } from '../mappers/prisma-club-player.mapper';
@@ -111,16 +112,32 @@ export class PrismaClubPlayerRepository implements ClubPlayerRepository {
     federationId: string,
     seasonId: string,
     clubIds?: string[],
+    options?: ListSeasonPayrollPlayersOptions,
   ): Promise<ClubSquadPayrollPlayerRecord[]> {
     if (clubIds && clubIds.length === 0) {
       return [];
     }
 
+    const includeLoanedOutByOriginClub =
+      options?.includeLoanedOutByOriginClub === true;
+    const clubIdFilterSet = clubIds ? new Set(clubIds) : null;
+
+    // Regra: FIN-SAL-01 (A15-04) — quando `includeLoanedOutByOriginClub` está ativo, inclui atletas
+    // cedidos por empréstimo (`isOnLoan = true`, `loanFromClubId IN clubIds`) na folha do clube de origem.
     const rows = await this.prismaService.clubPlayer.findMany({
       where: {
         federationId,
         seasonId,
-        ...(clubIds ? { clubId: { in: clubIds } } : {}),
+        ...(clubIds
+          ? includeLoanedOutByOriginClub
+            ? {
+                OR: [
+                  { clubId: { in: clubIds } },
+                  { isOnLoan: true, loanFromClubId: { in: clubIds } },
+                ],
+              }
+            : { clubId: { in: clubIds } }
+          : {}),
       },
       include: {
         player: {
@@ -140,19 +157,51 @@ export class PrismaClubPlayerRepository implements ClubPlayerRepository {
       ],
     });
 
-    return rows.map((row) => ({
-      clubId: row.clubId,
-      playerId: row.player.id,
-      shirtNumber: row.shirtNumber,
-      name: row.player.name,
-      registeredPosition: row.player.registeredPosition,
-      overall: row.player.overall,
-      age: row.player.age,
-      salary: row.salary,
-      acquiredPrice: row.acquiredPrice,
-      isOnLoan: row.isOnLoan,
-      loanFromClubId: row.loanFromClubId,
-      isPreAllocated: row.isPreAllocated,
-    }));
+    const results: ClubSquadPayrollPlayerRecord[] = [];
+    for (const row of rows) {
+      if (!clubIdFilterSet || clubIdFilterSet.has(row.clubId)) {
+        results.push({
+          clubId: row.clubId,
+          playerId: row.player.id,
+          shirtNumber: row.shirtNumber,
+          name: row.player.name,
+          registeredPosition: row.player.registeredPosition,
+          overall: row.player.overall,
+          age: row.player.age,
+          salary: row.salary,
+          acquiredPrice: row.acquiredPrice,
+          isOnLoan: row.isOnLoan,
+          loanFromClubId: row.loanFromClubId,
+          isPreAllocated: row.isPreAllocated,
+          isLoanedOutByClub: false,
+        });
+      }
+
+      if (
+        includeLoanedOutByOriginClub &&
+        row.isOnLoan &&
+        row.loanFromClubId &&
+        row.loanFromClubId !== row.clubId &&
+        (!clubIdFilterSet || clubIdFilterSet.has(row.loanFromClubId))
+      ) {
+        results.push({
+          clubId: row.loanFromClubId,
+          playerId: row.player.id,
+          shirtNumber: row.shirtNumber,
+          name: row.player.name,
+          registeredPosition: row.player.registeredPosition,
+          overall: row.player.overall,
+          age: row.player.age,
+          salary: row.salary,
+          acquiredPrice: row.acquiredPrice,
+          isOnLoan: true,
+          loanFromClubId: row.loanFromClubId,
+          isPreAllocated: row.isPreAllocated,
+          isLoanedOutByClub: true,
+        });
+      }
+    }
+
+    return results;
   }
 }

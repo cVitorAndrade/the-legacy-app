@@ -734,6 +734,8 @@ function buildExplicitFinancesPayload(params: {
   ].filter(Boolean).length;
 
   return {
+    // Regra: A15-17 — booleano explícito em financesConfig (elimina dependência de heurística textual pt-BR)
+    economyEnabled: true,
     budgetMode: finances.budgetMode,
     singleBudget:
       finances.budgetMode === 'single_value'

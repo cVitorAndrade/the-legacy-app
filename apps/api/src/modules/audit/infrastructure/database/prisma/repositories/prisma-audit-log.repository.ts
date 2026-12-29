@@ -24,9 +24,30 @@ export class PrismaAuditLogRepository implements AuditLogRepository {
     const where: Prisma.AuditLogWhereInput = {
       federationId: params.federationId,
     };
+    const andClauses: Prisma.AuditLogWhereInput[] = [];
 
-    if (params.actions && params.actions.length > 0) {
-      where.action = { in: [...params.actions] };
+    const hasActions = Boolean(params.actions && params.actions.length > 0);
+    const hasActionPrefixes = Boolean(
+      params.actionPrefixes && params.actionPrefixes.length > 0,
+    );
+
+    if (hasActions && hasActionPrefixes) {
+      andClauses.push({
+        OR: [
+          { action: { in: [...params.actions!] } },
+          ...params.actionPrefixes!.map((prefix) => ({
+            action: { startsWith: prefix },
+          })),
+        ],
+      });
+    } else if (hasActions) {
+      where.action = { in: [...params.actions!] };
+    } else if (hasActionPrefixes) {
+      andClauses.push({
+        OR: params.actionPrefixes!.map((prefix) => ({
+          action: { startsWith: prefix },
+        })),
+      });
     }
 
     const normalizedEntityType = params.entityType?.trim();
@@ -34,14 +55,74 @@ export class PrismaAuditLogRepository implements AuditLogRepository {
       where.entityType = normalizedEntityType;
     }
 
+    // Regra: PLT-AUD-01 / PLT-TEN-02 (A15-08) — filtra por clube (e eventos globais permitidos) direto no SQL antes do LIMIT
+    if (params.clubScope) {
+      const clubOr: Prisma.AuditLogWhereInput[] = [
+        {
+          entityType: 'club_financial_account',
+          entityId: params.clubScope.clubId,
+        },
+        {
+          metadata: {
+            path: ['clubId'],
+            equals: params.clubScope.clubId,
+          },
+        },
+        {
+          metadata: {
+            path: ['fromClubId'],
+            equals: params.clubScope.clubId,
+          },
+        },
+        {
+          metadata: {
+            path: ['toClubId'],
+            equals: params.clubScope.clubId,
+          },
+        },
+      ];
+
+      if (
+        params.clubScope.includeActions &&
+        params.clubScope.includeActions.length > 0
+      ) {
+        clubOr.push({
+          action: { in: [...params.clubScope.includeActions] },
+        });
+      }
+
+      if (
+        params.clubScope.includeActionEntityPairs &&
+        params.clubScope.includeActionEntityPairs.length > 0
+      ) {
+        for (const pair of params.clubScope.includeActionEntityPairs) {
+          clubOr.push({
+            action: pair.action,
+            entityType: pair.entityType,
+          });
+        }
+      }
+
+      andClauses.push({ OR: clubOr });
+    }
+
     if (params.cursor) {
-      where.OR = [
+      const cursorOr: Prisma.AuditLogWhereInput[] = [
         { createdAt: { lt: params.cursor.createdAt } },
         {
           createdAt: params.cursor.createdAt,
           id: { lt: params.cursor.id },
         },
       ];
+      if (andClauses.length > 0) {
+        andClauses.push({ OR: cursorOr });
+      } else {
+        where.OR = cursorOr;
+      }
+    }
+
+    if (andClauses.length > 0) {
+      where.AND = andClauses;
     }
 
     const rows = await this.prismaService.auditLog.findMany({

@@ -24,6 +24,8 @@ import {
   LOAN_SALARY_PAYERS,
   MANUALLY_REVERSIBLE_LEDGER_CATEGORIES,
   MATCH_BONUS_OVERRIDE_MODES,
+  MAX_MONETARY_ENTRY_AMOUNT,
+  MAX_MONETARY_ENTRY_AMOUNT_NUMBER,
   NEGATIVE_BALANCE_MODES,
   PAYROLL_BILLING_SOURCES,
   PLAYER_RELEASE_REFUND_MODES,
@@ -58,6 +60,8 @@ export {
   LOAN_SALARY_PAYERS,
   MANUALLY_REVERSIBLE_LEDGER_CATEGORIES,
   MATCH_BONUS_OVERRIDE_MODES,
+  MAX_MONETARY_ENTRY_AMOUNT,
+  MAX_MONETARY_ENTRY_AMOUNT_NUMBER,
   NEGATIVE_BALANCE_MODES,
   PAYROLL_BILLING_SOURCES,
   PLAYER_RELEASE_REFUND_MODES,
@@ -94,6 +98,50 @@ export const ALLOWED_ADMIN_ADJUSTMENT_CATEGORIES = [
 ] as const;
 export type AllowedAdminAdjustmentCategory =
   (typeof ALLOWED_ADMIN_ADJUSTMENT_CATEGORIES)[number];
+
+// Regra: FIN-LED-03 / A15-06 — direções estritamente coerentes por categoria em lançamentos manuais
+export const ALLOWED_DIRECTIONS_BY_ADMIN_ADJUSTMENT_CATEGORY: Readonly<
+  Record<AllowedAdminAdjustmentCategory, readonly LedgerDirection[]>
+> = {
+  admin_adjustment: ['credit', 'debit'],
+  fine: ['debit'],
+  match_bonus: ['credit'],
+  season_prize: ['credit'],
+  cup_prize: ['credit'],
+};
+
+export function isAllowedAdminAdjustmentDirection(
+  category: AllowedAdminAdjustmentCategory,
+  direction: LedgerDirection,
+): boolean {
+  return ALLOWED_DIRECTIONS_BY_ADMIN_ADJUSTMENT_CATEGORY[category].includes(
+    direction,
+  );
+}
+
+export const LEDGER_CATEGORY_GROUP_LABELS: Readonly<
+  Record<LedgerCategoryGroup, string>
+> = {
+  opening: 'Orçamento Inicial',
+  transfers_auctions: 'Mercado & Leilões',
+  salaries: 'Folha Salarial',
+  matches: 'Bônus de Partidas',
+  prizes_revenue: 'Cotas & Premiações',
+  taxes_fines: 'Taxas & Multas',
+  escrow: 'Reservas de Escrow',
+  adjustments_reversals: 'Ajustes & Estornos',
+};
+
+export function getCategoriesForLedgerGroup(
+  group: LedgerCategoryGroup,
+): LedgerEntryCategory[] {
+  return LEDGER_ENTRY_CATEGORIES.filter(
+    (category) => LEDGER_CATEGORY_GROUP_BY_CATEGORY[category] === group,
+  );
+}
+
+export const MAX_LEDGER_ENTRY_AMOUNT = MAX_MONETARY_ENTRY_AMOUNT;
+export const MAX_LEDGER_ENTRY_AMOUNT_NUMBER = MAX_MONETARY_ENTRY_AMOUNT_NUMBER;
 
 export const NON_REVERSIBLE_CATEGORIES: ReadonlySet<LedgerEntryCategory> =
   new Set<LedgerEntryCategory>(['opening_balance', 'reversal']);

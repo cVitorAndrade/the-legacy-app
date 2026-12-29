@@ -6,10 +6,18 @@ import {
 } from 'src/modules/finance/application/ports/finance-federation-read.port';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
+import {
+  CLUB_ASSIGNMENT_MODES,
+  SharedClubAssignmentMode,
+} from 'src/shared/domain/federation/federation-visibility.policy';
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
 
 const VALID_MEMBER_ROLES: ReadonlySet<string> = new Set(
   Object.values(FederationMemberRole),
+);
+
+const VALID_ASSIGNMENT_MODES: ReadonlySet<string> = new Set(
+  CLUB_ASSIGNMENT_MODES,
 );
 
 function parseMemberRole(rawRole: string): FederationMemberRole {
@@ -20,6 +28,26 @@ function parseMemberRole(rawRole: string): FederationMemberRole {
     `Papel de membro persistido inválido em federation_members: "${rawRole}".`,
     { code: 'CORRUPTED_MEMBER_ROLE', kind: 'DOMAIN_RULE' },
   );
+}
+
+function parseClubAssignmentMode(rawMode: unknown): SharedClubAssignmentMode {
+  if (typeof rawMode === 'string' && VALID_ASSIGNMENT_MODES.has(rawMode)) {
+    return rawMode as SharedClubAssignmentMode;
+  }
+  return 'self_pick';
+}
+
+function parseHidePreDrawnRoster(rawPolicy: unknown): boolean {
+  if (
+    typeof rawPolicy === 'object' &&
+    rawPolicy !== null &&
+    !Array.isArray(rawPolicy)
+  ) {
+    return (
+      (rawPolicy as Record<string, unknown>)['hidePreDrawnRoster'] === true
+    );
+  }
+  return false;
 }
 
 @Injectable()
@@ -55,6 +83,12 @@ export class PrismaFinanceFederationReadAdapter
       economyModel: raw.economyModel,
       patchUsed: raw.patchUsed,
       organizerName: raw.owner.name,
+      timezone:
+        typeof raw.timezone === 'string' && raw.timezone.trim().length > 0
+          ? raw.timezone.trim()
+          : 'America/Sao_Paulo',
+      clubAssignmentMode: parseClubAssignmentMode(raw.clubAssignmentMode),
+      hidePreDrawnRoster: parseHidePreDrawnRoster(raw.clubAssignmentPolicy),
     };
   }
 

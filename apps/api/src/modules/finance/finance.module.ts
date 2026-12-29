@@ -10,6 +10,7 @@ import {
   ReleaseEscrowUseCase,
   TransferFundsUseCase,
 } from './application/use-cases/escrow-and-transfer/escrow-and-transfer.use-case';
+import { ExportClubFinanceLedgerCsvUseCase } from './application/use-cases/export-club-finance-ledger-csv/export-club-finance-ledger-csv.use-case';
 import { GetClubFinanceLedgerUseCase } from './application/use-cases/get-club-finance-ledger/get-club-finance-ledger.use-case';
 import { GetFederationFinancesOverviewUseCase } from './application/use-cases/get-federation-finances-overview/get-federation-finances-overview.use-case';
 import { InitializeClubFinancialAccountsUseCase } from './application/use-cases/initialize-club-financial-accounts/initialize-club-financial-accounts.use-case';
@@ -53,6 +54,7 @@ import { FederationFinancesController } from './infrastructure/http/controllers/
     ReconcileClubAccountUseCase,
     GetFederationFinancesOverviewUseCase,
     GetClubFinanceLedgerUseCase,
+    ExportClubFinanceLedgerCsvUseCase,
   ],
   exports: [
     InitializeClubFinancialAccountsUseCase,

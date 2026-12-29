@@ -1,10 +1,15 @@
+import {
+  MAX_SAFE_MONETARY_BIGINT,
+  MIN_SAFE_MONETARY_BIGINT,
+} from '@repo/contracts';
 import { Injectable } from '@nestjs/common';
 import { RecordAuditLogUseCase } from 'src/modules/audit/application/use-cases/record-audit-log/record-audit-log.use-case';
+import { FindClubsByIdsUseCase } from 'src/modules/club/application/use-cases/club-queries/club-queries.use-case';
 import { FinancialLedgerEntry } from 'src/modules/finance/domain/entities/financial-ledger-entry.entity';
 import {
   MAX_LEDGER_DESCRIPTION_LENGTH,
   MIN_LEDGER_DESCRIPTION_LENGTH,
-  NON_REVERSIBLE_CATEGORIES,
+  isManuallyReversibleCategory,
 } from 'src/modules/finance/domain/enums/finance.enum';
 import { ClubFinancialAccountRepository } from 'src/modules/finance/domain/repositories/club-financial-account.repository';
 import { FinancialLedgerRepository } from 'src/modules/finance/domain/repositories/financial-ledger.repository';
@@ -13,10 +18,10 @@ import {
   isTreasuryWriterRole,
   parseFederationFinancePolicy,
 } from 'src/modules/finance/domain/services/finance-policy.service';
-import { EnqueueOutboxEventUseCase } from 'src/modules/outbox/application/use-cases/enqueue-outbox-event/enqueue-outbox-event.use-case';
-import { FindActiveSeasonByFederationUseCase } from 'src/modules/season/application/use-cases/find-active-season-by-federation/find-active-season-by-federation.use-case';
+import { ListFederationSeasonsUseCase } from 'src/modules/season/application/use-cases/list-federation-seasons/list-federation-seasons.use-case';
 import { TransactionManagerService } from 'src/shared/application/database/protocols/transaction-manager.protocol';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
+import { selectActiveOrDraftSeason } from 'src/shared/domain/federation/federation-visibility.policy';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
 import { Random } from 'src/shared/domain/protocols/random.protocol';
 import {
@@ -26,15 +31,19 @@ import {
   serializeLedgerEntry,
 } from '../../dtos/finance-serialization.dto';
 import {
+  ClubEconomyFrozenError,
   EconomyDisabledError,
   FinanceAccountNotFoundError,
   FinanceFederationNotFoundError,
+  FinanceSeasonNotActiveError,
+  FinanceSeasonNotFoundError,
   IdempotencyKeyConflictError,
   InsufficientEscrowReservedError,
   InvalidFinanceOperationError,
   LedgerEntryAlreadyReversedError,
   LedgerEntryNotFoundError,
   LedgerEntryNotReversibleError,
+  MonetaryRangeOverflowError,
   TreasuryRoleForbiddenError,
 } from '../../errors/finance.errors';
 import { FinanceFederationReadPort } from '../../ports/finance-federation-read.port';
@@ -58,18 +67,18 @@ export interface ReverseLedgerEntryResponse {
 }
 
 /**
- * Estorna um lançamento imutável criando lançamento compensatório `category = 'reversal'`.
- * Regras: FIN-LED-01, FIN-LED-02, FIN-LED-04, FIN-LED-06, FIN-ESC-01, FIN-AUT-01, PLT-AUD-01.
+ * Estorna um lançamento unilateral imutável criando lançamento compensatório `category = 'reversal'`.
+ * Regras: FIN-LED-01, FIN-LED-02, FIN-LED-03, FIN-LED-04, FIN-LED-06, FED-MEM-07, FIN-AUT-01, PLT-AUD-01.
  */
 @Injectable()
 export class ReverseLedgerEntryUseCase {
   constructor(
     private readonly financeFederationReadPort: FinanceFederationReadPort,
-    private readonly findActiveSeasonByFederationUseCase: FindActiveSeasonByFederationUseCase,
+    private readonly listFederationSeasonsUseCase: ListFederationSeasonsUseCase,
+    private readonly findClubsByIdsUseCase: FindClubsByIdsUseCase,
     private readonly accountRepository: ClubFinancialAccountRepository,
     private readonly ledgerRepository: FinancialLedgerRepository,
     private readonly recordAuditLogUseCase: RecordAuditLogUseCase,
-    private readonly enqueueOutboxEventUseCase: EnqueueOutboxEventUseCase,
     private readonly transactionManagerService: TransactionManagerService,
     private readonly clock: Clock,
     private readonly random: Random,
@@ -94,24 +103,51 @@ export class ReverseLedgerEntryUseCase {
       );
     }
 
-    const [meta, activeSeason] = await Promise.all([
+    const [meta, seasons, foundClubs] = await Promise.all([
       this.financeFederationReadPort.findFederationMeta(request.federationId),
-      this.findActiveSeasonByFederationUseCase.execute(request.federationId),
+      this.listFederationSeasonsUseCase.execute(request.federationId),
+      this.findClubsByIdsUseCase.execute(
+        [request.federationId],
+        [request.clubId],
+      ),
     ]);
     if (!meta) {
       throw new FinanceFederationNotFoundError();
+    }
+
+    const activeSeason = selectActiveOrDraftSeason(seasons);
+    if (!activeSeason) {
+      throw new FinanceSeasonNotFoundError();
+    }
+    // Regra: FIN-LED-02 (A15-02) — bloqueia estornos manuais quando não há temporada aberta (status finished)
+    if (activeSeason.status === 'finished') {
+      throw new FinanceSeasonNotActiveError(
+        'Não é permitido emitir estornos manuais em uma temporada encerrada.',
+        { seasonId: activeSeason.id, status: activeSeason.status },
+      );
+    }
+
+    const club = foundClubs.find((item) => item.id === request.clubId) ?? null;
+    if (!club) {
+      throw new FinanceAccountNotFoundError(request.clubId);
+    }
+    // Regra: FED-MEM-07 (A15-02) — bloqueia movimentações em clubes vagos com economia congelada
+    if (club.isEconomyFrozen) {
+      throw new ClubEconomyFrozenError(club.name);
     }
 
     const policy = parseFederationFinancePolicy({
       federationId: request.federationId,
       currencySymbol: meta.currencySymbol,
       economyModel: meta.economyModel,
-      financesConfig: activeSeason?.financesConfig ?? null,
-      operationsConfig: activeSeason?.operationsConfig ?? null,
+      financesConfig: activeSeason.financesConfig,
+      operationsConfig: activeSeason.operationsConfig,
     });
     if (!policy.economyEnabled) {
       throw new EconomyDisabledError(policy.disabledReason ?? undefined);
     }
+
+    const seasonsById = new Map(seasons.map((season) => [season.id, season]));
 
     const explicitKey = request.idempotencyKey?.trim() || null;
     const idempotencyKey =
@@ -161,13 +197,35 @@ export class ReverseLedgerEntryUseCase {
           throw new IdempotencyKeyConflictError(idempotencyKey);
         }
 
+        // Regra: FIN-LED-04 (A15-03) — replay idempotente devolve runningBalance histórico e autor original
+        const [historicalRunningBalance, userNames] = await Promise.all([
+          this.ledgerRepository.getRunningBalanceAtSequence(
+            request.federationId,
+            request.clubId,
+            existingByKey.sequence,
+          ),
+          existingByKey.actorUserId
+            ? this.financeFederationReadPort.findUserNamesByIds([
+                existingByKey.actorUserId,
+              ])
+            : Promise.resolve(new Map<string, string>()),
+        ]);
+        const metaActor = existingByKey.metadata['actorName'];
+        const originalActorName =
+          (existingByKey.actorUserId
+            ? userNames.get(existingByKey.actorUserId)
+            : undefined) ??
+          (typeof metaActor === 'string' && metaActor.trim().length > 0
+            ? metaActor.trim()
+            : 'Sistema The Legacy');
+
         return {
           idempotentHit: true,
           entry: serializeLedgerEntry({
             entry: existingByKey,
-            runningBalance: account.availableBalance,
+            runningBalance: historicalRunningBalance,
             isReversed: false,
-            actorName: request.actorName,
+            actorName: originalActorName,
           }),
           account: serializeClubFinancialAccount(account, policy),
         };
@@ -181,7 +239,20 @@ export class ReverseLedgerEntryUseCase {
         throw new LedgerEntryNotFoundError(request.entryId);
       }
 
-      if (NON_REVERSIBLE_CATEGORIES.has(originalEntry.category)) {
+      // Regra: FIN-LED-02 (A15-02) — bloqueia estorno de lançamentos pertencentes a temporada encerrada
+      const entrySeason = seasonsById.get(originalEntry.seasonId);
+      if (entrySeason && entrySeason.status === 'finished') {
+        throw new FinanceSeasonNotActiveError(
+          'Não é permitido estornar lançamentos de uma temporada já encerrada.',
+          {
+            seasonId: entrySeason.id,
+            entryId: originalEntry.id,
+          },
+        );
+      }
+
+      // Regra: FIN-LED-02 (A15-02) — estorno manual restrito estritamente às 10 categorias unilaterais
+      if (!isManuallyReversibleCategory(originalEntry.category)) {
         throw new LedgerEntryNotReversibleError(originalEntry.category);
       }
 
@@ -205,6 +276,27 @@ export class ReverseLedgerEntryUseCase {
         });
       }
 
+      const nextAvailable =
+        account.availableBalance +
+        (reversedDirection === 'credit'
+          ? originalEntry.amount
+          : -originalEntry.amount);
+      const nextEscrow = account.escrowReserved + reversedEscrowDelta;
+      const nextAccounting = nextAvailable + nextEscrow;
+      if (
+        nextAvailable < MIN_SAFE_MONETARY_BIGINT ||
+        nextAvailable > MAX_SAFE_MONETARY_BIGINT ||
+        nextAccounting < MIN_SAFE_MONETARY_BIGINT ||
+        nextAccounting > MAX_SAFE_MONETARY_BIGINT ||
+        nextEscrow > MAX_SAFE_MONETARY_BIGINT
+      ) {
+        throw new MonetaryRangeOverflowError(undefined, {
+          clubId: request.clubId,
+          nextAvailableBalance: nextAvailable.toString(),
+          nextAccountingBalance: nextAccounting.toString(),
+        });
+      }
+
       const now = this.clock.now();
       const nextSequence = account.lastSequence + 1;
       const description =
@@ -217,7 +309,7 @@ export class ReverseLedgerEntryUseCase {
         id: this.random.uuid(),
         federationId: request.federationId,
         clubId: request.clubId,
-        seasonId: activeSeason?.id ?? originalEntry.seasonId,
+        seasonId: activeSeason.id,
         sequence: nextSequence,
         direction: reversedDirection,
         amount: originalEntry.amount,
@@ -281,20 +373,6 @@ export class ReverseLedgerEntryUseCase {
           summary: `Estorno do lançamento #${originalEntry.sequence} (${originalEntry.category}): ${trimmedReason}`,
         },
         ipAddress: request.ipAddress ?? null,
-      });
-
-      await this.enqueueOutboxEventUseCase.execute({
-        federationId: request.federationId,
-        aggregateType: 'club_financial_account',
-        aggregateId: request.clubId,
-        eventType: 'finance.entry_reversed',
-        payload: {
-          federationId: request.federationId,
-          clubId: request.clubId,
-          originalEntryId: originalEntry.id,
-          reversalEntryId: reversalEntry.id,
-          amount: reversalEntry.amount.toString(),
-        },
       });
 
       return {

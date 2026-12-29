@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { AccountVersionConflictError } from 'src/modules/finance/application/errors/finance.errors';
 import { ClubFinancialAccount } from 'src/modules/finance/domain/entities/club-financial-account.entity';
 import { ClubFinancialAccountRepository } from 'src/modules/finance/domain/repositories/club-financial-account.repository';
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
@@ -65,9 +66,9 @@ export class PrismaClubFinancialAccountRepository
   ): Promise<ClubFinancialAccount[]> {
     if (clubIds.length === 0) return [];
 
-    // Regra: consistencia-e-concorrencia.md — ordenação determinística anti-deadlock + lock pessimista
+    // Regra: consistencia-e-concorrencia.md — ordenação determinística por codepoint anti-deadlock + lock pessimista
     const sortedClubIds = Array.from(new Set(clubIds)).sort((a, b) =>
-      a.localeCompare(b),
+      a < b ? -1 : a > b ? 1 : 0,
     );
 
     await this.prismaService.$queryRaw`
@@ -83,10 +84,18 @@ export class PrismaClubFinancialAccountRepository
   }
 
   async save(account: ClubFinancialAccount): Promise<ClubFinancialAccount> {
-    const updated = await this.prismaService.clubFinancialAccount.update({
+    // Regra: consistencia-e-concorrencia.md / A15-12 — guarda otimista de versão + isolamento por tenant.
+    // Usa `persistedVersion` quando múltiplos `applyDelta` acumularam em memória na mesma unidade de trabalho.
+    const expectedVersion =
+      account.persistedVersion < account.version
+        ? account.persistedVersion
+        : account.version - 1;
+
+    const result = await this.prismaService.clubFinancialAccount.updateMany({
       where: {
         id: account.id,
         federationId: account.federationId,
+        version: expectedVersion,
       },
       data: {
         accountingBalance: account.accountingBalance,
@@ -98,6 +107,9 @@ export class PrismaClubFinancialAccountRepository
         updatedAt: account.updatedAt,
       },
     });
-    return PrismaFinanceMapper.accountToDomain(updated);
+    if (result.count === 0) {
+      throw new AccountVersionConflictError(account.clubId);
+    }
+    return account.markPersisted();
   }
 }

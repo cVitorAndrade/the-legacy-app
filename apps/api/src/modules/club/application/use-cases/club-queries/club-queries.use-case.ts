@@ -3,12 +3,15 @@ import {
   ClubPlayerRepository,
   ClubRosterStats,
   ClubSquadPayrollPlayerRecord,
+  ListSeasonPayrollPlayersOptions,
 } from 'src/modules/club/domain/repositories/club-player.repository';
 import { ClubRepository } from 'src/modules/club/domain/repositories/club.repository';
 import {
   ClubSummaryDto,
   toClubSummaryDto,
 } from 'src/modules/club/application/dtos/club-summary.dto';
+
+export type { ClubRosterStats };
 
 @Injectable()
 export class ListSeasonClubsUseCase {
@@ -93,11 +96,19 @@ export class ListSeasonSquadPayrollUseCase {
     federationId: string,
     seasonId: string,
     clubIds?: string[],
+    options?: ListSeasonPayrollPlayersOptions,
   ): Promise<ClubSquadPayrollPlayerRecord[]> {
-    return this.clubPlayerRepository.listSeasonPayrollPlayers(
-      federationId,
-      seasonId,
-      clubIds,
-    );
+    return options !== undefined
+      ? this.clubPlayerRepository.listSeasonPayrollPlayers(
+          federationId,
+          seasonId,
+          clubIds,
+          options,
+        )
+      : this.clubPlayerRepository.listSeasonPayrollPlayers(
+          federationId,
+          seasonId,
+          clubIds,
+        );
   }
 }

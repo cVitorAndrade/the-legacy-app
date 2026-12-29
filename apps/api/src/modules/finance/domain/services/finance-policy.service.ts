@@ -38,7 +38,12 @@ import {
   BudgetMode,
   INDIVIDUAL_PRIZE_OVERRIDE_MODES,
   IndividualPrizeOverrideMode,
+  LEDGER_CATEGORY_GROUP_BY_CATEGORY,
+  LEDGER_CATEGORY_GROUP_LABELS,
   LOAN_SALARY_PAYERS,
+  LedgerCategoryGroup,
+  LedgerDirection,
+  LedgerEntryCategory,
   LoanSalaryPayer,
   MATCH_BONUS_OVERRIDE_MODES,
   MatchBonusOverrideMode,
@@ -1883,6 +1888,375 @@ function canonicalizeForHash(value: unknown): unknown {
 export function computeRequestPayloadHash(payload: unknown): string {
   const canonicalJson = JSON.stringify(canonicalizeForHash(payload));
   return createHash('sha256').update(canonicalJson).digest('hex');
+}
+
+export interface PeriodLedgerEntryProjection {
+  id: string;
+  sequence: number;
+  seasonId: string;
+  direction: LedgerDirection;
+  amount: bigint;
+  signedAmount: bigint;
+  escrowDelta: bigint;
+  category: LedgerEntryCategory;
+  description: string;
+  causeRef: string;
+  reversedEntryId: string | null;
+  roundNumber: number | null;
+}
+
+export interface ComputedCategoryBreakdownItem {
+  group: LedgerCategoryGroup;
+  label: string;
+  credits: bigint;
+  debits: bigint;
+  net: bigint;
+  entriesCount: number;
+}
+
+export interface ComputedCashflowTimelinePoint {
+  roundNumber: number;
+  label: string;
+  accountingBalance: bigint;
+  availableBalance: bigint;
+  runningEscrow: bigint;
+  credits: bigint;
+  debits: bigint;
+  netDelta: bigint;
+  isOffRound: boolean;
+}
+
+export interface ComputedPeriodLedgerAnalytics {
+  carryOverAvailableBalance: bigint;
+  carryOverEscrowReserved: bigint;
+  carryOverAccountingBalance: bigint;
+  openingBalance: bigint;
+  totalOperationalCredits: bigint;
+  totalOperationalDebits: bigint;
+  periodEndAvailableBalance: bigint;
+  periodEndEscrowReserved: bigint;
+  periodEndAccountingBalance: bigint;
+  netSeasonFlow: bigint;
+  entriesCount: number;
+  reversalsCount: number;
+  ledgerChecksum: string;
+  categoryBreakdown: ComputedCategoryBreakdownItem[];
+  cashflowTimeline: ComputedCashflowTimelinePoint[];
+}
+
+const OPERATIONAL_BREAKDOWN_GROUP_ORDER: readonly LedgerCategoryGroup[] = [
+  'matches',
+  'prizes_revenue',
+  'transfers_auctions',
+  'salaries',
+  'taxes_fines',
+  'adjustments_reversals',
+];
+
+/**
+ * Regra: FIN-LED-05, FIN-LED-08, FIN-ROL-01 (A15-07, A15-13, A15-14) —
+ * Calcula agregações completas de um período (temporada filtrada ou histórico integral) sem truncamento de paginação,
+ * preservando `runningEscrow` histórico real (sem contaminação de escrow futuro), separando lançamentos avulsos
+ * (`roundNumber === null`) de rodadas fechadas e evitando inflação de pares estornados dentro do mesmo período.
+ */
+export function computeClubPeriodAnalyticsFromEntries(params: {
+  entries: readonly PeriodLedgerEntryProjection[];
+  carryOverAvailableBalance: bigint;
+  carryOverEscrowReserved: bigint;
+}): ComputedPeriodLedgerAnalytics {
+  const ordered = [...params.entries].sort((a, b) => a.sequence - b.sequence);
+  const carryOverAvailable = params.carryOverAvailableBalance;
+  const carryOverEscrow = params.carryOverEscrowReserved;
+  const carryOverAccounting = carryOverAvailable + carryOverEscrow;
+
+  // Identifica pares (original + estorno) que ocorrem ambos no período para não inflar totais brutos (A15-07)
+  const entryIdsInPeriod = new Set(ordered.map((entry) => entry.id));
+  const reversedOriginalIdsInPeriod = new Set<string>();
+  const reversalIdsCancelingInPeriod = new Set<string>();
+
+  for (const entry of ordered) {
+    if (
+      entry.category === 'reversal' &&
+      entry.reversedEntryId &&
+      entryIdsInPeriod.has(entry.reversedEntryId)
+    ) {
+      reversedOriginalIdsInPeriod.add(entry.reversedEntryId);
+      reversalIdsCancelingInPeriod.add(entry.id);
+    }
+  }
+
+  let runningAvailable = carryOverAvailable;
+  let runningEscrow = carryOverEscrow;
+  let openingEntriesSum = 0n;
+  let hasOpeningBalanceEntry = false;
+  let totalOperationalCredits = 0n;
+  let totalOperationalDebits = 0n;
+  let reversalsCount = 0;
+
+  const breakdownMap = new Map<
+    LedgerCategoryGroup,
+    { credits: bigint; debits: bigint; entriesCount: number }
+  >();
+
+  interface TimelineAccumulator {
+    key: string;
+    roundNumber: number;
+    label: string;
+    isOffRound: boolean;
+    availableBalance: bigint;
+    runningEscrow: bigint;
+    credits: bigint;
+    debits: bigint;
+  }
+
+  const timelinePoints: TimelineAccumulator[] = [];
+  const timelineByKey = new Map<string, TimelineAccumulator>();
+  let lastSeenRound = 0;
+
+  const getOrCreateTimelinePoint = (
+    key: string,
+    roundNumber: number,
+    label: string,
+    isOffRound: boolean,
+  ): TimelineAccumulator => {
+    const existing = timelineByKey.get(key);
+    if (existing) {
+      return existing;
+    }
+    const created: TimelineAccumulator = {
+      key,
+      roundNumber,
+      label,
+      isOffRound,
+      availableBalance: runningAvailable,
+      runningEscrow,
+      credits: 0n,
+      debits: 0n,
+    };
+    timelineByKey.set(key, created);
+    timelinePoints.push(created);
+    return created;
+  };
+
+  for (const entry of ordered) {
+    runningAvailable += entry.signedAmount;
+    runningEscrow += entry.escrowDelta;
+
+    if (entry.category === 'reversal') {
+      reversalsCount += 1;
+    }
+
+    const isOpening = entry.category === 'opening_balance';
+    const isEscrow =
+      entry.escrowDelta !== 0n ||
+      entry.category === 'escrow_hold' ||
+      entry.category === 'escrow_release';
+    const isCanceledWithinPeriod =
+      reversedOriginalIdsInPeriod.has(entry.id) ||
+      reversalIdsCancelingInPeriod.has(entry.id);
+
+    if (isOpening) {
+      hasOpeningBalanceEntry = true;
+      openingEntriesSum += entry.amount;
+    } else if (!isEscrow && !isCanceledWithinPeriod) {
+      if (entry.direction === 'credit') {
+        totalOperationalCredits += entry.amount;
+      } else {
+        totalOperationalDebits += entry.amount;
+      }
+
+      const group = LEDGER_CATEGORY_GROUP_BY_CATEGORY[entry.category];
+      if (group !== 'opening' && group !== 'escrow') {
+        const current = breakdownMap.get(group) ?? {
+          credits: 0n,
+          debits: 0n,
+          entriesCount: 0,
+        };
+        if (entry.direction === 'credit') {
+          current.credits += entry.amount;
+        } else {
+          current.debits += entry.amount;
+        }
+        current.entriesCount += 1;
+        breakdownMap.set(group, current);
+      }
+    }
+
+    // Regra: A15-13 — lançamentos avulsos (`roundNumber === null`) não inflam o bucket da última rodada
+    let point: TimelineAccumulator;
+    if (entry.roundNumber !== null) {
+      lastSeenRound = entry.roundNumber;
+      const key = `round:${entry.roundNumber}`;
+      const label =
+        entry.roundNumber === 0
+          ? 'Início'
+          : `R${String(entry.roundNumber).padStart(2, '0')}`;
+      point = getOrCreateTimelinePoint(key, entry.roundNumber, label, false);
+    } else {
+      const key = `off:${lastSeenRound}`;
+      const label =
+        lastSeenRound === 0
+          ? 'Avulsos'
+          : `Pós-R${String(lastSeenRound).padStart(2, '0')}`;
+      point = getOrCreateTimelinePoint(key, lastSeenRound, label, true);
+    }
+
+    point.availableBalance = runningAvailable;
+    point.runningEscrow = runningEscrow < 0n ? 0n : runningEscrow;
+    if (!isOpening && !isEscrow && !isCanceledWithinPeriod) {
+      if (entry.direction === 'credit') {
+        point.credits += entry.amount;
+      } else {
+        point.debits += entry.amount;
+      }
+    }
+  }
+
+  const periodEndAvailable = runningAvailable;
+  const periodEndEscrow = runningEscrow < 0n ? 0n : runningEscrow;
+  const periodEndAccounting = periodEndAvailable + periodEndEscrow;
+  const openingBalance = hasOpeningBalanceEntry
+    ? carryOverAccounting + openingEntriesSum
+    : carryOverAccounting;
+
+  const categoryBreakdown: ComputedCategoryBreakdownItem[] =
+    OPERATIONAL_BREAKDOWN_GROUP_ORDER.filter((group) =>
+      breakdownMap.has(group),
+    ).map((group) => {
+      const item = breakdownMap.get(group)!;
+      return {
+        group,
+        label: LEDGER_CATEGORY_GROUP_LABELS[group],
+        credits: item.credits,
+        debits: item.debits,
+        net: item.credits - item.debits,
+        entriesCount: item.entriesCount,
+      };
+    });
+
+  const cashflowTimeline: ComputedCashflowTimelinePoint[] = timelinePoints.map(
+    (point) => ({
+      roundNumber: point.roundNumber,
+      label: point.label,
+      accountingBalance: point.availableBalance + point.runningEscrow,
+      availableBalance: point.availableBalance,
+      runningEscrow: point.runningEscrow,
+      credits: point.credits,
+      debits: point.debits,
+      netDelta: point.credits - point.debits,
+      isOffRound: point.isOffRound,
+    }),
+  );
+
+  return {
+    carryOverAvailableBalance: carryOverAvailable,
+    carryOverEscrowReserved: carryOverEscrow,
+    carryOverAccountingBalance: carryOverAccounting,
+    openingBalance,
+    totalOperationalCredits,
+    totalOperationalDebits,
+    periodEndAvailableBalance: periodEndAvailable,
+    periodEndEscrowReserved: periodEndEscrow,
+    periodEndAccountingBalance: periodEndAccounting,
+    netSeasonFlow: periodEndAccounting - openingBalance,
+    entriesCount: ordered.length,
+    reversalsCount,
+    ledgerChecksum: computeLedgerChecksum(ordered),
+    categoryBreakdown,
+    cashflowTimeline,
+  };
+}
+
+/**
+ * Regra: FIN-AUT-01, PLT-TEN-02 — resolve a visibilidade efetiva de autorização
+ * considerando tanto a temporada consultada quanto a temporada vigente (`active`/`draft`),
+ * impedindo bypass de `club_and_admins` via `?seasonId=<temporada_anterior_publica>`.
+ */
+export function resolveEffectiveAuthBalanceVisibility(
+  selectedSeasonVisibility: BalanceVisibility,
+  activeSeasonVisibility?: BalanceVisibility | null,
+): BalanceVisibility {
+  if (
+    selectedSeasonVisibility === 'club_and_admins' ||
+    activeSeasonVisibility === 'club_and_admins'
+  ) {
+    return 'club_and_admins';
+  }
+  return 'public';
+}
+
+/**
+ * Neutraliza fórmulas de planilha (CSV Injection — OWASP) em células de texto,
+ * incluindo células iniciadas por quebra de linha ou espaços antes de `=`, `+`, `-`, `@`.
+ */
+export function escapeCsvCell(value: string): string {
+  const safe = /^[\t\r\n]|^\s*[=+\-@]/.test(value) ? `'${value}` : value;
+  const escaped = safe.replaceAll('"', '""');
+  return `"${escaped}"`;
+}
+
+/**
+ * Regra: A15-07, A15-17 — gera CSV UTF-8 com BOM (`\uFEFF`) completo no servidor,
+ * protegido contra CSV Injection e sem truncamento pela paginação do Extrato.
+ */
+export function buildFinanceLedgerCsv(
+  rows: ReadonlyArray<{
+    sequence: number;
+    createdAtIso: string;
+    seasonId: string;
+    roundNumber: number | null;
+    category: string;
+    direction: LedgerDirection;
+    signedAmount: bigint;
+    escrowDelta: bigint;
+    runningBalance: bigint;
+    description: string;
+    counterpartyLabel: string;
+    actorName: string;
+    causeRef: string;
+    idempotencyKey: string;
+    isReversed: boolean;
+  }>,
+): string {
+  const header = [
+    'Sequencia',
+    'DataUTC',
+    'Temporada',
+    'Rodada',
+    'Categoria',
+    'Direcao',
+    'ValorAssinado',
+    'DeltaEscrow',
+    'SaldoDisponivelApos',
+    'Descricao',
+    'Contraparte',
+    'Responsavel',
+    'Referencia',
+    'ChaveIdempotencia',
+    'Estornado',
+  ].join(';');
+
+  const lines = rows.map((row) =>
+    [
+      String(row.sequence),
+      escapeCsvCell(row.createdAtIso),
+      escapeCsvCell(row.seasonId),
+      row.roundNumber !== null ? String(row.roundNumber) : '',
+      escapeCsvCell(row.category),
+      escapeCsvCell(row.direction === 'credit' ? 'Crédito' : 'Débito'),
+      row.signedAmount.toString(),
+      row.escrowDelta.toString(),
+      row.runningBalance.toString(),
+      escapeCsvCell(row.description),
+      escapeCsvCell(row.counterpartyLabel),
+      escapeCsvCell(row.actorName),
+      escapeCsvCell(row.causeRef),
+      escapeCsvCell(row.idempotencyKey),
+      row.isReversed ? 'Sim' : 'Não',
+    ].join(';'),
+  );
+
+  return `\uFEFF${[header, ...lines].join('\r\n')}\r\n`;
 }
 
 /**

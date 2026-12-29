@@ -4,19 +4,23 @@ import { ClubFinancialAccount } from '../entities/club-financial-account.entity'
 import { FinancialLedgerEntry } from '../entities/financial-ledger-entry.entity';
 import {
   DEFAULT_OVR_SALARY_TIERS,
+  buildFinanceLedgerCsv,
   canViewerInspectAllClubs,
   canViewerSeeClubFinance,
   canViewerSeeFinanceAuditLog,
   computeClubPayrollSummary,
+  computeClubPeriodAnalyticsFromEntries,
   computeLedgerChecksum,
   computeMinimumAllowedAvailableBalance,
   computeReconciliationDiff,
   computeRequestPayloadHash,
   doesFinanceAuditLogBelongToClub,
+  escapeCsvCell,
   isTreasuryWriterRole,
   parseFederationFinancePolicy,
   resolveCompetitionIndividualPrizes,
   resolveCompetitionMatchBonuses,
+  resolveEffectiveAuthBalanceVisibility,
   resolvePlayerReferenceValueByOverall,
   resolveSalaryPerRoundByOverall,
 } from './finance-policy.service';
@@ -1089,5 +1093,170 @@ describe('Finance Policy Domain Service (FIN-AUT-01, FIN-SAL-01, FIN-VAL-01, FIN
     expect(diverged.isConsistent).toBe(false);
     expect(diverged.availableBalanceDiff).toBe(-5_000_000n);
     expect(diverged.sequenceDiff).toBe(-1);
+  });
+
+  it('FIN-LED-08, FIN-ROL-01 & A15-07/13/14/17: computeClubPeriodAnalyticsFromEntries preserva carry-over e escrow histórico, separa lançamentos avulsos, não infla pares estornados e buildFinanceLedgerCsv gera UTF-8 BOM seguro', () => {
+    const t2Analytics = computeClubPeriodAnalyticsFromEntries({
+      carryOverAvailableBalance: 50_000_000n,
+      carryOverEscrowReserved: 0n,
+      entries: [
+        {
+          id: 't2-1',
+          sequence: 5,
+          seasonId: 'season-2',
+          direction: 'debit',
+          amount: 1_000_000n,
+          signedAmount: -1_000_000n,
+          escrowDelta: 0n,
+          category: 'salary_payroll',
+          description: 'Folha R1',
+          causeRef: 'payroll:1',
+          reversedEntryId: null,
+          roundNumber: 1,
+        },
+        {
+          // Lançamento errado + estorno na mesma temporada não inflam totalOperationalCredits/Debits (A15-07)
+          id: 't2-err',
+          sequence: 6,
+          seasonId: 'season-2',
+          direction: 'credit',
+          amount: 2_000_000n,
+          signedAmount: 2_000_000n,
+          escrowDelta: 0n,
+          category: 'admin_adjustment',
+          description: 'Crédito indevido',
+          causeRef: 'manual:1',
+          reversedEntryId: null,
+          roundNumber: null,
+        },
+        {
+          id: 't2-rev',
+          sequence: 7,
+          seasonId: 'season-2',
+          direction: 'debit',
+          amount: 2_000_000n,
+          signedAmount: -2_000_000n,
+          escrowDelta: 0n,
+          category: 'reversal',
+          description: 'Estorno crédito indevido',
+          causeRef: 'reversal:t2-err',
+          reversedEntryId: 't2-err',
+          roundNumber: null,
+        },
+        {
+          // Ajuste avulso legítimo (roundNumber === null) após R1 gera ponto separado Pós-R01 (A15-13)
+          id: 't2-bonus',
+          sequence: 8,
+          seasonId: 'season-2',
+          direction: 'credit',
+          amount: 500_000n,
+          signedAmount: 500_000n,
+          escrowDelta: 0n,
+          category: 'match_bonus',
+          description: 'Bônus avulso',
+          causeRef: 'bonus:1',
+          reversedEntryId: null,
+          roundNumber: null,
+        },
+      ],
+    });
+
+    expect(t2Analytics.openingBalance).toBe(50_000_000n);
+    expect(t2Analytics.totalOperationalCredits).toBe(500_000n);
+    expect(t2Analytics.totalOperationalDebits).toBe(1_000_000n);
+    expect(t2Analytics.netSeasonFlow).toBe(-500_000n);
+    expect(t2Analytics.entriesCount).toBe(4);
+    expect(t2Analytics.reversalsCount).toBe(1);
+    expect(t2Analytics.categoryBreakdown).toEqual([
+      expect.objectContaining({
+        group: 'matches',
+        credits: 500_000n,
+        debits: 0n,
+        entriesCount: 1,
+      }),
+      expect.objectContaining({
+        group: 'salaries',
+        credits: 0n,
+        debits: 1_000_000n,
+        entriesCount: 1,
+      }),
+    ]);
+    // R01 não é inflada pelo bônus avulso; ponto avulso separado `Pós-R01`
+    expect(t2Analytics.cashflowTimeline).toEqual([
+      expect.objectContaining({
+        roundNumber: 1,
+        label: 'R01',
+        isOffRound: false,
+        debits: 1_000_000n,
+        credits: 0n,
+        accountingBalance: 49_000_000n,
+        runningEscrow: 0n,
+      }),
+      expect.objectContaining({
+        roundNumber: 1,
+        label: 'Pós-R01',
+        isOffRound: true,
+        credits: 500_000n,
+        debits: 0n,
+        accountingBalance: 49_500_000n,
+        runningEscrow: 0n,
+      }),
+    ]);
+
+    expect(escapeCsvCell('=1+1')).toBe('"\'=1+1"');
+    expect(escapeCsvCell('+CMD')).toBe('"\'+CMD"');
+    expect(escapeCsvCell('-2+3')).toBe('"\'-2+3"');
+    expect(escapeCsvCell('@SUM')).toBe('"\'@SUM"');
+    expect(escapeCsvCell(' =HYPERLINK("evil")')).toBe(
+      '"\' =HYPERLINK(""evil"")"',
+    );
+    expect(escapeCsvCell('\n=1+1')).toBe('"\'\n=1+1"');
+    expect(escapeCsvCell('   +CMD')).toBe('"\'   +CMD"');
+    expect(escapeCsvCell('\t@SUM')).toBe('"\'\t@SUM"');
+    expect(escapeCsvCell('\r-2+3')).toBe('"\'\r-2+3"');
+    expect(escapeCsvCell('Texto "com aspas"')).toBe('"Texto ""com aspas"""');
+
+    // FIN-AUT-01, PLT-TEN-02: visibilidade efetiva de autorização bloqueia bypass via temporada anterior pública
+    expect(resolveEffectiveAuthBalanceVisibility('public', 'public')).toBe(
+      'public',
+    );
+    expect(resolveEffectiveAuthBalanceVisibility('public', undefined)).toBe(
+      'public',
+    );
+    expect(
+      resolveEffectiveAuthBalanceVisibility('public', 'club_and_admins'),
+    ).toBe('club_and_admins');
+    expect(
+      resolveEffectiveAuthBalanceVisibility('club_and_admins', 'public'),
+    ).toBe('club_and_admins');
+    expect(
+      resolveEffectiveAuthBalanceVisibility(
+        'club_and_admins',
+        'club_and_admins',
+      ),
+    ).toBe('club_and_admins');
+
+    const csv = buildFinanceLedgerCsv([
+      {
+        sequence: 1,
+        createdAtIso: '2026-12-14T10:00:00.000Z',
+        seasonId: 'season-1',
+        roundNumber: 1,
+        category: 'admin_adjustment',
+        direction: 'credit',
+        signedAmount: 1000n,
+        escrowDelta: 0n,
+        runningBalance: 1000n,
+        description: '=HYPERLINK("evil")',
+        counterpartyLabel: 'Admin',
+        actorName: 'Alex',
+        causeRef: 'ref:1',
+        idempotencyKey: 'k-1',
+        isReversed: false,
+      },
+    ]);
+    expect(csv.startsWith('\uFEFFSequencia;')).toBe(true);
+    expect(csv).toContain('"\'=HYPERLINK(""evil"")"');
+    expect(csv).toContain('"Crédito"');
   });
 });
