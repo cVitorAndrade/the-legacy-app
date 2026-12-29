@@ -11,6 +11,7 @@ import {
   simulateClubDraw,
   tryClaimClub,
   validatePreferenceRequest,
+  verifyClubDrawFingerprint,
   type ClubDrawParticipant,
   type OnboardingClub,
 } from "./club-assignment";
@@ -373,9 +374,25 @@ describe("simulateClubDraw (deterministic seeded draw)", () => {
     assert.equal(drawA.pairs[2]?.divisionLevel, 2);
   });
 
-  it("increments sequential seeds cleanly", () => {
+  it("increments sequential seeds cleanly and verifies fingerprint via @repo/contracts", () => {
     assert.equal(deriveNextClubDrawSeed("CLUBS-2026-01", 1), "CLUBS-2026-02");
     assert.equal(deriveNextClubDrawSeed("CLUBS-2026-99", 2), "CLUBS-2026-100");
+
+    const clubs = createSampleClubs();
+    const draw = simulateClubDraw({
+      clubs,
+      participants,
+      seed: "CLUBS-2026-01",
+      respectDivisions: true,
+    });
+    const verified = verifyClubDrawFingerprint({
+      seed: draw.seed,
+      fingerprint: draw.fingerprint,
+      respectDivisions: draw.respectDivisions,
+      pairs: draw.pairs,
+    });
+    assert.equal(verified.valid, true);
+    assert.equal(verified.reason, "OK");
   });
 });
 

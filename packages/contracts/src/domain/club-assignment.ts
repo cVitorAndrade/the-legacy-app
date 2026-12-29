@@ -44,6 +44,10 @@ export function normalizeClubAssignmentPolicy(
           : policy.respectDivisionsOnDraw
             ? "division_pots"
             : "top_down_divisions";
+      // Nota de compatibilidade (Onda 3 -> Onda 4):
+      // `ClubAssignmentPolicy.respectDivisionsOnDraw` preserva o semântico legado do Wizard
+      // (`true` apenas para `division_pots`), enquanto o campo canônico `drawMode` governa
+      // `ClubDrawSession.drawMode` (onde `ClubDrawSession.respectDivisions = drawMode !== 'random_all'`).
       respectDivisionsOnDraw = drawMode === "division_pots";
     }
   }

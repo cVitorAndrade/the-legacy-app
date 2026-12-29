@@ -14,6 +14,10 @@ import {
 } from 'src/modules/federation/application/errors/federation-onboarding.errors';
 import { ClubDrawCheckin } from 'src/modules/federation/domain/entities/club-draw-checkin.entity';
 import { ClubDrawSession } from 'src/modules/federation/domain/entities/club-draw-session.entity';
+import {
+  ClubAssignmentPolicy,
+  ClubDrawMode,
+} from 'src/modules/federation/domain/enums/federation.enum';
 import { ClubDrawSessionRepository } from 'src/modules/federation/domain/repositories/club-draw-session.repository';
 import { ClubPreferenceRequestRepository } from 'src/modules/federation/domain/repositories/club-preference-request.repository';
 import { FederationMemberRepository } from 'src/modules/federation/domain/repositories/federation-member.repository';
@@ -51,11 +55,22 @@ export class ManageClubDrawUseCase {
     private readonly random: Random,
   ) {}
 
+  private resolvePolicyDrawMode(policy: ClubAssignmentPolicy): ClubDrawMode {
+    if (
+      policy.drawMode === 'random_all' ||
+      policy.drawMode === 'top_down_divisions' ||
+      policy.drawMode === 'division_pots'
+    ) {
+      return policy.drawMode;
+    }
+    return policy.respectDivisionsOnDraw ? 'top_down_divisions' : 'random_all';
+  }
+
   private async ensureOpenLobbySession(params: {
     federationId: string;
     seasonId: string;
     defaultSeed: string;
-    respectDivisions: boolean;
+    drawMode: ClubDrawMode;
     now: Date;
   }): Promise<ClubDrawSession> {
     const latest = await this.clubDrawSessionRepository.findLatestBySeason(
@@ -84,8 +99,9 @@ export class ManageClubDrawUseCase {
       {
         federationId: params.federationId,
         seasonId: params.seasonId,
+        drawMode: params.drawMode,
         seed: params.defaultSeed,
-        respectDivisions: params.respectDivisions,
+        respectDivisions: params.drawMode !== 'random_all',
         status: 'lobby',
         createdAt: params.now,
         updatedAt: params.now,
@@ -144,8 +160,7 @@ export class ManageClubDrawUseCase {
         federationId: federation.id,
         seasonId: activeSeason.id,
         defaultSeed,
-        respectDivisions:
-          federation.clubAssignmentPolicy.respectDivisionsOnDraw,
+        drawMode: this.resolvePolicyDrawMode(federation.clubAssignmentPolicy),
         now,
       });
 
@@ -213,8 +228,7 @@ export class ManageClubDrawUseCase {
         federationId: federation.id,
         seasonId: activeSeason.id,
         defaultSeed,
-        respectDivisions:
-          federation.clubAssignmentPolicy.respectDivisionsOnDraw,
+        drawMode: this.resolvePolicyDrawMode(federation.clubAssignmentPolicy),
         now,
       });
 
@@ -347,18 +361,22 @@ export class ManageClubDrawUseCase {
       const memberById = new Map(members.map((item) => [item.member.id, item]));
       const clubById = new Map(seasonClubs.map((club) => [club.id, club]));
 
-      const checkedInMemberIds = new Set(checkins.map((c) => c.memberId));
+      const checkinByMemberId = new Map(
+        checkins.map((checkin) => [checkin.memberId, checkin]),
+      );
       const eligibleParticipants = members
         .filter(
           (item) =>
             item.member.clubId === null &&
-            checkedInMemberIds.has(item.member.id),
+            checkinByMemberId.has(item.member.id),
         )
         .map((item) => ({
           memberId: item.member.id,
           memberName: item.userName,
           memberUsername: item.username,
           checkedIn: true,
+          potDivisionId:
+            checkinByMemberId.get(item.member.id)?.potDivisionId ?? null,
         }));
 
       if (eligibleParticipants.length === 0) {
@@ -395,6 +413,7 @@ export class ManageClubDrawUseCase {
         clubs: drawClubs,
         participants: eligibleParticipants,
         seed: latestSession.seed,
+        drawMode: latestSession.drawMode,
         respectDivisions: latestSession.respectDivisions,
       });
 
@@ -413,6 +432,8 @@ export class ManageClubDrawUseCase {
       const lockedSession = latestSession.lock({
         fingerprint: computation.fingerprint,
         pairs: computation.pairs,
+        unassignedClubIds: computation.unassignedClubIds,
+        unassignedMemberIds: computation.unassignedMemberIds,
         executedByUserId: params.actorUserId,
         now,
       });

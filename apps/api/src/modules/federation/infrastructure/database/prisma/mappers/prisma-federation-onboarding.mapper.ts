@@ -27,6 +27,10 @@ import {
   FederationJoinRequest,
   FederationJoinRequestStatus,
 } from 'src/modules/federation/domain/entities/federation-join-request.entity';
+import {
+  CLUB_DRAW_MODES,
+  ClubDrawMode,
+} from 'src/modules/federation/domain/enums/federation.enum';
 import { ClubDrawPairRecord } from 'src/modules/federation/domain/services/club-draw.service';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
 
@@ -34,6 +38,33 @@ const VALID_JOIN_STATUSES = new Set<string>(FEDERATION_JOIN_REQUEST_STATUSES);
 const VALID_PREF_STATUSES = new Set<string>(CLUB_PREFERENCE_REQUEST_STATUSES);
 const VALID_CHANGE_STATUSES = new Set<string>(CLUB_CHANGE_REQUEST_STATUSES);
 const VALID_DRAW_STATUSES = new Set<string>(CLUB_DRAW_SESSION_STATUSES);
+const VALID_DRAW_MODES = new Set<string>(CLUB_DRAW_MODES);
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isPositiveInteger(value: unknown): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 1;
+}
+
+function parseIdArray(raw: Prisma.JsonValue, field: string): string[] {
+  if (!Array.isArray(raw)) {
+    throw new DomainError(
+      `Campo ${field} da sessão de sorteio está corrompido no banco de dados.`,
+      { code: 'INVALID_CLUB_DRAW_SESSION' },
+    );
+  }
+  return raw.map((item) => {
+    if (!isNonEmptyString(item)) {
+      throw new DomainError(
+        `Item de ${field} corrompido na sessão de sorteio.`,
+        { code: 'INVALID_CLUB_DRAW_SESSION' },
+      );
+    }
+    return item.trim();
+  });
+}
 
 function parseDrawPairs(raw: Prisma.JsonValue): ClubDrawPairRecord[] {
   if (!Array.isArray(raw)) {
@@ -52,17 +83,17 @@ function parseDrawPairs(raw: Prisma.JsonValue): ClubDrawPairRecord[] {
     }
     const record = item as Record<string, unknown>;
     if (
-      typeof record.order !== 'number' ||
-      typeof record.memberId !== 'string' ||
-      typeof record.memberName !== 'string' ||
-      typeof record.memberUsername !== 'string' ||
-      typeof record.clubId !== 'string' ||
-      typeof record.clubName !== 'string' ||
-      typeof record.clubAbbreviation !== 'string' ||
-      typeof record.divisionId !== 'string' ||
-      typeof record.divisionName !== 'string' ||
-      typeof record.divisionLevel !== 'number' ||
-      typeof record.potLabel !== 'string'
+      !isPositiveInteger(record.order) ||
+      !isNonEmptyString(record.memberId) ||
+      !isNonEmptyString(record.memberName) ||
+      !isNonEmptyString(record.memberUsername) ||
+      !isNonEmptyString(record.clubId) ||
+      !isNonEmptyString(record.clubName) ||
+      !isNonEmptyString(record.clubAbbreviation) ||
+      !isNonEmptyString(record.divisionId) ||
+      !isNonEmptyString(record.divisionName) ||
+      !isPositiveInteger(record.divisionLevel) ||
+      !isNonEmptyString(record.potLabel)
     ) {
       throw new DomainError(
         'Estrutura de par do sorteio corrompida no banco de dados.',
@@ -231,11 +262,18 @@ export class PrismaFederationOnboardingMapper {
       id: entity.id,
       federationId: entity.federationId,
       seasonId: entity.seasonId,
+      roundNumber: entity.roundNumber,
+      drawMode: entity.drawMode,
       seed: entity.seed,
+      serverNonce: entity.serverNonce,
       fingerprint: entity.fingerprint,
       respectDivisions: entity.respectDivisions,
       status: entity.status,
       pairsJson: entity.pairs as unknown as Prisma.InputJsonValue,
+      unassignedClubIdsJson:
+        entity.unassignedClubIds as unknown as Prisma.InputJsonValue,
+      unassignedMemberIdsJson:
+        entity.unassignedMemberIds as unknown as Prisma.InputJsonValue,
       executedByUserId: entity.executedByUserId,
       executedAt: entity.executedAt,
       createdAt: entity.createdAt,
@@ -250,16 +288,33 @@ export class PrismaFederationOnboardingMapper {
         { code: 'INVALID_CLUB_DRAW_SESSION' },
       );
     }
+    if (!VALID_DRAW_MODES.has(raw.drawMode)) {
+      throw new DomainError(
+        `drawMode corrompido em club_draw_sessions: "${raw.drawMode}".`,
+        { code: 'INVALID_CLUB_DRAW_SESSION' },
+      );
+    }
 
     return new ClubDrawSession(
       {
         federationId: raw.federationId,
         seasonId: raw.seasonId,
+        roundNumber: raw.roundNumber,
+        drawMode: raw.drawMode as ClubDrawMode,
         seed: raw.seed,
+        serverNonce: raw.serverNonce,
         fingerprint: raw.fingerprint,
         respectDivisions: raw.respectDivisions,
         status: raw.status as ClubDrawSessionStatus,
         pairs: parseDrawPairs(raw.pairsJson),
+        unassignedClubIds: parseIdArray(
+          raw.unassignedClubIdsJson,
+          'unassignedClubIdsJson',
+        ),
+        unassignedMemberIds: parseIdArray(
+          raw.unassignedMemberIdsJson,
+          'unassignedMemberIdsJson',
+        ),
         executedByUserId: raw.executedByUserId,
         executedAt: raw.executedAt,
         createdAt: raw.createdAt,
@@ -277,6 +332,7 @@ export class PrismaFederationOnboardingMapper {
       federationId: entity.federationId,
       sessionId: entity.sessionId,
       memberId: entity.memberId,
+      potDivisionId: entity.potDivisionId,
       checkedInAt: entity.checkedInAt,
     };
   }
@@ -287,6 +343,7 @@ export class PrismaFederationOnboardingMapper {
         federationId: raw.federationId,
         sessionId: raw.sessionId,
         memberId: raw.memberId,
+        potDivisionId: raw.potDivisionId,
         checkedInAt: raw.checkedInAt,
       },
       raw.id,

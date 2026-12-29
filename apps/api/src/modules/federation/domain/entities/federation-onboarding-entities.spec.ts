@@ -62,6 +62,35 @@ describe('Federation Onboarding & Invite Domain Entities', () => {
       expect(
         exhausted.getEffectiveStatus({ now, targetClubOccupied: false }),
       ).toBe('exhausted');
+
+      // FED-INV-06 (A12-12): general e club_locked não podem conceder cargo administrativo
+      expect(
+        () =>
+          new FederationInvite({
+            federationId: 'fed-1',
+            createdByUserId: 'user-1',
+            kind: 'general',
+            code: 'LGCY-BADR-OLE1',
+            label: 'Convite Geral Admin',
+            targetRole: FederationMemberRole.ADMIN,
+            createdAt: now,
+          }),
+      ).toThrow(/member/i);
+
+      expect(
+        () =>
+          new FederationInvite({
+            federationId: 'fed-1',
+            createdByUserId: 'user-1',
+            kind: 'club_locked',
+            code: 'LGCY-BADR-OLE2',
+            label: 'Convite Clube Admin',
+            targetRole: FederationMemberRole.COMMISSIONER,
+            targetClubId: 'club-1',
+            maxUses: 1,
+            createdAt: now,
+          }),
+      ).toThrow(/member/i);
     });
   });
 
@@ -167,7 +196,7 @@ describe('Federation Onboarding & Invite Domain Entities', () => {
       ).toBe(FederationMemberRole.OWNER);
     });
 
-    it('gerencia fila de espera FIFO (enterWaitlist / leaveWaitlist)', () => {
+    it('FED-MEM-06 / FED-MEM-09 (A12-04, A12-07, A12-12): gerencia fila de espera FIFO, modo spectator, versão otimista e invariantes estritos', () => {
       const member = new FederationMember({
         federationId: 'fed-1',
         userId: 'u-2',
@@ -175,14 +204,103 @@ describe('Federation Onboarding & Invite Domain Entities', () => {
         status: 'unassigned',
         joinedAt: now,
       });
+      expect(member.version).toBe(1);
 
       const waiting = member.enterWaitlist({ position: 3, now });
       expect(waiting.status).toBe('waitlist');
       expect(waiting.waitlistPosition).toBe(3);
+      expect(waiting.version).toBe(2);
 
       const left = waiting.leaveWaitlist({ now });
       expect(left.status).toBe('unassigned');
       expect(left.waitlistPosition).toBeNull();
+      expect(left.version).toBe(3);
+
+      const spectator = left.enterSpectatorMode({ now });
+      expect(spectator.status).toBe('spectator');
+      expect(spectator.waitlistPosition).toBeNull();
+      expect(spectator.version).toBe(4);
+
+      // Membro em waitlist indo direto para spectator limpa waitlistPosition
+      const spectatorFromWaitlist = waiting.enterSpectatorMode({ now });
+      expect(spectatorFromWaitlist.status).toBe('spectator');
+      expect(spectatorFromWaitlist.waitlistPosition).toBeNull();
+      expect(spectatorFromWaitlist.version).toBe(3);
+
+      // Membro já vinculado a clube não pode entrar em modo spectator
+      const boundForSpectator = left.bindClub({
+        clubId: 'club-bound-spec',
+        bindingOrigin: 'self_pick',
+        now,
+      });
+      expect(() => boundForSpectator.enterSpectatorMode({ now })).toThrow(
+        /espectador/i,
+      );
+
+      // Staff usando enterSpectatorMode mantém status 'staff'
+      const admin = new FederationMember({
+        federationId: 'fed-1',
+        userId: 'u-admin-spec',
+        role: FederationMemberRole.ADMIN,
+        status: 'staff',
+        joinedAt: now,
+      });
+      expect(admin.enterSpectatorMode({ now }).status).toBe('staff');
+
+      // Invariantes estritos A12-12: waitlist exige posição >= 1, fora de waitlist proíbe posição, spectator exclusivo de member, version >= 1
+      expect(
+        () =>
+          new FederationMember({
+            federationId: 'fed-1',
+            userId: 'u-bad-wl',
+            role: FederationMemberRole.MEMBER,
+            status: 'waitlist',
+            waitlistPosition: null,
+          }),
+      ).toThrow(/waitlistPosition/i);
+
+      expect(
+        () =>
+          new FederationMember({
+            federationId: 'fed-1',
+            userId: 'u-bad-pos',
+            role: FederationMemberRole.MEMBER,
+            status: 'unassigned',
+            waitlistPosition: 1,
+          }),
+      ).toThrow(/waitlistPosition/i);
+
+      expect(
+        () =>
+          new FederationMember({
+            federationId: 'fed-1',
+            userId: 'u-bad-spec',
+            role: FederationMemberRole.ADMIN,
+            status: 'spectator',
+          }),
+      ).toThrow(/spectator/i);
+
+      expect(
+        () =>
+          new FederationMember({
+            federationId: 'fed-1',
+            userId: 'u-bad-origin',
+            role: FederationMemberRole.MEMBER,
+            status: 'unassigned',
+            bindingOrigin: 'self_pick',
+          }),
+      ).toThrow(/bindingOrigin/i);
+
+      expect(
+        () =>
+          new FederationMember({
+            federationId: 'fed-1',
+            userId: 'u-bad-ver',
+            role: FederationMemberRole.MEMBER,
+            status: 'unassigned',
+            version: 0,
+          }),
+      ).toThrow(/Versão/i);
     });
   });
 
@@ -304,33 +422,164 @@ describe('Federation Onboarding & Invite Domain Entities', () => {
     });
   });
 
-  describe('ClubDrawSession & ClubDrawCheckin (FED-MEM-05)', () => {
-    it('valida seed, atualização e travamento irreversível', () => {
+  describe('ClubDrawSession & ClubDrawCheckin (FED-MEM-05, A13-02/03/04/11)', () => {
+    const samplePair = {
+      order: 1,
+      memberId: 'm-1',
+      memberName: 'Ana',
+      memberUsername: 'ana',
+      clubId: 'c-1',
+      clubName: 'Arsenal',
+      clubAbbreviation: 'ASN',
+      divisionId: 'div-1',
+      divisionName: 'Série A',
+      divisionLevel: 1,
+      potLabel: 'Pote 1 • Série A',
+    };
+
+    it('FED-MEM-05: valida seed, multi-rodada, drawMode, cancelamento e travamento irreversível com invariantes estritos', () => {
       const session = new ClubDrawSession({
         federationId: 'fed-1',
         seasonId: 's-1',
+        roundNumber: 2,
+        drawMode: 'division_pots',
         seed: 'CLUBS-2026-01',
         createdAt: now,
       });
-      const updated = session.updateSeed({ seed: 'CLUBS-2026-02', now });
+      expect(session.roundNumber).toBe(2);
+      expect(session.drawMode).toBe('division_pots');
+      expect(session.respectDivisions).toBe(true);
+
+      const switchedMode = session.updateDrawMode({
+        drawMode: 'random_all',
+        now,
+      });
+      expect(switchedMode.drawMode).toBe('random_all');
+      expect(switchedMode.respectDivisions).toBe(false);
+
+      const updated = switchedMode.updateSeed({ seed: 'CLUBS-2026-02', now });
       expect(updated.seed).toBe('CLUBS-2026-02');
 
+      // A13-11: lock rejeita pairs vazio e executedByUserId ausente
+      expect(() =>
+        updated.lock({
+          fingerprint: 'AAAA-BBBB-CCCC',
+          pairs: [],
+          executedByUserId: 'admin-1',
+          now,
+        }),
+      ).toThrow(/ao menos 1 par/i);
+
+      expect(() =>
+        updated.lock({
+          fingerprint: 'AAAA-BBBB-CCCC',
+          pairs: [samplePair],
+          executedByUserId: '   ',
+          now,
+        }),
+      ).toThrow(/executedByUserId/i);
+
+      // Cancelamento permitido em lobby, proibido após lock ou cancelamento
+      const cancelled = updated.cancel({ now });
+      expect(cancelled.status).toBe('cancelled');
+      expect(() => cancelled.cancel({ now })).toThrow();
+
+      // Lock válido com seed SHA-256 (64 chars), serverNonce e excedentes
       const locked = updated.lock({
+        seed: 'a'.repeat(64),
+        serverNonce: '0123456789abcdef0123456789abcdef',
         fingerprint: 'AAAA-BBBB-CCCC',
-        pairs: [],
+        pairs: [samplePair],
+        unassignedClubIds: ['c-2'],
+        unassignedMemberIds: ['m-2'],
         executedByUserId: 'admin-1',
         now,
       });
       expect(locked.status).toBe('locked');
+      expect(locked.seed).toHaveLength(64);
+      expect(locked.serverNonce).toBe('0123456789abcdef0123456789abcdef');
+      expect(locked.unassignedClubIds).toEqual(['c-2']);
+      expect(locked.unassignedMemberIds).toEqual(['m-2']);
       expect(() => locked.updateSeed({ seed: 'CLUBS-2026-03', now })).toThrow();
+      expect(() => locked.cancel({ now })).toThrow();
 
+      // A13-11: lobby não pode carregar fingerprint, serverNonce ou pares
+      expect(
+        () =>
+          new ClubDrawSession({
+            federationId: 'fed-1',
+            seasonId: 's-1',
+            seed: 'CLUBS-2026-01',
+            status: 'lobby',
+            fingerprint: 'AAAA-BBBB-CCCC',
+          }),
+      ).toThrow();
+
+      expect(
+        () =>
+          new ClubDrawSession({
+            federationId: 'fed-1',
+            seasonId: 's-1',
+            seed: 'CLUBS-2026-01',
+            status: 'lobby',
+            serverNonce: '0123456789abcdef',
+          }),
+      ).toThrow();
+
+      expect(
+        () =>
+          new ClubDrawSession({
+            federationId: 'fed-1',
+            seasonId: 's-1',
+            roundNumber: 0,
+            seed: 'CLUBS-2026-01',
+          }),
+      ).toThrow(/roundNumber/i);
+
+      // Contradição drawMode <-> respectDivisions e serverNonce só com espaços devem ser rejeitados
+      expect(
+        () =>
+          new ClubDrawSession({
+            federationId: 'fed-1',
+            seasonId: 's-1',
+            drawMode: 'top_down_divisions',
+            respectDivisions: false,
+            seed: 'CLUBS-2026-01',
+          }),
+      ).toThrow(/contradiz/i);
+
+      expect(
+        () =>
+          new ClubDrawSession({
+            federationId: 'fed-1',
+            seasonId: 's-1',
+            drawMode: 'random_all',
+            respectDivisions: true,
+            seed: 'CLUBS-2026-01',
+          }),
+      ).toThrow(/contradiz/i);
+
+      expect(
+        () =>
+          new ClubDrawSession({
+            federationId: 'fed-1',
+            seasonId: 's-1',
+            seed: 'CLUBS-2026-01',
+            serverNonce: '   ',
+          }),
+      ).toThrow(/serverNonce/i);
+
+      // ClubDrawCheckin suporta potDivisionId nullable e imutável via withPotDivision
       const checkin = new ClubDrawCheckin({
         federationId: 'fed-1',
         sessionId: session.id,
         memberId: 'm-1',
+        potDivisionId: 'div-1',
         checkedInAt: now,
       });
       expect(checkin.memberId).toBe('m-1');
+      expect(checkin.potDivisionId).toBe('div-1');
+      expect(checkin.withPotDivision(null).potDivisionId).toBeNull();
     });
   });
 });

@@ -140,6 +140,17 @@ export class FederationInvite {
       );
     }
 
+    // Regra: FED-INV-06 (A12-12) — convites general e club_locked concedem exclusivamente member
+    if (
+      props.kind !== 'staff' &&
+      props.targetRole !== FederationMemberRole.MEMBER
+    ) {
+      throw new DomainError(
+        'Convites general e club_locked devem conceder exclusivamente o papel member.',
+        { code: 'INVALID_FEDERATION_INVITE' },
+      );
+    }
+
     if (
       maxUses !== null &&
       (!Number.isInteger(maxUses) ||

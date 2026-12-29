@@ -21,6 +21,7 @@ export interface FederationMemberProps {
   status: FederationMemberStatus;
   bindingOrigin: ClubBindingOrigin | null;
   waitlistPosition: number | null;
+  version: number;
   joinedAt: Date;
   updatedAt: Date;
 }
@@ -36,6 +37,7 @@ export class FederationMember {
         clubId?: string | null;
         bindingOrigin?: ClubBindingOrigin | null;
         waitlistPosition?: number | null;
+        version?: number;
         joinedAt?: Date;
         updatedAt?: Date;
       }
@@ -69,7 +71,8 @@ export class FederationMember {
     }
 
     // Regra: FED-MEM-09 — role administrativo (owner/admin/commissioner) é independente de comandar clube;
-    // qualquer membro com clubId tem status "bound", e "staff" é exclusivo para staff sem clube.
+    // qualquer membro com clubId tem status "bound", "staff" é exclusivo para staff sem clube e
+    // "spectator" é exclusivo para member sem clube.
     const clubId = props.clubId?.trim() || null;
     if (props.status === 'bound' && !clubId) {
       throw new DomainError(
@@ -85,6 +88,13 @@ export class FederationMember {
       );
     }
 
+    if (props.status !== 'bound' && bindingOrigin !== null) {
+      throw new DomainError(
+        'bindingOrigin só pode ser definido quando o membro estiver vinculado a um clube (status "bound").',
+        { code: 'INVALID_FEDERATION_MEMBER' },
+      );
+    }
+
     if (
       props.status === 'staff' &&
       props.role === FederationMemberRole.MEMBER
@@ -95,12 +105,45 @@ export class FederationMember {
       );
     }
 
+    if (
+      props.status === 'spectator' &&
+      props.role !== FederationMemberRole.MEMBER
+    ) {
+      throw new DomainError(
+        'Status "spectator" é exclusivo para membros comuns (member); staff sem clube utiliza status "staff".',
+        { code: 'INVALID_FEDERATION_MEMBER' },
+      );
+    }
+
+    // Regra: FED-MEM-06 (A12-12) — status "waitlist" <-> waitlistPosition >= 1
     const waitlistPosition = props.waitlistPosition ?? null;
     if (
       waitlistPosition !== null &&
       (!Number.isInteger(waitlistPosition) || waitlistPosition < 1)
     ) {
       throw new DomainError('Posição na fila de espera deve ser >= 1.', {
+        code: 'INVALID_FEDERATION_MEMBER',
+      });
+    }
+
+    if (props.status === 'waitlist' && waitlistPosition === null) {
+      throw new DomainError(
+        'Membro na fila de espera (status "waitlist") exige waitlistPosition >= 1.',
+        { code: 'INVALID_FEDERATION_MEMBER' },
+      );
+    }
+
+    if (props.status !== 'waitlist' && waitlistPosition !== null) {
+      throw new DomainError(
+        'waitlistPosition só pode ser informado quando status = "waitlist".',
+        { code: 'INVALID_FEDERATION_MEMBER' },
+      );
+    }
+
+    // Regra: A12-04 — controle otimista de versão
+    const version = props.version ?? 1;
+    if (!Number.isInteger(version) || version < 1) {
+      throw new DomainError('Versão do membro na federação deve ser >= 1.', {
         code: 'INVALID_FEDERATION_MEMBER',
       });
     }
@@ -115,6 +158,7 @@ export class FederationMember {
       status: props.status,
       bindingOrigin,
       waitlistPosition,
+      version,
       joinedAt: now,
       updatedAt: props.updatedAt ?? now,
     };
@@ -143,6 +187,9 @@ export class FederationMember {
   }
   get waitlistPosition(): number | null {
     return this.props.waitlistPosition;
+  }
+  get version(): number {
+    return this.props.version;
   }
   get joinedAt(): Date {
     return this.props.joinedAt;
@@ -173,6 +220,7 @@ export class FederationMember {
         status: 'bound',
         bindingOrigin: params.bindingOrigin,
         waitlistPosition: null,
+        version: this.props.version + 1,
         updatedAt: params.now,
       },
       this._id,
@@ -194,6 +242,7 @@ export class FederationMember {
         status: this.isStaffRole ? 'staff' : 'unassigned',
         bindingOrigin: null,
         waitlistPosition: null,
+        version: this.props.version + 1,
         updatedAt: params.now,
       },
       this._id,
@@ -220,6 +269,7 @@ export class FederationMember {
         role: nextRole,
         status: nextStatus,
         waitlistPosition: null,
+        version: this.props.version + 1,
         updatedAt: params.now,
       },
       this._id,
@@ -240,6 +290,7 @@ export class FederationMember {
         ...this.props,
         status: 'waitlist',
         waitlistPosition: params.position,
+        version: this.props.version + 1,
         updatedAt: params.now,
       },
       this._id,
@@ -257,6 +308,32 @@ export class FederationMember {
         ...this.props,
         status: this.isStaffRole ? 'staff' : 'unassigned',
         waitlistPosition: null,
+        version: this.props.version + 1,
+        updatedAt: params.now,
+      },
+      this._id,
+    );
+  }
+
+  // Regra: FED-MEM-09 (A12-07) — persiste modo espectador para member sem clube; staff permanece em "staff"
+  enterSpectatorMode(params: { now: Date }): FederationMember {
+    if (this.props.clubId !== null) {
+      throw new DomainError(
+        'Membro vinculado a um clube não pode entrar em modo espectador.',
+        { code: 'ALREADY_HAS_CLUB' },
+      );
+    }
+
+    const nextStatus: FederationMemberStatus = this.isStaffRole
+      ? 'staff'
+      : 'spectator';
+
+    return new FederationMember(
+      {
+        ...this.props,
+        status: nextStatus,
+        waitlistPosition: null,
+        version: this.props.version + 1,
         updatedAt: params.now,
       },
       this._id,

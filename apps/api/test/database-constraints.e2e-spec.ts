@@ -795,6 +795,7 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
             id: `test-draw-dup-${suffix}`,
             federationId,
             seasonId: season1Id,
+            roundNumber: 2,
             seed: 'SEED-REAL-02',
             status: 'lobby',
             pairsJson: [],
@@ -4546,6 +4547,970 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
       });
       await prisma.competitionSeries.deleteMany({
         where: { id: { in: [cupSeriesId, league2SeriesId] } },
+      });
+    }
+  });
+
+  it('M6 (PLT-TEN-01, IDN-DEL-01, FED-MEM-05/06/09/11, FED-INV-01/03/05/06): reforça CHECKs e índices de federation_members/invites/redemptions, club_draw multi-rodada e FKs multi-tenant de potDivisionId', async () => {
+    const otherFedId = `m6-other-fed-${suffix}`;
+    const otherSeasonId = `m6-other-season-${suffix}`;
+    const otherSeriesId = `m6-other-series-${suffix}`;
+    const otherCompId = `m6-other-comp-${suffix}`;
+    const tempSeriesId = `m6-temp-series-${suffix}`;
+    const tempCompId = `m6-temp-comp-${suffix}`;
+    const extraUser1Id = `m6-user-1-${suffix}`;
+    const extraUser2Id = `m6-user-2-${suffix}`;
+    const extraUser3Id = `m6-user-3-${suffix}`;
+    const executorUserId = `m6-exec-user-${suffix}`;
+    const otherMemberId = `m6-other-mem-${suffix}`;
+    const wlMember1Id = `m6-wl-1-${suffix}`;
+    const wlMember2Id = `m6-wl-2-${suffix}`;
+    const specMemberId = `m6-spec-1-${suffix}`;
+    const drawRound1Id = `m6-draw-r1-${suffix}`;
+    const drawRound2Id = `m6-draw-r2-${suffix}`;
+    const otherDrawId = `m6-other-draw-${suffix}`;
+    const checkinValidId = `m6-chk-valid-${suffix}`;
+    const inviteOkId = `m6-inv-ok-${suffix}`;
+
+    const samplePair = {
+      order: 1,
+      memberId,
+      memberName: 'Member',
+      memberUsername: `member_${suffix}`,
+      clubId: club1Id,
+      clubName: 'Club One',
+      clubAbbreviation: 'CL1',
+      divisionId: comp1Id,
+      divisionName: 'Série A',
+      divisionLevel: 1,
+      potLabel: 'Pote 1 • Série A',
+    };
+
+    try {
+      await prisma.user.createMany({
+        data: [extraUser1Id, extraUser2Id, extraUser3Id, executorUserId].map(
+          (id, idx) => ({
+            id,
+            name: `M6 User ${idx + 1}`,
+            email: `${id}@constraints.test`,
+            username: `m6_u_${idx}_${suffix}`,
+            role: 'USER',
+            status: 'ACTIVE',
+            createdAt: now,
+            updatedAt: now,
+          }),
+        ),
+      });
+
+      await prisma.federation.create({
+        data: {
+          id: otherFedId,
+          ownerId,
+          name: `Other Fed M6 ${suffix}`,
+          slug: `other-fed-m6-${suffix}`,
+          visibility: 'private',
+          isPublic: false,
+          status: 'closed',
+          clubAssignmentMode: 'club_draw',
+          clubAssignmentPolicy: {
+            mode: 'club_draw',
+            drawMode: 'division_pots',
+            allowPreferenceList: false,
+            hidePreDrawnRoster: false,
+            respectDivisionsOnDraw: true,
+            allowWaitlistWhenFull: true,
+            allowSpectatorOrAdminWithoutClub: true,
+          },
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      await prisma.season.create({
+        data: {
+          id: otherSeasonId,
+          federationId: otherFedId,
+          number: 1,
+          name: 'Temporada Outra Fed',
+          status: 'draft',
+          launchMode: 'open_registrations',
+          rulesVersion: 1,
+          setupConfig: {},
+          financesConfig: {},
+          operationsConfig: {},
+          draftConfig: {},
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      await prisma.competitionSeries.createMany({
+        data: [
+          {
+            id: otherSeriesId,
+            federationId: otherFedId,
+            kind: 'league',
+            name: 'Liga Outra',
+            acronym: 'LGO',
+            color: '#9cff93',
+            divisionLevel: 1,
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: tempSeriesId,
+            federationId,
+            kind: 'league',
+            name: 'Série Temporária',
+            acronym: 'TMP',
+            color: '#00e3fd',
+            divisionLevel: 3,
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      });
+
+      await prisma.competition.createMany({
+        data: [
+          {
+            id: otherCompId,
+            federationId: otherFedId,
+            seasonId: otherSeasonId,
+            seriesId: otherSeriesId,
+            kind: 'league',
+            name: 'Liga Outra',
+            acronym: 'LGO',
+            color: '#9cff93',
+            divisionLevel: 1,
+            clubsCount: 4,
+            format: 'points',
+            scheduleConfig: {},
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: tempCompId,
+            federationId,
+            seasonId: season2Id,
+            seriesId: tempSeriesId,
+            kind: 'league',
+            name: 'Série Temporária',
+            acronym: 'TMP',
+            color: '#00e3fd',
+            divisionLevel: 3,
+            clubsCount: 4,
+            format: 'points',
+            scheduleConfig: {},
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      });
+
+      // 1. federation_members CHECKs, version, spectator e índice parcial de waitlist (A12-04, A12-07, A12-12)
+      await expect(
+        prisma.federationMember.create({
+          data: {
+            id: `m6-bad-role-${suffix}`,
+            federationId,
+            userId: extraUser1Id,
+            role: 'MEMBER',
+            status: 'unassigned',
+            joinedAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federation_members_role_check/);
+
+      await expect(
+        prisma.federationMember.create({
+          data: {
+            id: `m6-bad-status-${suffix}`,
+            federationId,
+            userId: extraUser1Id,
+            role: 'member',
+            status: 'pending_request',
+            joinedAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federation_members_status_check/);
+
+      await expect(
+        prisma.federationMember.create({
+          data: {
+            id: `m6-bad-bound-${suffix}`,
+            federationId,
+            userId: extraUser1Id,
+            clubId: null,
+            role: 'member',
+            status: 'bound',
+            joinedAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federation_members_bound_club_consistency_check/);
+
+      await expect(
+        prisma.federationMember.create({
+          data: {
+            id: `m6-bad-origin-${suffix}`,
+            federationId,
+            userId: extraUser1Id,
+            clubId: null,
+            role: 'member',
+            status: 'unassigned',
+            bindingOrigin: 'self_pick',
+            joinedAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federation_members_bound_club_consistency_check/);
+
+      await expect(
+        prisma.federationMember.create({
+          data: {
+            id: `m6-bad-origin-enum-${suffix}`,
+            federationId,
+            userId: extraUser1Id,
+            clubId: club2Id,
+            role: 'member',
+            status: 'bound',
+            bindingOrigin: 'invalido',
+            joinedAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federation_members_binding_origin_check/);
+
+      await expect(
+        prisma.federationMember.create({
+          data: {
+            id: `m6-bad-staff-${suffix}`,
+            federationId,
+            userId: extraUser1Id,
+            role: 'member',
+            status: 'staff',
+            joinedAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federation_members_staff_role_check/);
+
+      await expect(
+        prisma.federationMember.create({
+          data: {
+            id: `m6-bad-spec-role-${suffix}`,
+            federationId,
+            userId: extraUser1Id,
+            role: 'admin',
+            status: 'spectator',
+            joinedAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federation_members_spectator_role_check/);
+
+      await expect(
+        prisma.federationMember.create({
+          data: {
+            id: `m6-bad-wl-null-${suffix}`,
+            federationId,
+            userId: extraUser1Id,
+            role: 'member',
+            status: 'waitlist',
+            waitlistPosition: null,
+            joinedAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federation_members_waitlist_consistency_check/);
+
+      await expect(
+        prisma.federationMember.create({
+          data: {
+            id: `m6-bad-wl-zero-${suffix}`,
+            federationId,
+            userId: extraUser1Id,
+            role: 'member',
+            status: 'waitlist',
+            waitlistPosition: 0,
+            joinedAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federation_members_waitlist_consistency_check/);
+
+      await expect(
+        prisma.federationMember.create({
+          data: {
+            id: `m6-bad-wl-extra-${suffix}`,
+            federationId,
+            userId: extraUser1Id,
+            role: 'member',
+            status: 'unassigned',
+            waitlistPosition: 1,
+            joinedAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federation_members_waitlist_consistency_check/);
+
+      await expect(
+        prisma.federationMember.create({
+          data: {
+            id: `m6-bad-ver-${suffix}`,
+            federationId,
+            userId: extraUser1Id,
+            role: 'member',
+            status: 'unassigned',
+            version: 0,
+            joinedAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federation_members_version_positive_check/);
+
+      // Status 'spectator' válido para 'member' com version default = 1
+      const spectator = await prisma.federationMember.create({
+        data: {
+          id: specMemberId,
+          federationId,
+          userId: extraUser3Id,
+          role: 'member',
+          status: 'spectator',
+          joinedAt: now,
+          updatedAt: now,
+        },
+      });
+      expect(spectator.status).toBe('spectator');
+      expect(spectator.version).toBe(1);
+
+      // Índice único parcial waitlist (federationId, waitlistPosition)
+      await prisma.federationMember.create({
+        data: {
+          id: wlMember1Id,
+          federationId,
+          userId: extraUser1Id,
+          role: 'member',
+          status: 'waitlist',
+          waitlistPosition: 1,
+          joinedAt: now,
+          updatedAt: now,
+        },
+      });
+      await expect(
+        prisma.federationMember.create({
+          data: {
+            id: wlMember2Id,
+            federationId,
+            userId: extraUser2Id,
+            role: 'member',
+            status: 'waitlist',
+            waitlistPosition: 1,
+            joinedAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      // Outra federação pode usar waitlistPosition = 1 sem colisão cross-tenant
+      await prisma.federationMember.create({
+        data: {
+          id: otherMemberId,
+          federationId: otherFedId,
+          userId: extraUser2Id,
+          role: 'member',
+          status: 'waitlist',
+          waitlistPosition: 1,
+          joinedAt: now,
+          updatedAt: now,
+        },
+      });
+
+      // 2. federation_invites & federation_invite_redemptions CHECKs (A12-12)
+      await expect(
+        prisma.federationInvite.create({
+          data: {
+            id: `m6-inv-kind-${suffix}`,
+            federationId,
+            createdByUserId: ownerId,
+            kind: 'vip',
+            code: `LGCY-M601-${suffix.slice(0, 4).toUpperCase()}`,
+            label: 'Convite Inválido',
+            targetRole: 'member',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federation_invites_kind_check/);
+
+      await expect(
+        prisma.federationInvite.create({
+          data: {
+            id: `m6-inv-owner-${suffix}`,
+            federationId,
+            createdByUserId: ownerId,
+            kind: 'staff',
+            code: `LGCY-M602-${suffix.slice(0, 4).toUpperCase()}`,
+            label: 'Convite Owner',
+            targetRole: 'owner',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(
+        /federation_invites_(target_role|kind_role_consistency)_check/,
+      );
+
+      await expect(
+        prisma.federationInvite.create({
+          data: {
+            id: `m6-inv-staff-member-${suffix}`,
+            federationId,
+            createdByUserId: ownerId,
+            kind: 'staff',
+            code: `LGCY-M602B-${suffix.slice(0, 3).toUpperCase()}`,
+            label: 'Convite Staff Member',
+            targetRole: 'member',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federation_invites_kind_role_consistency_check/);
+
+      await expect(
+        prisma.federationInvite.create({
+          data: {
+            id: `m6-inv-gen-admin-${suffix}`,
+            federationId,
+            createdByUserId: ownerId,
+            kind: 'general',
+            code: `LGCY-M603-${suffix.slice(0, 4).toUpperCase()}`,
+            label: 'Convite Geral Admin',
+            targetRole: 'admin',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federation_invites_kind_role_consistency_check/);
+
+      await expect(
+        prisma.federationInvite.create({
+          data: {
+            id: `m6-inv-gen-club-${suffix}`,
+            federationId,
+            createdByUserId: ownerId,
+            kind: 'general',
+            code: `LGCY-M604-${suffix.slice(0, 4).toUpperCase()}`,
+            label: 'Convite Geral Clube',
+            targetRole: 'member',
+            targetClubId: club1Id,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federation_invites_non_club_locked_no_club_check/);
+
+      await expect(
+        prisma.federationInvite.create({
+          data: {
+            id: `m6-inv-501-${suffix}`,
+            federationId,
+            createdByUserId: ownerId,
+            kind: 'general',
+            code: `LGCY-M605-${suffix.slice(0, 4).toUpperCase()}`,
+            label: 'Convite 501',
+            targetRole: 'member',
+            maxUses: 501,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federation_invites_max_uses_cap_check/);
+
+      await expect(
+        prisma.federationInvite.create({
+          data: {
+            id: `m6-inv-ver0-${suffix}`,
+            federationId,
+            createdByUserId: ownerId,
+            kind: 'general',
+            code: `LGCY-M606-${suffix.slice(0, 4).toUpperCase()}`,
+            label: 'Convite Ver 0',
+            targetRole: 'member',
+            version: 0,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federation_invites_version_positive_check/);
+
+      await expect(
+        prisma.federationInvite.create({
+          data: {
+            id: `m6-inv-lbl-${suffix}`,
+            federationId,
+            createdByUserId: ownerId,
+            kind: 'general',
+            code: `LGCY-M607-${suffix.slice(0, 4).toUpperCase()}`,
+            label: 'ab',
+            targetRole: 'member',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federation_invites_label_length_check/);
+
+      await expect(
+        prisma.federationInvite.create({
+          data: {
+            id: `m6-inv-code-${suffix}`,
+            federationId,
+            createdByUserId: ownerId,
+            kind: 'general',
+            code: 'ABCDE',
+            label: 'Código Curto',
+            targetRole: 'member',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federation_invites_code_length_check/);
+
+      await prisma.federationInvite.create({
+        data: {
+          id: inviteOkId,
+          federationId,
+          createdByUserId: ownerId,
+          kind: 'general',
+          code: `LGCY-M6OK-${suffix.slice(0, 4).toUpperCase()}`,
+          label: 'Convite Válido M6',
+          targetRole: 'member',
+          maxUses: 500,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      await expect(
+        prisma.federationInviteRedemption.create({
+          data: {
+            id: `m6-red-badrole-${suffix}`,
+            federationId,
+            inviteId: inviteOkId,
+            userId: extraUser1Id,
+            memberId: wlMember1Id,
+            assignedRole: 'superadmin',
+            redeemedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/federation_invite_redemptions_assigned_role_check/);
+
+      // 3. club_draw_sessions multi-rodada, lifecycle endurecido, serverNonce, drawMode e FK multi-tenant (A13-02/03/04/11)
+      await expect(
+        prisma.clubDrawSession.create({
+          data: {
+            id: `m6-draw-r0-${suffix}`,
+            federationId,
+            seasonId: season2Id,
+            roundNumber: 0,
+            seed: 'SEED-R0',
+            status: 'lobby',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/club_draw_sessions_round_number_positive_check/);
+
+      await expect(
+        prisma.clubDrawSession.create({
+          data: {
+            id: `m6-draw-mode-${suffix}`,
+            federationId,
+            seasonId: season2Id,
+            roundNumber: 1,
+            drawMode: 'weighted_custom',
+            seed: 'SEED-MODE',
+            status: 'lobby',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/club_draw_sessions_draw_mode_check/);
+
+      await expect(
+        prisma.clubDrawSession.create({
+          data: {
+            id: `m6-draw-mode-contradict-1-${suffix}`,
+            federationId,
+            seasonId: season2Id,
+            roundNumber: 1,
+            drawMode: 'random_all',
+            respectDivisions: true,
+            seed: 'SEED-CONTRADICT',
+            status: 'lobby',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/club_draw_sessions_draw_mode_respect_divisions_check/);
+
+      await expect(
+        prisma.clubDrawSession.create({
+          data: {
+            id: `m6-draw-mode-contradict-2-${suffix}`,
+            federationId,
+            seasonId: season2Id,
+            roundNumber: 1,
+            drawMode: 'top_down_divisions',
+            respectDivisions: false,
+            seed: 'SEED-CONTRADICT-2',
+            status: 'lobby',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/club_draw_sessions_draw_mode_respect_divisions_check/);
+
+      await expect(
+        prisma.clubDrawSession.create({
+          data: {
+            id: `m6-draw-seed-65-${suffix}`,
+            federationId,
+            seasonId: season2Id,
+            roundNumber: 1,
+            seed: 'a'.repeat(65),
+            status: 'lobby',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/club_draw_sessions_seed_length_check/);
+
+      await expect(
+        prisma.clubDrawSession.create({
+          data: {
+            id: `m6-draw-nonce-short-${suffix}`,
+            federationId,
+            seasonId: season2Id,
+            roundNumber: 1,
+            seed: 'a'.repeat(64),
+            serverNonce: 'short-nonce',
+            fingerprint: 'AAAA-BBBB-CCCC',
+            status: 'locked',
+            pairsJson: [samplePair],
+            executedByUserId: executorUserId,
+            executedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/club_draw_sessions_server_nonce_length_check/);
+
+      // A13-11: locked com pairsJson vazio ou executedByUserId = null falha no lifecycle CHECK
+      await expect(
+        prisma.clubDrawSession.create({
+          data: {
+            id: `m6-draw-empty-pairs-${suffix}`,
+            federationId,
+            seasonId: season2Id,
+            roundNumber: 1,
+            seed: 'a'.repeat(64),
+            fingerprint: 'AAAA-BBBB-CCCC',
+            status: 'locked',
+            pairsJson: [],
+            executedByUserId: executorUserId,
+            executedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/club_draw_sessions_lifecycle_check/);
+
+      await expect(
+        prisma.clubDrawSession.create({
+          data: {
+            id: `m6-draw-no-exec-${suffix}`,
+            federationId,
+            seasonId: season2Id,
+            roundNumber: 1,
+            seed: 'a'.repeat(64),
+            fingerprint: 'AAAA-BBBB-CCCC',
+            status: 'locked',
+            pairsJson: [samplePair],
+            executedByUserId: null,
+            executedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/club_draw_sessions_lifecycle_check/);
+
+      // A13-11: lobby com serverNonce, unassignedClubIdsJson ou pairsJson objeto falha no lifecycle CHECK
+      await expect(
+        prisma.clubDrawSession.create({
+          data: {
+            id: `m6-draw-lobby-nonce-${suffix}`,
+            federationId,
+            seasonId: season2Id,
+            roundNumber: 1,
+            seed: 'SEED-LOBBY',
+            serverNonce: '0123456789abcdef0123456789abcdef',
+            status: 'lobby',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/club_draw_sessions_lifecycle_check/);
+
+      await expect(
+        prisma.clubDrawSession.create({
+          data: {
+            id: `m6-draw-short-fp-${suffix}`,
+            federationId,
+            seasonId: season2Id,
+            roundNumber: 1,
+            seed: 'a'.repeat(64),
+            fingerprint: 'SHORT-FP-11',
+            status: 'locked',
+            pairsJson: [samplePair],
+            executedByUserId: executorUserId,
+            executedAt: now,
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/club_draw_sessions_lifecycle_check/);
+
+      await expect(
+        prisma.clubDrawSession.create({
+          data: {
+            id: `m6-draw-lobby-unassigned-${suffix}`,
+            federationId,
+            seasonId: season2Id,
+            roundNumber: 1,
+            seed: 'SEED-LOBBY-UN',
+            status: 'lobby',
+            unassignedClubIdsJson: [club2Id],
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/club_draw_sessions_lifecycle_check/);
+
+      await expect(
+        prisma.clubDrawSession.create({
+          data: {
+            id: `m6-draw-lobby-obj-pairs-${suffix}`,
+            federationId,
+            seasonId: season2Id,
+            roundNumber: 1,
+            seed: 'SEED-LOBBY-OBJ',
+            status: 'lobby',
+            pairsJson: {},
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/club_draw_sessions_lifecycle_check/);
+
+      // FK multi-tenant em club_draw_sessions: seasonId da Federação A com federationId da Federação B falha
+      await expect(
+        prisma.clubDrawSession.create({
+          data: {
+            id: `m6-draw-xtenant-season-${suffix}`,
+            federationId: otherFedId,
+            seasonId: season2Id,
+            roundNumber: 1,
+            seed: 'SEED-XTENANT',
+            status: 'lobby',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/club_draw_sessions_federationId_seasonId_fkey/);
+
+      // Rodada 1 travada válida (seed SHA-256 64 chars + serverNonce + pairsJson + unassigned*)
+      await prisma.clubDrawSession.create({
+        data: {
+          id: drawRound1Id,
+          federationId,
+          seasonId: season2Id,
+          roundNumber: 1,
+          drawMode: 'division_pots',
+          seed: 'a'.repeat(64),
+          serverNonce: '0123456789abcdef0123456789abcdef',
+          fingerprint: 'AAAA-BBBB-CCCC',
+          respectDivisions: true,
+          status: 'locked',
+          pairsJson: [samplePair],
+          unassignedClubIdsJson: [club2Id],
+          unassignedMemberIdsJson: [wlMember1Id],
+          executedByUserId: executorUserId,
+          executedAt: now,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      // IDN-DEL-01: ON DELETE RESTRICT impede deletar usuário executor de sessão travada
+      await expect(
+        prisma.user.delete({ where: { id: executorUserId } }),
+      ).rejects.toThrow();
+
+      // @@unique([seasonId, roundNumber]) bloqueia duplicar roundNumber = 1 na mesma temporada
+      await expect(
+        prisma.clubDrawSession.create({
+          data: {
+            id: `m6-draw-dup-round-${suffix}`,
+            federationId,
+            seasonId: season2Id,
+            roundNumber: 1,
+            seed: 'SEED-DUP-R1',
+            status: 'lobby',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      // Rodada 2 em lobby na mesma temporada é permitida (multi-rodada A13-04)
+      await prisma.clubDrawSession.create({
+        data: {
+          id: drawRound2Id,
+          federationId,
+          seasonId: season2Id,
+          roundNumber: 2,
+          drawMode: 'division_pots',
+          seed: 'RODADA-02',
+          status: 'lobby',
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      // Índice único parcial club_draw_sessions_one_lobby_per_season_idx bloqueia 2º lobby com roundNumber distinto
+      await expect(
+        prisma.clubDrawSession.create({
+          data: {
+            id: `m6-draw-second-lobby-${suffix}`,
+            federationId,
+            seasonId: season2Id,
+            roundNumber: 3,
+            drawMode: 'division_pots',
+            seed: 'RODADA-03',
+            status: 'lobby',
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      await prisma.clubDrawSession.create({
+        data: {
+          id: otherDrawId,
+          federationId: otherFedId,
+          seasonId: otherSeasonId,
+          roundNumber: 1,
+          drawMode: 'division_pots',
+          seed: 'OTHER-R1',
+          status: 'lobby',
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      // 4. club_draw_checkins.potDivisionId & FKs multi-tenant compostas (A13-03, A13-11)
+      // Cross-tenant sessionId -> falha
+      await expect(
+        prisma.clubDrawCheckin.create({
+          data: {
+            id: `m6-chk-xt-sess-${suffix}`,
+            federationId: otherFedId,
+            sessionId: drawRound2Id,
+            memberId: otherMemberId,
+            checkedInAt: now,
+          },
+        }),
+      ).rejects.toThrow(/club_draw_checkins_federationId_sessionId_fkey/);
+
+      // Cross-tenant memberId -> falha
+      await expect(
+        prisma.clubDrawCheckin.create({
+          data: {
+            id: `m6-chk-xt-mem-${suffix}`,
+            federationId,
+            sessionId: drawRound2Id,
+            memberId: otherMemberId,
+            checkedInAt: now,
+          },
+        }),
+      ).rejects.toThrow(/club_draw_checkins_federationId_memberId_fkey/);
+
+      // Cross-tenant potDivisionId -> falha
+      await expect(
+        prisma.clubDrawCheckin.create({
+          data: {
+            id: `m6-chk-xt-pot-${suffix}`,
+            federationId,
+            sessionId: drawRound2Id,
+            memberId: wlMember1Id,
+            potDivisionId: otherCompId,
+            checkedInAt: now,
+          },
+        }),
+      ).rejects.toThrow(/club_draw_checkins_federationId_potDivisionId_fkey/);
+
+      // Check-in válido com potDivisionId da mesma federação e ON DELETE SET NULL ("potDivisionId")
+      const validCheckin = await prisma.clubDrawCheckin.create({
+        data: {
+          id: checkinValidId,
+          federationId,
+          sessionId: drawRound2Id,
+          memberId: wlMember1Id,
+          potDivisionId: tempCompId,
+          checkedInAt: now,
+        },
+      });
+      expect(validCheckin.potDivisionId).toBe(tempCompId);
+
+      // Deletar a competição temporária limpa apenas potDivisionId mantendo federationId intacto
+      await prisma.competition.delete({ where: { id: tempCompId } });
+      const checkinAfterDelete = await prisma.clubDrawCheckin.findUnique({
+        where: { id: checkinValidId },
+      });
+      expect(checkinAfterDelete).not.toBeNull();
+      expect(checkinAfterDelete?.potDivisionId).toBeNull();
+      expect(checkinAfterDelete?.federationId).toBe(federationId);
+    } finally {
+      await prisma.clubDrawCheckin.deleteMany({
+        where: { id: checkinValidId },
+      });
+      await prisma.clubDrawSession.deleteMany({
+        where: { id: { in: [drawRound1Id, drawRound2Id, otherDrawId] } },
+      });
+      await prisma.federationInvite.deleteMany({ where: { id: inviteOkId } });
+      await prisma.federationMember.deleteMany({
+        where: {
+          id: { in: [wlMember1Id, wlMember2Id, specMemberId, otherMemberId] },
+        },
+      });
+      await prisma.competition.deleteMany({
+        where: { id: { in: [otherCompId, tempCompId] } },
+      });
+      await prisma.competitionSeries.deleteMany({
+        where: { id: { in: [otherSeriesId, tempSeriesId] } },
+      });
+      await prisma.season.deleteMany({ where: { id: otherSeasonId } });
+      await prisma.federation.deleteMany({ where: { id: otherFedId } });
+      await prisma.user.deleteMany({
+        where: {
+          id: {
+            in: [extraUser1Id, extraUser2Id, extraUser3Id, executorUserId],
+          },
+        },
       });
     }
   });
