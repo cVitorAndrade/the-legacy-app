@@ -87,12 +87,12 @@ export function ReviewSummarySidebar({
   return (
     <aside
       aria-label="Painel de prontidão e deploy da federação"
-      className="flex w-full shrink-0 flex-col xl:sticky xl:top-0 xl:h-screen"
+      className="flex w-full min-w-0 shrink-0 flex-col xl:sticky xl:top-16 xl:h-[calc(100dvh-5rem)]"
     >
-      <Card className="flex h-full w-full shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-bento-card shadow-2xl">
-        <CardHeader className="flex shrink-0 flex-col gap-4 border-b border-border/50 bg-card/30 p-4">
-          <div className="flex items-center justify-between gap-2">
-            <div>
+      <Card className="flex h-full w-full min-w-0 shrink-0 flex-col overflow-hidden rounded-xl border border-border bg-bento-card shadow-2xl">
+        <CardHeader className="flex shrink-0 flex-col gap-4 space-y-0 border-b border-border/50 bg-card/30 p-4">
+          <div className="flex min-w-0 items-center justify-between gap-2">
+            <div className="min-w-0">
               <h2 className="font-heading text-xl font-black uppercase leading-none tracking-tight text-foreground">
                 Painel de Deploy
               </h2>
@@ -107,7 +107,7 @@ export function ReviewSummarySidebar({
             <ShieldCheck
               aria-hidden="true"
               className={cn(
-                "size-6 shrink-0 transition-colors",
+                "size-6 shrink-0 transition-colors motion-reduce:transition-none",
                 audit.canDeploy
                   ? audit.allWarningCount > 0
                     ? "text-quaternary"
@@ -121,15 +121,15 @@ export function ReviewSummarySidebar({
           <div className="grid grid-cols-3 divide-x divide-border overflow-hidden rounded-md border border-border bg-card text-center shadow-sm tabular-nums">
             <div
               className={cn(
-                "flex flex-col items-center justify-center border-b-2 px-2 py-2",
+                "flex min-w-0 flex-col items-center justify-center border-b-2 px-2 py-2",
                 audit.canDeploy
                   ? "border-primary bg-primary/5"
                   : "border-destructive bg-destructive/5",
               )}
             >
-              <div className="mb-0.5 flex items-center gap-1 font-heading text-[9px] font-semibold uppercase tracking-widest text-muted-foreground">
-                <CheckCircle2 className="size-3" aria-hidden="true" />
-                Passos
+              <div className="mb-0.5 flex max-w-full items-center gap-1 font-heading text-[9px] font-semibold uppercase tracking-widest text-muted-foreground">
+                <CheckCircle2 className="size-3 shrink-0" aria-hidden="true" />
+                <span className="truncate">Passos</span>
               </div>
               <div
                 className={cn(
@@ -141,20 +141,20 @@ export function ReviewSummarySidebar({
               </div>
             </div>
 
-            <div className="flex flex-col items-center justify-center border-b-2 border-secondary/70 bg-background/50 px-2 py-2">
-              <div className="mb-0.5 flex items-center gap-1 font-heading text-[9px] font-semibold uppercase tracking-widest text-muted-foreground">
-                <Shield className="size-3" aria-hidden="true" />
-                Clubes
+            <div className="flex min-w-0 flex-col items-center justify-center border-b-2 border-secondary/70 bg-background/50 px-2 py-2">
+              <div className="mb-0.5 flex max-w-full items-center gap-1 font-heading text-[9px] font-semibold uppercase tracking-widest text-muted-foreground">
+                <Shield className="size-3 shrink-0" aria-hidden="true" />
+                <span className="truncate">Clubes</span>
               </div>
               <div className="max-w-full truncate font-heading text-sm font-black text-secondary">
                 {audit.step1Validation.clubsCount}
               </div>
             </div>
 
-            <div className="flex flex-col items-center justify-center border-b-2 border-quaternary/70 bg-background/50 px-2 py-2">
-              <div className="mb-0.5 flex items-center gap-1 font-heading text-[9px] font-semibold uppercase tracking-widest text-muted-foreground">
-                <Coins className="size-3" aria-hidden="true" />
-                Economia
+            <div className="flex min-w-0 flex-col items-center justify-center border-b-2 border-quaternary/70 bg-background/50 px-2 py-2">
+              <div className="mb-0.5 flex max-w-full items-center gap-1 font-heading text-[9px] font-semibold uppercase tracking-widest text-muted-foreground">
+                <Coins className="size-3 shrink-0" aria-hidden="true" />
+                <span className="truncate">Economia</span>
               </div>
               <div className="max-w-full truncate font-heading text-sm font-black text-quaternary">
                 {formatCompactCurrencyAmount(
@@ -170,10 +170,10 @@ export function ReviewSummarySidebar({
           tabIndex={0}
           role="region"
           aria-label="Resumo da publicação e alertas de auditoria"
-          className="flex-1 space-y-6 overflow-y-auto p-4 scrollbar-thin focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="min-h-0 flex-1 space-y-6 overflow-x-hidden overflow-y-auto p-4 scrollbar-thin focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         >
           {/* Resumo da Publicação */}
-          <section className="space-y-2.5" aria-label="Resumo da publicação">
+          <section className="min-w-0 space-y-2.5" aria-label="Resumo da publicação">
             <h3 className="flex items-center gap-2 font-heading text-xs font-semibold uppercase tracking-widest text-muted-foreground">
               <span
                 aria-hidden="true"
@@ -182,40 +182,49 @@ export function ReviewSummarySidebar({
               Resumo do Deploy
             </h3>
 
-            <dl className="divide-y divide-border/40 rounded-lg border border-border/60 bg-card/40 text-[11px] tabular-nums">
-              <div className="flex items-center justify-between gap-2 px-3 py-2">
-                <dt className="text-muted-foreground">Federação</dt>
-                <dd className="max-w-[180px] truncate text-right font-heading font-bold text-foreground">
+            <dl className="divide-y divide-border/40 overflow-hidden rounded-lg border border-border/60 bg-card/40 text-[11px] tabular-nums">
+              <div className="flex min-w-0 items-center justify-between gap-2 px-3 py-2">
+                <dt className="shrink-0 text-muted-foreground">Federação</dt>
+                <dd
+                  title={identity.federationName.trim() || undefined}
+                  className="min-w-0 truncate text-right font-heading font-bold text-foreground"
+                >
                   {identity.federationName.trim() || "—"}
                 </dd>
               </div>
-              <div className="flex items-center justify-between gap-2 px-3 py-2">
-                <dt className="text-muted-foreground">URL</dt>
-                <dd className="max-w-[180px] truncate text-right font-mono font-bold text-secondary">
+              <div className="flex min-w-0 items-center justify-between gap-2 px-3 py-2">
+                <dt className="shrink-0 text-muted-foreground">URL</dt>
+                <dd
+                  title={identity.slug.trim() ? `/f/${identity.slug.trim()}` : undefined}
+                  className="min-w-0 truncate text-right font-mono font-bold text-secondary"
+                >
                   /f/{identity.slug.trim() || "—"}
                 </dd>
               </div>
-              <div className="flex items-center justify-between gap-2 px-3 py-2">
-                <dt className="text-muted-foreground">Temporada</dt>
-                <dd className="max-w-[180px] truncate text-right font-heading font-bold text-foreground">
+              <div className="flex min-w-0 items-center justify-between gap-2 px-3 py-2">
+                <dt className="shrink-0 text-muted-foreground">Temporada</dt>
+                <dd
+                  title={identity.seasonName.trim() || undefined}
+                  className="min-w-0 truncate text-right font-heading font-bold text-foreground"
+                >
                   {identity.seasonName.trim() || "—"}
                 </dd>
               </div>
-              <div className="flex items-center justify-between gap-2 px-3 py-2">
-                <dt className="text-muted-foreground">Visibilidade</dt>
-                <dd className="text-right font-heading font-bold text-foreground">
+              <div className="flex min-w-0 items-center justify-between gap-2 px-3 py-2">
+                <dt className="shrink-0 text-muted-foreground">Visibilidade</dt>
+                <dd className="min-w-0 truncate text-right font-heading font-bold text-foreground">
                   {FEDERATION_VISIBILITY_LABELS[identity.visibility]}
                 </dd>
               </div>
-              <div className="flex items-center justify-between gap-2 px-3 py-2">
-                <dt className="text-muted-foreground">Lançamento</dt>
-                <dd className="text-right font-heading font-bold text-primary">
+              <div className="flex min-w-0 items-center justify-between gap-2 px-3 py-2">
+                <dt className="shrink-0 text-muted-foreground">Lançamento</dt>
+                <dd className="min-w-0 truncate text-right font-heading font-bold text-primary">
                   {FEDERATION_LAUNCH_MODE_LABELS[identity.launchMode]}
                 </dd>
               </div>
-              <div className="flex items-center justify-between gap-2 px-3 py-2">
-                <dt className="text-muted-foreground">Vínculo de Clubes</dt>
-                <dd className="text-right font-heading font-bold text-secondary">
+              <div className="flex min-w-0 items-center justify-between gap-2 px-3 py-2">
+                <dt className="shrink-0 text-muted-foreground">Vínculo de Clubes</dt>
+                <dd className="min-w-0 truncate text-right font-heading font-bold text-secondary">
                   {
                     CLUB_ASSIGNMENT_MODE_SHORT_LABELS[
                       identity.clubAssignment.mode
@@ -223,9 +232,12 @@ export function ReviewSummarySidebar({
                   }
                 </dd>
               </div>
-              <div className="flex items-center justify-between gap-2 px-3 py-2">
-                <dt className="text-muted-foreground">Manifesto</dt>
-                <dd className="text-right font-mono text-[10px] font-bold text-muted-foreground">
+              <div className="flex min-w-0 items-center justify-between gap-2 px-3 py-2">
+                <dt className="shrink-0 text-muted-foreground">Manifesto</dt>
+                <dd
+                  title={manifest.fingerprint}
+                  className="min-w-0 max-w-[180px] truncate text-right font-mono text-[10px] font-bold text-muted-foreground"
+                >
                   {manifest.fingerprint}
                 </dd>
               </div>

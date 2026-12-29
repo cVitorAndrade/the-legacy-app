@@ -15,6 +15,7 @@ describe('GetOptionFileSnapshotUseCase', () => {
     findByIdForUser: findByIdForUserMock,
     findBySha256: jest.fn(),
     findDefaultTemplate: jest.fn(),
+    hasDefaultTemplate: jest.fn(),
     findDefaultTemplateCatalog: jest.fn(),
     findCatalogByIdForUser: findCatalogByIdForUserMock,
     canUserAccessSnapshot: canUserAccessSnapshotMock,

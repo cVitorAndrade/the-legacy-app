@@ -6,6 +6,7 @@ import { OptionFileBinaryStorage } from './domain/protocols/option-file-binary-s
 import { OptionFileParser } from './domain/protocols/option-file-parser.protocol';
 import { OptionFileSnapshotRepository } from './domain/repositories/option-file-snapshot.repository';
 import { Pes6OptionFileParserAdapter } from './infrastructure/adapters/pes6-option-file-parser.adapter';
+import { DefaultOptionFileTemplateBootstrapService } from './infrastructure/bootstrap/default-option-file-template.bootstrap';
 import { PrismaOptionFileSnapshotRepository } from './infrastructure/database/prisma/repositories/prisma-option-file-snapshot.repository';
 import { LocalOptionFileBinaryStorage } from './infrastructure/storage/local-option-file-binary.storage';
 import { ParseAndStoreOptionFileUseCase } from './application/use-cases/parse-and-store-option-file/parse-and-store-option-file.use-case';
@@ -32,6 +33,7 @@ import { OptionFileController } from './infrastructure/http/controllers/option-f
     ParseAndStoreOptionFileUseCase,
     GetDefaultOptionFileCatalogUseCase,
     GetOptionFileSnapshotUseCase,
+    DefaultOptionFileTemplateBootstrapService,
   ],
   exports: [
     OptionFileParser,
@@ -40,6 +42,7 @@ import { OptionFileController } from './infrastructure/http/controllers/option-f
     ParseAndStoreOptionFileUseCase,
     GetDefaultOptionFileCatalogUseCase,
     GetOptionFileSnapshotUseCase,
+    DefaultOptionFileTemplateBootstrapService,
   ],
 })
 export class OptionFileModule {}

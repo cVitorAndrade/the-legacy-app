@@ -429,6 +429,146 @@ describe('Auth & Security Foundation (e2e)', () => {
       .expect(401);
   });
 
+  it('PLT-TEN-01 / A03-01 / A03-12: GET /option-file/catalog exige autenticação (401 UNAUTHENTICATED), devolve projeção leve com ETag/Cache-Control e honra 304 Not Modified', async () => {
+    const unauthRes = await request(app.getHttpServer())
+      .get('/option-file/catalog')
+      .expect(401);
+    expect(unauthRes.body).toMatchObject({
+      statusCode: 401,
+      code: 'UNAUTHENTICATED',
+    });
+
+    const email = `e2e.opt.${runSuffix}@thelegacy.gg`;
+    const username = `e2e_opt_${runSuffix}`;
+    const registerRes = await request(app.getHttpServer())
+      .post('/auth/register')
+      .send({
+        name: 'Opt E2E User',
+        email,
+        username,
+        password: 'LegacyPassword#2026',
+      })
+      .expect(201);
+
+    const registered = registerRes.body as {
+      accessToken: string;
+      user: { id: string };
+    };
+    createdUserIds.push(registered.user.id);
+
+    const existingDefault = await prisma.optionFileSnapshot.findFirst({
+      where: { isDefaultTemplate: true },
+      select: { id: true },
+    });
+
+    let seededSnapshotId: string | null = null;
+    if (!existingDefault) {
+      seededSnapshotId = randomUUID();
+      const seededAt = new Date();
+      await prisma.optionFileSnapshot.create({
+        data: {
+          id: seededSnapshotId,
+          sha256: `e2e${runSuffix}`.padEnd(64, '0'),
+          name: 'PES 6 E2E Default',
+          fileName: 'KONAMI-WIN32PES6OPT',
+          platform: 'pc_raw',
+          storageKey: `base/${`e2e${runSuffix}`.padEnd(64, '0')}.opt.bin`,
+          projectionVersion: 2,
+          isOfficialTemplate: true,
+          isDefaultTemplate: true,
+          clubsCount: 1,
+          playersCount: 1,
+          clubsJson: [
+            {
+              optClubIndex: 0,
+              name: 'Arsenal',
+              abbreviation: 'ASN',
+              primaryColorHex: '#cd1e2d',
+              secondaryColorHex: '#ffffff',
+            },
+          ],
+          playersJson: [
+            {
+              optPlayerId: 1,
+              name: 'Castolo',
+              shirtName: 'CASTOLO',
+              nationality: 'Brazil',
+              nationalityCode: 45,
+              originalClubName: 'Arsenal',
+              originalClubIndex: 0,
+              overall: 82,
+              registeredPosition: 'CF',
+              playablePositions: ['CF'],
+              age: 26,
+              heightCm: 178,
+              weightKg: 74,
+              preferredFoot: 'R',
+              favouredSide: 'S',
+              injuryTolerance: 'A',
+              growthType: 42,
+              attributes99: { attack: 85 },
+              attributes8: { condition: 6 },
+              specialSkills: [],
+            },
+          ],
+          squadsJson: [{ optClubIndex: 0, playerIds: [1] }],
+          formationsJson: [{ optClubIndex: 0, shape: '4-4-2' }],
+          warningsJson: [],
+          createdAt: seededAt,
+          updatedAt: seededAt,
+        },
+      });
+    }
+
+    try {
+      const catalogRes = await request(app.getHttpServer())
+        .get('/option-file/catalog')
+        .set('Authorization', `Bearer ${registered.accessToken}`)
+        .expect(200);
+
+      const body = catalogRes.body as {
+        snapshot: {
+          id: string;
+          isDefaultTemplate: boolean;
+          clubsCount: number;
+          playersCount: number;
+          storageKey?: unknown;
+        } | null;
+        clubs: unknown[];
+        players: unknown[];
+        squads?: unknown;
+        formations?: unknown;
+      };
+
+      expect(body.snapshot).not.toBeNull();
+      expect(body.snapshot?.isDefaultTemplate).toBe(true);
+      expect(body.clubs.length).toBe(body.snapshot?.clubsCount);
+      expect(body.players.length).toBe(body.snapshot?.playersCount);
+      expect('storageKey' in (body.snapshot ?? {})).toBe(false);
+      expect('squads' in body).toBe(false);
+      expect('formations' in body).toBe(false);
+
+      const etag = catalogRes.headers.etag;
+      expect(typeof etag).toBe('string');
+      expect(etag).toMatch(/^"opt-/);
+      expect(catalogRes.headers['cache-control']).toBe(
+        'private, max-age=300, must-revalidate',
+      );
+
+      await request(app.getHttpServer())
+        .get('/option-file/catalog')
+        .set('Authorization', `Bearer ${registered.accessToken}`)
+        .set('If-None-Match', etag)
+        .expect(304);
+    } finally {
+      if (seededSnapshotId) {
+        await prisma.optionFileSnapshot.deleteMany({
+          where: { id: seededSnapshotId },
+        });
+      }
+    }
+  });
+
   it('IDN-DEL-01: bloqueia GET /auth/me e revoga sessões + limpa cookie no POST /auth/refresh quando usuário é suspenso', async () => {
     const email = `e2e.suspended.${runSuffix}@thelegacy.gg`;
     const username = `e2e_susp_${runSuffix}`;

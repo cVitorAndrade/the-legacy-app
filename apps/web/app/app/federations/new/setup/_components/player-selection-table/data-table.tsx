@@ -12,6 +12,7 @@ import {
   getFilteredRowModel,
   getPaginationRowModel,
   getSortedRowModel,
+  type PaginationState,
   type RowSelectionState,
   type SortingState,
   type Updater,
@@ -84,6 +85,10 @@ const POSITION_FILTER_PILLS: ReadonlyArray<{
   },
 ];
 
+function getPlayerRowId(row: Player): string {
+  return row.id;
+}
+
 export function DataTable({
   columns,
   data,
@@ -99,12 +104,22 @@ export function DataTable({
   const sectorLabelId = useId();
   const [sorting, setSorting] = React.useState<SortingState>([]);
   const [onlySelected, setOnlySelected] = useState(false);
+  const [pagination, setPagination] = useState<PaginationState>({
+    pageIndex: 0,
+    pageSize: 10,
+  });
   const [columnFilters, setColumnFilters] = React.useState<ColumnFiltersState>(
     () =>
       overallRangeFilter
         ? [{ id: "overall", value: overallRangeFilter }]
         : [],
   );
+
+  const resetPageIndex = useCallback(() => {
+    setPagination((prev) =>
+      prev.pageIndex === 0 ? prev : { ...prev, pageIndex: 0 },
+    );
+  }, []);
 
   const selectedSet = useMemo(
     () => new Set(selectedPlayerIds),
@@ -155,19 +170,23 @@ export function DataTable({
         | undefined;
 
       setColumnFilters(next);
+      resetPageIndex();
       if (prevOverall !== nextOverall) {
         onOverallRangeFilterChange(nextOverall ?? null);
       }
     },
-    [columnFilters, onOverallRangeFilterChange],
+    [columnFilters, onOverallRangeFilterChange, resetPageIndex],
   );
 
+  // Evita side-effect assíncrono de autoResetPageIndex durante render/transitions no React 19
   const table = useReactTable({
     data: preFilteredData,
     columns,
-    getRowId: (row) => row.id,
+    getRowId: getPlayerRowId,
+    autoResetPageIndex: false,
     getCoreRowModel: getCoreRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
+    onPaginationChange: setPagination,
     onSortingChange: setSorting,
     getSortedRowModel: getSortedRowModel(),
     onColumnFiltersChange: handleColumnFiltersChange,
@@ -180,8 +199,25 @@ export function DataTable({
       sorting,
       columnFilters,
       rowSelection,
+      pagination,
     },
   });
+
+  const filteredCount = table.getFilteredRowModel().rows.length;
+
+  useEffect(() => {
+    const maxPageIndex = Math.max(
+      0,
+      Math.ceil(filteredCount / Math.max(1, pagination.pageSize)) - 1,
+    );
+    if (pagination.pageIndex > maxPageIndex) {
+      setPagination((prev) =>
+        prev.pageIndex > maxPageIndex
+          ? { ...prev, pageIndex: maxPageIndex }
+          : prev,
+      );
+    }
+  }, [filteredCount, pagination.pageIndex, pagination.pageSize]);
 
   const prevResetNonceRef = useRef(filterResetNonce);
 
@@ -195,8 +231,8 @@ export function DataTable({
         ? [{ id: "overall", value: overallRangeFilter }]
         : [],
     );
-    table.setPageIndex(0);
-  }, [filterResetNonce, overallRangeFilter, table]);
+    resetPageIndex();
+  }, [filterResetNonce, overallRangeFilter, resetPageIndex]);
 
   const handleSelectAllFiltered = () => {
     const filteredIds = table.getFilteredRowModel().rows.map((row) => row.id);
@@ -224,7 +260,7 @@ export function DataTable({
     onPositionCategoryFilterChange("ALL");
     onOverallRangeFilterChange(null);
     setColumnFilters([]);
-    table.setPageIndex(0);
+    resetPageIndex();
   };
 
   const nameColumn = table.getColumn("name");
@@ -233,7 +269,6 @@ export function DataTable({
   const clubColumn = table.getColumn("originalClub");
   const nationalityColumn = table.getColumn("nationality");
 
-  const filteredCount = table.getFilteredRowModel().rows.length;
   const isCatalogEmpty = data.length === 0;
   const showLoadingSkeleton = isLoading && isCatalogEmpty;
 
@@ -270,9 +305,11 @@ export function DataTable({
                     onClick={() => {
                       onPositionCategoryFilterChange(pill.value);
                       setColumnFilters((prev) =>
-                        prev.filter((filter) => filter.id !== "position"),
+                        prev.some((filter) => filter.id === "position")
+                          ? prev.filter((filter) => filter.id !== "position")
+                          : prev,
                       );
-                      table.setPageIndex(0);
+                      resetPageIndex();
                     }}
                     className={cn(
                       "px-2 py-1 rounded-sm border font-heading text-[11px] font-bold uppercase tracking-wider transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -314,7 +351,7 @@ export function DataTable({
             aria-pressed={onlySelected}
             onClick={() => {
               setOnlySelected((prev) => !prev);
-              table.setPageIndex(0);
+              resetPageIndex();
             }}
             className={cn(
               "inline-flex items-center gap-1.5 h-9 px-3 rounded-md border font-heading text-xs font-bold uppercase tracking-wider transition-colors motion-reduce:transition-none cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
@@ -414,7 +451,6 @@ export function DataTable({
               table.getRowModel().rows.map((row) => (
                 <TableRow
                   key={row.id}
-                  aria-selected={row.getIsSelected()}
                   data-state={row.getIsSelected() && "selected"}
                   onClick={() => row.toggleSelected()}
                   className={cn(

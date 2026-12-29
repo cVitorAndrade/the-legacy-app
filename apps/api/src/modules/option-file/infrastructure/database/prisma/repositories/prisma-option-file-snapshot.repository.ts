@@ -189,6 +189,15 @@ export class PrismaOptionFileSnapshotRepository
     return PrismaOptionFileSnapshotMapper.toDomain(raw);
   }
 
+  async hasDefaultTemplate(): Promise<boolean> {
+    const found = await this.prismaService.optionFileSnapshot.findFirst({
+      where: { isDefaultTemplate: true },
+      select: { id: true },
+    });
+
+    return found !== null;
+  }
+
   // Regra: A03-12 — projeção leve excluindo squadsJson, formationsJson e containerMeta
   async findDefaultTemplateCatalog(): Promise<OptionFileCatalogProjection | null> {
     const raw = await this.prismaService.optionFileSnapshot.findFirst({

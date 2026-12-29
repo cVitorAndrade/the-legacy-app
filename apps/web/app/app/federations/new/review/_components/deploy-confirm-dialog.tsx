@@ -60,16 +60,27 @@ export function DeployConfirmDialog({
       }}
     >
       <DialogContent
+        closeDisabled={isDeploying}
+        onEscapeKeyDown={(event) => {
+          if (isDeploying) {
+            event.preventDefault();
+          }
+        }}
+        onPointerDownOutside={(event) => {
+          if (isDeploying) {
+            event.preventDefault();
+          }
+        }}
         onCloseAutoFocus={onCloseAutoFocus}
-        className="max-w-lg overflow-hidden border border-border bg-bento-card p-0 shadow-2xl motion-reduce:data-[state=open]:animate-none motion-reduce:data-[state=closed]:animate-none sm:rounded-lg"
+        className="flex max-h-[90dvh] w-[calc(100%-2rem)] max-w-lg flex-col gap-0 overflow-hidden border border-border bg-bento-card p-0 shadow-2xl motion-reduce:data-[state=open]:animate-none motion-reduce:data-[state=closed]:animate-none sm:rounded-lg"
       >
         <div
           aria-hidden="true"
-          className="h-1 w-full bg-linear-to-r from-primary via-secondary to-transparent"
+          className="h-1 w-full shrink-0 bg-linear-to-r from-primary via-secondary to-transparent"
         />
 
-        <div className="space-y-5 p-6">
-          <DialogHeader className="space-y-2 text-left">
+        <div className="min-h-0 min-w-0 flex-1 space-y-5 overflow-y-auto p-6 scrollbar-thin">
+          <DialogHeader className="min-w-0 space-y-2 pr-8 text-left">
             <div className="flex w-fit items-center gap-1.5 rounded-sm border border-primary/35 bg-primary/10 px-2 py-0.5">
               <ShieldCheck
                 className="size-3.5 text-primary"
@@ -93,12 +104,15 @@ export function DeployConfirmDialog({
             </DialogDescription>
           </DialogHeader>
 
-          <dl className="grid grid-cols-2 gap-2.5 rounded-lg border border-border/70 bg-card/55 p-3.5 text-xs tabular-nums">
+          <dl className="grid grid-cols-1 gap-2.5 rounded-lg border border-border/70 bg-card/55 p-3.5 text-xs tabular-nums sm:grid-cols-2">
             <div className="min-w-0">
               <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
                 Slug / Acesso
               </dt>
-              <dd className="mt-0.5 truncate font-mono font-bold text-secondary">
+              <dd
+                title={`/f/${manifest.identity.slug}`}
+                className="mt-0.5 truncate font-mono font-bold text-secondary"
+              >
                 /f/{manifest.identity.slug}
               </dd>
             </div>
@@ -135,7 +149,10 @@ export function DeployConfirmDialog({
               <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
                 Draft &amp; Seed
               </dt>
-              <dd className="mt-0.5 truncate font-heading font-bold text-foreground">
+              <dd
+                title={`${DRAFT_MODE_LABELS[manifest.draft.draftMode]} (${manifest.draft.seed || "—"})`}
+                className="mt-0.5 truncate font-heading font-bold text-foreground"
+              >
                 {DRAFT_MODE_LABELS[manifest.draft.draftMode]} (
                 {manifest.draft.seed || "—"})
               </dd>
@@ -148,7 +165,7 @@ export function DeployConfirmDialog({
                 {FEDERATION_LAUNCH_MODE_LABELS[manifest.identity.launchMode]}
               </dd>
             </div>
-            <div className="col-span-2 min-w-0 border-t border-border/50 pt-2">
+            <div className="min-w-0 border-t border-border/50 pt-2 sm:col-span-2">
               <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
                 Dinâmica de Vínculo a Clubes
               </dt>
@@ -197,7 +214,7 @@ export function DeployConfirmDialog({
             </div>
           )}
 
-          <div className="flex items-center justify-between gap-2 rounded-sm border border-border/60 bg-background/70 px-3 py-2 font-mono text-[10px] text-muted-foreground">
+          <div className="flex min-w-0 items-center justify-between gap-2 overflow-hidden rounded-sm border border-border/60 bg-background/70 px-3 py-2 font-mono text-[10px] text-muted-foreground">
             <span className="inline-flex shrink-0 items-center gap-1.5 uppercase tracking-wider">
               <Fingerprint
                 className="size-3.5 text-primary"
@@ -205,7 +222,10 @@ export function DeployConfirmDialog({
               />
               Hash do Manifesto
             </span>
-            <span className="truncate font-bold text-foreground">
+            <span
+              title={manifest.fingerprint}
+              className="min-w-0 truncate font-bold text-foreground"
+            >
               {manifest.fingerprint}
             </span>
           </div>
@@ -216,7 +236,7 @@ export function DeployConfirmDialog({
               : ""}
           </p>
 
-          <DialogFooter className="flex-col-reverse gap-2 sm:flex-row sm:justify-end">
+          <DialogFooter className="flex-col-reverse gap-2 sm:flex-row sm:justify-end sm:space-x-0">
             <DialogClose asChild>
               <Button
                 type="button"

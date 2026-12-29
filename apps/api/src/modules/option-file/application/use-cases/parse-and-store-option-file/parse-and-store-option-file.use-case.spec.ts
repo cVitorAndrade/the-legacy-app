@@ -52,6 +52,7 @@ describe('ParseAndStoreOptionFileUseCase', () => {
     findByIdForUser: findByIdForUserMock,
     findBySha256: findBySha256Mock,
     findDefaultTemplate: jest.fn(),
+    hasDefaultTemplate: jest.fn(),
     findDefaultTemplateCatalog: jest.fn(),
     findCatalogByIdForUser: jest.fn(),
     canUserAccessSnapshot: jest.fn(),

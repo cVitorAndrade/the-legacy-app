@@ -26,7 +26,7 @@ import {
   useReactTable,
 } from "@tanstack/react-table";
 import { CheckCircle2 } from "lucide-react";
-import React, { useCallback, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { DataTablePagination } from "./club-selection-table-pagination";
 
 interface DataTableProps<TData, TValue> {
@@ -77,10 +77,12 @@ export function ClubSelectionDataTable<TData, TValue>({
     [onSelectedRowIdsChange, rowSelection],
   );
 
+  // Evita side-effect assíncrono de autoResetPageIndex durante render/transitions no React 19
   const table = useReactTable({
     data: tableData,
     columns,
     getRowId,
+    autoResetPageIndex: false,
     getCoreRowModel: getCoreRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
     onSortingChange: setSorting,
@@ -94,6 +96,20 @@ export function ClubSelectionDataTable<TData, TValue>({
       rowSelection,
     },
   });
+
+  const filteredRowCount = table.getFilteredRowModel().rows.length;
+  const pageIndex = table.getState().pagination.pageIndex;
+  const pageSize = table.getState().pagination.pageSize;
+
+  useEffect(() => {
+    const maxPageIndex = Math.max(
+      0,
+      Math.ceil(filteredRowCount / Math.max(1, pageSize)) - 1,
+    );
+    if (pageIndex > maxPageIndex) {
+      table.setPageIndex(maxPageIndex);
+    }
+  }, [filteredRowCount, pageIndex, pageSize, table]);
 
   const handleSelectAllFiltered = () => {
     const filteredIds = table.getFilteredRowModel().rows.map((row) => row.id);
@@ -214,7 +230,6 @@ export function ClubSelectionDataTable<TData, TValue>({
               table.getRowModel().rows.map((row) => (
                 <TableRow
                   key={row.id}
-                  aria-selected={row.getIsSelected()}
                   data-state={row.getIsSelected() && "selected"}
                   onClick={() => row.toggleSelected()}
                   className={cn(
