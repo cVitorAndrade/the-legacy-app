@@ -1,5 +1,5 @@
 import z from "zod";
-import { WIZARD_STORAGE_KEYS } from "../../../new/_shared/wizard-steps";
+import { readStep4MarketStorage } from "../../../new/_shared/wizard-storage-schemas";
 import { loadDeployedWizardScenario } from "../../../_shared/federation-invites-store";
 import {
   PES6_ATTRIBUTES_CATALOG,
@@ -139,15 +139,6 @@ const clubTrainingStateSchema = z.object({
   version: z.number().int().min(1),
 });
 
-const wizardStep4TrainingSchema = z.object({
-  trainingEnabled: z.boolean().optional(),
-  trainingProgressBy: z.enum(["closed_round", "calendar_week"]).optional(),
-  trainingAllowStats: z.boolean().optional(),
-  trainingAllowSpecialSkills: z.boolean().optional(),
-  trainingDurationMultiplier: z.enum(["0.5", "1", "2"]).optional(),
-  trainingClubSlotLimit: z.number().int().min(1).max(32).nullable().optional(),
-});
-
 function buildStorageKey(federationId: string, clubId: string): string {
   return `${FEDERATION_TRAINING_STORAGE_PREFIX}${federationId}:${clubId}`;
 }
@@ -211,35 +202,32 @@ export function loadWizardTrainingPolicyOverride(
       return null;
     }
 
-    const rawStep4 = window.sessionStorage.getItem(
-      WIZARD_STORAGE_KEYS.step4Market,
-    );
-    if (!rawStep4) return null;
-    const parsed = wizardStep4TrainingSchema.safeParse(JSON.parse(rawStep4));
-    if (!parsed.success) return null;
+    const step4 = readStep4MarketStorage();
+    const cfg = step4?.config;
+    if (!cfg) return null;
 
     const patch: Partial<FederationTrainingPolicy> = {};
-    if (typeof parsed.data.trainingEnabled === "boolean") {
-      patch.trainingEnabled = parsed.data.trainingEnabled;
-      if (!parsed.data.trainingEnabled) {
+    if (typeof cfg.trainingEnabled === "boolean") {
+      patch.trainingEnabled = cfg.trainingEnabled;
+      if (!cfg.trainingEnabled) {
         patch.disabledReason =
           "Treinos foram desabilitados na configuração inicial desta federação.";
       }
     }
-    if (parsed.data.trainingProgressBy) {
-      patch.progressBy = parsed.data.trainingProgressBy;
+    if (cfg.trainingProgressBy) {
+      patch.progressBy = cfg.trainingProgressBy;
     }
-    if (typeof parsed.data.trainingAllowStats === "boolean") {
-      patch.allowStats = parsed.data.trainingAllowStats;
+    if (typeof cfg.trainingAllowStats === "boolean") {
+      patch.allowStats = cfg.trainingAllowStats;
     }
-    if (typeof parsed.data.trainingAllowSpecialSkills === "boolean") {
-      patch.allowSpecialSkills = parsed.data.trainingAllowSpecialSkills;
+    if (typeof cfg.trainingAllowSpecialSkills === "boolean") {
+      patch.allowSpecialSkills = cfg.trainingAllowSpecialSkills;
     }
-    if (parsed.data.trainingDurationMultiplier) {
-      patch.durationMultiplier = parsed.data.trainingDurationMultiplier;
+    if (cfg.trainingDurationMultiplier) {
+      patch.durationMultiplier = cfg.trainingDurationMultiplier;
     }
-    if (parsed.data.trainingClubSlotLimit !== undefined) {
-      patch.clubSlotLimit = parsed.data.trainingClubSlotLimit;
+    if (cfg.trainingClubSlotLimit !== undefined) {
+      patch.clubSlotLimit = cfg.trainingClubSlotLimit;
     }
 
     return patch;

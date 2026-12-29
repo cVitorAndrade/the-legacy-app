@@ -84,8 +84,7 @@ export function TrainingHeader({
     ? activeClub.abbreviation
     : getFederationInitials(scenario.federationName);
 
-  const cycleNoun =
-    policy.progressBy === "calendar_week" ? "Semana" : "Rodada";
+  const cycleNoun = "Rodada";
 
   const scopeLabel =
     policy.allowStats && policy.allowSpecialSkills

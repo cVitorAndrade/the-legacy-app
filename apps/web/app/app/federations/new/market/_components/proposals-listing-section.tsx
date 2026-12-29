@@ -8,11 +8,18 @@ import {
   Clock,
   Gavel,
   Handshake,
+  Info,
   Lock,
   Repeat,
   ShieldCheck,
   Tag,
 } from "lucide-react";
+import {
+  MAX_DIRECT_PROPOSAL_RESPONSE_HOURS,
+  MAX_TRANSFER_PRICE_OVR_PERCENT,
+  MIN_DIRECT_PROPOSAL_RESPONSE_HOURS,
+  MIN_TRANSFER_PRICE_OVR_PERCENT,
+} from "@repo/contracts";
 import { Button } from "@repo/ui/components/ui/button";
 import { Label } from "@repo/ui/components/ui/label";
 import { CurrencyAmountInput } from "../../_shared/currency-amount-input";
@@ -30,6 +37,7 @@ import {
   type DirectProposalApprovalMode,
   type MinTransferPriceMode,
   type OperationFinancesContext,
+  type OperationQuickFixAction,
   type OperationsConfig,
 } from "./operations-types";
 import type { OperationsValidationSummary } from "./operations-validation";
@@ -40,6 +48,7 @@ interface ProposalsListingSectionProps {
   finances: OperationFinancesContext;
   validation: OperationsValidationSummary;
   onUpdateConfig: (patch: Partial<OperationsConfig>) => void;
+  onApplyQuickFix: (fix: OperationQuickFixAction) => void;
 }
 
 const AUCTION_OPENER_OPTIONS: ReadonlyArray<{
@@ -51,19 +60,19 @@ const AUCTION_OPENER_OPTIONS: ReadonlyArray<{
     value: "admin_only",
     title: "Só admin",
     description:
-      "Apenas a administração abre leilões de agentes livres ou jogadores colocados no mercado.",
+      "Apenas dono e administradores abrem leilões de agentes livres, Pool do Admin ou atletas listados.",
   },
   {
     value: "members_with_approval",
     title: "Membros, com aprovação",
     description:
-      "Técnicos listam os próprios jogadores para leilão, mas admin ou moderador aprova antes de abrir.",
+      "Técnicos listam os próprios jogadores para leilão; dono ou administrador aprova antes de abrir (comissários não aprovam negócios de terceiros).",
   },
   {
     value: "members_without_approval",
     title: "Membros, sem aprovação",
     description:
-      "Técnicos podem colocar os próprios jogadores em leilão diretamente, respeitando o piso mínimo.",
+      "Técnicos abrem leilões dos próprios jogadores diretamente (herdando os padrões da federação e respeitando o piso mínimo).",
   },
 ];
 
@@ -73,10 +82,10 @@ const DIRECT_APPROVAL_OPTIONS: ReadonlyArray<{
   description: string;
 }> = [
   {
-    value: "admin_or_moderator_after_accept",
-    title: "Admin ou moderador aprova depois do aceite",
+    value: "admin_after_accept",
+    title: "Admin aprova depois do aceite",
     description:
-      "Após os dois clubes aceitarem, admin ou moderador valida o negócio antes de efetivar.",
+      "Após os dois clubes aceitarem, dono ou administrador valida o negócio antes de efetivar (bloqueando auto-aprovação quando um admin for parte).",
   },
   {
     value: "auto_on_accept",
@@ -95,19 +104,19 @@ const MIN_PRICE_OPTIONS: ReadonlyArray<{
     value: "none",
     title: "Sem piso mínimo",
     description:
-      "Quem lista ou negocia escolhe qualquer valor livremente (depende de revisão se houver aprovação).",
+      "Mercado livre: quem lista ou negocia escolhe qualquer valor (sujeito a revisão administrativa se ativa).",
   },
   {
     value: "fixed_amount",
     title: "Valor fixo mínimo",
     description:
-      "Nenhuma listagem em leilão nem venda direta pode ficar abaixo de um valor mínimo único.",
+      "Nenhuma listagem em leilão nem venda direta em dinheiro pode ficar abaixo do valor mínimo configurado (0 mantém livre).",
   },
   {
     value: "ovr_reference_pct",
     title: "% do valor de referência (OVR)",
     description:
-      "Calcula o piso mínimo por jogador usando a tabela de Valor de Referência por OVR do Passo 03.",
+      "Calcula o piso mínimo por jogador a partir da tabela de Valor de Referência por OVR do Passo 03.",
   },
 ];
 
@@ -116,18 +125,19 @@ export function ProposalsListingSection({
   finances,
   validation,
   onUpdateConfig,
+  onApplyQuickFix,
 }: ProposalsListingSectionProps) {
   const activeSymbol = finances.currencySymbol.trim() || "€";
   const isFixedMinInvalid =
-    validation.isMarketEffectivelyActive &&
     config.minTransferPriceMode === "fixed_amount" &&
-    config.minTransferPriceFixedAmount <= 0;
+    (!Number.isInteger(config.minTransferPriceFixedAmount) ||
+      config.minTransferPriceFixedAmount < 0);
 
   return (
     <SectionCard
       id="step4-proposals-listing"
       title="5. Propostas e Listagem"
-      description="Defina quem pode abrir leilões, as regras de negociações diretas entre clubes e o piso mínimo anti-trapaça para listagens e vendas."
+      description="Defina quem abre leilões, as regras de propostas diretas e trocas N×M entre clubes e o piso mínimo anti-trapaça para leilões e vendas em dinheiro."
       icon={<Handshake className="w-4 h-4" />}
       accent="secondary"
       headingLevel="h2"
@@ -138,11 +148,7 @@ export function ProposalsListingSection({
       }
     >
       {validation.isMarketLocked && (
-        <MarketLockedNotice
-          emergencyWindowEnabled={config.emergencyWindowEnabled}
-          emergencyMessage="estas configurações ficam salvas e só entram em vigor se o admin abrir uma janela de emergência."
-          closedMessage="com o regime Fechado e sem janela de emergência, estas regras ficam inativas durante a temporada."
-        />
+        <MarketLockedNotice message="estas configurações ficam pausadas durante a temporada e servem de regra padrão caso dono ou admin abra uma Janela de Emergência nativa em /market." />
       )}
 
       {/* Quem abre leilão */}
@@ -171,7 +177,7 @@ export function ProposalsListingSection({
         <ToggleSettingRow
           id="step4-direct-proposals-toggle"
           title="Propostas Diretas entre Clubes"
-          description="Permite que técnicos enviem ofertas diretas por jogadores de outros elencos durante as janelas abertas."
+          description="Permite enviar ofertas diretas por jogadores de outros elencos com janela aberta. Desligar também desativa empréstimos entre clubes na Seção 8."
           icon={<Handshake className="size-5" />}
           accent="secondary"
           checked={config.directProposalsEnabled}
@@ -204,8 +210,7 @@ export function ProposalsListingSection({
               ))}
             </SelectableOptionGroup>
 
-            {config.directProposalApprovalMode ===
-              "admin_or_moderator_after_accept" && (
+            {config.directProposalApprovalMode === "admin_after_accept" && (
               <div className="flex items-start gap-2.5 rounded-lg border border-secondary/30 bg-secondary/5 px-3.5 py-2.5">
                 <Lock
                   aria-hidden="true"
@@ -213,11 +218,12 @@ export function ProposalsListingSection({
                 />
                 <p className="text-xs text-muted-foreground leading-relaxed">
                   <strong className="text-foreground">
-                    Reserva de saldo (escrow):
+                    Escrow obrigatório pós-aceite:
                   </strong>{" "}
-                  enquanto a proposta aceita aguarda aprovação do admin ou
-                  moderador, o valor ofertado (e jogadores envolvidos em troca)
-                  permanece reservado para evitar gasto duplicado.
+                  enquanto a proposta aceita aguarda aprovação de dono ou
+                  administrador, o saldo ofertado e os atletas envolvidos ficam
+                  sempre reservados até a decisão (independente da opção de
+                  escrow de leilões do Passo 03).
                 </p>
               </div>
             )}
@@ -240,8 +246,8 @@ export function ProposalsListingSection({
                 onChange={(directProposalResponseHours) =>
                   onUpdateConfig({ directProposalResponseHours })
                 }
-                min={1}
-                max={168}
+                min={MIN_DIRECT_PROPOSAL_RESPONSE_HOURS}
+                max={MAX_DIRECT_PROPOSAL_RESPONSE_HOURS}
                 suffix="h"
                 tone="secondary"
                 className="max-w-xs"
@@ -259,7 +265,7 @@ export function ProposalsListingSection({
               <ToggleSettingRow
                 id="step4-counter-proposals-toggle"
                 title="Contraproposta"
-                description="O clube vendedor pode responder com novos valores ou condições na mesma negociação."
+                description="O clube vendedor pode responder com novos valores ou condições na mesma cadeia de negociação."
                 icon={<Repeat className="size-5" />}
                 accent="secondary"
                 checked={config.allowCounterProposals}
@@ -270,8 +276,8 @@ export function ProposalsListingSection({
 
               <ToggleSettingRow
                 id="step4-player-swaps-toggle"
-                title="Troca com Jogadores"
-                description="Permite incluir atletas como parte do pagamento (troca direta ou jogador + dinheiro)."
+                title="Troca com Jogadores (N×M)"
+                description="Permite trocas N×M (múltiplos jogadores de cada lado), puras ou combinadas com dinheiro."
                 icon={<ArrowLeftRight className="size-5" />}
                 accent="secondary"
                 checked={config.allowPlayerSwaps}
@@ -291,28 +297,52 @@ export function ProposalsListingSection({
       >
         <SelectableOptionGroup
           id="step4-min-price-mode-label"
-          label="Piso Mínimo Anti-Trapaça (Listagens e Vendas Diretas)"
+          label="Piso Mínimo Anti-Trapaça (Leilões e Vendas em Dinheiro)"
           labelIcon={<Tag className="w-3.5 h-3.5" />}
           accent="secondary"
           gridClassName="grid-cols-1 md:grid-cols-3 gap-3"
         >
-          {MIN_PRICE_OPTIONS.map((option) => (
-            <SelectableOptionCard
-              key={option.value}
-              compact
-              accent="secondary"
-              selected={config.minTransferPriceMode === option.value}
-              onSelect={() =>
-                onUpdateConfig({ minTransferPriceMode: option.value })
-              }
-              title={option.title}
-              description={option.description}
-            />
-          ))}
+          {MIN_PRICE_OPTIONS.map((option) => {
+            const isOvrDisabled =
+              option.value === "ovr_reference_pct" &&
+              !finances.ovrReferenceValueEnabled;
+            const needsKeyboardFallback =
+              validation.missingOvrReferenceTable && option.value === "none";
+
+            return (
+              <SelectableOptionCard
+                key={option.value}
+                compact
+                accent="secondary"
+                disabled={isOvrDisabled}
+                focusable={needsKeyboardFallback}
+                lockedHint={
+                  isOvrDisabled ? "Ative a Tabela OVR no Passo 03" : undefined
+                }
+                selected={config.minTransferPriceMode === option.value}
+                onSelect={() =>
+                  onUpdateConfig({ minTransferPriceMode: option.value })
+                }
+                title={option.title}
+                description={option.description}
+              />
+            );
+          })}
         </SelectableOptionGroup>
 
+        <p className="text-[11px] text-muted-foreground flex items-start gap-1.5">
+          <Info
+            aria-hidden="true"
+            className="size-3.5 text-secondary shrink-0 mt-0.5"
+          />
+          <span>
+            Incide sobre lances iniciais de leilões e vendas diretas em
+            dinheiro; trocas puras e empréstimos não exigem piso em dinheiro.
+          </span>
+        </p>
+
         {config.minTransferPriceMode === "fixed_amount" && (
-          <div className="pl-4 border-l-2 border-secondary/40 flex flex-col gap-2 max-w-xs motion-safe:animate-in motion-safe:fade-in duration-150">
+          <div className="pl-4 border-l-2 border-secondary/40 flex flex-col gap-2 max-w-sm motion-safe:animate-in motion-safe:fade-in duration-150">
             <Label
               htmlFor="step4-min-price-fixed"
               className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
@@ -332,16 +362,21 @@ export function ProposalsListingSection({
                 isFixedMinInvalid ? "step4-min-price-fixed-error" : undefined
               }
               compact
+              className="max-w-xs"
             />
-            {isFixedMinInvalid && (
+            {isFixedMinInvalid ? (
               <p
                 id="step4-min-price-fixed-error"
-                aria-live="polite"
+                role="alert"
                 className="text-[11px] font-medium text-destructive"
               >
-                Informe um valor positivo para o piso mínimo.
+                Informe um valor inteiro maior ou igual a zero.
               </p>
-            )}
+            ) : config.minTransferPriceFixedAmount === 0 ? (
+              <p className="text-[11px] text-muted-foreground">
+                Valor 0 mantém o mercado livre sem piso mínimo obrigatório.
+              </p>
+            ) : null}
           </div>
         )}
 
@@ -352,70 +387,93 @@ export function ProposalsListingSection({
                 htmlFor="step4-min-price-ovr-pct"
                 className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
               >
-                Percentual mínimo sobre o valor de referência (OVR)
+                Percentual mínimo sobre o valor de referência (1%–100%)
               </Label>
               <NumberStepper
                 id="step4-min-price-ovr-pct"
                 label="Percentual mínimo sobre o valor de referência por OVR"
-                value={config.minTransferPriceOvrPct}
-                onChange={(minTransferPriceOvrPct) =>
-                  onUpdateConfig({ minTransferPriceOvrPct })
+                value={config.minTransferPriceOvrPercent}
+                onChange={(minTransferPriceOvrPercent) =>
+                  onUpdateConfig({ minTransferPriceOvrPercent })
                 }
-                min={10}
-                max={200}
+                min={MIN_TRANSFER_PRICE_OVR_PERCENT}
+                max={MAX_TRANSFER_PRICE_OVR_PERCENT}
                 step={5}
                 suffix="%"
                 tone={
                   validation.missingOvrReferenceTable
-                    ? "quaternary"
+                    ? "tertiary"
                     : "secondary"
                 }
+                invalid={validation.missingOvrReferenceTable}
                 describedBy={
                   validation.missingOvrReferenceTable
-                    ? "step4-min-price-ovr-warning"
+                    ? "step4-min-price-ovr-error"
                     : undefined
                 }
                 className="max-w-xs"
               />
               <p className="text-[11px] text-muted-foreground">
-                A tabela de valores por faixa de OVR permanece configurada nas
-                Finanças (Passo 03); aqui definimos o piso percentual aplicado
-                pelo mercado.
+                A tabela de valores por faixa de OVR (1–99) permanece
+                configurada nas Finanças (Passo 03).
               </p>
             </div>
 
             {validation.missingOvrReferenceTable && (
               <div
-                id="step4-min-price-ovr-warning"
-                className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-quaternary/40 bg-quaternary/5 px-3.5 py-2.5"
+                id="step4-min-price-ovr-error"
+                role="alert"
+                className="flex flex-col gap-3 rounded-lg border border-destructive/45 bg-destructive/10 px-4 py-3"
               >
                 <div className="flex items-start gap-2.5">
                   <AlertTriangle
                     aria-hidden="true"
-                    className="size-4 text-quaternary shrink-0 mt-0.5"
+                    className="size-4 text-destructive shrink-0 mt-0.5"
                   />
-                  <p className="text-xs text-muted-foreground leading-relaxed">
-                    A opção{" "}
-                    <strong className="text-foreground">
-                      Valor de Referência por Faixa de OVR
-                    </strong>{" "}
-                    está desativada no Passo 03. Ative-a nas Finanças para usar
-                    este piso percentual.
-                  </p>
+                  <div className="space-y-0.5">
+                    <p className="font-heading text-xs font-bold uppercase tracking-wider text-destructive">
+                      Tabela de Valor por OVR Desativada no Passo 03 (Bloqueante)
+                    </p>
+                    <p className="text-xs text-muted-foreground leading-relaxed">
+                      O piso percentual depende da tabela de Valor de Referência
+                      por OVR nas Finanças. Ative-a no Passo 03 (suas edições
+                      aqui já estão salvas automaticamente) ou troque o modo do
+                      piso abaixo.
+                    </p>
+                  </div>
                 </div>
-                <Button
-                  asChild
-                  variant="outline"
-                  size="sm"
-                  className="h-8 text-[11px] font-heading font-bold uppercase tracking-wider border-quaternary/40 text-quaternary hover:bg-quaternary/10 hover:text-quaternary shrink-0 w-fit"
-                >
-                  <Link
-                    href={`${WIZARD_ROUTES.finances}#step3-ovr-reference-table`}
+                <div className="flex flex-wrap items-center gap-2">
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => onApplyQuickFix("set_min_price_none")}
+                    className="h-8 text-[11px] font-heading font-bold uppercase tracking-wider cursor-pointer"
                   >
-                    Abrir no Passo 03
-                    <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
-                  </Link>
-                </Button>
+                    Usar sem piso mínimo
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => onApplyQuickFix("set_min_price_fixed")}
+                    className="h-8 text-[11px] font-heading font-bold uppercase tracking-wider cursor-pointer"
+                  >
+                    Usar valor fixo
+                  </Button>
+                  <Button
+                    asChild
+                    variant="outline"
+                    size="sm"
+                    className="h-8 text-[11px] font-heading font-bold uppercase tracking-wider shrink-0 w-fit"
+                  >
+                    <Link
+                      href={`${WIZARD_ROUTES.finances}#step3-ovr-reference-table`}
+                    >
+                      Abrir no Passo 03
+                      <ArrowUpRight className="w-3.5 h-3.5" aria-hidden="true" />
+                    </Link>
+                  </Button>
+                </div>
               </div>
             )}
           </div>

@@ -27,9 +27,10 @@ import {
   CARD_COUNT_SCOPE_LABELS,
   CONFLICT_RESOLVER_LABELS,
   EXPIRE_ACTION_LABELS,
+  PLAYER_RATINGS_MODE_LABELS,
   REGISTER_MODE_LABELS,
+  RESULT_DETAIL_LABELS,
   TRAINING_MULTIPLIER_LABELS,
-  TRAINING_PROGRESS_LABELS,
   WINDOW_REGIME_LABELS,
   YELLOW_RESET_MODE_LABELS,
   type OperationFinancesContext,
@@ -95,34 +96,88 @@ export function OperationsSummarySidebar({
 
   const yellowResetSummary =
     config.yellowCardResetMode === "every_x_rounds"
-      ? `A cada ${config.yellowCardResetRounds} ${config.yellowCardResetRounds === 1 ? "rodada" : "rodadas"}`
+      ? config.cardCountScope === "federation_wide"
+        ? `A cada ${config.yellowCardResetRounds} ${config.yellowCardResetRounds === 1 ? "jogo" : "jogos"}`
+        : `A cada ${config.yellowCardResetRounds} ${config.yellowCardResetRounds === 1 ? "rodada" : "rodadas"}`
       : YELLOW_RESET_MODE_LABELS[config.yellowCardResetMode];
 
-  const cardsSummary =
-    !validation.includesCards && !validation.hasActiveDisciplineSuspensions
-      ? "Não coletados"
+  // Regra: A09-14 — Explicitar "Apenas registro (sem suspensões)" quando inclui cartões sem suspensões
+  const cardsSummary = !validation.includesCards
+    ? validation.hasActiveDisciplineSuspensions
+      ? "Conflito com súmula"
+      : "Não coletados"
+    : !validation.hasActiveDisciplineSuspensions
+      ? "Apenas registro (sem suspensões)"
       : `${CARD_COUNT_SCOPE_LABELS[config.cardCountScope]}${config.yellowCardSuspensionEnabled ? ` • ${yellowResetSummary}` : ""}`;
+
+  // Regra: A07-10 — Detalhar tolerância, aviso prévio, multa e limite de W.O. na Sidebar
+  const deadlinesSummary = validation.allCompetitionsWithoutDates
+    ? "Sem datas fixas"
+    : `Tol. +${config.postRoundGraceHours}h • ${
+        config.earlyWarningEnabled
+          ? `Aviso ${config.earlyWarningHours}h antes`
+          : "Sem aviso"
+      }`;
+
+  const woDetailsParts: string[] = [`${config.woDefaultWinnerGoals}×0`];
+  if (config.woFineEnabled && config.woFineAmount > 0) {
+    woDetailsParts.push(
+      `Multa ${formatCompactCurrencyAmount(config.woFineAmount, symbol)}`,
+    );
+  }
+  if (config.woSeasonLimitEnabled) {
+    woDetailsParts.push(`Alerta ${config.woSeasonLimitCount} W.O.`);
+  }
+
+  const expireSummary = validation.allCompetitionsWithoutDates
+    ? woDetailsParts.join(" • ")
+    : `${
+        config.expireAction === "extend_once"
+          ? `Prorroga +${config.expireExtendHours}h`
+          : EXPIRE_ACTION_LABELS[config.expireAction]
+      } • ${woDetailsParts.join(" • ")}`;
+
+  const detailSummary = [
+    RESULT_DETAIL_LABELS[config.resultDetailLevel],
+    config.resultDetailLevel === "full_with_cards"
+      ? `Notas: ${PLAYER_RATINGS_MODE_LABELS[config.playerRatingsMode]}`
+      : null,
+    config.technicalStatsEnabled ? "Layer 2" : null,
+  ]
+    .filter(Boolean)
+    .join(" • ");
+
+  // Regra: A10-14 — Enriquecer resumo de Treinos com categorias ativas, vagas, teto e envelhecimento
+  const activeTrainingCategories = [
+    config.trainingAllowStats ? "Stats" : null,
+    config.trainingAllowSpecialSkills ? "Estrelas" : null,
+    config.trainingAllowPositions ? "Posições" : null,
+  ].filter(Boolean);
+
+  const trainingSummary = !config.trainingEnabled
+    ? "Estático (Desligado)"
+    : `${activeTrainingCategories.length > 0 ? activeTrainingCategories.join("/") : "Nenhuma"} • ${TRAINING_MULTIPLIER_LABELS[config.trainingDurationMultiplier]} • ${config.trainingClubSlotLimit} est. • Cap ${config.maxAttributeCap}`;
 
   const minPriceSummary =
     config.minTransferPriceMode === "none"
       ? "Livre"
       : config.minTransferPriceMode === "fixed_amount"
-        ? `≥ ${formatCompactCurrencyAmount(config.minTransferPriceFixedAmount, symbol)}`
-        : `≥ ${config.minTransferPriceOvrPct}% OVR`;
+        ? config.minTransferPriceFixedAmount === 0
+          ? "Livre (0)"
+          : `≥ ${formatCompactCurrencyAmount(config.minTransferPriceFixedAmount, symbol)}`
+        : `≥ ${config.minTransferPriceOvrPercent}% OVR`;
 
   const auctionSummary = `${config.auctionDefaultDurationHours}h • ${
     config.auctionMinIncrementMode === "fixed_amount"
       ? `+${formatCompactCurrencyAmount(config.auctionMinIncrementFixedAmount, symbol)}`
-      : `+${config.auctionMinIncrementPct}%`
+      : `+${config.auctionMinIncrementPercent}%`
   }${config.auctionAntiSnipingEnabled ? ` • +${config.auctionAntiSnipingExtensionMinutes}m` : ""}`;
 
-  const loansSummary = config.loansEnabled
-    ? `Ativo (≤${config.loanMaxDurationRounds}r)`
-    : "Desativado";
-
-  const trainingSummary = !config.trainingEnabled
-    ? "Desabilitado"
-    : `${TRAINING_PROGRESS_LABELS[config.trainingProgressBy]} • ${TRAINING_MULTIPLIER_LABELS[config.trainingDurationMultiplier]}${config.trainingClubSlotLimit !== null ? ` • Máx. ${config.trainingClubSlotLimit}` : ""}`;
+  const loansSummary = !config.directProposalsEnabled
+    ? "Requer Propostas"
+    : config.loansEnabled
+      ? `Ativo (≤${config.loanMaxDurationRounds}r${config.loanOriginCanRecall ? ", recall" : ""})`
+      : "Desativado";
 
   return (
     <aside
@@ -253,6 +308,12 @@ export function OperationsSummarySidebar({
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-2 px-3 py-2">
+                <dt className="text-muted-foreground">Súmula</dt>
+                <dd className="font-heading font-bold text-foreground text-right">
+                  {detailSummary}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-2 px-3 py-2">
                 <dt className="text-muted-foreground">Aprovação</dt>
                 <dd className="font-heading font-bold text-foreground text-right">
                   {config.registerMode === "admin"
@@ -281,12 +342,15 @@ export function OperationsSummarySidebar({
                 </div>
               )}
               <div className="flex items-center justify-between gap-2 px-3 py-2">
-                <dt className="text-muted-foreground">Ao expirar / W.O.</dt>
+                <dt className="text-muted-foreground">Prazos</dt>
                 <dd className="font-heading font-bold text-foreground text-right">
-                  {config.expireAction === "extend_once"
-                    ? `Prorroga +${config.expireExtendHours}h`
-                    : EXPIRE_ACTION_LABELS[config.expireAction]}{" "}
-                  • {config.woDefaultWinnerGoals}×0
+                  {deadlinesSummary}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-2 px-3 py-2">
+                <dt className="text-muted-foreground">Expiração / W.O.</dt>
+                <dd className="font-heading font-bold text-foreground text-right">
+                  {expireSummary}
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-2 px-3 py-2">
@@ -296,7 +360,7 @@ export function OperationsSummarySidebar({
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-2 px-3 py-2">
-                <dt className="text-muted-foreground">Treinos</dt>
+                <dt className="text-muted-foreground">Treinos &amp; Idade</dt>
                 <dd className="font-heading font-bold text-foreground text-right">
                   {trainingSummary}
                 </dd>
@@ -305,10 +369,8 @@ export function OperationsSummarySidebar({
                 <dt className="text-muted-foreground">Janelas</dt>
                 <dd className="font-heading font-bold text-foreground text-right">
                   {WINDOW_REGIME_LABELS[config.windowRegime]}
-                  {(config.windowRegime === "fixed_windows" ||
-                    config.windowRegime === "closed") &&
-                  config.emergencyWindowEnabled
-                    ? " • Emerg."
+                  {config.windowRegime === "fixed_windows"
+                    ? ` (${config.transferWindows.length})`
                     : ""}
                 </dd>
               </div>
@@ -317,7 +379,7 @@ export function OperationsSummarySidebar({
                 <dd className="font-heading font-bold text-foreground text-right">
                   {validation.isMarketEffectivelyActive
                     ? `${AUCTION_OPENER_LABELS[config.auctionOpenerRole]} • ${minPriceSummary}`
-                    : "Bloqueado"}
+                    : "Fechado (padrão salvo)"}
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-2 px-3 py-2">
@@ -325,7 +387,7 @@ export function OperationsSummarySidebar({
                 <dd className="font-heading font-bold text-foreground text-right">
                   {validation.isMarketEffectivelyActive
                     ? auctionSummary
-                    : "Bloqueado"}
+                    : "Fechado (padrão salvo)"}
                 </dd>
               </div>
               <div className="flex items-center justify-between gap-2 px-3 py-2">
@@ -333,7 +395,7 @@ export function OperationsSummarySidebar({
                 <dd className="font-heading font-bold text-foreground text-right">
                   {validation.isMarketEffectivelyActive
                     ? loansSummary
-                    : "Bloqueado"}
+                    : "Fechado"}
                 </dd>
               </div>
             </dl>
@@ -441,25 +503,29 @@ export function OperationsSummarySidebar({
               </Link>
             </Button>
 
-            <p
-              aria-live="polite"
-              className={cn(
-                "text-center font-sans font-bold text-[10px] uppercase tracking-widest",
-                submitError
-                  ? "text-destructive"
-                  : draftSaved
-                    ? "text-primary"
-                    : "text-muted-foreground",
-              )}
-            >
-              {submitError
-                ? submitError
-                : draftSaved
+            {submitError ? (
+              <p
+                role="alert"
+                className="text-center font-sans font-bold text-[10px] uppercase tracking-widest text-destructive"
+              >
+                {submitError}
+              </p>
+            ) : (
+              <p
+                role="status"
+                aria-live="polite"
+                className={cn(
+                  "text-center font-sans font-bold text-[10px] uppercase tracking-widest",
+                  draftSaved ? "text-primary" : "text-muted-foreground",
+                )}
+              >
+                {draftSaved
                   ? "Rascunho de Operação & Mercado salvo"
                   : validation.isValid
-                    ? "Passo 04 validado • Próximo: Sorteio do Draft"
+                    ? "Alterações salvas automaticamente • Próximo: Sorteio"
                     : "Resolva os itens bloqueantes para liberar"}
-            </p>
+              </p>
+            )}
           </CardFooter>
         </div>
       </Card>

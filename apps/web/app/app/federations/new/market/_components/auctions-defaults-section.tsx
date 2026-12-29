@@ -5,10 +5,19 @@ import {
   Clock,
   EyeOff,
   Gavel,
+  Info,
   Tag,
   TimerReset,
   TrendingUp,
 } from "lucide-react";
+import {
+  MAX_AUCTION_ANTI_SNIPING_MINUTES,
+  MAX_AUCTION_DURATION_HOURS,
+  MAX_AUCTION_INCREMENT_PERCENT,
+  MIN_AUCTION_ANTI_SNIPING_MINUTES,
+  MIN_AUCTION_DURATION_HOURS,
+  MIN_AUCTION_INCREMENT_PERCENT,
+} from "@repo/contracts";
 import { Button } from "@repo/ui/components/ui/button";
 import { Label } from "@repo/ui/components/ui/label";
 import { CurrencyAmountInput } from "../../_shared/currency-amount-input";
@@ -52,7 +61,7 @@ const INCREMENT_MODE_OPTIONS: ReadonlyArray<{
     value: "percentage",
     title: "Percentual (%) do lance atual",
     description:
-      "Incremento proporcional ao valor disputado — escala naturalmente entre reservas e craques.",
+      "Calculado sem piso oculto como ceil(valorBase × %) (mín. 1 unidade monetária), escalando naturalmente entre reservas e craques.",
   },
 ];
 
@@ -65,7 +74,6 @@ export function AuctionsDefaultsSection({
 }: AuctionsDefaultsSectionProps) {
   const activeSymbol = finances.currencySymbol.trim() || "€";
   const isFixedIncrementInvalid =
-    validation.isMarketEffectivelyActive &&
     config.auctionMinIncrementMode === "fixed_amount" &&
     config.auctionMinIncrementFixedAmount <= 0;
 
@@ -73,14 +81,16 @@ export function AuctionsDefaultsSection({
     config.minTransferPriceMode === "none"
       ? "Sem piso mínimo configurado"
       : config.minTransferPriceMode === "fixed_amount"
-        ? `Piso mínimo de ${formatCompactCurrencyAmount(config.minTransferPriceFixedAmount, activeSymbol)}`
-        : `Piso mínimo de ${config.minTransferPriceOvrPct}% do valor de referência (OVR)`;
+        ? config.minTransferPriceFixedAmount === 0
+          ? "Piso fixo 0 (mercado livre)"
+          : `Piso mínimo de ${formatCompactCurrencyAmount(config.minTransferPriceFixedAmount, activeSymbol)}`
+        : `Piso mínimo de ${config.minTransferPriceOvrPercent}% do valor de referência (OVR)`;
 
   return (
     <SectionCard
       id="step4-auctions-defaults"
-      title="7. Leilões (Padrões)"
-      description="Defina os padrões de duração, incremento mínimo, reserva oculta e prorrogação anti-sniping. Cada leilão pode sobrescrever estes valores na abertura."
+      title="7. Leilões do Mercado (Padrões da Temporada)"
+      description="Rege exclusivamente os leilões do mercado durante a temporada (em horas/minutos — separado do Leilão de Abertura do Draft no Passo 05, em segundos)."
       icon={<Gavel className="w-4 h-4" />}
       accent="secondary"
       headingLevel="h2"
@@ -89,17 +99,29 @@ export function AuctionsDefaultsSection({
           {config.auctionDefaultDurationHours}h •{" "}
           {config.auctionMinIncrementMode === "fixed_amount"
             ? `+${formatCompactCurrencyAmount(config.auctionMinIncrementFixedAmount, activeSymbol)}`
-            : `+${config.auctionMinIncrementPct}%`}
+            : `+${config.auctionMinIncrementPercent}%`}
         </span>
       }
     >
       {validation.isMarketLocked && (
-        <MarketLockedNotice
-          emergencyWindowEnabled={config.emergencyWindowEnabled}
-          emergencyMessage="estes padrões de leilão só entram em vigor se o admin abrir uma janela de emergência."
-          closedMessage="com o regime Fechado e sem janela de emergência, leilões ficam desabilitados na temporada."
-        />
+        <MarketLockedNotice message="estes padrões de leilão ficam pausados durante a temporada e valem caso dono ou admin abra uma Janela de Emergência em /market." />
       )}
+
+      {/* Governança anti-trapaça de sobrescrita (A10-08, MKT-AUT-01) */}
+      <div className="flex items-start gap-2.5 rounded-lg border border-secondary/30 bg-secondary/5 px-3.5 py-2.5">
+        <Info
+          aria-hidden="true"
+          className="size-4 text-secondary shrink-0 mt-0.5"
+        />
+        <p className="text-xs text-muted-foreground leading-relaxed">
+          <strong className="text-foreground">
+            Sobrescrita restrita a dono e administradores:
+          </strong>{" "}
+          apenas dono e admins podem sobrescrever duração, incremento ou
+          anti-sniping ao abrir um leilão. Técnicos autorizados a listar herdam
+          estritamente estes padrões e escolhem apenas o lance inicial.
+        </p>
+      </div>
 
       {/* Lance inicial (definido por quem lista + piso mínimo) */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-secondary/30 bg-card/40 px-4 py-3.5">
@@ -114,7 +136,7 @@ export function AuctionsDefaultsSection({
             </p>
             <p className="text-xs text-muted-foreground leading-relaxed">
               Quem coloca o jogador à venda define o lance inicial ao abrir o
-              leilão, sempre respeitando a regra anti-trapaça da Seção 5:{" "}
+              leilão, respeitando a regra anti-trapaça da Seção 5:{" "}
               <strong className="text-foreground tabular-nums">
                 {minPriceLabel}
               </strong>
@@ -150,15 +172,15 @@ export function AuctionsDefaultsSection({
           onChange={(auctionDefaultDurationHours) =>
             onUpdateConfig({ auctionDefaultDurationHours })
           }
-          min={1}
-          max={168}
+          min={MIN_AUCTION_DURATION_HOURS}
+          max={MAX_AUCTION_DURATION_HOURS}
           suffix="h"
           tone="secondary"
           className="max-w-xs"
         />
         <p className="text-[11px] text-muted-foreground">
-          O relógio oficial é sempre controlado pelo servidor; cada leilão pode
-          sobrescrever essa duração na abertura.
+          O relógio oficial é sempre controlado pelo servidor; apenas dono e
+          admins podem sobrescrever a duração ao abrir um leilão.
         </p>
       </div>
 
@@ -214,7 +236,7 @@ export function AuctionsDefaultsSection({
             {isFixedIncrementInvalid && (
               <p
                 id="step4-auction-increment-error"
-                aria-live="polite"
+                role="alert"
                 className="text-[11px] font-medium text-destructive"
               >
                 Informe um valor positivo para o incremento mínimo.
@@ -227,17 +249,17 @@ export function AuctionsDefaultsSection({
               htmlFor="step4-auction-increment-pct"
               className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
             >
-              Percentual mínimo sobre o lance atual
+              Percentual mínimo sobre o lance atual (1%–100%)
             </Label>
             <NumberStepper
               id="step4-auction-increment-pct"
               label="Percentual de incremento mínimo no leilão"
-              value={config.auctionMinIncrementPct}
-              onChange={(auctionMinIncrementPct) =>
-                onUpdateConfig({ auctionMinIncrementPct })
+              value={config.auctionMinIncrementPercent}
+              onChange={(auctionMinIncrementPercent) =>
+                onUpdateConfig({ auctionMinIncrementPercent })
               }
-              min={1}
-              max={50}
+              min={MIN_AUCTION_INCREMENT_PERCENT}
+              max={MAX_AUCTION_INCREMENT_PERCENT}
               suffix="%"
               tone="secondary"
             />
@@ -245,12 +267,12 @@ export function AuctionsDefaultsSection({
         )}
       </div>
 
-      {/* Reserva oculta (só admin) */}
+      {/* Reserva oculta (exclusivo dono/admin) */}
       <div className="pt-4 border-t border-border/40">
         <ToggleSettingRow
           id="step4-auction-hidden-reserve"
-          title="Reserva Oculta (Exclusivo do Admin)"
-          description="Permite que o admin decida, ao listar um jogador, se define um preço mínimo secreto. Se nenhum lance atingir a reserva, o atleta não é vendido."
+          title="Reserva Oculta (Exclusivo de Dono e Admin)"
+          description="Permite que dono ou admin defina um preço mínimo secreto ao listar um atleta. Se nenhum lance atingir a reserva, o escrow é devolvido e o valor nunca é revelado."
           icon={<EyeOff className="size-5" />}
           accent="secondary"
           checked={config.auctionHiddenReserveEnabled}
@@ -291,8 +313,8 @@ export function AuctionsDefaultsSection({
                   onChange={(auctionAntiSnipingWindowMinutes) =>
                     onUpdateConfig({ auctionAntiSnipingWindowMinutes })
                   }
-                  min={1}
-                  max={60}
+                  min={MIN_AUCTION_ANTI_SNIPING_MINUTES}
+                  max={MAX_AUCTION_ANTI_SNIPING_MINUTES}
                   suffix="min"
                   tone="secondary"
                 />
@@ -312,8 +334,8 @@ export function AuctionsDefaultsSection({
                   onChange={(auctionAntiSnipingExtensionMinutes) =>
                     onUpdateConfig({ auctionAntiSnipingExtensionMinutes })
                   }
-                  min={1}
-                  max={60}
+                  min={MIN_AUCTION_ANTI_SNIPING_MINUTES}
+                  max={MAX_AUCTION_ANTI_SNIPING_MINUTES}
                   suffix="min"
                   tone="secondary"
                 />

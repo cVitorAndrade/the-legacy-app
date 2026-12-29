@@ -2,11 +2,23 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { useRouter } from "next/navigation";
-import z from "zod";
 import {
-  WIZARD_ROUTES,
-  WIZARD_STORAGE_KEYS,
-} from "../../_shared/wizard-steps";
+  DEFAULT_FEDERATION_TIMEZONE,
+  isStrictUtcIsoDateTime,
+} from "@repo/contracts";
+import {
+  LOCAL_DATETIME_PATTERN,
+  localDateTimeInputToUtcIso,
+} from "../../_shared/step2-competitions-core";
+import { WIZARD_ROUTES } from "../../_shared/wizard-steps";
+import {
+  publishWizardStepStatus,
+  readStep2CompetitionsStorage,
+  readStep3FinancesStorage,
+  readStep4MarketStorage,
+  writeStep3FinancesStorage,
+  writeStep4MarketStorage,
+} from "../../_shared/wizard-storage-schemas";
 import {
   calculateTotalRounds,
   getCupStage1RoundsCount,
@@ -14,163 +26,48 @@ import {
 import {
   INITIAL_CUPS,
   INITIAL_LEAGUES,
+  type CupConfig,
+  type LeagueConfig,
 } from "../../competitions/_components/types";
 import {
   createDefaultTransferWindow,
+  createEmptyActiveIndividualPrizes,
   createInitialOperationsConfig,
+  resolveOperationFinancesContext,
   type OperationCompetitionContext,
   type OperationFinancesContext,
   type OperationQuickFixAction,
   type OperationSectionId,
   type OperationsConfig,
+  type ResultDetailLevel,
   type TransferWindowItem,
 } from "./operations-types";
-import { parseStep2CompetitionsStorage } from "../../_shared/wizard-storage-schemas";
 import { validateOperationsConfig } from "./operations-validation";
 
-const step3StorageSchema = z.object({
-  config: z
-    .object({
-      currencySymbol: z.string().max(10).optional(),
-      topScorerPrizeEnabled: z.boolean().optional(),
-      fairPlayPrizeEnabled: z.boolean().optional(),
-      ovrReferenceValueEnabled: z.boolean().optional(),
-    })
-    .optional(),
-});
+export function buildOperationCompetitionsFromStep2(
+  leagues: readonly LeagueConfig[],
+  cups: readonly CupConfig[],
+): OperationCompetitionContext[] {
+  const sortedLeagues = [...leagues].sort(
+    (a, b) => a.divisionLevel - b.divisionLevel,
+  );
 
-const transferWindowItemSchema = z.object({
-  id: z.string().min(1),
-  name: z.string(),
-  openType: z.enum(["date", "competition_round", "manual"]),
-  openDateTime: z.string().default(""),
-  openCompetitionId: z.string().default("none"),
-  openRound: z.number().int().min(1).default(1),
-  closeType: z.enum(["date", "competition_round", "manual"]),
-  closeDateTime: z.string().default(""),
-  closeCompetitionId: z.string().default("none"),
-  closeRound: z.number().int().min(1).default(1),
-});
-
-const persistedOperationsSchema = z.object({
-  loansEnabled: z.boolean().optional(),
-  config: z
-    .object({
-      // 1. Registro de Resultados
-      registerMode: z.enum(["any", "winner", "admin"]).optional(),
-      autoConfirmMatchingScore: z.boolean().optional(),
-      resultDetailLevel: z
-        .enum(["score_only", "score_goals_assists", "full_with_cards"])
-        .optional(),
-      requireScoreScreenshot: z.boolean().optional(),
-      approvalMode: z
-        .enum(["manual", "auto_timed", "auto_immediate"])
-        .optional(),
-      autoApprovalHours: z.number().int().optional(),
-      conflictResolver: z.enum(["admin", "admin_or_moderator"]).optional(),
-
-      // 2. Prazos e W.O.
-      postRoundGraceHours: z.number().int().optional(),
-      expireAction: z
-        .enum(["notify_admin", "auto_wo", "extend_once", "mark_not_played"])
-        .optional(),
-      expireExtendHours: z.number().int().optional(),
-      earlyWarningEnabled: z.boolean().optional(),
-      earlyWarningHours: z.number().int().optional(),
-      woDefaultWinnerGoals: z.number().int().optional(),
-      woFineEnabled: z.boolean().optional(),
-      woFineAmount: z.number().int().optional(),
-      woSeasonLimitEnabled: z.boolean().optional(),
-      woSeasonLimitCount: z.number().int().optional(),
-
-      // 3. Disciplina
-      cardCountScope: z
-        .enum(["per_competition", "federation_wide"])
-        .optional(),
-      yellowCardSuspensionEnabled: z.boolean().optional(),
-      yellowCardsThreshold: z.number().int().optional(),
-      yellowCardResetMode: z
-        .enum(["never", "each_knockout_phase", "every_x_rounds"])
-        .optional(),
-      yellowCardResetRounds: z.number().int().optional(),
-      redCardSuspensionEnabled: z.boolean().optional(),
-      redCardSuspensionMatches: z.number().int().optional(),
-
-      // 4. Treinos
-      trainingEnabled: z.boolean().optional(),
-      trainingProgressBy: z
-        .enum(["closed_round", "calendar_week"])
-        .optional(),
-      trainingAllowStats: z.boolean().optional(),
-      trainingAllowSpecialSkills: z.boolean().optional(),
-      trainingDurationMultiplier: z.enum(["0.5", "1", "2"]).optional(),
-      trainingClubSlotLimit: z.number().int().min(1).max(32).nullable().optional(),
-
-      // 5. Propostas e Listagem
-      auctionOpenerRole: z
-        .enum([
-          "admin_only",
-          "members_with_approval",
-          "members_without_approval",
-        ])
-        .optional(),
-      directProposalsEnabled: z.boolean().optional(),
-      directProposalApprovalMode: z
-        .enum(["admin_or_moderator_after_accept", "auto_on_accept"])
-        .optional(),
-      directProposalResponseHours: z.number().int().optional(),
-      allowCounterProposals: z.boolean().optional(),
-      allowPlayerSwaps: z.boolean().optional(),
-      minTransferPriceMode: z
-        .enum(["none", "fixed_amount", "ovr_reference_pct"])
-        .optional(),
-      minTransferPriceFixedAmount: z.number().int().optional(),
-      minTransferPriceOvrPct: z.number().int().optional(),
-
-      // 5. Janelas
-      windowRegime: z
-        .enum(["always_open", "fixed_windows", "closed"])
-        .optional(),
-      transferWindows: z.array(transferWindowItemSchema).optional(),
-      windowAppliesToDirectProposals: z.boolean().optional(),
-      windowAppliesToAuctions: z.boolean().optional(),
-      emergencyWindowEnabled: z.boolean().optional(),
-      windowTransferLimitsEnabled: z.boolean().optional(),
-      maxIncomingPerWindow: z.number().int().min(0).max(32).optional(),
-      maxOutgoingPerWindow: z.number().int().min(0).max(32).optional(),
-
-      // 6. Leilões (padrões)
-      auctionDefaultDurationHours: z.number().int().optional(),
-      auctionMinIncrementMode: z
-        .enum(["fixed_amount", "percentage"])
-        .optional(),
-      auctionMinIncrementFixedAmount: z.number().int().optional(),
-      auctionMinIncrementPct: z.number().int().optional(),
-      auctionHiddenReserveEnabled: z.boolean().optional(),
-      auctionAntiSnipingEnabled: z.boolean().optional(),
-      auctionAntiSnipingWindowMinutes: z.number().int().optional(),
-      auctionAntiSnipingExtensionMinutes: z.number().int().optional(),
-
-      // 7. Empréstimos e Cláusula
-      loansEnabled: z.boolean().optional(),
-      loanMaxDurationRounds: z.number().int().optional(),
-      loanOriginCanRecall: z.boolean().optional(),
-      releaseClauseEnabled: z.boolean().optional(),
-      releaseClauseMandatory: z.boolean().optional(),
-    })
-    .optional(),
-});
-
-function getDefaultCompetitions(): OperationCompetitionContext[] {
-  const leagues: OperationCompetitionContext[] = INITIAL_LEAGUES.map(
+  const mappedLeagues: OperationCompetitionContext[] = sortedLeagues.map(
     (league) => ({
       id: league.id,
-      name: league.name,
+      name: league.name.trim() || `${league.divisionLevel}ª Divisão`,
       kind: "league",
       color: league.color,
       hasKnockout: league.leagueFormat === "points_knockout",
+      startTrigger: league.startTrigger,
+      startDateTime: league.startDateTime,
+      startReferenceCompetitionId: league.startReferenceCompetitionId,
+      startReferenceCompetitionIds: [...league.startReferenceCompetitionIds],
+      startAfterRound: league.startAfterRound,
       roundDateModel: league.roundDateModel,
       roundDurationDays: league.roundDurationDays,
+      roundOpeningWeekdays: [...league.roundOpeningWeekdays],
+      autoOpenNextRound: league.autoOpenNextRound,
       roundsCount: calculateTotalRounds(league.clubsCount, league.format),
       hasYellowCardTiebreaker: league.tiebreakers.some(
         (item) => item.id === "yellow_cards" && item.enabled,
@@ -181,17 +78,24 @@ function getDefaultCompetitions(): OperationCompetitionContext[] {
     }),
   );
 
-  const cups: OperationCompetitionContext[] = INITIAL_CUPS.map((cup) => {
+  const mappedCups: OperationCompetitionContext[] = cups.map((cup, idx) => {
     const hasPointsStage = cup.cupFormat !== "knockout";
     return {
       id: cup.id,
-      name: cup.name,
+      name: cup.name.trim() || `Copa ${idx + 1}`,
       kind: "cup",
       color: cup.color,
       hasKnockout: true,
+      startTrigger: cup.startTrigger,
+      startDateTime: cup.startDateTime,
+      startReferenceCompetitionId: cup.startReferenceCompetitionId,
+      startReferenceCompetitionIds: [...cup.startReferenceCompetitionIds],
+      startAfterRound: cup.startAfterRound,
       roundDateModel: cup.roundDateModel,
       roundDurationDays: cup.roundDurationDays,
-      roundsCount: getCupStage1RoundsCount(cup, INITIAL_LEAGUES, INITIAL_CUPS),
+      roundOpeningWeekdays: [...cup.roundOpeningWeekdays],
+      autoOpenNextRound: cup.autoOpenNextRound,
+      roundsCount: getCupStage1RoundsCount(cup, sortedLeagues, [...cups]),
       hasYellowCardTiebreaker:
         hasPointsStage &&
         cup.tiebreakers.some(
@@ -199,21 +103,22 @@ function getDefaultCompetitions(): OperationCompetitionContext[] {
         ),
       hasRedCardTiebreaker:
         hasPointsStage &&
-        cup.tiebreakers.some(
-          (item) => item.id === "red_cards" && item.enabled,
-        ),
+        cup.tiebreakers.some((item) => item.id === "red_cards" && item.enabled),
     };
   });
 
-  return [...leagues, ...cups];
+  return [...mappedLeagues, ...mappedCups];
+}
+
+function getDefaultCompetitions(): OperationCompetitionContext[] {
+  return buildOperationCompetitionsFromStep2(INITIAL_LEAGUES, INITIAL_CUPS);
 }
 
 function getDefaultFinancesContext(): OperationFinancesContext {
   return {
     currencySymbol: "€",
-    topScorerPrizeEnabled: false,
-    fairPlayPrizeEnabled: false,
     ovrReferenceValueEnabled: false,
+    activeIndividualPrizes: createEmptyActiveIndividualPrizes(),
   };
 }
 
@@ -231,43 +136,63 @@ function extractMaxWindowSeq(ids: string[], fallback: number): number {
   return max + 1;
 }
 
-function reconcileTransferWindows(
-  windows: TransferWindowItem[],
-  competitions: readonly OperationCompetitionContext[],
+/**
+ * Regra: PLT-TIM-01, T02-07 (A10-02, A10-07)
+ * Converte datas naive legadas (`YYYY-MM-DDTHH:mm`) para UTC ISO-8601 (`Z`) usando o
+ * `Federation.timezone`, SEM reescrever silenciosamente `openCompetitionId`/`closeCompetitionId`
+ * órfãos de competições excluídas no Passo 02 (para que o erro apareça explicitamente na UI).
+ */
+export function normalizeHydratedTransferWindows(
+  windows: readonly TransferWindowItem[],
+  timezone: string,
 ): TransferWindowItem[] {
-  const validIds = new Set(competitions.map((c) => c.id));
-  const fallbackId = competitions[0]?.id ?? "none";
+  const normalizeDate = (raw: string): string => {
+    const trimmed = raw.trim();
+    if (!trimmed || isStrictUtcIsoDateTime(trimmed)) {
+      return trimmed;
+    }
+    if (LOCAL_DATETIME_PATTERN.test(trimmed)) {
+      return localDateTimeInputToUtcIso(trimmed, timezone);
+    }
+    return trimmed;
+  };
 
   return windows.map((win) => ({
     ...win,
-    openCompetitionId:
-      win.openCompetitionId !== "none" && validIds.has(win.openCompetitionId)
-        ? win.openCompetitionId
-        : win.openType === "competition_round"
-          ? fallbackId
-          : "none",
-    closeCompetitionId:
-      win.closeCompetitionId !== "none" && validIds.has(win.closeCompetitionId)
-        ? win.closeCompetitionId
-        : win.closeType === "competition_round"
-          ? fallbackId
-          : "none",
+    openDateTime:
+      win.openType === "date" ? normalizeDate(win.openDateTime) : win.openDateTime,
+    closeDateTime:
+      win.closeType === "date"
+        ? normalizeDate(win.closeDateTime)
+        : win.closeDateTime,
   }));
 }
 
-type OperationsWizardState = {
+function findFirstRoundBasedCompetition(
+  competitions: readonly OperationCompetitionContext[],
+): OperationCompetitionContext | undefined {
+  return competitions.find(
+    (comp) => comp.roundsCount !== null && comp.roundsCount >= 1,
+  );
+}
+
+export type OperationsWizardState = {
+  isHydrated: boolean;
+  timezone: string;
   competitions: OperationCompetitionContext[];
   finances: OperationFinancesContext;
   config: OperationsConfig;
   autoPromotedDetailNote: string | null;
+  previousDetailLevelBeforeAutoPromote: ResultDetailLevel | null;
   autoExpireAdjustedNote: string | null;
   draftSaved: boolean;
   submitError: string | null;
 };
 
-type OperationsWizardAction =
+export type OperationsWizardAction =
   | {
       type: "HYDRATE";
+      timezone: string;
       competitions: OperationCompetitionContext[];
       finances: OperationFinancesContext;
       loansEnabledOverride?: boolean;
@@ -277,6 +202,7 @@ type OperationsWizardAction =
   | { type: "UPDATE_CONFIG"; patch: Partial<OperationsConfig> }
   | { type: "TOGGLE_YELLOW_SUSPENSION"; enabled: boolean }
   | { type: "TOGGLE_RED_SUSPENSION"; enabled: boolean }
+  | { type: "UNDO_AUTO_PROMOTED_DETAIL" }
   | { type: "ADD_TRANSFER_WINDOW"; window: TransferWindowItem }
   | {
       type: "UPDATE_TRANSFER_WINDOW";
@@ -284,45 +210,92 @@ type OperationsWizardAction =
       patch: Partial<Omit<TransferWindowItem, "id">>;
     }
   | { type: "REMOVE_TRANSFER_WINDOW"; windowId: string }
-  | { type: "APPLY_QUICK_FIX"; fix: OperationQuickFixAction; nextWindowId: string }
+  | {
+      type: "APPLY_QUICK_FIX";
+      fix: OperationQuickFixAction;
+      nextWindowId: string;
+      updatedFinances?: OperationFinancesContext;
+    }
   | { type: "DISMISS_AUTO_DETAIL_NOTE" }
   | { type: "DISMISS_AUTO_EXPIRE_NOTE" }
   | { type: "MARK_SAVED" }
   | { type: "SET_SUBMIT_ERROR"; message: string | null };
 
-function createInitialState(): OperationsWizardState {
+export function createInitialOperationsWizardState(): OperationsWizardState {
   const competitions = getDefaultCompetitions();
+  const defaultRoundComp = findFirstRoundBasedCompetition(competitions);
   return {
+    isHydrated: false,
+    timezone: DEFAULT_FEDERATION_TIMEZONE,
     competitions,
     finances: getDefaultFinancesContext(),
-    config: createInitialOperationsConfig(competitions[0]?.id),
+    config: createInitialOperationsConfig(
+      defaultRoundComp
+        ? { id: defaultRoundComp.id, roundsCount: defaultRoundComp.roundsCount }
+        : undefined,
+    ),
     autoPromotedDetailNote: null,
+    previousDetailLevelBeforeAutoPromote: null,
     autoExpireAdjustedNote: null,
     draftSaved: false,
     submitError: null,
   };
 }
 
-function operationsWizardReducer(
+export function operationsWizardReducer(
   state: OperationsWizardState,
   action: OperationsWizardAction,
 ): OperationsWizardState {
   switch (action.type) {
     case "HYDRATE": {
+      const defaultRoundComp = findFirstRoundBasedCompetition(
+        action.competitions,
+      );
+      const baseConfig = createInitialOperationsConfig(
+        defaultRoundComp
+          ? {
+              id: defaultRoundComp.id,
+              roundsCount: defaultRoundComp.roundsCount,
+            }
+          : undefined,
+      );
+
       const mergedConfig: OperationsConfig = {
-        ...state.config,
+        ...baseConfig,
         ...action.configPatch,
+        trainingProgressBy: "closed_round",
       };
+
       if (typeof action.loansEnabledOverride === "boolean") {
         mergedConfig.loansEnabled = action.loansEnabledOverride;
       }
-      mergedConfig.transferWindows = reconcileTransferWindows(
+
+      // Normaliza flags impossíveis em modos inativos (`A09-01`, `A09-12`)
+      if (mergedConfig.registerMode === "admin") {
+        mergedConfig.autoConfirmMatchingScore = false;
+        mergedConfig.requireScoreScreenshot = false;
+      }
+      if (mergedConfig.approvalMode === "manual") {
+        mergedConfig.autoConfirmMatchingScore = false;
+      }
+      if (mergedConfig.resultDetailLevel !== "full_with_cards") {
+        mergedConfig.playerRatingsMode = "off";
+      } else if (
+        action.finances.activeIndividualPrizes.highestAvgRating.length > 0
+      ) {
+        // Regra: FIN-PRZ-01, MAT-RPT-01 — Maior Nota Média torna playerRatingsMode automaticamente "required"
+        mergedConfig.playerRatingsMode = "required";
+      }
+
+      mergedConfig.transferWindows = normalizeHydratedTransferWindows(
         mergedConfig.transferWindows,
-        action.competitions,
+        action.timezone,
       );
 
       return {
         ...state,
+        isHydrated: true,
+        timezone: action.timezone,
         competitions: action.competitions,
         finances: action.finances,
         config: mergedConfig,
@@ -335,29 +308,79 @@ function operationsWizardReducer(
       const nextConfig: OperationsConfig = {
         ...state.config,
         ...action.patch,
+        trainingProgressBy: "closed_round",
       };
 
-      const revertedAutoWo =
-        action.patch.registerMode === "admin" &&
-        nextConfig.expireAction === "auto_wo";
+      // Regra: MAT-WO-01 (A07-08) — Só o admin bloqueia auto_wo e mark_not_played
+      let autoExpireNote =
+        action.patch.expireAction !== undefined ||
+        action.patch.registerMode !== undefined
+          ? null
+          : state.autoExpireAdjustedNote;
 
-      if (revertedAutoWo) {
-        nextConfig.expireAction = "notify_admin";
+      if (action.patch.registerMode === "admin") {
+        nextConfig.autoConfirmMatchingScore = false;
+        nextConfig.requireScoreScreenshot = false;
+
+        if (
+          nextConfig.expireAction === "auto_wo" ||
+          nextConfig.expireAction === "mark_not_played"
+        ) {
+          const previousLabel =
+            nextConfig.expireAction === "auto_wo"
+              ? "W.O. duplo automático"
+              : "Não realizada";
+          nextConfig.expireAction = "notify_admin";
+          autoExpireNote = `Ação ao expirar na Seção 2 foi ajustada automaticamente de "${previousLabel}" para "Avisar o admin".`;
+        }
       }
+
+      // Regra: MAT-PRZ-01 (A09-01) — Sob aprovação manual, trava autoConfirmMatchingScore = false
+      if (action.patch.approvalMode === "manual") {
+        nextConfig.autoConfirmMatchingScore = false;
+      }
+
+      // Regra: MAT-RPT-01 / FIN-PRZ-01 — Sincroniza playerRatingsMode com resultDetailLevel
+      if (action.patch.resultDetailLevel !== undefined) {
+        if (action.patch.resultDetailLevel !== "full_with_cards") {
+          nextConfig.playerRatingsMode = "off";
+        } else if (
+          state.finances.activeIndividualPrizes.highestAvgRating.length > 0
+        ) {
+          nextConfig.playerRatingsMode = "required";
+        } else if (nextConfig.playerRatingsMode === "off") {
+          nextConfig.playerRatingsMode = "optional";
+        }
+      }
+
+      // Regra: MAT-DIS-01 (A09-07) — each_knockout_phase indisponível sob federation_wide
+      if (
+        action.patch.cardCountScope === "federation_wide" &&
+        nextConfig.yellowCardResetMode === "each_knockout_phase"
+      ) {
+        nextConfig.yellowCardResetMode = "never";
+      }
+
+      // Regra: MKT-LOA-01 (A10-08) — Desligar Propostas Diretas desliga Empréstimos junto
+      if (
+        action.patch.directProposalsEnabled === false &&
+        nextConfig.loansEnabled
+      ) {
+        nextConfig.loansEnabled = false;
+      }
+
+      const clearedDetailNote = action.patch.resultDetailLevel !== undefined;
 
       return {
         ...state,
         config: nextConfig,
-        autoPromotedDetailNote:
-          action.patch.resultDetailLevel !== undefined
-            ? null
-            : state.autoPromotedDetailNote,
-        autoExpireAdjustedNote: revertedAutoWo
-          ? "Ação ao expirar na Seção 2 foi ajustada automaticamente de W.O. duplo automático para Avisar o admin."
-          : action.patch.expireAction !== undefined ||
-              action.patch.registerMode !== undefined
-            ? null
-            : state.autoExpireAdjustedNote,
+        autoPromotedDetailNote: clearedDetailNote
+          ? null
+          : state.autoPromotedDetailNote,
+        previousDetailLevelBeforeAutoPromote: clearedDetailNote
+          ? null
+          : state.previousDetailLevelBeforeAutoPromote,
+        autoExpireAdjustedNote: autoExpireNote,
         draftSaved: false,
         submitError: null,
       };
@@ -366,6 +389,15 @@ function operationsWizardReducer(
     case "TOGGLE_YELLOW_SUSPENSION": {
       const needsPromotion =
         action.enabled && state.config.resultDetailLevel !== "full_with_cards";
+      const nextBothDisabled =
+        !action.enabled && !state.config.redCardSuspensionEnabled;
+
+      const nextRatingsMode = needsPromotion
+        ? state.finances.activeIndividualPrizes.highestAvgRating.length > 0
+          ? "required"
+          : "optional"
+        : state.config.playerRatingsMode;
+
       return {
         ...state,
         config: {
@@ -374,10 +406,18 @@ function operationsWizardReducer(
           resultDetailLevel: needsPromotion
             ? "full_with_cards"
             : state.config.resultDetailLevel,
+          playerRatingsMode: nextRatingsMode,
         },
         autoPromotedDetailNote: needsPromotion
           ? "Detalhe do registro (Seção 1) ajustado automaticamente para Completo, com cartões para suportar suspensões por amarelos."
-          : state.autoPromotedDetailNote,
+          : nextBothDisabled
+            ? null
+            : state.autoPromotedDetailNote,
+        previousDetailLevelBeforeAutoPromote: needsPromotion
+          ? state.config.resultDetailLevel
+          : nextBothDisabled
+            ? null
+            : state.previousDetailLevelBeforeAutoPromote,
         draftSaved: false,
         submitError: null,
       };
@@ -386,6 +426,15 @@ function operationsWizardReducer(
     case "TOGGLE_RED_SUSPENSION": {
       const needsPromotion =
         action.enabled && state.config.resultDetailLevel !== "full_with_cards";
+      const nextBothDisabled =
+        !action.enabled && !state.config.yellowCardSuspensionEnabled;
+
+      const nextRatingsMode = needsPromotion
+        ? state.finances.activeIndividualPrizes.highestAvgRating.length > 0
+          ? "required"
+          : "optional"
+        : state.config.playerRatingsMode;
+
       return {
         ...state,
         config: {
@@ -394,10 +443,46 @@ function operationsWizardReducer(
           resultDetailLevel: needsPromotion
             ? "full_with_cards"
             : state.config.resultDetailLevel,
+          playerRatingsMode: nextRatingsMode,
         },
         autoPromotedDetailNote: needsPromotion
-          ? "Detalhe do registro (Seção 1) ajustado automaticamente para Completo, com cartões para suportar suspensões por vermelho direto."
-          : state.autoPromotedDetailNote,
+          ? "Detalhe do registro (Seção 1) ajustado automaticamente para Completo, com cartões para suportar suspensões por expulsões."
+          : nextBothDisabled
+            ? null
+            : state.autoPromotedDetailNote,
+        previousDetailLevelBeforeAutoPromote: needsPromotion
+          ? state.config.resultDetailLevel
+          : nextBothDisabled
+            ? null
+            : state.previousDetailLevelBeforeAutoPromote,
+        draftSaved: false,
+        submitError: null,
+      };
+    }
+
+    case "UNDO_AUTO_PROMOTED_DETAIL": {
+      const prevLevel = state.previousDetailLevelBeforeAutoPromote;
+      if (!prevLevel) {
+        return {
+          ...state,
+          autoPromotedDetailNote: null,
+          previousDetailLevelBeforeAutoPromote: null,
+        };
+      }
+      return {
+        ...state,
+        config: {
+          ...state.config,
+          resultDetailLevel: prevLevel,
+          playerRatingsMode:
+            prevLevel === "full_with_cards"
+              ? state.config.playerRatingsMode
+              : "off",
+          yellowCardSuspensionEnabled: false,
+          redCardSuspensionEnabled: false,
+        },
+        autoPromotedDetailNote: null,
+        previousDetailLevelBeforeAutoPromote: null,
         draftSaved: false,
         submitError: null,
       };
@@ -448,19 +533,49 @@ function operationsWizardReducer(
             config: {
               ...state.config,
               resultDetailLevel: "full_with_cards",
+              playerRatingsMode:
+                state.finances.activeIndividualPrizes.highestAvgRating.length >
+                0
+                  ? "required"
+                  : state.config.playerRatingsMode === "off"
+                    ? "optional"
+                    : state.config.playerRatingsMode,
             },
             autoPromotedDetailNote: null,
+            previousDetailLevelBeforeAutoPromote: null,
             draftSaved: false,
             submitError: null,
           };
-        case "upgrade_detail_to_goals":
+        case "upgrade_detail_to_scorers":
           return {
             ...state,
             config: {
               ...state.config,
-              resultDetailLevel: "score_goals_assists",
+              resultDetailLevel: "score_and_scorers",
+              playerRatingsMode: "off",
             },
             autoPromotedDetailNote: null,
+            previousDetailLevelBeforeAutoPromote: null,
+            draftSaved: false,
+            submitError: null,
+          };
+        case "set_player_ratings_required":
+          return {
+            ...state,
+            config: {
+              ...state.config,
+              resultDetailLevel: "full_with_cards",
+              playerRatingsMode: "required",
+            },
+            autoPromotedDetailNote: null,
+            previousDetailLevelBeforeAutoPromote: null,
+            draftSaved: false,
+            submitError: null,
+          };
+        case "disable_incompatible_prizes":
+          return {
+            ...state,
+            finances: action.updatedFinances ?? state.finances,
             draftSaved: false,
             submitError: null,
           };
@@ -473,6 +588,7 @@ function operationsWizardReducer(
               redCardSuspensionEnabled: false,
             },
             autoPromotedDetailNote: null,
+            previousDetailLevelBeforeAutoPromote: null,
             draftSaved: false,
             submitError: null,
           };
@@ -487,7 +603,18 @@ function operationsWizardReducer(
             draftSaved: false,
             submitError: null,
           };
-        case "add_default_transfer_window":
+        case "set_yellow_reset_never":
+          return {
+            ...state,
+            config: {
+              ...state.config,
+              yellowCardResetMode: "never",
+            },
+            draftSaved: false,
+            submitError: null,
+          };
+        case "add_default_transfer_window": {
+          const defaultComp = findFirstRoundBasedCompetition(state.competitions);
           return {
             ...state,
             config: {
@@ -496,21 +623,51 @@ function operationsWizardReducer(
                 ...state.config.transferWindows,
                 createDefaultTransferWindow(action.nextWindowId, {
                   name: "Janela de Meio de Temporada",
-                  competitionId: state.competitions[0]?.id,
-                  openRound: 10,
-                  closeRound: 15,
+                  competitionId: defaultComp?.id,
+                  roundsCount: defaultComp?.roundsCount ?? null,
                 }),
               ],
             },
             draftSaved: false,
             submitError: null,
           };
-        case "enable_window_proposals_scope":
+        }
+        case "set_min_price_fixed":
           return {
             ...state,
             config: {
               ...state.config,
-              windowAppliesToDirectProposals: true,
+              minTransferPriceMode: "fixed_amount",
+            },
+            draftSaved: false,
+            submitError: null,
+          };
+        case "set_min_price_none":
+          return {
+            ...state,
+            config: {
+              ...state.config,
+              minTransferPriceMode: "none",
+            },
+            draftSaved: false,
+            submitError: null,
+          };
+        case "enable_direct_proposals":
+          return {
+            ...state,
+            config: {
+              ...state.config,
+              directProposalsEnabled: true,
+            },
+            draftSaved: false,
+            submitError: null,
+          };
+        case "disable_loans":
+          return {
+            ...state,
+            config: {
+              ...state.config,
+              loansEnabled: false,
             },
             draftSaved: false,
             submitError: null,
@@ -534,6 +691,7 @@ function operationsWizardReducer(
       return {
         ...state,
         autoPromotedDetailNote: null,
+        previousDetailLevelBeforeAutoPromote: null,
       };
 
     case "DISMISS_AUTO_EXPIRE_NOTE":
@@ -572,9 +730,16 @@ export function scrollToOperationSection(sectionId: OperationSectionId) {
     block: "start",
   });
 
-  const firstFocusable = element.querySelector<HTMLElement>(
-    'button:not(:disabled):not([tabindex="-1"]), input:not(:disabled):not([tabindex="-1"]), select:not(:disabled):not([tabindex="-1"]), textarea:not(:disabled):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])',
-  );
+  const firstFocusable =
+    element.querySelector<HTMLElement>(
+      '[aria-invalid="true"]:not(:disabled):not([tabindex="-1"])',
+    ) ??
+    element.querySelector<HTMLElement>(
+      'input:not(:disabled):not([tabindex="-1"]), select:not(:disabled):not([tabindex="-1"]), textarea:not(:disabled):not([tabindex="-1"])',
+    ) ??
+    element.querySelector<HTMLElement>(
+      'button:not(:disabled):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])',
+    );
   if (firstFocusable) {
     firstFocusable.focus({ preventScroll: true });
     return;
@@ -584,155 +749,153 @@ export function scrollToOperationSection(sectionId: OperationSectionId) {
   element.focus({ preventScroll: true });
 }
 
+function disableIncompatiblePrizesInStep3Storage(
+  incompatibleKeys: ReadonlySet<
+    "topScorer" | "fairPlay" | "topAssister" | "mostMotms" | "highestAvgRating"
+  >,
+  competitions: readonly OperationCompetitionContext[],
+  currentFinances: OperationFinancesContext,
+): OperationFinancesContext {
+  const step3Data = readStep3FinancesStorage();
+  if (step3Data?.config) {
+    const nextConfig = { ...step3Data.config };
+    if (incompatibleKeys.has("topScorer")) {
+      nextConfig.topScorerPrizeEnabled = false;
+    }
+    if (incompatibleKeys.has("fairPlay")) {
+      nextConfig.fairPlayPrizeEnabled = false;
+    }
+    if (incompatibleKeys.has("topAssister")) {
+      nextConfig.topAssisterPrizeEnabled = false;
+    }
+    if (incompatibleKeys.has("mostMotms")) {
+      nextConfig.mostMotmsPrizeEnabled = false;
+    }
+    if (incompatibleKeys.has("highestAvgRating")) {
+      nextConfig.highestAvgRatingPrizeEnabled = false;
+    }
+
+    if (nextConfig.individualPrizeOverridesByCompetition) {
+      const updatedOverrides = Object.fromEntries(
+        Object.entries(nextConfig.individualPrizeOverridesByCompetition).map(
+          ([compId, ov]) => {
+            const updated = {
+              ...ov,
+              ...(incompatibleKeys.has("topScorer")
+                ? { topScorerPrizeEnabled: false }
+                : {}),
+              ...(incompatibleKeys.has("fairPlay")
+                ? { fairPlayPrizeEnabled: false }
+                : {}),
+              ...(incompatibleKeys.has("topAssister")
+                ? { topAssisterPrizeEnabled: false }
+                : {}),
+              ...(incompatibleKeys.has("mostMotms")
+                ? { mostMotmsPrizeEnabled: false }
+                : {}),
+              ...(incompatibleKeys.has("highestAvgRating")
+                ? { highestAvgRatingPrizeEnabled: false }
+                : {}),
+            };
+            const hasAnyCustomPrize =
+              Boolean(updated.topScorerPrizeEnabled) ||
+              Boolean(updated.bestGoalkeeperPrizeEnabled) ||
+              Boolean(updated.fairPlayPrizeEnabled) ||
+              Boolean(updated.topAssisterPrizeEnabled) ||
+              Boolean(updated.mostMotmsPrizeEnabled) ||
+              Boolean(updated.highestAvgRatingPrizeEnabled);
+            if (updated.mode === "custom" && !hasAnyCustomPrize) {
+              updated.mode = "disabled";
+            }
+            return [compId, updated];
+          },
+        ),
+      );
+      nextConfig.individualPrizeOverridesByCompetition = updatedOverrides;
+    }
+
+    writeStep3FinancesStorage(nextConfig);
+    return resolveOperationFinancesContext(nextConfig, competitions);
+  }
+
+  return {
+    ...currentFinances,
+    activeIndividualPrizes: {
+      ...currentFinances.activeIndividualPrizes,
+      ...(incompatibleKeys.has("topScorer") ? { topScorer: [] } : {}),
+      ...(incompatibleKeys.has("fairPlay") ? { fairPlay: [] } : {}),
+      ...(incompatibleKeys.has("topAssister") ? { topAssister: [] } : {}),
+      ...(incompatibleKeys.has("mostMotms") ? { mostMotms: [] } : {}),
+      ...(incompatibleKeys.has("highestAvgRating")
+        ? { highestAvgRating: [] }
+        : {}),
+    },
+  };
+}
+
 export function useOperationsWizard() {
   const router = useRouter();
   const [state, dispatch] = useReducer(
     operationsWizardReducer,
     undefined,
-    createInitialState,
+    createInitialOperationsWizardState,
   );
   const nextWindowSeqRef = useRef(2);
   const hasHydratedRef = useRef(false);
 
+  // 1. Hidratação unificada via schemas compartilhados (`T05-06`, `A07-12`, `A09-12`, `A10-13`)
   useEffect(() => {
     if (hasHydratedRef.current) return;
     hasHydratedRef.current = true;
 
+    let timezone = DEFAULT_FEDERATION_TIMEZONE;
     let competitions = getDefaultCompetitions();
     let finances = getDefaultFinancesContext();
     let loansEnabledOverride: boolean | undefined;
     let savedConfigPatch: Partial<OperationsConfig> | undefined;
     let hasSavedDraft = false;
 
-    try {
-      const rawStep2 = window.sessionStorage.getItem(
-        WIZARD_STORAGE_KEYS.step2Competitions,
+    const step2Data = readStep2CompetitionsStorage();
+    if (step2Data) {
+      timezone = step2Data.timezone;
+      const parsedCompetitions = buildOperationCompetitionsFromStep2(
+        step2Data.leagues,
+        step2Data.cups,
       );
-      if (rawStep2) {
-        const parsed = parseStep2CompetitionsStorage(JSON.parse(rawStep2));
-        if (parsed) {
-          const parsedLeagues: OperationCompetitionContext[] =
-            parsed.leagues.map((league) => ({
-              id: league.id,
-              name: league.name.trim() || `${league.divisionLevel}ª Divisão`,
-              kind: "league",
-              color: league.color,
-              hasKnockout: league.leagueFormat === "points_knockout",
-              roundDateModel: league.roundDateModel,
-              roundDurationDays: league.roundDurationDays,
-              roundsCount: calculateTotalRounds(
-                league.clubsCount,
-                league.format,
-              ),
-              hasYellowCardTiebreaker: league.tiebreakers.some(
-                (item) => item.id === "yellow_cards" && item.enabled,
-              ),
-              hasRedCardTiebreaker: league.tiebreakers.some(
-                (item) => item.id === "red_cards" && item.enabled,
-              ),
-            }));
+      if (parsedCompetitions.length > 0) {
+        competitions = parsedCompetitions;
+      }
+    }
 
-          const parsedCups: OperationCompetitionContext[] = parsed.cups.map(
-            (cup, idx) => {
-              const hasPointsStage = cup.cupFormat !== "knockout";
-              return {
-                id: cup.id,
-                name: cup.name.trim() || `Copa ${idx + 1}`,
-                kind: "cup",
-                color: cup.color,
-                hasKnockout: true,
-                roundDateModel: cup.roundDateModel,
-                roundDurationDays: cup.roundDurationDays,
-                roundsCount: getCupStage1RoundsCount(
-                  cup,
-                  parsed.leagues,
-                  parsed.cups,
-                ),
-                hasYellowCardTiebreaker:
-                  hasPointsStage &&
-                  cup.tiebreakers.some(
-                    (item) => item.id === "yellow_cards" && item.enabled,
-                  ),
-                hasRedCardTiebreaker:
-                  hasPointsStage &&
-                  cup.tiebreakers.some(
-                    (item) => item.id === "red_cards" && item.enabled,
-                  ),
-              };
-            },
+    const step3Data = readStep3FinancesStorage();
+    if (step3Data?.config) {
+      finances = resolveOperationFinancesContext(step3Data.config, competitions);
+    }
+
+    const step4Data = readStep4MarketStorage();
+    if (step4Data) {
+      if (step4Data.config) {
+        savedConfigPatch = step4Data.config as Partial<OperationsConfig>;
+        hasSavedDraft = true;
+        if (step4Data.config.transferWindows) {
+          nextWindowSeqRef.current = extractMaxWindowSeq(
+            step4Data.config.transferWindows.map((w) => w.id),
+            nextWindowSeqRef.current,
           );
-
-          if (parsedLeagues.length > 0 || parsedCups.length > 0) {
-            competitions = [...parsedLeagues, ...parsedCups];
-          }
         }
       }
-    } catch {
-      // Usa fallback padrão do Passo 02
-    }
-
-    try {
-      const rawStep3 = window.sessionStorage.getItem(
-        WIZARD_STORAGE_KEYS.step3Finances,
-      );
-      if (rawStep3) {
-        const parsed = step3StorageSchema.safeParse(JSON.parse(rawStep3));
-        if (parsed.success && parsed.data.config) {
-          finances = {
-            currencySymbol:
-              parsed.data.config.currencySymbol?.trim() ||
-              finances.currencySymbol,
-            topScorerPrizeEnabled:
-              parsed.data.config.topScorerPrizeEnabled ??
-              finances.topScorerPrizeEnabled,
-            fairPlayPrizeEnabled:
-              parsed.data.config.fairPlayPrizeEnabled ??
-              finances.fairPlayPrizeEnabled,
-            ovrReferenceValueEnabled:
-              parsed.data.config.ovrReferenceValueEnabled ??
-              finances.ovrReferenceValueEnabled,
-          };
-        }
+      // Se o Passo 03 gravou override de loansEnabled (ou config parcial recuperada sem config.loansEnabled)
+      if (
+        step4Data.config?.loansEnabled === undefined &&
+        typeof step4Data.loansEnabled === "boolean"
+      ) {
+        loansEnabledOverride = step4Data.loansEnabled;
       }
-    } catch {
-      // Usa fallback padrão do Passo 03
-    }
-
-    try {
-      const rawStep4 = window.sessionStorage.getItem(
-        WIZARD_STORAGE_KEYS.step4Market,
-      );
-      if (rawStep4) {
-        const parsed = persistedOperationsSchema.safeParse(
-          JSON.parse(rawStep4),
-        );
-        if (parsed.success) {
-          if (typeof parsed.data.loansEnabled === "boolean") {
-            loansEnabledOverride = parsed.data.loansEnabled;
-          }
-          if (parsed.data.config) {
-            savedConfigPatch = {
-              ...parsed.data.config,
-              // Regra: MKT-TRF-02 (ADR 0006) — multa rescisória desabilitada por ora
-              releaseClauseEnabled: false,
-              releaseClauseMandatory: false,
-            };
-            hasSavedDraft = true;
-            if (parsed.data.config.transferWindows) {
-              nextWindowSeqRef.current = extractMaxWindowSeq(
-                parsed.data.config.transferWindows.map((w) => w.id),
-                nextWindowSeqRef.current,
-              );
-            }
-          }
-        }
-      }
-    } catch {
-      // Ignora rascunho corrompido
     }
 
     dispatch({
       type: "HYDRATE",
+      timezone,
       competitions,
       finances,
       loansEnabledOverride,
@@ -740,6 +903,12 @@ export function useOperationsWizard() {
       hasSavedDraft,
     });
   }, []);
+
+  // 2. Auto-save contínuo completo em sessionStorage (`A07-12`, `A09-10`, `A10-10`, `T04-07`)
+  useEffect(() => {
+    if (!state.isHydrated) return;
+    writeStep4MarketStorage(state.config);
+  }, [state.isHydrated, state.config]);
 
   const validation = useMemo(
     () =>
@@ -751,43 +920,23 @@ export function useOperationsWizard() {
     [state.config, state.competitions, state.finances],
   );
 
+  // 3. Publicação reativa de status para o WizardStepHeader (`T04-07`)
+  useEffect(() => {
+    if (!state.isHydrated) return;
+    publishWizardStepStatus(4, {
+      isValid: validation.isValid,
+      blockingErrorsCount: validation.errorCount,
+      warningsCount: validation.warningCount,
+    });
+  }, [
+    state.isHydrated,
+    validation.isValid,
+    validation.errorCount,
+    validation.warningCount,
+  ]);
+
   const updateConfig = useCallback((patch: Partial<OperationsConfig>) => {
     dispatch({ type: "UPDATE_CONFIG", patch });
-
-    if (typeof patch.loansEnabled === "boolean") {
-      try {
-        const rawExisting = window.sessionStorage.getItem(
-          WIZARD_STORAGE_KEYS.step4Market,
-        );
-        let existingRecord: Record<string, unknown> = {};
-        if (rawExisting) {
-          const parsed: unknown = JSON.parse(rawExisting);
-          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-            existingRecord = parsed as Record<string, unknown>;
-          }
-        }
-        const existingConfig =
-          existingRecord.config &&
-          typeof existingRecord.config === "object" &&
-          !Array.isArray(existingRecord.config)
-            ? {
-                ...(existingRecord.config as Record<string, unknown>),
-                loansEnabled: patch.loansEnabled,
-              }
-            : undefined;
-
-        window.sessionStorage.setItem(
-          WIZARD_STORAGE_KEYS.step4Market,
-          JSON.stringify({
-            ...existingRecord,
-            loansEnabled: patch.loansEnabled,
-            ...(existingConfig ? { config: existingConfig } : {}),
-          }),
-        );
-      } catch {
-        // Ignora indisponibilidade de sessionStorage
-      }
-    }
   }, []);
 
   const toggleYellowSuspension = useCallback((enabled: boolean) => {
@@ -798,17 +947,20 @@ export function useOperationsWizard() {
     dispatch({ type: "TOGGLE_RED_SUSPENSION", enabled });
   }, []);
 
+  const undoAutoPromotedDetail = useCallback(() => {
+    dispatch({ type: "UNDO_AUTO_PROMOTED_DETAIL" });
+  }, []);
+
   const addTransferWindow = useCallback(() => {
     const seq = nextWindowSeqRef.current++;
-    const defaultCompId = state.competitions[0]?.id;
+    const defaultComp = findFirstRoundBasedCompetition(state.competitions);
     const count = state.config.transferWindows.length + 1;
     dispatch({
       type: "ADD_TRANSFER_WINDOW",
       window: createDefaultTransferWindow(`window-${seq}`, {
         name: count === 1 ? "Janela Principal" : `Janela ${count}`,
-        competitionId: defaultCompId,
-        openRound: 1,
-        closeRound: 5,
+        competitionId: defaultComp?.id,
+        roundsCount: defaultComp?.roundsCount ?? null,
       }),
     });
   }, [state.competitions, state.config.transferWindows.length]);
@@ -824,10 +976,34 @@ export function useOperationsWizard() {
     dispatch({ type: "REMOVE_TRANSFER_WINDOW", windowId });
   }, []);
 
-  const applyQuickFix = useCallback((fix: OperationQuickFixAction) => {
-    const nextWindowId = `window-${nextWindowSeqRef.current++}`;
-    dispatch({ type: "APPLY_QUICK_FIX", fix, nextWindowId });
-  }, []);
+  const applyQuickFix = useCallback(
+    (fix: OperationQuickFixAction) => {
+      const nextWindowId =
+        fix === "add_default_transfer_window"
+          ? `window-${nextWindowSeqRef.current++}`
+          : `window-${nextWindowSeqRef.current}`;
+      if (fix === "disable_incompatible_prizes") {
+        const incompatibleKeys = new Set(
+          validation.incompatiblePrizes.map((entry) => entry.key),
+        );
+        const updatedFinances = disableIncompatiblePrizesInStep3Storage(
+          incompatibleKeys,
+          state.competitions,
+          state.finances,
+        );
+        dispatch({
+          type: "APPLY_QUICK_FIX",
+          fix,
+          nextWindowId,
+          updatedFinances,
+        });
+        return;
+      }
+
+      dispatch({ type: "APPLY_QUICK_FIX", fix, nextWindowId });
+    },
+    [state.competitions, state.finances, validation.incompatiblePrizes],
+  );
 
   const dismissAutoDetailNote = useCallback(() => {
     dispatch({ type: "DISMISS_AUTO_DETAIL_NOTE" });
@@ -846,42 +1022,29 @@ export function useOperationsWizard() {
       return;
     }
 
-    try {
-      const rawExisting = window.sessionStorage.getItem(
-        WIZARD_STORAGE_KEYS.step4Market,
-      );
-      let existingRecord: Record<string, unknown> = {};
-      if (rawExisting) {
-        const parsed: unknown = JSON.parse(rawExisting);
-        if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-          existingRecord = parsed as Record<string, unknown>;
-        }
-      }
-
-      window.sessionStorage.setItem(
-        WIZARD_STORAGE_KEYS.step4Market,
-        JSON.stringify({
-          ...existingRecord,
-          loansEnabled: state.config.loansEnabled,
-          config: state.config,
-        }),
-      );
-      dispatch({ type: "MARK_SAVED" });
-      router.push(WIZARD_ROUTES.draft);
-    } catch {
+    const ok = writeStep4MarketStorage(state.config);
+    if (!ok) {
       dispatch({
         type: "SET_SUBMIT_ERROR",
         message:
           "Não foi possível salvar o rascunho operacional neste navegador.",
       });
+      return;
     }
+
+    dispatch({ type: "MARK_SAVED" });
+    router.push(WIZARD_ROUTES.draft);
   }, [router, state.config, validation.isValid]);
 
   return {
+    isHydrated: state.isHydrated,
+    timezone: state.timezone,
     competitions: state.competitions,
     finances: state.finances,
     config: state.config,
     autoPromotedDetailNote: state.autoPromotedDetailNote,
+    canUndoAutoPromotedDetail:
+      state.previousDetailLevelBeforeAutoPromote !== null,
     autoExpireAdjustedNote: state.autoExpireAdjustedNote,
     draftSaved: state.draftSaved,
     submitError: state.submitError,
@@ -889,6 +1052,7 @@ export function useOperationsWizard() {
     updateConfig,
     toggleYellowSuspension,
     toggleRedSuspension,
+    undoAutoPromotedDetail,
     addTransferWindow,
     updateTransferWindow,
     removeTransferWindow,

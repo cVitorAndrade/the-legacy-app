@@ -557,8 +557,7 @@ export function TrainingPitchCanvas({
   }
 
   const slotsFull = kpiSummary.activeSessionsCount >= kpiSummary.maxSlots;
-  const cyclePrefix =
-    policy.progressBy === "calendar_week" ? "Semana" : "Rodada";
+  const cyclePrefix = "Rodada";
 
   const renderStation = (stationId: TrainingStationId) => {
     const station = TRAINING_STATION_MAP[stationId];

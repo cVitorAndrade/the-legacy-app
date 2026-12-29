@@ -550,7 +550,13 @@ export function ReviewDossierAccordion({
               />
               <DossierMetric
                 label="Aprovação"
-                value={APPROVAL_MODE_LABELS[snapshot.step4.approvalMode]}
+                value={
+                  snapshot.step4.registerMode === "admin"
+                    ? "Direta (admin)"
+                    : snapshot.step4.approvalMode === "auto_timed"
+                      ? `Auto (${snapshot.step4.autoApprovalHours}h)`
+                      : APPROVAL_MODE_LABELS[snapshot.step4.approvalMode]
+                }
               />
               <DossierMetric
                 label="Prazo Expirado"

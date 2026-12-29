@@ -8,8 +8,8 @@ import {
   type Weekday,
 } from "@repo/contracts";
 import {
-  LOCAL_DATETIME_PATTERN,
   localDateTimeInputToUtcIso,
+  utcIsoToLocalDateTimeInput,
 } from "../../_shared/step2-competitions-core";
 import {
   WEEKDAY_OPTIONS,
@@ -18,54 +18,7 @@ import {
   type ScheduleSettings,
 } from "./types";
 
-export { localDateTimeInputToUtcIso };
-
-/**
- * Regra: PLT-TIM-01 (A07-03)
- * Formata um instante ISO-8601 UTC (`Z`) para exibição em `<input type="datetime-local">`
- * no `Federation.timezone` (IANA).
- */
-export function utcIsoToLocalDateTimeInput(
-  utcIso: string,
-  timeZone: string,
-): string {
-  const trimmed = utcIso.trim();
-  if (!trimmed) return "";
-
-  if (LOCAL_DATETIME_PATTERN.test(trimmed)) {
-    return trimmed;
-  }
-
-  if (!isStrictUtcIsoDateTime(trimmed)) {
-    return "";
-  }
-
-  const parsed = new Date(trimmed);
-  if (Number.isNaN(parsed.getTime())) {
-    return "";
-  }
-
-  const safeTz = isValidIanaTimezone(timeZone)
-    ? timeZone
-    : DEFAULT_FEDERATION_TIMEZONE;
-
-  const formatter = new Intl.DateTimeFormat("en-CA", {
-    timeZone: safeTz,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  });
-
-  const parts = formatter.formatToParts(parsed);
-  const part = (type: Intl.DateTimeFormatPartTypes) =>
-    parts.find((p) => p.type === type)?.value ?? "00";
-
-  const hh = part("hour") === "24" ? "00" : part("hour");
-  return `${part("year")}-${part("month")}-${part("day")}T${hh}:${part("minute")}`;
-}
+export { localDateTimeInputToUtcIso, utcIsoToLocalDateTimeInput };
 
 export function formatUtcDateInTimezone(
   utcIso: string,

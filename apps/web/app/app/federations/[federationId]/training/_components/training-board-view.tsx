@@ -50,8 +50,7 @@ export function TrainingBoardView({
   onCompleteSession,
   onJumpToPitch,
 }: TrainingBoardViewProps) {
-  const cyclePrefix =
-    policy.progressBy === "calendar_week" ? "Semana" : "Rodada";
+  const cyclePrefix = "Rodada";
 
   return (
     <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">

@@ -531,7 +531,7 @@ export function buildFederationMatchPolicy(params: {
     requireScoreScreenshot,
     approvalMode: "auto_timed",
     autoApprovalHours: 24,
-    conflictResolver: "admin_or_moderator",
+    conflictResolver: "admin_or_commissioner",
     woDefaultWinnerGoals: 3,
     woFineEnabled: true,
     woFineAmount: 1_000_000,
@@ -1652,7 +1652,7 @@ export function canActorResolveConflict(
 ): boolean {
   if (role === "owner" || role === "admin") return true;
   if (role === "commissioner") {
-    return policy.conflictResolver === "admin_or_moderator";
+    return policy.conflictResolver === "admin_or_commissioner";
   }
   return false;
 }
@@ -1906,8 +1906,7 @@ export function submitMatchReport(params: {
   }
 
   const isStaffDirectConfirm = actor.role !== "member" && homologateDirectly;
-  const shouldConfirmImmediately =
-    isStaffDirectConfirm || policy.approvalMode === "auto_immediate";
+  const shouldConfirmImmediately = isStaffDirectConfirm;
 
   const hasPenalties =
     submission.penaltiesHome !== null && submission.penaltiesAway !== null;

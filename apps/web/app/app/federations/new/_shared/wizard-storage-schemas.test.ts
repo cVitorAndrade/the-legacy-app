@@ -14,9 +14,11 @@ import {
   readStep1SetupStorage,
   readStep2CompetitionsStorage,
   readStep3FinancesStorage,
+  readStep4MarketStorage,
   readWizardStepStatuses,
   sanitizeStep1SetupForStorage,
   sanitizeStep3FinancesForStorage,
+  sanitizeStep4MarketForStorage,
   step1SetupStorageSchema,
   step2CompetitionsStorageSchema,
   step3FinancesStorageSchema,
@@ -26,6 +28,8 @@ import {
   writeStep1SetupStorage,
   writeStep2CompetitionsStorage,
   writeStep3FinancesStorage,
+  writeStep4LoansOverrideStorage,
+  writeStep4MarketStorage,
 } from "./wizard-storage-schemas";
 
 let installedDom: ReturnType<typeof installTestDom> | null = null;
@@ -555,5 +559,162 @@ describe("wizard-storage-schemas (T05-06, A04-01, A04-03, T04-07)", () => {
       sanitized.config.cupPrizesByCup?.["cup-1"]?.semifinalistAmount,
       null,
     );
+  });
+
+  it("T05-06 / MAT-PRZ-01 / TRN-EVO-01 / MKT-TRF-02: step4MarketStorageSchema migra legados, aplica bounds estritos, recupera campos parciais e sincroniza loansEnabled", () => {
+    // 1. Migração de legados + descarte de campos removidos
+    const migrated = parseStep4MarketStorage({
+      config: {
+        resultDetailLevel: "score_goals_assists",
+        approvalMode: "auto_immediate",
+        conflictResolver: "admin_or_moderator",
+        trainingProgressBy: "calendar_week",
+        trainingClubSlotLimit: null,
+        directProposalApprovalMode: "admin_or_moderator_after_accept",
+        minTransferPriceOvrPct: 140,
+        auctionMinIncrementPct: 15,
+        windowAppliesToDirectProposals: false,
+        windowAppliesToAuctions: false,
+        emergencyWindowEnabled: true,
+        releaseClauseEnabled: true,
+        releaseClauseMandatory: true,
+        // Fora de faixa proposital para testar recuperação resiliente campo-a-campo
+        postRoundGraceHours: 72,
+        expireExtendHours: 168,
+        yellowCardResetRounds: 62,
+      },
+    });
+
+    assert.ok(migrated?.config);
+    assert.equal(migrated.config.resultDetailLevel, "score_and_scorers");
+    assert.equal(migrated.config.approvalMode, "auto_timed");
+    assert.equal(migrated.config.conflictResolver, "admin_or_commissioner");
+    assert.equal(migrated.config.trainingProgressBy, "closed_round");
+    assert.equal(migrated.config.trainingClubSlotLimit, 6);
+    assert.equal(
+      migrated.config.directProposalApprovalMode,
+      "admin_after_accept",
+    );
+    assert.equal(migrated.config.minTransferPriceOvrPercent, 100);
+    assert.equal(migrated.config.auctionMinIncrementPercent, 15);
+    assert.equal(migrated.config.yellowCardResetRounds, 62);
+    // Campos fora do bound estrito (72 > 24, 168 > 72) são descartados individualmente sem perder o restante
+    assert.equal(migrated.config.postRoundGraceHours, undefined);
+    assert.equal(migrated.config.expireExtendHours, undefined);
+    // Campos removidos nunca sobrevivem
+    assert.equal("windowAppliesToDirectProposals" in migrated.config, false);
+    assert.equal("emergencyWindowEnabled" in migrated.config, false);
+    assert.equal("releaseClauseEnabled" in migrated.config, false);
+
+    // 2. Validação direta rejeita bounds fora do contrato
+    assert.equal(
+      step4MarketStorageSchema.safeParse({
+        config: { postRoundGraceHours: 25 },
+      }).success,
+      false,
+    );
+    assert.equal(
+      step4MarketStorageSchema.safeParse({
+        config: { expireExtendHours: 73 },
+      }).success,
+      false,
+    );
+    assert.equal(
+      step4MarketStorageSchema.safeParse({
+        config: { trainingClubSlotLimit: 7 },
+      }).success,
+      false,
+    );
+    assert.equal(
+      step4MarketStorageSchema.safeParse({
+        config: { maxAttributeCap: 84 },
+      }).success,
+      false,
+    );
+    assert.equal(
+      step4MarketStorageSchema.safeParse({
+        config: { maxIncomingPerWindow: 0 },
+      }).success,
+      false,
+    );
+
+    // 3. Aceita campos nulos de DeployTransferWindowDto e normaliza flags acopladas na leitura e escrita
+    const withNullWindowFields = parseStep4MarketStorage({
+      config: {
+        registerMode: "admin",
+        requireScoreScreenshot: true,
+        autoConfirmMatchingScore: true,
+        resultDetailLevel: "score_only",
+        playerRatingsMode: "optional",
+        windowRegime: "fixed_windows",
+        transferWindows: [
+          {
+            id: "w-nulls",
+            name: "Janela Manual",
+            openType: "manual",
+            openDateTime: null,
+            openCompetitionId: null,
+            openRound: null,
+            closeType: "manual",
+            closeDateTime: null,
+            closeCompetitionId: null,
+            closeRound: null,
+          },
+        ],
+      },
+    });
+    assert.ok(withNullWindowFields?.config);
+    assert.equal(withNullWindowFields.config.requireScoreScreenshot, false);
+    assert.equal(withNullWindowFields.config.autoConfirmMatchingScore, false);
+    assert.equal(withNullWindowFields.config.playerRatingsMode, "off");
+    assert.equal(withNullWindowFields.config.transferWindows?.length, 1);
+    assert.equal(withNullWindowFields.config.transferWindows?.[0]?.openDateTime, "");
+    assert.equal(
+      withNullWindowFields.config.transferWindows?.[0]?.openCompetitionId,
+      "none",
+    );
+    assert.equal(withNullWindowFields.config.transferWindows?.[0]?.openRound, 1);
+
+    // 4. Sanitização limpa transferWindows fora de fixed_windows e mantém round-trip de loansEnabled
+    const sanitized = sanitizeStep4MarketForStorage({
+      registerMode: "admin",
+      approvalMode: "auto_timed",
+      autoConfirmMatchingScore: true,
+      requireScoreScreenshot: true,
+      resultDetailLevel: "score_only",
+      playerRatingsMode: "required",
+      windowRegime: "always_open",
+      transferWindows: [
+        {
+          id: "w-dirty",
+          name: "",
+          openType: "date",
+          openDateTime: "",
+          openCompetitionId: "none",
+          openRound: 1,
+          closeType: "date",
+          closeDateTime: "",
+          closeCompetitionId: "none",
+          closeRound: 1,
+        },
+      ],
+      directProposalsEnabled: false,
+      loansEnabled: false,
+    });
+    assert.equal(sanitized.config?.autoConfirmMatchingScore, false);
+    assert.equal(sanitized.config?.requireScoreScreenshot, false);
+    assert.equal(sanitized.config?.playerRatingsMode, "off");
+    assert.deepEqual(sanitized.config?.transferWindows, []);
+    assert.equal(sanitized.loansEnabled, false);
+
+    assert.equal(writeStep4MarketStorage(sanitized.config!), true);
+    assert.equal(readStep4MarketStorage()?.config?.loansEnabled, false);
+
+    // Ativar empréstimos via Passo 03 atualiza raiz + config e reativa directProposalsEnabled se estava false
+    assert.equal(writeStep4LoansOverrideStorage(true), true);
+    const afterOverride = readStep4MarketStorage();
+    assert.equal(afterOverride?.loansEnabled, true);
+    assert.equal(afterOverride?.config?.loansEnabled, true);
+    assert.equal(afterOverride?.config?.directProposalsEnabled, true);
   });
 });
