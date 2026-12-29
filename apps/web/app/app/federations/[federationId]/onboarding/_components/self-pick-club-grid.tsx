@@ -1,8 +1,9 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   AlertTriangle,
+  Clock,
   Coins,
   EyeOff,
   Lock,
@@ -11,9 +12,11 @@ import {
   ShieldCheck,
   Snowflake,
   Star,
+  Ticket,
   Trophy,
   UserCheck,
   UserMinus,
+  UserPlus,
 } from "lucide-react";
 import {
   Avatar,
@@ -31,6 +34,13 @@ import {
   DialogTitle,
 } from "@repo/ui/components/ui/dialog";
 import { Input } from "@repo/ui/components/ui/input";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@repo/ui/components/ui/select";
 import { Switch } from "@repo/ui/components/ui/switch";
 import { cn } from "@repo/ui/lib/utils";
 import {
@@ -44,6 +54,7 @@ import {
   type ClubAssignmentPolicy,
   type OnboardingClub,
   type OnboardingDivision,
+  type OnboardingUnassignedMember,
 } from "../../../_shared/club-assignment";
 
 interface SelfPickClubGridProps {
@@ -51,12 +62,21 @@ interface SelfPickClubGridProps {
   divisions: readonly OnboardingDivision[];
   policy: ClubAssignmentPolicy;
   isPreDrawnRoster: boolean;
+  isMidSeason?: boolean;
+  hasActiveDraftSession?: boolean;
   isAdminViewer: boolean;
   currentMemberClubId: string | null;
+  waitlistCount?: number;
+  currentUserWaitlistPosition?: number | null;
+  unassignedMembers?: readonly OnboardingUnassignedMember[];
   isMutating?: boolean;
   allowClaim?: boolean;
   onSelectClubToClaim: (clubId: string) => void;
   onUnassignClub?: (memberId: string, club: OnboardingClub) => void;
+  onAssignClubToMember?: (params: {
+    clubId: string;
+    targetMember: { id: string; name: string; username: string };
+  }) => void;
 }
 
 export function SelfPickClubGrid({
@@ -64,18 +84,32 @@ export function SelfPickClubGrid({
   divisions,
   policy,
   isPreDrawnRoster,
+  isMidSeason = false,
+  hasActiveDraftSession = false,
   isAdminViewer,
   currentMemberClubId,
+  waitlistCount = 0,
+  currentUserWaitlistPosition = null,
+  unassignedMembers = [],
   isMutating = false,
   allowClaim = true,
   onSelectClubToClaim,
   onUnassignClub,
+  onAssignClubToMember,
 }: SelfPickClubGridProps) {
   const [selectedDivisionId, setSelectedDivisionId] = useState<string>("all");
   const [searchQuery, setSearchQuery] = useState("");
   const [onlyAvailable, setOnlyAvailable] = useState(!isAdminViewer);
   const [pendingUnassignClub, setPendingUnassignClub] =
     useState<OnboardingClub | null>(null);
+  const [selectedMemberByClubId, setSelectedMemberByClubId] = useState<
+    Record<string, string>
+  >({});
+
+  // Regra: A12-13 — sincroniza `onlyAvailable` ao alternar entre visão Técnico e Organizador
+  useEffect(() => {
+    setOnlyAvailable(!isAdminViewer);
+  }, [isAdminViewer]);
 
   const isBlindModeActive = shouldMaskClubRoster({
     policy,
@@ -83,6 +117,15 @@ export function SelfPickClubGrid({
     isAssignedToCurrentUser: false,
     isAdminViewer,
   });
+
+  // Regra: FED-MEM-06 (A12-08) — com fila FIFO ativa em self_pick, somente o #1 pode assumir diretamente
+  const isBlockedByWaitlistPriority =
+    allowClaim &&
+    policy.mode === "self_pick" &&
+    !isAdminViewer &&
+    currentMemberClubId === null &&
+    waitlistCount > 0 &&
+    currentUserWaitlistPosition !== 1;
 
   const filteredClubs = useMemo(() => {
     const normalizedSearch = searchQuery.trim().toLowerCase();
@@ -93,7 +136,7 @@ export function SelfPickClubGrid({
       ) {
         return false;
       }
-      if (onlyAvailable && club.managerId !== null) {
+      if (onlyAvailable && (club.managerId !== null || club.isOccupied === true)) {
         return false;
       }
       if (normalizedSearch) {
@@ -123,8 +166,44 @@ export function SelfPickClubGrid({
               Escolha às cegas ativa:
             </strong>{" "}
             os elencos já foram pré-sorteados pela federação. Para garantir
-            justiça competitiva, a média de OVR e os jogadores ficam ocultos até
-            você confirmar o comando do clube.
+            justiça competitiva, a média de OVR e os jogadores dos clubes vagos
+            ficam ocultos até um técnico assumir o comando.
+          </p>
+        </div>
+      )}
+
+      {isBlockedByWaitlistPriority && (
+        <div
+          role="status"
+          className="flex items-start gap-2.5 rounded-lg border border-quaternary/45 bg-quaternary/10 px-4 py-3 text-xs text-quaternary"
+        >
+          <Clock className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+          <p className="font-sans leading-relaxed">
+            <strong className="font-heading uppercase">
+              Prioridade da Fila FIFO ativa ({waitlistCount} técnico(s) na fila):
+            </strong>{" "}
+            {currentUserWaitlistPosition !== null
+              ? `você está na posição #${currentUserWaitlistPosition}. Novas vagas abertas ficam reservadas primeiro ao #1 da fila ou para promoção pela comissão.`
+              : "há técnicos aguardando na fila de espera FIFO. Novas vagas ficam reservadas ao #1 da fila ou à promoção pela comissão."}
+          </p>
+        </div>
+      )}
+
+      {isAdminViewer && hasActiveDraftSession && (
+        <div
+          role="status"
+          className="flex items-start gap-2.5 rounded-lg border border-quaternary/45 bg-quaternary/10 px-4 py-3 text-xs text-quaternary"
+        >
+          <AlertTriangle
+            className="mt-0.5 size-4 shrink-0"
+            aria-hidden="true"
+          />
+          <p className="font-sans leading-relaxed">
+            <strong className="font-heading uppercase">
+              Sala de Draft ao Vivo ativa:
+            </strong>{" "}
+            desvinculações de técnicos estão bloqueadas enquanto o draft estiver
+            em andamento ou pausado.
           </p>
         </div>
       )}
@@ -226,17 +305,32 @@ export function SelfPickClubGrid({
       ) : (
         <div className="grid grid-cols-1 gap-4 md:grid-cols-2 md:group-data-[state=expanded]/sidebar-wrapper:grid-cols-1 lg:group-data-[state=expanded]/sidebar-wrapper:grid-cols-2">
           {filteredClubs.map((club) => {
+            const isOccupied = club.managerId !== null || club.isOccupied === true;
+            const isReservedByInvite = !isOccupied && club.isReservedByInvite === true;
             const eligibility = evaluateClubEligibility({
               club,
               currentMemberClubId,
             });
-            const isOccupied = club.managerId !== null;
+            const canClaimThisClub =
+              allowClaim &&
+              eligibility.eligible &&
+              !isBlockedByWaitlistPriority &&
+              !hasActiveDraftSession;
+            // Regra: FED-MEM-02 (A12-02) — clubes ocupados nunca ficam mascarados
             const maskRoster = shouldMaskClubRoster({
               policy,
               isPreDrawnRoster,
               isAssignedToCurrentUser: currentMemberClubId === club.id,
               isAdminViewer,
+              isOccupied,
             });
+            const chosenMemberId =
+              selectedMemberByClubId[club.id] &&
+              unassignedMembers.some(
+                (m) => m.memberId === selectedMemberByClubId[club.id],
+              )
+                ? selectedMemberByClubId[club.id]!
+                : (unassignedMembers[0]?.memberId ?? "");
 
             return (
               <article
@@ -302,13 +396,20 @@ export function SelfPickClubGrid({
                         "inline-flex shrink-0 items-center gap-1 rounded-sm border px-2 py-0.5 font-heading text-[9px] font-bold uppercase tracking-widest",
                         isOccupied
                           ? "border-border bg-muted/60 text-muted-foreground"
-                          : "border-primary/40 bg-primary/15 text-primary",
+                          : isReservedByInvite
+                            ? "border-quaternary/45 bg-quaternary/12 text-quaternary"
+                            : "border-primary/40 bg-primary/15 text-primary",
                       )}
                     >
                       {isOccupied ? (
                         <>
                           <UserCheck className="size-3" aria-hidden="true" />
                           <span>Ocupado</span>
+                        </>
+                      ) : isReservedByInvite ? (
+                        <>
+                          <Ticket className="size-3" aria-hidden="true" />
+                          <span>Reservado por convite</span>
                         </>
                       ) : (
                         <>
@@ -330,9 +431,16 @@ export function SelfPickClubGrid({
                         <span>Caixa</span>
                       </dt>
                       <dd className="mt-0.5 font-heading text-xs font-black text-foreground">
-                        {formatCompactCurrencyAmount(
-                          club.budget,
-                          club.currencySymbol,
+                        {club.isBudgetMasked ? (
+                          <span className="inline-flex items-center gap-1 text-muted-foreground">
+                            <EyeOff className="size-3" aria-hidden="true" />
+                            <span>Oculto</span>
+                          </span>
+                        ) : (
+                          formatCompactCurrencyAmount(
+                            club.budget,
+                            club.currencySymbol,
+                          )
                         )}
                       </dd>
                     </div>
@@ -362,7 +470,9 @@ export function SelfPickClubGrid({
                       <dd className="mt-0.5 font-heading text-xs font-black text-foreground">
                         {club.standing
                           ? `${club.standing.position}º (${club.standing.points}p)`
-                          : "Pré"}
+                          : isMidSeason
+                            ? "Em andamento"
+                            : "Pré"}
                       </dd>
                     </div>
                   </dl>
@@ -433,26 +543,86 @@ export function SelfPickClubGrid({
                     <Button
                       type="button"
                       variant="outline"
-                      disabled={isMutating}
+                      disabled={isMutating || hasActiveDraftSession}
                       onClick={() => setPendingUnassignClub(club)}
                       className="h-9 w-full cursor-pointer gap-2 border-tertiary/45 bg-tertiary/10 font-heading text-xs font-bold uppercase tracking-widest text-tertiary hover:bg-tertiary/20 hover:text-tertiary disabled:opacity-60"
                     >
                       <UserMinus className="size-3.5" aria-hidden="true" />
-                      <span>Desvincular Técnico</span>
+                      <span>
+                        {hasActiveDraftSession
+                          ? "Bloqueado (Draft Ativo)"
+                          : "Desvincular Técnico"}
+                      </span>
                     </Button>
+                  ) : isAdminViewer &&
+                    !isOccupied &&
+                    onAssignClubToMember &&
+                    unassignedMembers.length > 0 ? (
+                    <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                      <Select
+                        value={chosenMemberId}
+                        onValueChange={(value) =>
+                          setSelectedMemberByClubId((current) => ({
+                            ...current,
+                            [club.id]: value,
+                          }))
+                        }
+                      >
+                        <SelectTrigger
+                          aria-label={`Selecionar técnico sem clube para ${club.name}`}
+                          className="h-9 flex-1 border-border/80 bg-background/70 text-xs"
+                        >
+                          <SelectValue placeholder="Escolha um técnico..." />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {unassignedMembers.map((member) => (
+                            <SelectItem
+                              key={member.memberId}
+                              value={member.memberId}
+                            >
+                              {member.memberName} (@{member.memberUsername})
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={!chosenMemberId || isMutating}
+                        onClick={() => {
+                          const target = unassignedMembers.find(
+                            (m) => m.memberId === chosenMemberId,
+                          );
+                          if (!target) return;
+                          onAssignClubToMember({
+                            clubId: club.id,
+                            targetMember: {
+                              id: target.memberId,
+                              name: target.memberName,
+                              username: target.memberUsername,
+                            },
+                          });
+                        }}
+                        className="h-9 shrink-0 cursor-pointer gap-1.5 bg-primary px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground disabled:opacity-60"
+                      >
+                        <UserPlus className="size-3.5" aria-hidden="true" />
+                        <span>Atribuir</span>
+                      </Button>
+                    </div>
                   ) : (
                     <Button
                       type="button"
-                      disabled={!allowClaim || !eligibility.eligible || isMutating}
+                      disabled={!canClaimThisClub || isMutating}
                       onClick={() => onSelectClubToClaim(club.id)}
                       className={cn(
                         "h-9 w-full gap-2 font-heading text-xs font-bold uppercase tracking-widest transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card disabled:opacity-60",
-                        allowClaim && eligibility.eligible
+                        canClaimThisClub
                           ? "cursor-pointer bg-primary text-primary-foreground shadow-[0_0_14px_color-mix(in_srgb,var(--primary)_25%,transparent)] hover:bg-primary/90 hover:text-primary-foreground"
                           : "border border-border/70 bg-muted/70 text-muted-foreground disabled:opacity-100",
                       )}
                     >
-                      {allowClaim && eligibility.eligible ? (
+                      {canClaimThisClub ? (
                         <>
                           <ShieldCheck className="size-4" aria-hidden="true" />
                           <span>Assumir {club.abbreviation}</span>
@@ -461,6 +631,21 @@ export function SelfPickClubGrid({
                         <>
                           <Lock className="size-3.5" aria-hidden="true" />
                           <span>Clube Ocupado</span>
+                        </>
+                      ) : isReservedByInvite ? (
+                        <>
+                          <Ticket className="size-3.5" aria-hidden="true" />
+                          <span>Reservado por convite</span>
+                        </>
+                      ) : isBlockedByWaitlistPriority ? (
+                        <>
+                          <Clock className="size-3.5" aria-hidden="true" />
+                          <span>Reservado p/ Fila FIFO</span>
+                        </>
+                      ) : hasActiveDraftSession ? (
+                        <>
+                          <Lock className="size-3.5" aria-hidden="true" />
+                          <span>Bloqueado (Draft Ativo)</span>
                         </>
                       ) : (
                         <>

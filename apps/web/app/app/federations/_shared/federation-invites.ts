@@ -15,6 +15,7 @@ export type FederationInviteStatus =
   | "exhausted"
   | "club_occupied";
 
+export const MIN_INVITE_CODE_LENGTH = 6;
 export const MIN_INVITE_LABEL_LENGTH = 3;
 export const MAX_INVITE_LABEL_LENGTH = 60;
 export const MIN_INVITE_MAX_USES = 1;

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import {
   AlertCircle,
   Clock,
@@ -23,6 +23,13 @@ import {
 } from "@repo/ui/components/ui/dialog";
 import { Input } from "@repo/ui/components/ui/input";
 import { Label } from "@repo/ui/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@repo/ui/components/ui/select";
 import { Switch } from "@repo/ui/components/ui/switch";
 import { cn } from "@repo/ui/lib/utils";
 import type { OnboardingClub } from "../../../_shared/club-assignment";
@@ -109,6 +116,9 @@ export function CreateInviteModal({
   const [maxUsesInput, setMaxUsesInput] = useState("10");
   const [expiresInHours, setExpiresInHours] = useState<number | null>(72);
   const [violations, setViolations] = useState<CreateInviteViolation[]>([]);
+  const prevOpenRef = useRef(false);
+  const firstEligibleClubIdRef = useRef(firstEligibleVacantClub?.id ?? "");
+  firstEligibleClubIdRef.current = firstEligibleVacantClub?.id ?? "";
 
   const resetFormState = (defaultClubId: string) => {
     setKind("general");
@@ -122,14 +132,17 @@ export function CreateInviteModal({
     setViolations([]);
   };
 
+  // Regra: A12-13 — reseta o formulário apenas na transição fechado -> aberto, sem apagar digitação se `vacantClubs` atualizar
   useEffect(() => {
-    if (!open) return;
-    resetFormState(firstEligibleVacantClub?.id ?? "");
-  }, [open, firstEligibleVacantClub?.id]);
+    if (open && !prevOpenRef.current) {
+      resetFormState(firstEligibleClubIdRef.current);
+    }
+    prevOpenRef.current = open;
+  }, [open]);
 
   const handleOpenChange = (nextOpen: boolean) => {
     if (!nextOpen) {
-      resetFormState(firstEligibleVacantClub?.id ?? "");
+      resetFormState(firstEligibleClubIdRef.current);
     }
     onOpenChange(nextOpen);
   };
@@ -149,7 +162,12 @@ export function CreateInviteModal({
       if (preferredClub) {
         setTargetClubId(preferredClub.id);
         if (canAutofillLabel) {
-          setLabel(`Reposição Direta — ${preferredClub.name}`);
+          setLabel(
+            `Reposição Direta — ${preferredClub.name}`.slice(
+              0,
+              MAX_INVITE_LABEL_LENGTH,
+            ),
+          );
           setIsLabelAutoFilled(true);
         }
       }
@@ -168,12 +186,15 @@ export function CreateInviteModal({
     event.preventDefault();
     if (isSubmitting) return;
 
+    const trimmedMaxUses = maxUsesInput.trim();
     const parsedMaxUses =
       kind === "club_locked"
         ? 1
         : isUnlimitedUses
           ? null
-          : Number.parseInt(maxUsesInput, 10);
+          : /^\d+$/.test(trimmedMaxUses)
+            ? Number(trimmedMaxUses)
+            : Number.NaN;
 
     const input: CreateInviteInput = {
       kind,
@@ -190,6 +211,20 @@ export function CreateInviteModal({
     const result = await onCreateInvite(input);
     if (!result.ok) {
       setViolations(result.violations);
+      if (typeof document !== "undefined") {
+        const firstField = result.violations[0]?.field;
+        const focusTargetId =
+          firstField === "label"
+            ? "invite-label-input"
+            : firstField === "targetClubId"
+              ? "invite-target-club"
+              : firstField === "maxUses"
+                ? "invite-max-uses"
+                : null;
+        if (focusTargetId) {
+          document.getElementById(focusTargetId)?.focus();
+        }
+      }
       return;
     }
 
@@ -344,36 +379,58 @@ export function CreateInviteModal({
                   Não há clubes vagos disponíveis nesta federação no momento.
                 </p>
               ) : (
-                <select
-                  id="invite-target-club"
+                <Select
                   value={targetClubId}
-                  onChange={(event) => {
-                    const nextClubId = event.target.value;
+                  onValueChange={(nextClubId) => {
                     setTargetClubId(nextClubId);
                     setViolations([]);
+                    // Regra: A12-13 — atualiza o rótulo auto-preenchido ao trocar o clube alvo
+                    if (isLabelAutoFilled || !label.trim()) {
+                      const nextClub = vacantClubs.find(
+                        (item) => item.id === nextClubId,
+                      );
+                      if (nextClub) {
+                        setLabel(
+                          `Reposição Direta — ${nextClub.name}`.slice(
+                            0,
+                            MAX_INVITE_LABEL_LENGTH,
+                          ),
+                        );
+                        setIsLabelAutoFilled(true);
+                      }
+                    }
                   }}
-                  aria-required="true"
-                  aria-invalid={Boolean(clubError)}
-                  aria-describedby={clubError ? "invite-club-error" : undefined}
-                  className="h-10 w-full rounded-md border border-border/80 bg-background px-3 font-sans text-base text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring md:text-sm"
                 >
-                  <option value="">Selecione um clube vago...</option>
-                  {vacantClubs.map((club) => {
-                    const hasActiveInvite = clubsWithActiveInviteIds.has(
-                      club.id,
-                    );
-                    return (
-                      <option
-                        key={club.id}
-                        value={club.id}
-                        disabled={hasActiveInvite}
-                      >
-                        {club.name} ({club.divisionName})
-                        {hasActiveInvite ? " — já possui convite ativo" : ""}
-                      </option>
-                    );
-                  })}
-                </select>
+                  <SelectTrigger
+                    id="invite-target-club"
+                    aria-label="Selecionar clube vago vinculado"
+                    aria-required="true"
+                    aria-invalid={Boolean(clubError)}
+                    aria-describedby={
+                      clubError ? "invite-club-error" : undefined
+                    }
+                    className="h-10 w-full border-border/80 bg-background font-sans text-base text-foreground md:text-sm"
+                  >
+                    <SelectValue placeholder="Selecione um clube vago..." />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {vacantClubs.map((club) => {
+                      const hasActiveInvite = clubsWithActiveInviteIds.has(
+                        club.id,
+                      );
+                      return (
+                        <SelectItem
+                          key={club.id}
+                          value={club.id}
+                          disabled={hasActiveInvite}
+                        >
+                          {club.name} ({club.divisionName})
+                          {hasActiveInvite ? " — já possui convite ativo" : ""}
+                        </SelectItem>
+                      );
+                    })}
+                  </SelectContent>
+                </Select>
               )}
 
               {clubError && (

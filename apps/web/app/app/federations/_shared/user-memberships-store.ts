@@ -14,9 +14,10 @@ import {
 const STATUS_PRIORITY: Record<UserFederationMembership["status"], number> = {
   bound: 0,
   staff: 1,
-  pending_request: 2,
-  waitlist: 3,
-  unassigned: 4,
+  spectator: 2,
+  pending_request: 3,
+  waitlist: 4,
+  unassigned: 5,
 };
 
 export function loadAllUserMembershipsClient(): UserFederationMembership[] {

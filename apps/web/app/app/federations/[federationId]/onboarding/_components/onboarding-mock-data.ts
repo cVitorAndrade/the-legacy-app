@@ -85,7 +85,9 @@ export interface FederationOnboardingScenario {
   isMidSeason: boolean;
   isPreDrawnRoster: boolean;
   isLiveDraftPending: boolean;
+  hasActiveDraftSession?: boolean;
   currencySymbol: string;
+  timezone?: string;
   policy: ClubAssignmentPolicy;
   divisions: OnboardingDivision[];
   cups?: OnboardingCup[];

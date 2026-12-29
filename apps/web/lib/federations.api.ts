@@ -6,11 +6,15 @@ import {
   normalizeClubAssignmentPolicyForContext,
   type ClubAssignmentPolicy,
   type ClubBindingAuditEntry,
+  type ClubDrawMode,
   type ClubDrawPair,
   type ClubDrawParticipant,
+  type ClubDrawPotValidationResult,
   type ClubPreferenceRequest,
+  type LockedClubDrawRound,
   type OnboardingClub,
   type OnboardingDivision,
+  type OnboardingUnassignedMember,
   type WaitlistEntry,
 } from "../app/app/federations/_shared/club-assignment";
 import type {
@@ -899,7 +903,10 @@ export function mapDashboardApiToScenarioAndMetadata(
     initialMemberClubId: dashboard.membership.clubId,
     initialBindingOrigin: dashboard.membership.bindingOrigin,
     initialUserRole: dashboard.membership.role,
-    initialEnteredWithoutClub: dashboard.membership.status === "unassigned",
+    initialEnteredWithoutClub:
+      dashboard.membership.clubId === null &&
+      (dashboard.membership.status === "spectator" ||
+        dashboard.membership.status === "staff"),
   };
 
   const metadata: FederationCatalogMetadata = {
@@ -971,12 +978,30 @@ const KNOWN_ONBOARDING_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     "Já existe um convite ativo conflitante para este clube ou código.",
   CLUB_REQUIRED: "Selecione um clube vago para vincular a este convite.",
   CLUB_NOT_FOUND: "O clube selecionado não foi encontrado nesta federação.",
+  CLUB_NOT_ALLOWED:
+    "Este tipo de convite não permite vincular um clube específico.",
   CLUB_ALREADY_OCCUPIED:
     "Este clube já possui técnico vinculado nesta temporada.",
   CLUB_ALREADY_HAS_ACTIVE_INVITE:
     "Este clube já possui um convite direto ativo. Revogue ou rotacione o existente.",
+  CLUB_RESERVED_BY_INVITE:
+    "Este clube está reservado por um convite direto ativo. Escolha outro clube vago.",
+  CLUB_MANAGER_TENURE_CONFLICT:
+    "Houve conflito simultâneo no histórico de comando deste clube. Recarregue e tente novamente.",
+  MEMBER_VERSION_CONFLICT:
+    "Seu estado de vínculo foi alterado simultaneamente por outra operação. Recarregamos os dados.",
+  DRAFT_IN_PROGRESS:
+    "Não é possível alterar vínculos de clubes enquanto a Sala de Draft ao vivo estiver em andamento ou pausada.",
+  REQUEST_SEASON_MISMATCH:
+    "Esta solicitação pertence a uma temporada anterior e não pode mais ser processada.",
+  NO_VACANT_CLUBS_FOR_PREFERENCE:
+    "Não há clubes vagos disponíveis para atender a esta solicitação de preferência no momento.",
+  CANNOT_UNASSIGN_OWNER_CLUB:
+    "Apenas o próprio fundador (owner) pode desvincular o clube sob seu comando.",
   INVALID_STAFF_ROLE:
     "Convites de Staff devem atribuir o papel de Comissário ou Administrador.",
+  ALREADY_HAS_STAFF_ROLE:
+    "Você já possui este papel administrativo ou superior nesta federação.",
   INVALID_MAX_USES: "Informe um limite de usos válido para o convite.",
   INVALID_EXPIRY_HOURS: "Informe um prazo de expiração válido em horas.",
   CLUB_ALREADY_CLAIMED:
@@ -987,8 +1012,26 @@ const KNOWN_ONBOARDING_ERROR_MESSAGES: Readonly<Record<string, string>> = {
     "O estado deste clube mudou neste instante. Recarregamos as vagas disponíveis.",
   FEDERATION_PRIVATE:
     "Esta federação é privada e aceita entrada somente por convite.",
+  FEDERATION_FULL:
+    "Esta federação está lotada no momento e não possui fila de espera nem modo espectador habilitados.",
   CLUB_DRAW_SESSION_NOT_FOUND:
     "Sessão de sorteio de clubes não encontrada para esta temporada.",
+  CLUB_DRAW_SESSION_CONFLICT:
+    "Outra operação alterou o lobby do sorteio simultaneamente. Atualizamos os dados.",
+  CLUB_DRAW_LOBBY_ALREADY_OPEN:
+    "Já existe uma rodada de sorteio aberta em lobby nesta temporada.",
+  CLUB_DRAW_SINGLE_DIVISION_MODE_ONLY:
+    "Federações com apenas 1 divisão utilizam exclusivamente o modo Pote Único.",
+  CLUB_DRAW_POT_OVERFLOW:
+    "Há mais técnicos alocados em um pote de divisão do que clubes vagos elegíveis nessa divisão.",
+  CLUB_DRAW_INVALID_POT_DIVISION:
+    "A divisão informada para o pote não existe nesta temporada.",
+  CLUB_DRAW_PARTICIPANT_NOT_CHECKED_IN:
+    "Confirme a presença do técnico no lobby antes de alocá-lo em um pote de divisão.",
+  CLUB_DRAW_POT_REQUIRES_DIVISION_POTS:
+    "Alterne o modo do sorteio para Potes por Divisão antes de alocar técnicos em potes.",
+  INVALID_CLUB_DRAW_SESSION:
+    "Não foi possível concluir o sorteio devido a uma atualização concorrente. Recarregue o lobby.",
   ALREADY_HAS_CLUB:
     "Você já comanda um clube nesta federação. Para trocar ou sair, envie uma solicitação à comissão.",
   MEMBER_HAS_NO_CLUB:
@@ -1022,17 +1065,23 @@ const KNOWN_ONBOARDING_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   SAME_CLUB_CHANGE_REQUEST:
     "Selecione um clube diferente do seu clube atual para solicitar a troca.",
   CLUB_DRAW_ALREADY_LOCKED:
-    "O sorteio oficial de clubes desta temporada já foi executado e travado.",
+    "A rodada atual do sorteio oficial de clubes já foi executada e travada.",
   CLUB_DRAW_NO_PARTICIPANTS:
     "Confirme pelo menos 1 técnico elegível sem clube no lobby antes de sortear.",
   CLUB_DRAW_NO_VACANT_CLUBS:
-    "Não há clubes vagos disponíveis para sortear nesta temporada.",
+    "Não há clubes vagos elegíveis disponíveis para sortear nesta temporada.",
   CLUB_DRAW_FINGERPRINT_MISMATCH:
-    "Os check-ins ou clubes vagos mudaram desde a prévia exibida. Revise a lista e confirme novamente.",
+    "Os check-ins ou clubes vagos mudaram. Revise a lista e confirme novamente.",
   WAITLIST_DISABLED:
     "A fila de espera não está habilitada nesta federação.",
   WAITLIST_REQUIRES_FULL_FEDERATION:
     "Ainda há clubes vagos disponíveis; a fila de espera só é usada com a federação lotada.",
+  WAITLIST_POSITION_CONFLICT:
+    "A fila de espera foi atualizada simultaneamente. Recarregamos sua posição.",
+  WAITLIST_PRIORITY_BLOCKED:
+    "Há técnicos aguardando na Fila de Espera FIFO. A vaga está reservada para o #1 da fila ou promoção pela comissão.",
+  WAITLIST_CONFLICTS_WITH_PREFERENCE:
+    "Saia da fila de espera ou cancele sua preferência pendente antes de enviar outra solicitação.",
   ENTER_WITHOUT_CLUB_NOT_ALLOWED:
     "A política desta federação exige vínculo a um clube.",
   JOIN_REQUEST_NOT_PENDING:
@@ -1042,7 +1091,7 @@ const KNOWN_ONBOARDING_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   CLUB_CHANGE_REQUEST_NOT_PENDING:
     "Esta solicitação de troca ou liberação já foi analisada anteriormente.",
   INVALID_CLUB_DRAW_SEED:
-    "A seed informada para o sorteio é inválida. Use até 40 caracteres.",
+    "A tag informada para o sorteio é inválida. Use até 40 caracteres sem caracteres de controle.",
   INVALID_FEDERATION_INVITE:
     "Os dados informados para o convite são inválidos. Verifique os campos.",
   INVITE_ALREADY_REVOKED: "Este convite já foi revogado anteriormente.",
@@ -1086,6 +1135,8 @@ export function extractOnboardingApiError(
 }
 
 export interface ListFederationInvitesApiResponse {
+  actorRole: UserFederationRole;
+  canManageInvites: boolean;
   federation: {
     id: string;
     name: string;
@@ -1093,6 +1144,7 @@ export interface ListFederationInvitesApiResponse {
     logo?: string;
     patchLabel: string;
     seasonLabel: string;
+    timezone?: string;
     policy: ClubAssignmentPolicy;
   };
   clubs: OnboardingClub[];
@@ -1144,6 +1196,7 @@ export interface PreviewInviteApiResponse {
     divisionName: string;
     divisionLevel: number;
     budget: number;
+    isBudgetMasked?: boolean;
     currencySymbol: string;
     averageOvr: number | null;
     squadCount: number;
@@ -1166,6 +1219,7 @@ export interface RedeemInviteApiResponse {
   memberId: string;
   redirectTarget: "onboarding" | "club_bound" | "staff_panel";
   assignedRole: UserFederationRole;
+  isLiveDraftPending?: boolean;
   assignedClub: {
     id: string;
     name: string;
@@ -1204,6 +1258,24 @@ export interface OnboardingJoinRequestItem {
   createdAtIso: string;
 }
 
+export interface OnboardingDrawSessionApiResponse {
+  id: string | null;
+  roundNumber: number;
+  drawMode: ClubDrawMode;
+  seed: string | null;
+  serverNonce: string | null;
+  adminTag: string | null;
+  fingerprint: string | null;
+  respectDivisions: boolean;
+  status: "lobby" | "locked" | "cancelled";
+  pairs: ClubDrawPair[];
+  unassignedClubIds: string[];
+  unassignedMemberIds: string[];
+  executedAtIso: string | null;
+  participants: ClubDrawParticipant[];
+  potValidation: ClubDrawPotValidationResult | null;
+}
+
 export interface FederationOnboardingApiResponse {
   accessState: "member" | "not_joined" | "join_request_pending";
   federation: {
@@ -1218,6 +1290,7 @@ export interface FederationOnboardingApiResponse {
     visibility: "public" | "request" | "private";
     status: "open" | "request" | "closed";
     currencySymbol: string;
+    timezone?: string;
     policy: ClubAssignmentPolicy;
   };
   season: {
@@ -1227,6 +1300,7 @@ export interface FederationOnboardingApiResponse {
     isMidSeason: boolean;
     isPreDrawnRoster: boolean;
     isLiveDraftPending: boolean;
+    hasActiveDraftSession?: boolean;
   } | null;
   membership: {
     memberId: string;
@@ -1239,19 +1313,12 @@ export interface FederationOnboardingApiResponse {
   pendingJoinRequest: OnboardingJoinRequestItem | null;
   divisions: OnboardingDivision[];
   clubs: OnboardingClub[];
+  unassignedMembers?: OnboardingUnassignedMember[];
   preferenceRequests: ClubPreferenceRequest[];
   clubChangeRequests: OnboardingClubChangeRequestItem[];
   joinRequests: OnboardingJoinRequestItem[];
-  drawSession: {
-    id: string | null;
-    seed: string;
-    fingerprint: string | null;
-    respectDivisions: boolean;
-    status: "lobby" | "locked" | "cancelled";
-    pairs: ClubDrawPair[];
-    executedAtIso: string | null;
-    participants: ClubDrawParticipant[];
-  } | null;
+  drawSession: OnboardingDrawSessionApiResponse | null;
+  drawRounds?: LockedClubDrawRound[];
   waitlist: WaitlistEntry[];
   auditLog: ClubBindingAuditEntry[];
   nowIso: string;
@@ -1460,7 +1527,7 @@ export async function assignClubToMemberClient(
 
 export async function toggleClubDrawCheckinClient(
   federationId: string,
-): Promise<{ sessionId: string; checkedIn: boolean }> {
+): Promise<{ sessionId: string; roundNumber: number; checkedIn: boolean }> {
   const { data } = await api.post(
     `/federations/${encodeURIComponent(federationId)}/club-draw/check-in`,
     {},
@@ -1468,24 +1535,99 @@ export async function toggleClubDrawCheckinClient(
   return data;
 }
 
-export async function updateClubDrawSeedClient(
+export async function openClubDrawRoundClient(
   federationId: string,
-  payload: { seed?: string; reroll?: boolean },
-): Promise<{ sessionId: string; seed: string }> {
+  drawMode?: ClubDrawMode,
+): Promise<{
+  sessionId: string;
+  roundNumber: number;
+  drawMode: ClubDrawMode;
+  respectDivisions: boolean;
+  status: "lobby";
+}> {
+  const { data } = await api.post(
+    `/federations/${encodeURIComponent(federationId)}/club-draw/rounds`,
+    drawMode ? { drawMode } : {},
+  );
+  return data;
+}
+
+export async function updateClubDrawModeClient(
+  federationId: string,
+  drawMode: ClubDrawMode,
+): Promise<{
+  sessionId: string;
+  roundNumber: number;
+  drawMode: ClubDrawMode;
+  respectDivisions: boolean;
+}> {
   const { data } = await api.patch(
-    `/federations/${encodeURIComponent(federationId)}/club-draw/seed`,
-    payload,
+    `/federations/${encodeURIComponent(federationId)}/club-draw/mode`,
+    { drawMode },
+  );
+  return data;
+}
+
+export async function setClubDrawParticipantCheckinClient(
+  federationId: string,
+  memberId: string,
+  payload: { checkedIn: boolean; potDivisionId?: string | null },
+): Promise<{
+  sessionId: string;
+  roundNumber: number;
+  memberId: string;
+  checkedIn: boolean;
+  potDivisionId: string | null;
+}> {
+  const { data } = await api.patch(
+    `/federations/${encodeURIComponent(federationId)}/club-draw/participants/${encodeURIComponent(memberId)}/check-in`,
+    {
+      checkedIn: payload.checkedIn,
+      ...(payload.potDivisionId !== undefined
+        ? { potDivisionId: payload.potDivisionId }
+        : {}),
+    },
+  );
+  return data;
+}
+
+export async function setClubDrawParticipantPotClient(
+  federationId: string,
+  memberId: string,
+  potDivisionId: string | null,
+): Promise<{
+  sessionId: string;
+  roundNumber: number;
+  memberId: string;
+  potDivisionId: string | null;
+}> {
+  const { data } = await api.patch(
+    `/federations/${encodeURIComponent(federationId)}/club-draw/participants/${encodeURIComponent(memberId)}/pot`,
+    { potDivisionId },
   );
   return data;
 }
 
 export async function lockClubDrawClient(
   federationId: string,
-  expectedFingerprint?: string,
-): Promise<{ sessionId: string; seed: string; fingerprint: string; pairs: ClubDrawPair[] }> {
+  adminTag?: string,
+): Promise<{
+  sessionId: string;
+  roundNumber: number;
+  drawMode: ClubDrawMode;
+  seed: string;
+  serverNonce: string;
+  adminTag: string | null;
+  fingerprint: string;
+  pairs: ClubDrawPair[];
+  unassignedClubIds: string[];
+  unassignedMemberIds: string[];
+  migratedToWaitlist: Array<{ memberId: string; position: number }>;
+}> {
+  const trimmedTag = adminTag?.trim();
   const { data } = await api.post(
     `/federations/${encodeURIComponent(federationId)}/club-draw/lock`,
-    expectedFingerprint ? { expectedFingerprint } : {},
+    trimmedTag ? { adminTag: trimmedTag } : {},
   );
   return data;
 }
@@ -1571,13 +1713,15 @@ export function mapOnboardingApiToScenario(
     organizerName: response.federation.organizerName,
     admissionStatus: response.federation.status,
     isMidSeason: response.season?.isMidSeason ?? false,
-    isPreDrawnRoster: response.season?.isPreDrawnRoster ?? true,
+    isPreDrawnRoster: response.season?.isPreDrawnRoster ?? false,
     isLiveDraftPending: response.season?.isLiveDraftPending ?? false,
+    hasActiveDraftSession: response.season?.hasActiveDraftSession ?? false,
     currencySymbol: response.federation.currencySymbol,
+    timezone: response.federation.timezone ?? "America/Sao_Paulo",
     policy: response.federation.policy,
     divisions: response.divisions,
     clubs: response.clubs,
-    drawSeed: response.drawSession?.seed ?? "CLUBS-2026-01",
+    drawSeed: response.drawSession?.seed ?? "",
     drawParticipants: response.drawSession?.participants ?? [],
     preferenceRequests: response.preferenceRequests,
     waitlist: response.waitlist,
@@ -1594,6 +1738,7 @@ export function mapOnboardingApiToScenario(
     initialEnteredWithoutClub:
       response.membership !== null &&
       response.membership.clubId === null &&
-      response.membership.status === "staff",
+      (response.membership.status === "spectator" ||
+        response.membership.status === "staff"),
   };
 }

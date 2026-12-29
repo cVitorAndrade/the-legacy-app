@@ -16,33 +16,42 @@ import {
   leaveWaitlistClient,
   lockClubDrawClient,
   mapOnboardingApiToScenario,
+  openClubDrawRoundClient,
   reviewClubChangeRequestClient,
   reviewClubPreferenceClient,
   reviewJoinRequestClient,
+  setClubDrawParticipantCheckinClient,
+  setClubDrawParticipantPotClient,
   submitClubChangeRequestClient,
   submitClubPreferenceClient,
   submitJoinRequestClient,
   toggleClubDrawCheckinClient,
   unassignMemberClubClient,
-  updateClubDrawSeedClient,
+  updateClubDrawModeClient,
   type FederationOnboardingApiResponse,
   type OnboardingClubChangeRequestItem,
   type OnboardingJoinRequestItem,
 } from "../../../../../../lib/federations.api";
 import { useAuthStore } from "../../../../../../store/auth.store";
 import {
-  DEFAULT_CLUB_DRAW_SEED,
-  simulateClubDraw,
   validatePreferenceRequest,
   type ClubAssignmentPolicy,
   type ClubBindingAuditEntry,
+  type ClubDrawMode,
   type ClubDrawParticipant,
-  type ClubDrawSimulationResult,
+  type ClubDrawPotValidationResult,
   type ClubPreferenceRequest,
+  type LockedClubDrawRound,
   type OnboardingClub,
+  type OnboardingUnassignedMember,
   type PreferenceViolation,
   type WaitlistEntry,
 } from "../../../_shared/club-assignment";
+import {
+  canManageFederationInvites,
+  isFederationStaffRole,
+  type UserFederationRole,
+} from "../../../_shared/user-memberships";
 import { saveActiveFederationId } from "../../../_shared/user-memberships-store";
 import type { FederationOnboardingScenario } from "./onboarding-mock-data";
 
@@ -55,7 +64,7 @@ export type BindingOrigin =
   | "club_invite"
   | null;
 
-export type GrantedStaffRole = "admin" | "commissioner" | null;
+export type GrantedStaffRole = "owner" | "admin" | "commissioner" | null;
 
 export interface OnboardingFeedbackMessage {
   tone: "success" | "error" | "info";
@@ -66,10 +75,12 @@ const DEFAULT_POLICY: ClubAssignmentPolicy = {
   mode: "self_pick",
   allowPreferenceList: true,
   hidePreDrawnRoster: true,
-  respectDivisionsOnDraw: true,
+  respectDivisionsOnDraw: false,
   allowWaitlistWhenFull: true,
   allowSpectatorOrAdminWithoutClub: true,
 };
+
+const LOBBY_POLLING_INTERVAL_MS = 12_000;
 
 export function useClubOnboarding(federationId: string) {
   const isAuthHydrated = useAuthStore((s) => s.isHydrated);
@@ -78,6 +89,7 @@ export function useClubOnboarding(federationId: string) {
   const { refreshMemberships } = useActiveFederation();
 
   const [isLoading, setIsLoading] = useState(true);
+  const [isRefreshingLobby, setIsRefreshingLobby] = useState(false);
   const [isMutating, setIsMutating] = useState(false);
   const [loadError, setLoadError] = useState<{
     code: string | null;
@@ -90,8 +102,6 @@ export function useClubOnboarding(federationId: string) {
   const [pendingClaimClubId, setPendingClaimClubId] = useState<string | null>(
     null,
   );
-  const [enteredWithoutClubSession, setEnteredWithoutClubSession] =
-    useState(false);
   const [feedbackMessage, setFeedbackMessage] =
     useState<OnboardingFeedbackMessage | null>(null);
 
@@ -108,46 +118,64 @@ export function useClubOnboarding(federationId: string) {
 
   useEffect(() => {
     setResponse(null);
+    setLoadError(null);
+    setIsRefreshingLobby(false);
     setPendingClaimClubId(null);
-    setEnteredWithoutClubSession(false);
     setFeedbackMessage(null);
     setPerspective("member");
   }, [federationId]);
 
-  const fetchOnboarding = useCallback(async () => {
-    if (!isAuthHydrated) return;
-    if (!accessToken) {
-      setIsLoading(false);
-      setResponse(null);
-      setLoadError({
-        code: "UNAUTHENTICATED",
-        message: "Faça login para acessar o lobby desta federação.",
-      });
-      return;
-    }
+  const fetchOnboarding = useCallback(
+    async (options?: { silent?: boolean }) => {
+      const silent = options?.silent ?? false;
 
-    const reqId = ++requestSeqRef.current;
-    setIsLoading(true);
-    setLoadError(null);
-
-    try {
-      const data = await getFederationOnboardingClient(federationId);
-      if (!isMountedRef.current || reqId !== requestSeqRef.current) return;
-      setResponse(data);
-    } catch (error) {
-      if (!isMountedRef.current || reqId !== requestSeqRef.current) return;
-      const parsed = extractOnboardingApiError(
-        error,
-        "Não foi possível carregar o lobby de vínculo desta federação.",
-      );
-      setResponse(null);
-      setLoadError({ code: parsed.code, message: parsed.message });
-    } finally {
-      if (isMountedRef.current && reqId === requestSeqRef.current) {
-        setIsLoading(false);
+      if (!isAuthHydrated) return;
+      if (!accessToken) {
+        if (!silent) {
+          setIsLoading(false);
+          setResponse(null);
+          setLoadError({
+            code: "UNAUTHENTICATED",
+            message: "Faça login para acessar o lobby desta federação.",
+          });
+        }
+        return;
       }
-    }
-  }, [federationId, isAuthHydrated, accessToken]);
+
+      const reqId = ++requestSeqRef.current;
+      if (silent) {
+        setIsRefreshingLobby(true);
+      } else {
+        setIsLoading(true);
+        setLoadError(null);
+      }
+
+      try {
+        const data = await getFederationOnboardingClient(federationId);
+        if (!isMountedRef.current || reqId !== requestSeqRef.current) return;
+        setResponse(data);
+        setLoadError(null);
+      } catch (error) {
+        if (!isMountedRef.current || reqId !== requestSeqRef.current) return;
+        if (!silent) {
+          const parsed = extractOnboardingApiError(
+            error,
+            "Não foi possível carregar o lobby de vínculo desta federação.",
+          );
+          setResponse(null);
+          setLoadError({ code: parsed.code, message: parsed.message });
+        }
+      } finally {
+        if (isMountedRef.current && reqId === requestSeqRef.current) {
+          setIsRefreshingLobby(false);
+          if (!silent) {
+            setIsLoading(false);
+          }
+        }
+      }
+    },
+    [federationId, isAuthHydrated, accessToken],
+  );
 
   useEffect(() => {
     void fetchOnboarding();
@@ -155,7 +183,7 @@ export function useClubOnboarding(federationId: string) {
 
   const syncAfterMutation = useCallback(async () => {
     saveActiveFederationId(federationId);
-    await fetchOnboarding();
+    await fetchOnboarding({ silent: true });
     await refreshMemberships();
   }, [federationId, fetchOnboarding, refreshMemberships]);
 
@@ -170,8 +198,16 @@ export function useClubOnboarding(federationId: string) {
 
   const policy: ClubAssignmentPolicy =
     response?.federation.policy ?? DEFAULT_POLICY;
+  const timezone = response?.federation.timezone ?? "America/Sao_Paulo";
+  const hasActiveDraftSession =
+    response?.season?.hasActiveDraftSession ?? false;
+
   const clubs: OnboardingClub[] = useMemo(
     () => response?.clubs ?? [],
+    [response],
+  );
+  const unassignedMembers: OnboardingUnassignedMember[] = useMemo(
+    () => response?.unassignedMembers ?? [],
     [response],
   );
   const preferenceRequests: ClubPreferenceRequest[] = useMemo(
@@ -196,10 +232,11 @@ export function useClubOnboarding(federationId: string) {
   );
 
   const membership = response?.membership ?? null;
-  const canManageAdmin =
-    membership?.role === "owner" || membership?.role === "admin";
-  const canAccessInvites =
-    canManageAdmin || membership?.role === "commissioner";
+  const currentUserRole: UserFederationRole | null = membership?.role ?? null;
+  // Regra: FED-INV-03, T05-04 (A12-01) — apenas owner e admin gerenciam admin/convites
+  const canManageAdmin = canManageFederationInvites(currentUserRole);
+  const canAccessInvites = canManageFederationInvites(currentUserRole);
+  const isStaffMember = isFederationStaffRole(currentUserRole);
 
   // Garante que não-admins jamais fiquem em perspectiva "admin"
   const effectivePerspective: OnboardingPerspective = canManageAdmin
@@ -211,18 +248,19 @@ export function useClubOnboarding(federationId: string) {
   const bindingOrigin: BindingOrigin =
     (membership?.bindingOrigin as BindingOrigin) ?? null;
 
+  // Regra: FED-MEM-09 (A12-07) — inclui owner, admin e commissioner quando sem clube
   const grantedStaffRole: GrantedStaffRole =
     membership &&
     membership.clubId === null &&
-    (membership.role === "admin" || membership.role === "commissioner")
-      ? membership.role
+    isFederationStaffRole(membership.role)
+      ? (membership.role as Exclude<UserFederationRole, "member">)
       : null;
 
+  // Regra: FED-MEM-09 (A12-07) — estado persistido no banco (`spectator` ou `staff`), sobrevive a F5
   const enteredWithoutClub =
-    enteredWithoutClubSession ||
-    (membership !== null &&
-      membership.clubId === null &&
-      membership.status === "staff");
+    membership !== null &&
+    membership.clubId === null &&
+    (membership.status === "spectator" || membership.status === "staff");
 
   const currentMemberClub = useMemo(
     () => clubs.find((club) => club.id === currentMemberClubId) ?? null,
@@ -255,40 +293,83 @@ export function useClubOnboarding(federationId: string) {
     [waitlist, currentMemberId],
   );
 
-  const drawSeed = response?.drawSession?.seed ?? DEFAULT_CLUB_DRAW_SEED;
-  const drawParticipants: ClubDrawParticipant[] = useMemo(
-    () => response?.drawSession?.participants ?? [],
+  // Regra: FED-MEM-05 (A13-01..04, A13-10) — sorteio 100% cego pré-lock (zero dry-run client-side)
+  const drawSession = response?.drawSession ?? null;
+  const drawRounds: LockedClubDrawRound[] = useMemo(
+    () => response?.drawRounds ?? [],
     [response],
   );
-  const isDrawLocked = response?.drawSession?.status === "locked";
+  const drawParticipants: ClubDrawParticipant[] = useMemo(
+    () => drawSession?.participants ?? [],
+    [drawSession],
+  );
+  const isDrawLocked = drawSession?.status === "locked";
+  const drawMode: ClubDrawMode =
+    drawSession?.drawMode ??
+    policy.drawMode ??
+    ((response?.divisions.length ?? 0) <= 1
+      ? "random_all"
+      : policy.respectDivisionsOnDraw
+        ? "division_pots"
+        : "top_down_divisions");
+  const drawRoundNumber = drawSession?.roundNumber ?? 1;
+  const potValidation: ClubDrawPotValidationResult | null =
+    drawSession?.potValidation ?? null;
+  const latestLockedDrawRound = useMemo<LockedClubDrawRound | null>(
+    () =>
+      drawRounds.reduce<LockedClubDrawRound | null>(
+        (latest, round) =>
+          !latest || round.roundNumber > latest.roundNumber ? round : latest,
+        null,
+      ),
+    [drawRounds],
+  );
+  const latestLockedDrawSeed =
+    latestLockedDrawRound?.seed ?? drawSession?.seed ?? "";
 
-  const drawSimulation = useMemo<ClubDrawSimulationResult | null>(() => {
-    if (!response?.drawSession) return null;
-    if (isDrawLocked) {
-      return {
-        seed: response.drawSession.seed,
-        fingerprint: response.drawSession.fingerprint ?? "",
-        respectDivisions: response.drawSession.respectDivisions,
-        pairs: response.drawSession.pairs,
-        unassignedClubIds: [],
-        unassignedMemberIds: [],
-        isCompleteForParticipants: true,
-        isDryRun: true,
-      };
-    }
+  // Regra: A13-09 — polling leve somente enquanto o usuário está no lobby aberto do sorteio (ou na visão Organizador)
+  const shouldPollDrawLobby =
+    response?.accessState === "member" &&
+    response?.season !== null &&
+    policy.mode === "club_draw" &&
+    !isDrawLocked &&
+    (currentMemberClubId === null || effectivePerspective === "admin");
 
-    return simulateClubDraw({
-      clubs,
-      participants: drawParticipants,
-      seed: drawSeed,
-      respectDivisions: response.drawSession.respectDivisions,
-    });
-  }, [response, isDrawLocked, clubs, drawParticipants, drawSeed]);
+  useEffect(() => {
+    if (!shouldPollDrawLobby || typeof window === "undefined") return;
+
+    const timer = window.setInterval(() => {
+      if (
+        isMutatingRef.current ||
+        (typeof document !== "undefined" &&
+          document.visibilityState === "hidden")
+      ) {
+        return;
+      }
+      void fetchOnboarding({ silent: true });
+    }, LOBBY_POLLING_INTERVAL_MS);
+
+    return () => {
+      window.clearInterval(timer);
+    };
+  }, [shouldPollDrawLobby, fetchOnboarding]);
 
   const stats = useMemo(() => {
     const totalClubs = clubs.length;
-    const occupiedClubs = clubs.filter((club) => club.managerId !== null).length;
+    const occupiedClubs = clubs.filter(
+      (club) => club.managerId !== null || club.isOccupied === true,
+    ).length;
     const vacantClubs = Math.max(0, totalClubs - occupiedClubs);
+    const reservedByInviteCount = clubs.filter(
+      (club) =>
+        club.managerId === null &&
+        club.isOccupied !== true &&
+        club.isReservedByInvite === true,
+    ).length;
+    const eligibleVacantClubsCount = Math.max(
+      0,
+      vacantClubs - reservedByInviteCount,
+    );
     const pendingRequestsCount = preferenceRequests.filter(
       (req) => req.status === "pending",
     ).length;
@@ -306,7 +387,8 @@ export function useClubOnboarding(federationId: string) {
       totalClubs,
       occupiedClubs,
       vacantClubs,
-      eligibleClubsCount: vacantClubs,
+      eligibleClubsCount: eligibleVacantClubsCount,
+      reservedByInviteCount,
       pendingRequestsCount,
       pendingJoinRequestsCount,
       pendingChangeRequestsCount,
@@ -316,14 +398,27 @@ export function useClubOnboarding(federationId: string) {
       occupancyPercent,
       isFull: totalClubs > 0 && vacantClubs === 0,
     };
-  }, [clubs, preferenceRequests, joinRequests, clubChangeRequests, drawParticipants, waitlist]);
+  }, [
+    clubs,
+    preferenceRequests,
+    joinRequests,
+    clubChangeRequests,
+    drawParticipants,
+    waitlist,
+  ]);
 
   const runMutation = useCallback(
     async <T,>(
       action: () => Promise<T>,
-      successFeedback?: OnboardingFeedbackMessage | null,
+      successFeedback?:
+        | OnboardingFeedbackMessage
+        | ((data: T) => OnboardingFeedbackMessage | null)
+        | null,
       errorFallback = "Não foi possível concluir a operação.",
-    ): Promise<{ ok: true; data: T } | { ok: false; message: string; code: string | null }> => {
+    ): Promise<
+      | { ok: true; data: T }
+      | { ok: false; message: string; code: string | null }
+    > => {
       if (isMutatingRef.current) {
         return {
           ok: false,
@@ -338,7 +433,13 @@ export function useClubOnboarding(federationId: string) {
         const data = await action();
         await syncAfterMutation();
         if (isMountedRef.current && successFeedback) {
-          setFeedbackMessage(successFeedback);
+          const resolvedFeedback =
+            typeof successFeedback === "function"
+              ? successFeedback(data)
+              : successFeedback;
+          if (resolvedFeedback) {
+            setFeedbackMessage(resolvedFeedback);
+          }
         }
         return { ok: true, data };
       } catch (error) {
@@ -346,7 +447,7 @@ export function useClubOnboarding(federationId: string) {
         if (isMountedRef.current) {
           setFeedbackMessage({ tone: "error", text: parsed.message });
         }
-        await fetchOnboarding();
+        await fetchOnboarding({ silent: true });
         return { ok: false, message: parsed.message, code: parsed.code };
       } finally {
         isMutatingRef.current = false;
@@ -442,7 +543,7 @@ export function useClubOnboarding(federationId: string) {
   }, [federationId, pendingClaimClub, runMutation]);
 
   // =========================================================================
-  // Preferências & Atribuição pelo Admin (`admin_assign`)
+  // Preferências & Atribuição pelo Admin (`admin_assign` / Direta)
   // =========================================================================
 
   const handleSubmitPreferenceRequest = useCallback(
@@ -549,51 +650,118 @@ export function useClubOnboarding(federationId: string) {
   );
 
   // =========================================================================
-  // Sorteio de Clubes (`club_draw`)
+  // Sorteio de Clubes Cego Multi-Rodada (`club_draw` — FED-MEM-05)
   // =========================================================================
 
   const handleToggleDrawCheckin = useCallback(async () => {
     await runMutation(
       () => toggleClubDrawCheckinClient(federationId),
-      null,
+      (res) => ({
+        tone: "info",
+        text: res.checkedIn
+          ? `Presença confirmada na Rodada #${res.roundNumber} do Sorteio de Clubes.`
+          : `Sua presença foi removida da Rodada #${res.roundNumber}.`,
+      }),
       "Não foi possível atualizar sua presença no lobby do sorteio.",
     );
   }, [federationId, runMutation]);
 
-  const handleApplyDrawSeed = useCallback(
-    async (seed: string) => {
-      const trimmed = seed.trim();
-      if (!trimmed) return;
+  const handleOpenNewDrawRound = useCallback(
+    async (nextMode?: ClubDrawMode) => {
       await runMutation(
-        () => updateClubDrawSeedClient(federationId, { seed: trimmed }),
-        { tone: "info", text: `Seed atualizada para ${trimmed}.` },
-        "Não foi possível atualizar a seed do sorteio.",
+        () => openClubDrawRoundClient(federationId, nextMode),
+        (res) => ({
+          tone: "success",
+          text: `Rodada #${res.roundNumber} do Sorteio de Clubes aberta em lobby!`,
+        }),
+        "Não foi possível abrir uma nova rodada do sorteio.",
       );
     },
     [federationId, runMutation],
   );
 
-  const handleRerollDrawSeed = useCallback(async () => {
-    await runMutation(
-      () => updateClubDrawSeedClient(federationId, { reroll: true }),
-      null,
-      "Não foi possível gerar nova seed para o sorteio.",
-    );
-  }, [federationId, runMutation]);
+  const handleUpdateDrawMode = useCallback(
+    async (nextMode: ClubDrawMode) => {
+      await runMutation(
+        () => updateClubDrawModeClient(federationId, nextMode),
+        {
+          tone: "info",
+          text: "Modo de sorteio da rodada atualizado com sucesso.",
+        },
+        "Não foi possível alterar o modo do sorteio.",
+      );
+    },
+    [federationId, runMutation],
+  );
 
-  const handleLockClubDraw = useCallback(async () => {
-    await runMutation(
-      () => lockClubDrawClient(federationId, drawSimulation?.fingerprint),
-      {
-        tone: "success",
-        text: "Sorteio oficial executado e travado com sucesso!",
-      },
-      "Não foi possível executar o sorteio oficial de clubes.",
-    );
-  }, [federationId, drawSimulation?.fingerprint, runMutation]);
+  const handleSetDrawParticipantCheckin = useCallback(
+    async (
+      memberId: string,
+      checkedIn: boolean,
+      potDivisionId?: string | null,
+    ) => {
+      await runMutation(
+        () =>
+          setClubDrawParticipantCheckinClient(federationId, memberId, {
+            checkedIn,
+            potDivisionId,
+          }),
+        {
+          tone: "info",
+          text: checkedIn
+            ? "Presença do participante confirmada no lobby."
+            : "Participante removido do check-in desta rodada.",
+        },
+        "Não foi possível atualizar o check-in do participante.",
+      );
+    },
+    [federationId, runMutation],
+  );
+
+  const handleSetDrawParticipantPot = useCallback(
+    async (memberId: string, potDivisionId: string | null) => {
+      await runMutation(
+        () =>
+          setClubDrawParticipantPotClient(
+            federationId,
+            memberId,
+            potDivisionId,
+          ),
+        {
+          tone: "info",
+          text: potDivisionId
+            ? "Pote de divisão do técnico atualizado."
+            : 'Técnico movido para "Sem pote" (preenchimento top-down).',
+        },
+        "Não foi possível atualizar o pote do participante.",
+      );
+    },
+    [federationId, runMutation],
+  );
+
+  const handleLockClubDraw = useCallback(
+    async (adminTag?: string) => {
+      await runMutation(
+        () => lockClubDrawClient(federationId, adminTag),
+        (res) => ({
+          tone: "success",
+          text:
+            res.migratedToWaitlist.length > 0
+              ? `Rodada #${res.roundNumber} travada! ${res.pairs.length} clube(s) sorteado(s) (Hash ${res.fingerprint}) e ${res.migratedToWaitlist.length} excedente(s) enviados à Fila FIFO.`
+              : `Rodada #${res.roundNumber} travada com sucesso! ${res.pairs.length} clube(s) sorteado(s) • Hash ${res.fingerprint}.`,
+        }),
+        "Não foi possível executar o sorteio oficial de clubes.",
+      );
+    },
+    [federationId, runMutation],
+  );
+
+  const handleRefreshLobby = useCallback(async () => {
+    await fetchOnboarding({ silent: true });
+  }, [fetchOnboarding]);
 
   // =========================================================================
-  // Fila de Espera & Navegação Sem Clube
+  // Fila de Espera & Navegação Sem Clube (`spectator`)
   // =========================================================================
 
   const handleJoinWaitlist = useCallback(async () => {
@@ -616,22 +784,15 @@ export function useClubOnboarding(federationId: string) {
   }, [federationId, runMutation]);
 
   const handleEnterWithoutClub = useCallback(async () => {
-    const res = await runMutation(
+    await runMutation(
       () => enterWithoutClubClient(federationId),
       {
         tone: "info",
-        text: "Acesso sem clube confirmado. Você pode navegar pela federação normalmente.",
+        text: "Modo espectador / acesso sem clube salvo. Você pode navegar pelo Painel da Federação normalmente.",
       },
       "Não foi possível ativar acesso sem clube.",
     );
-    if (res.ok && isMountedRef.current) {
-      setEnteredWithoutClubSession(true);
-    }
   }, [federationId, runMutation]);
-
-  const handleExitWithoutClub = useCallback(() => {
-    setEnteredWithoutClubSession(false);
-  }, []);
 
   // =========================================================================
   // Solicitação de Troca ou Liberação de Clube (`FED-MEM-10`)
@@ -697,21 +858,27 @@ export function useClubOnboarding(federationId: string) {
 
   return {
     isLoading,
+    isRefreshingLobby,
     isMutating,
     loadError,
     accessState: response?.accessState ?? null,
     visibility: response?.federation.visibility ?? "public",
+    timezone,
+    hasActiveDraftSession,
     pendingJoinRequest: response?.pendingJoinRequest ?? null,
     scenario,
+    currentUserRole,
+    currentMemberId,
     canManageAdmin,
     canAccessInvites,
+    isStaffMember,
     perspective: effectivePerspective,
     policy,
     clubs,
+    unassignedMembers,
     currentMemberClub,
     bindingOrigin,
     enteredWithoutClub,
-    canExitWithoutClub: enteredWithoutClubSession,
     grantedStaffRole,
     preferenceRequests,
     currentUserPendingRequest,
@@ -720,15 +887,20 @@ export function useClubOnboarding(federationId: string) {
     joinRequests,
     waitlist,
     currentUserWaitlistEntry,
-    drawSeed,
+    drawSession,
+    drawRounds,
+    drawMode,
+    drawRoundNumber,
     drawParticipants,
-    drawSimulation,
+    potValidation,
     isDrawLocked,
+    latestLockedDrawSeed,
     auditLog,
     pendingClaimClub,
     feedbackMessage,
     stats,
-    retryLoad: fetchOnboarding,
+    retryLoad: () => fetchOnboarding(),
+    refreshLobby: handleRefreshLobby,
     setPerspective,
     openClaimDialog: setPendingClaimClubId,
     confirmClaimClub: handleConfirmClaimClub,
@@ -741,13 +913,14 @@ export function useClubOnboarding(federationId: string) {
     assignClubAsAdmin: handleAssignClubAsAdmin,
     rejectRequestAsAdmin: handleRejectRequestAsAdmin,
     toggleCurrentUserDrawCheckin: handleToggleDrawCheckin,
-    applyDrawSeed: handleApplyDrawSeed,
-    rerollDrawSeed: handleRerollDrawSeed,
+    openNewDrawRound: handleOpenNewDrawRound,
+    updateDrawMode: handleUpdateDrawMode,
+    setDrawParticipantCheckin: handleSetDrawParticipantCheckin,
+    setDrawParticipantPot: handleSetDrawParticipantPot,
     lockClubDraw: handleLockClubDraw,
     joinWaitlist: handleJoinWaitlist,
     leaveWaitlist: handleLeaveWaitlist,
     enterWithoutClub: handleEnterWithoutClub,
-    exitWithoutClub: handleExitWithoutClub,
     submitClubChangeRequest: handleSubmitClubChangeRequest,
     cancelClubChangeRequest: handleCancelClubChangeRequest,
     reviewClubChangeRequest: handleReviewClubChangeRequest,

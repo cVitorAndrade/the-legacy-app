@@ -35,7 +35,7 @@ import {
   MAX_JOIN_REQUEST_MESSAGE_LENGTH,
   shouldMaskClubRoster,
 } from "../../../_shared/club-assignment";
-import { INVITE_ROLE_LABELS } from "../../../_shared/federation-invites";
+import { MEMBERSHIP_ROLE_LABELS } from "../../../_shared/user-memberships";
 import {
   getFederationInitials,
   getSafeImageUrl,
@@ -57,10 +57,7 @@ interface ClubOnboardingShellProps {
 export function ClubOnboardingShell({
   federationId,
 }: ClubOnboardingShellProps) {
-  const { memberships, selectFederation } = useActiveFederation();
-  const isMemberOfFederation = memberships.some(
-    (item) => item.federationId === federationId,
-  );
+  const { selectFederation } = useActiveFederation();
   const [adminWorkspaceTab, setAdminWorkspaceTab] = useState<
     "clubs" | "requests" | "invites"
   >("clubs");
@@ -68,21 +65,26 @@ export function ClubOnboardingShell({
 
   const {
     isLoading,
+    isRefreshingLobby,
     isMutating,
     loadError,
     accessState,
     visibility,
+    timezone,
+    hasActiveDraftSession,
     pendingJoinRequest,
     scenario,
+    currentUserRole,
+    currentMemberId,
     canManageAdmin,
     canAccessInvites,
     perspective,
     policy,
     clubs,
+    unassignedMembers,
     currentMemberClub,
     bindingOrigin,
     enteredWithoutClub,
-    canExitWithoutClub,
     grantedStaffRole,
     preferenceRequests,
     currentUserPendingRequest,
@@ -91,15 +93,19 @@ export function ClubOnboardingShell({
     joinRequests,
     waitlist,
     currentUserWaitlistEntry,
-    drawSeed,
+    drawRounds,
+    drawMode,
+    drawRoundNumber,
     drawParticipants,
-    drawSimulation,
+    potValidation,
     isDrawLocked,
+    latestLockedDrawSeed,
     auditLog,
     pendingClaimClub,
     feedbackMessage,
     stats,
     retryLoad,
+    refreshLobby,
     setPerspective,
     openClaimDialog,
     confirmClaimClub,
@@ -112,19 +118,23 @@ export function ClubOnboardingShell({
     assignClubAsAdmin,
     rejectRequestAsAdmin,
     toggleCurrentUserDrawCheckin,
-    applyDrawSeed,
-    rerollDrawSeed,
+    openNewDrawRound,
+    updateDrawMode,
+    setDrawParticipantCheckin,
+    setDrawParticipantPot,
     lockClubDraw,
     joinWaitlist,
     leaveWaitlist,
     enterWithoutClub,
-    exitWithoutClub,
     submitClubChangeRequest,
     cancelClubChangeRequest,
     reviewClubChangeRequest,
     unassignMemberClub,
     dismissFeedback,
   } = useClubOnboarding(federationId);
+
+  // Regra: A12-13 — deriva isMemberOfFederation diretamente do accessState da tela (sem depender do store global)
+  const isMemberOfFederation = accessState === "member";
 
   if (isLoading && !scenario) {
     return (
@@ -191,7 +201,9 @@ export function ClubOnboardingShell({
   }
 
   const safeLogoUrl = getSafeImageUrl(scenario.logo);
-  const vacantClubs = clubs.filter((club) => club.managerId === null);
+  const vacantClubs = clubs.filter(
+    (club) => club.managerId === null && club.isOccupied !== true,
+  );
 
   // =========================================================================
   // Etapa 01: Usuário ainda não é membro (Federação Pública ou Sob Aprovação)
@@ -313,29 +325,86 @@ export function ClubOnboardingShell({
                 </div>
               </div>
             ) : visibility === "public" ? (
-              <div className="space-y-4 rounded-lg border border-primary/35 bg-primary/8 p-5">
-                <p className="font-sans text-xs leading-relaxed text-muted-foreground">
-                  Esta federação tem entrada aberta. Ao confirmar sua filiação,
-                  você acessará imediatamente o lobby no modo{" "}
-                  <strong className="text-foreground">
-                    {CLUB_ASSIGNMENT_MODE_SHORT_LABELS[policy.mode]}
-                  </strong>{" "}
-                  para escolher ou disputar seu clube.
-                </p>
-                <Button
-                  type="button"
-                  disabled={isMutating}
-                  onClick={() => void joinFederation()}
-                  className="h-11 w-full cursor-pointer gap-2 bg-primary font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_18px_color-mix(in_srgb,var(--primary)_30%,transparent)] hover:bg-primary/90 hover:text-primary-foreground disabled:opacity-60 sm:w-auto sm:px-6"
-                >
-                  <UserPlus className="size-4" aria-hidden="true" />
-                  <span>
-                    {isMutating
-                      ? "Confirmando Filiação..."
-                      : "Entrar na Federação"}
-                  </span>
-                </Button>
-              </div>
+              (() => {
+                // Regra: FED-MEM-01 (A12-08) — bloqueia beco sem saída em federação pública lotada sem fila nem espectador
+                const isPublicFullBlocked =
+                  stats.isFull &&
+                  !policy.allowWaitlistWhenFull &&
+                  !policy.allowSpectatorOrAdminWithoutClub;
+                const isPublicFullWithAlternatives =
+                  stats.isFull && !isPublicFullBlocked;
+
+                return (
+                  <div
+                    className={cn(
+                      "space-y-4 rounded-lg border p-5",
+                      isPublicFullBlocked
+                        ? "border-tertiary/45 bg-tertiary/10"
+                        : "border-primary/35 bg-primary/8",
+                    )}
+                  >
+                    {isPublicFullBlocked ? (
+                      <div
+                        role="status"
+                        className="flex items-start gap-2.5 text-xs text-tertiary"
+                      >
+                        <AlertTriangle
+                          className="mt-0.5 size-4 shrink-0"
+                          aria-hidden="true"
+                        />
+                        <div className="space-y-1">
+                          <h2 className="font-heading text-sm font-black uppercase tracking-wider">
+                            Federação Lotada no Momento
+                          </h2>
+                          <p className="font-sans leading-relaxed text-foreground/90">
+                            Todos os {stats.totalClubs} clubes desta temporada já
+                            possuem técnico vinculado, e esta federação não
+                            habilitou Fila de Espera nem Modo Espectador.
+                            Aguarde a abertura de uma vaga ou solicite um convite
+                            direto à comissão.
+                          </p>
+                        </div>
+                      </div>
+                    ) : isPublicFullWithAlternatives ? (
+                      <p className="font-sans text-xs leading-relaxed text-muted-foreground">
+                        Todos os {stats.totalClubs} clubes estão ocupados no
+                        momento. Ao confirmar sua filiação, você poderá{" "}
+                        {policy.allowWaitlistWhenFull &&
+                        policy.allowSpectatorOrAdminWithoutClub
+                          ? "entrar na Fila de Espera FIFO ou acompanhar a liga em Modo Espectador."
+                          : policy.allowWaitlistWhenFull
+                            ? "entrar na Fila de Espera FIFO para ter prioridade na próxima vaga."
+                            : "acompanhar a liga em Modo Espectador (leitura)."}
+                      </p>
+                    ) : (
+                      <p className="font-sans text-xs leading-relaxed text-muted-foreground">
+                        Esta federação tem entrada aberta. Ao confirmar sua
+                        filiação, você acessará imediatamente o lobby no modo{" "}
+                        <strong className="text-foreground">
+                          {CLUB_ASSIGNMENT_MODE_SHORT_LABELS[policy.mode]}
+                        </strong>{" "}
+                        para escolher ou disputar seu clube.
+                      </p>
+                    )}
+
+                    <Button
+                      type="button"
+                      disabled={isMutating || isPublicFullBlocked}
+                      onClick={() => void joinFederation()}
+                      className="h-11 w-full cursor-pointer gap-2 bg-primary font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_18px_color-mix(in_srgb,var(--primary)_30%,transparent)] hover:bg-primary/90 hover:text-primary-foreground disabled:cursor-not-allowed disabled:opacity-60 sm:w-auto sm:px-6"
+                    >
+                      <UserPlus className="size-4" aria-hidden="true" />
+                      <span>
+                        {isPublicFullBlocked
+                          ? "Federação Lotada"
+                          : isMutating
+                            ? "Confirmando Filiação..."
+                            : "Entrar na Federação"}
+                      </span>
+                    </Button>
+                  </div>
+                );
+              })()
             ) : (
               <form
                 onSubmit={(event) => void handleJoinRequestFormSubmit(event)}
@@ -404,11 +473,11 @@ export function ClubOnboardingShell({
   const step2StatusLabel = currentMemberClub
     ? `Vinculado: ${currentMemberClub.name}`
     : grantedStaffRole
-      ? `Staff ativo: ${INVITE_ROLE_LABELS[grantedStaffRole]} (Sem clube)`
+      ? `Staff ativo: ${MEMBERSHIP_ROLE_LABELS[grantedStaffRole]} (Sem clube)`
       : currentUserWaitlistEntry
         ? `Fila de Espera (#${currentUserWaitlistEntry.position})`
         : enteredWithoutClub
-          ? "Acesso sem clube (Leitura)"
+          ? "Modo Espectador (Leitura)"
           : currentUserPendingRequest
             ? "Aguardando aprovação"
             : CLUB_ASSIGNMENT_MODE_SHORT_LABELS[policy.mode];
@@ -663,7 +732,7 @@ export function ClubOnboardingShell({
         </div>
       )}
 
-      {/* Banner de Staff ativo */}
+      {/* Banner de Staff ativo (inclui owner, admin e commissioner — A12-07) */}
       {grantedStaffRole && !isAdminViewer && (
         <div
           role="region"
@@ -677,13 +746,13 @@ export function ClubOnboardingShell({
             />
             <div className="space-y-0.5">
               <p className="font-heading font-bold uppercase tracking-wider text-quaternary">
-                Acesso de {INVITE_ROLE_LABELS[grantedStaffRole]} Ativo (Sem
+                Acesso de {MEMBERSHIP_ROLE_LABELS[grantedStaffRole]} Ativo (Sem
                 Clube)
               </p>
               <p className="font-sans text-muted-foreground">
-                Você atua na comissão da federação sem ocupar vaga de clube. Se
-                quiser comandar uma equipe, pode participar normalmente da
-                dinâmica abaixo mantendo seu cargo administrativo.
+                Você atua na organização/comissão da federação sem ocupar vaga de
+                clube. Se quiser comandar uma equipe, pode participar normalmente
+                da dinâmica abaixo mantendo seu cargo administrativo.
               </p>
             </div>
           </div>
@@ -784,6 +853,7 @@ export function ClubOnboardingShell({
             federationId={federationId}
             externalClubs={clubs}
             variant="embedded"
+            onInvitesMutated={() => void refreshLobby()}
           />
         </div>
       ) : (
@@ -809,10 +879,12 @@ export function ClubOnboardingShell({
             {isAdminViewer && adminWorkspaceTab === "requests" ? (
               <AdminAssignmentBoard
                 clubs={clubs}
+                unassignedMembers={unassignedMembers}
                 requests={preferenceRequests}
                 joinRequests={joinRequests}
                 clubChangeRequests={clubChangeRequests}
                 waitlist={waitlist}
+                hasActiveDraftSession={hasActiveDraftSession}
                 isMutating={isMutating}
                 onAssignClub={(params) => void assignClubAsAdmin(params)}
                 onRejectRequest={(id) => void rejectRequestAsAdmin(id)}
@@ -828,6 +900,7 @@ export function ClubOnboardingShell({
                 federationId={federationId}
                 federationName={scenario.federationName}
                 seasonLabel={scenario.seasonLabel}
+                timezone={timezone}
                 club={currentMemberClub}
                 vacantClubs={vacantClubs}
                 bindingOrigin={bindingOrigin}
@@ -837,7 +910,11 @@ export function ClubOnboardingShell({
                   policy.hidePreDrawnRoster
                 }
                 isLiveDraftPending={scenario.isLiveDraftPending}
-                drawSeed={drawSeed}
+                hasActiveDraftSession={hasActiveDraftSession}
+                isClubDrawMode={policy.mode === "club_draw"}
+                drawSeed={latestLockedDrawSeed}
+                drawRounds={drawRounds}
+                currentMemberId={currentMemberId}
                 pendingChangeRequest={currentUserPendingChangeRequest}
                 isMutating={isMutating}
                 onSubmitChangeRequest={submitClubChangeRequest}
@@ -849,13 +926,25 @@ export function ClubOnboardingShell({
                 divisions={scenario.divisions}
                 policy={policy}
                 isPreDrawnRoster={scenario.isPreDrawnRoster}
+                isMidSeason={scenario.isMidSeason}
+                hasActiveDraftSession={hasActiveDraftSession}
                 isAdminViewer={isAdminViewer}
                 currentMemberClubId={currentMemberClub?.id ?? null}
+                waitlistCount={stats.waitlistCount}
+                currentUserWaitlistPosition={
+                  currentUserWaitlistEntry?.position ?? null
+                }
+                unassignedMembers={isAdminViewer ? unassignedMembers : []}
                 isMutating={isMutating}
                 onSelectClubToClaim={(clubId) => openClaimDialog(clubId)}
                 onUnassignClub={
                   isAdminViewer
                     ? (memberId) => void unassignMemberClub(memberId)
+                    : undefined
+                }
+                onAssignClubToMember={
+                  isAdminViewer
+                    ? (params) => void assignClubAsAdmin(params)
                     : undefined
                 }
               />
@@ -866,13 +955,19 @@ export function ClubOnboardingShell({
                   divisions={scenario.divisions}
                   policy={policy}
                   isPreDrawnRoster={scenario.isPreDrawnRoster}
+                  isMidSeason={scenario.isMidSeason}
+                  hasActiveDraftSession={hasActiveDraftSession}
                   isAdminViewer={isAdminViewer}
                   currentMemberClubId={currentMemberClub?.id ?? null}
+                  unassignedMembers={unassignedMembers}
                   isMutating={isMutating}
                   allowClaim={false}
                   onSelectClubToClaim={(clubId) => openClaimDialog(clubId)}
                   onUnassignClub={(memberId) =>
                     void unassignMemberClub(memberId)
+                  }
+                  onAssignClubToMember={(params) =>
+                    void assignClubAsAdmin(params)
                   }
                 />
               ) : (
@@ -881,47 +976,106 @@ export function ClubOnboardingShell({
                   clubs={clubs}
                   policy={policy}
                   pendingRequest={currentUserPendingRequest}
+                  currentUserWaitlistEntry={currentUserWaitlistEntry}
                   isMutating={isMutating}
                   onSubmitRequest={submitPreferenceRequest}
                   onCancelRequest={() => void cancelCurrentUserRequest()}
                 />
               )
             ) : (
-              <ClubDrawLobby
-                clubs={clubs}
-                divisions={scenario.divisions}
-                policy={policy}
-                participants={drawParticipants}
-                currentUserId={scenario.currentUser.id}
-                drawSeed={drawSeed}
-                simulation={drawSimulation}
-                isDrawLocked={isDrawLocked}
-                isAdminViewer={isAdminViewer}
-                canCheckIn={currentMemberClub === null}
-                isMutating={isMutating}
-                onToggleCheckIn={() => void toggleCurrentUserDrawCheckin()}
-                onApplySeed={(seed) => void applyDrawSeed(seed)}
-                onRerollSeed={() => void rerollDrawSeed()}
-                onLockDraw={() => void lockClubDraw()}
-              />
+              <div className="flex flex-col gap-6">
+                <ClubDrawLobby
+                  clubs={clubs}
+                  divisions={scenario.divisions}
+                  policy={policy}
+                  timezone={timezone}
+                  roundNumber={drawRoundNumber}
+                  drawMode={drawMode}
+                  participants={drawParticipants}
+                  potValidation={potValidation}
+                  lockedRounds={drawRounds}
+                  currentMemberId={currentMemberId}
+                  isDrawLocked={isDrawLocked}
+                  hasActiveDraftSession={hasActiveDraftSession}
+                  isAdminViewer={isAdminViewer}
+                  canCheckIn={currentMemberClub === null}
+                  isMutating={isMutating}
+                  isRefreshingLobby={isRefreshingLobby}
+                  onToggleCheckIn={() => void toggleCurrentUserDrawCheckin()}
+                  onRefreshLobby={() => void refreshLobby()}
+                  onOpenNewRound={(nextMode) => void openNewDrawRound(nextMode)}
+                  onUpdateDrawMode={(nextMode) =>
+                    void updateDrawMode(nextMode)
+                  }
+                  onAdminSetCheckin={(memberId, checkedIn, potDivisionId) =>
+                    void setDrawParticipantCheckin(
+                      memberId,
+                      checkedIn,
+                      potDivisionId,
+                    )
+                  }
+                  onAdminSetPot={(memberId, potDivisionId) =>
+                    void setDrawParticipantPot(memberId, potDivisionId)
+                  }
+                  onLockDraw={(adminTag) => void lockClubDraw(adminTag)}
+                />
+
+                {/* Regra: FED-MEM-10 (A13-06) — tabela viva de clubes no painel do Organizador em club_draw */}
+                {isAdminViewer && (
+                  <div className="space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <h3 className="font-heading text-base font-black uppercase tracking-tight text-foreground">
+                          Clubes &amp; Vínculos Atuais da Temporada
+                        </h3>
+                        <p className="font-sans text-xs text-muted-foreground">
+                          Gerencie vínculos vivos de todos os clubes (desvincular
+                          técnicos ou atribuir vagas remanescentes diretamente).
+                        </p>
+                      </div>
+                    </div>
+
+                    <SelfPickClubGrid
+                      clubs={clubs}
+                      divisions={scenario.divisions}
+                      policy={policy}
+                      isPreDrawnRoster={scenario.isPreDrawnRoster}
+                      isMidSeason={scenario.isMidSeason}
+                      hasActiveDraftSession={hasActiveDraftSession}
+                      isAdminViewer={true}
+                      currentMemberClubId={currentMemberClub?.id ?? null}
+                      unassignedMembers={unassignedMembers}
+                      isMutating={isMutating}
+                      allowClaim={false}
+                      onSelectClubToClaim={(clubId) => openClaimDialog(clubId)}
+                      onUnassignClub={(memberId) =>
+                        void unassignMemberClub(memberId)
+                      }
+                      onAssignClubToMember={(params) =>
+                        void assignClubAsAdmin(params)
+                      }
+                    />
+                  </div>
+                )}
+              </div>
             )}
           </div>
 
           <OnboardingStatusSidebar
             federationId={federationId}
+            timezone={timezone}
             policy={policy}
             isPreDrawnRoster={scenario.isPreDrawnRoster}
             stats={stats}
+            currentMemberRole={currentUserRole}
             currentMemberClubId={currentMemberClub?.id ?? null}
             enteredWithoutClub={enteredWithoutClub}
-            canExitWithoutClub={canExitWithoutClub}
             isMutating={isMutating}
             currentUserWaitlistEntry={currentUserWaitlistEntry}
             auditLog={auditLog}
             onJoinWaitlist={() => void joinWaitlist()}
             onLeaveWaitlist={() => void leaveWaitlist()}
             onEnterWithoutClub={() => void enterWithoutClub()}
-            onExitWithoutClub={exitWithoutClub}
           />
         </div>
       )}
@@ -930,6 +1084,7 @@ export function ClubOnboardingShell({
         club={pendingClaimClub}
         federationName={scenario.federationName}
         isRosterMasked={isRosterMaskedForClaim}
+        isMidSeason={scenario.isMidSeason}
         isSubmitting={isMutating}
         onOpenChange={(open) => {
           if (!open) openClaimDialog(null);

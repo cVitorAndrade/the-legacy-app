@@ -31,6 +31,7 @@ import {
   MARKET_STATUS_SHORT_LABELS,
   MEMBERSHIP_ROLE_LABELS,
   MEMBERSHIP_STATUS_LABELS,
+  canManageFederationInvites,
   type UserFederationMembership,
 } from "../../federations/_shared/user-memberships";
 import { formatCompactCurrencyAmount } from "../../federations/new/finances/_components/finances-types";
@@ -52,6 +53,7 @@ export function MembershipClubCard({
   const safeClubLogo = club ? getSafeImageUrl(club.logoUrl) : null;
   const safeFedLogo = getSafeImageUrl(membership.federationLogo);
   const isStaffOrOrganizer = membership.role !== "member";
+  const canManageInvites = canManageFederationInvites(membership.role);
 
   const marketHref = `/app/federations/${membership.federationId}/market`;
   const onboardingHref = `/app/federations/${membership.federationId}/onboarding`;
@@ -212,11 +214,13 @@ export function MembershipClubCard({
               <p className="font-sans text-xs leading-relaxed text-muted-foreground">
                 {membership.status === "staff"
                   ? "Atuação administrativa/arbitragem sem ocupar vaga de clube."
-                  : membership.status === "pending_request"
-                    ? "Solicitação de clube enviada — aguardando definição da comissão."
-                    : membership.status === "waitlist"
-                      ? `Na fila de espera na posição #${membership.waitlistPosition ?? 1}.`
-                      : "Membro em modo leitura. Você pode assumir um clube vago quando desejar."}
+                  : membership.status === "spectator"
+                    ? "Membro em modo espectador/leitura. Você pode assumir um clube vago quando desejar."
+                    : membership.status === "pending_request"
+                      ? "Solicitação de clube enviada — aguardando definição da comissão."
+                      : membership.status === "waitlist"
+                        ? `Na fila de espera na posição #${membership.waitlistPosition ?? 1}.`
+                        : "Membro sem clube vinculado. Você pode assumir um clube vago quando desejar."}
               </p>
             </div>
           </div>
@@ -336,7 +340,7 @@ export function MembershipClubCard({
               </Link>
             </Button>
 
-            {isStaffOrOrganizer && (
+            {canManageInvites && (
               <Button
                 asChild
                 variant="outline"

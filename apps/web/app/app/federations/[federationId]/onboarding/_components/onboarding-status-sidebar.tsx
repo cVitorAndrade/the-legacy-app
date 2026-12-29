@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import {
   CheckCircle2,
   Clock,
@@ -17,15 +16,21 @@ import {
   CardHeader,
 } from "@repo/ui/components/ui/card";
 import { cn } from "@repo/ui/lib/utils";
+import { useActiveFederation } from "../../../../../../components/active-federation-provider";
 import {
   CLUB_ASSIGNMENT_MODE_SHORT_LABELS,
   type ClubAssignmentPolicy,
   type ClubBindingAuditEntry,
   type WaitlistEntry,
 } from "../../../_shared/club-assignment";
+import {
+  isFederationStaffRole,
+  type UserFederationRole,
+} from "../../../_shared/user-memberships";
 
 interface OnboardingStatusSidebarProps {
   federationId: string;
+  timezone?: string;
   policy: ClubAssignmentPolicy;
   isPreDrawnRoster: boolean;
   stats: {
@@ -37,27 +42,40 @@ interface OnboardingStatusSidebarProps {
     pendingRequestsCount: number;
     checkedInDrawCount: number;
   };
+  currentMemberRole?: UserFederationRole | null;
   currentMemberClubId: string | null;
   enteredWithoutClub: boolean;
-  canExitWithoutClub?: boolean;
   isMutating?: boolean;
   currentUserWaitlistEntry: WaitlistEntry | null;
   auditLog: readonly ClubBindingAuditEntry[];
   onJoinWaitlist: () => void;
   onLeaveWaitlist: () => void;
   onEnterWithoutClub: () => void;
-  onExitWithoutClub: () => void;
 }
 
-function formatAuditTime(iso: string): string {
+function formatAuditTime(
+  iso: string,
+  timeZone = "America/Sao_Paulo",
+): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
-  const parts = new Intl.DateTimeFormat("pt-BR", {
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-    timeZone: "America/Sao_Paulo",
-  }).formatToParts(date);
+  let formatter: Intl.DateTimeFormat;
+  try {
+    formatter = new Intl.DateTimeFormat("pt-BR", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      timeZone,
+    });
+  } catch {
+    formatter = new Intl.DateTimeFormat("pt-BR", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      timeZone: "America/Sao_Paulo",
+    });
+  }
+  const parts = formatter.formatToParts(date);
   const hour = parts.find((part) => part.type === "hour")?.value ?? "00";
   const minute = parts.find((part) => part.type === "minute")?.value ?? "00";
   return `${hour}:${minute}`;
@@ -65,25 +83,31 @@ function formatAuditTime(iso: string): string {
 
 export function OnboardingStatusSidebar({
   federationId,
+  timezone = "America/Sao_Paulo",
   policy,
   isPreDrawnRoster,
   stats,
+  currentMemberRole = null,
   currentMemberClubId,
   enteredWithoutClub,
-  canExitWithoutClub = false,
   isMutating = false,
   currentUserWaitlistEntry,
   auditLog,
   onJoinWaitlist,
   onLeaveWaitlist,
   onEnterWithoutClub,
-  onExitWithoutClub,
 }: OnboardingStatusSidebarProps) {
+  const { selectFederation } = useActiveFederation();
+  const isStaff = isFederationStaffRole(currentMemberRole);
   const allOccupied = stats.vacantClubs === 0;
   const showWaitlistCard =
     policy.allowWaitlistWhenFull &&
     currentMemberClubId === null &&
     (allOccupied || currentUserWaitlistEntry !== null);
+  // Regra: FED-MEM-09 (A12-07) — card de acesso sem clube sempre visível para staff, mesmo com toggle desligado para técnicos
+  const showWithoutClubCard =
+    currentMemberClubId === null &&
+    (isStaff || policy.allowSpectatorOrAdminWithoutClub);
 
   return (
     <aside
@@ -180,8 +204,8 @@ export function OnboardingStatusSidebar({
                 <dt className="text-muted-foreground">Acesso Sem Clube</dt>
                 <dd className="text-right font-heading font-bold text-foreground">
                   {policy.allowSpectatorOrAdminWithoutClub
-                    ? "Permitido"
-                    : "Exige clube"}
+                    ? "Permitido (Espectador)"
+                    : "Exige clube (técnicos)"}
                 </dd>
               </div>
             </dl>
@@ -248,74 +272,67 @@ export function OnboardingStatusSidebar({
             </section>
           )}
 
-          {/* Acesso sem clube (Admin / Modo Leitura) */}
-          {policy.allowSpectatorOrAdminWithoutClub &&
-            currentMemberClubId === null && (
-              <section
-                aria-label="Acesso sem clube"
-                className="space-y-2.5 rounded-lg border border-border/60 bg-card/45 p-3.5"
-              >
-                <div className="flex items-center gap-2">
-                  <Eye
-                    className="size-4 shrink-0 text-secondary"
-                    aria-hidden="true"
-                  />
-                  <h3 className="font-heading text-xs font-black uppercase tracking-wider text-foreground">
-                    Admin ou Modo Leitura
-                  </h3>
-                </div>
-                <p className="font-sans text-xs leading-relaxed text-muted-foreground">
-                  Quer apenas administrar a liga ou acompanhar tabelas,
-                  regulamento e mercado sem ocupar vaga de clube?
-                </p>
+          {/* Acesso sem clube (Staff / Espectador — FED-MEM-09, A12-07) */}
+          {showWithoutClubCard && (
+            <section
+              aria-label="Acesso sem clube"
+              className="space-y-2.5 rounded-lg border border-border/60 bg-card/45 p-3.5"
+            >
+              <div className="flex items-center gap-2">
+                <Eye
+                  className="size-4 shrink-0 text-secondary"
+                  aria-hidden="true"
+                />
+                <h3 className="font-heading text-xs font-black uppercase tracking-wider text-foreground">
+                  {isStaff ? "Gestão / Staff Sem Clube" : "Modo Espectador (Leitura)"}
+                </h3>
+              </div>
+              <p className="font-sans text-xs leading-relaxed text-muted-foreground">
+                {isStaff
+                  ? "Membros da organização/comissão podem atuar normalmente sem ocupar vaga de clube — e assumir uma equipe quando desejarem."
+                  : "Acompanhe tabelas, regulamento e painel da federação sem ocupar vaga de clube. Você poderá assumir um clube vago depois."}
+              </p>
 
-                {enteredWithoutClub ? (
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-1.5 rounded-sm border border-secondary/35 bg-secondary/10 px-2.5 py-1.5 font-heading text-[10px] font-bold uppercase tracking-widest text-secondary">
-                      <CheckCircle2 className="size-3.5" aria-hidden="true" />
-                      <span>Modo leitura / gestão ativo</span>
-                    </div>
-                    <div className="flex flex-col gap-2">
-                      <Button
-                        asChild
-                        size="sm"
-                        className="h-8 w-full cursor-pointer bg-secondary font-heading text-[10px] font-bold uppercase tracking-widest text-secondary-foreground hover:bg-secondary/90"
-                      >
-                        <Link href={`/app/federations/${federationId}/market`}>
-                          Explorar Mercado (Leitura)
-                        </Link>
-                      </Button>
-                      {canExitWithoutClub && (
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="sm"
-                          disabled={isMutating}
-                          onClick={onExitWithoutClub}
-                          className="h-8 w-full cursor-pointer font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground hover:text-foreground disabled:opacity-60"
-                        >
-                          Voltar a Escolher Clube
-                        </Button>
-                      )}
-                    </div>
+              {enteredWithoutClub ? (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-1.5 rounded-sm border border-secondary/35 bg-secondary/10 px-2.5 py-1.5 font-heading text-[10px] font-bold uppercase tracking-widest text-secondary">
+                    <CheckCircle2 className="size-3.5" aria-hidden="true" />
+                    <span>
+                      {isStaff
+                        ? "Modo gestão / staff ativo"
+                        : "Modo espectador (leitura) ativo"}
+                    </span>
                   </div>
-                ) : (
                   <Button
                     type="button"
-                    variant="outline"
                     size="sm"
-                    disabled={isMutating}
-                    onClick={onEnterWithoutClub}
-                    className="h-9 w-full cursor-pointer gap-1.5 border-border/80 bg-background/70 font-heading text-[11px] font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:text-secondary focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                    onClick={() =>
+                      selectFederation(federationId, {
+                        navigateTo: "dashboard",
+                      })
+                    }
+                    className="h-8 w-full cursor-pointer bg-secondary font-heading text-[10px] font-bold uppercase tracking-widest text-secondary-foreground hover:bg-secondary/90"
                   >
-                    <UserCheck className="size-3.5" aria-hidden="true" />
-                    <span>
-                      {isMutating ? "Atualizando..." : "Continuar Sem Clube"}
-                    </span>
+                    Abrir Painel da Federação
                   </Button>
-                )}
-              </section>
-            )}
+                </div>
+              ) : (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isMutating}
+                  onClick={onEnterWithoutClub}
+                  className="h-9 w-full cursor-pointer gap-1.5 border-border/80 bg-background/70 font-heading text-[11px] font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:text-secondary focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-60"
+                >
+                  <UserCheck className="size-3.5" aria-hidden="true" />
+                  <span>
+                    {isMutating ? "Atualizando..." : "Continuar Sem Clube"}
+                  </span>
+                </Button>
+              )}
+            </section>
+          )}
 
           {/* Log de Auditoria Recente */}
           <section className="space-y-2.5" aria-label="Log de auditoria recente">
@@ -340,7 +357,7 @@ export function OnboardingStatusSidebar({
                         {entry.actorName}
                       </span>
                       <span className="shrink-0 font-mono tabular-nums">
-                        {formatAuditTime(entry.timestampIso)}
+                        {formatAuditTime(entry.timestampIso, timezone)}
                       </span>
                     </div>
                     <p className="mt-0.5 font-sans leading-relaxed text-muted-foreground">

@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
+  computeClubDrawFingerprint,
+  deriveClubDrawEffectiveSeed,
+  runDeterministicClubDraw,
+} from "@repo/contracts";
+import {
   assignClubByAdmin,
   createDefaultClubAssignmentPolicy,
   deriveNextClubDrawSeed,
@@ -8,8 +13,8 @@ import {
   joinWaitlistQueue,
   leaveWaitlistQueue,
   shouldMaskClubRoster,
-  simulateClubDraw,
   tryClaimClub,
+  validateClubDrawPots,
   validatePreferenceRequest,
   verifyClubDrawFingerprint,
   type ClubDrawParticipant,
@@ -130,9 +135,16 @@ describe("evaluateClubEligibility & shouldMaskClubRoster", () => {
     });
     assert.equal(alreadyHasClub.eligible, false);
     assert.equal(alreadyHasClub.reasonCode, "ALREADY_HAS_CLUB");
+
+    const reservedByInvite = evaluateClubEligibility({
+      club: { ...clubs[0]!, isReservedByInvite: true },
+      currentMemberClubId: null,
+    });
+    assert.equal(reservedByInvite.eligible, false);
+    assert.equal(reservedByInvite.reasonCode, "CLUB_RESERVED_BY_INVITE");
   });
 
-  it("masks pre-drawn rosters in blind self_pick mode until assigned or viewed by admin", () => {
+  it("FED-MEM-02 (A12-02): mascara apenas clubes vagos em self_pick pre_deploy e revela automaticamente clubes ocupados", () => {
     const blindPolicy = createDefaultClubAssignmentPolicy({
       mode: "self_pick",
       hidePreDrawnRoster: true,
@@ -144,8 +156,19 @@ describe("evaluateClubEligibility & shouldMaskClubRoster", () => {
         isPreDrawnRoster: true,
         isAssignedToCurrentUser: false,
         isAdminViewer: false,
+        isOccupied: false,
       }),
       true,
+    );
+    assert.equal(
+      shouldMaskClubRoster({
+        policy: blindPolicy,
+        isPreDrawnRoster: true,
+        isAssignedToCurrentUser: false,
+        isAdminViewer: false,
+        isOccupied: true,
+      }),
+      false,
     );
     assert.equal(
       shouldMaskClubRoster({
@@ -309,7 +332,7 @@ describe("validatePreferenceRequest & assignClubByAdmin", () => {
   });
 });
 
-describe("simulateClubDraw (deterministic seeded draw)", () => {
+describe("club_draw contracts re-exports (A13-10 — sem dry-run client-side)", () => {
   const participants: ClubDrawParticipant[] = [
     {
       memberId: "m-3",
@@ -317,6 +340,7 @@ describe("simulateClubDraw (deterministic seeded draw)", () => {
       memberUsername: "bruno",
       checkedIn: true,
       checkedInAtIso: "2026-11-28T10:00:00.000Z",
+      potDivisionId: "div-a",
     },
     {
       memberId: "m-1",
@@ -324,6 +348,7 @@ describe("simulateClubDraw (deterministic seeded draw)", () => {
       memberUsername: "ana",
       checkedIn: true,
       checkedInAtIso: "2026-11-28T10:01:00.000Z",
+      potDivisionId: null,
     },
     {
       memberId: "m-2",
@@ -331,6 +356,7 @@ describe("simulateClubDraw (deterministic seeded draw)", () => {
       memberUsername: "diego",
       checkedIn: true,
       checkedInAtIso: "2026-11-28T10:02:00.000Z",
+      potDivisionId: "div-b",
     },
     {
       memberId: "m-4",
@@ -338,60 +364,67 @@ describe("simulateClubDraw (deterministic seeded draw)", () => {
       memberUsername: "pending",
       checkedIn: false,
       checkedInAtIso: null,
+      potDivisionId: null,
     },
   ];
 
-  it("is strictly deterministic and invariant to input array ordering", () => {
+  it("FED-MEM-05 (A13-03, A13-10): valida potes parciais e detecta excesso em divisão por divisionId", () => {
     const clubs = createSampleClubs();
-    const reversedClubs = [...clubs].reverse();
-    const reversedParticipants = [...participants].reverse();
 
-    const drawA = simulateClubDraw({
+    const validResult = validateClubDrawPots({
       clubs,
       participants,
-      seed: "CLUBS-2026-01",
-      respectDivisions: true,
+      drawMode: "division_pots",
     });
-    const drawB = simulateClubDraw({
-      clubs: reversedClubs,
-      participants: reversedParticipants,
-      seed: "CLUBS-2026-01",
-      respectDivisions: true,
-    });
+    assert.equal(validResult.valid, true);
+    assert.equal(validResult.unassignedPotParticipantsCount, 1);
 
-    assert.equal(drawA.fingerprint, drawB.fingerprint);
-    assert.deepEqual(drawA.pairs, drawB.pairs);
-    assert.equal(drawA.pairs.length, 3);
-    assert.equal(drawA.isCompleteForParticipants, true);
-    // Occupied club ("bar") must never appear in draw
-    assert.equal(
-      drawA.pairs.some((pair) => pair.clubId === "bar"),
-      false,
-    );
-    // First pot (Série A) should come before second pot (Série B) when respecting divisions
-    assert.equal(drawA.pairs[0]?.divisionLevel, 1);
-    assert.equal(drawA.pairs[1]?.divisionLevel, 2);
-    assert.equal(drawA.pairs[2]?.divisionLevel, 2);
+    const overflowResult = validateClubDrawPots({
+      clubs,
+      participants: [
+        ...participants.slice(0, 2).map((p) => ({ ...p, potDivisionId: "div-a" })),
+      ],
+      drawMode: "division_pots",
+    });
+    assert.equal(overflowResult.valid, false);
+    assert.equal(overflowResult.violations[0]?.code, "POT_OVERFLOW");
+    assert.equal(overflowResult.violations[0]?.divisionId, "div-a");
   });
 
-  it("increments sequential seeds cleanly and verifies fingerprint via @repo/contracts", () => {
+  it("FED-MEM-05 (A13-02, A13-10): verifica seed SHA-256 (adminTag + serverNonce) e fingerprint pós-lock", () => {
     assert.equal(deriveNextClubDrawSeed("CLUBS-2026-01", 1), "CLUBS-2026-02");
     assert.equal(deriveNextClubDrawSeed("CLUBS-2026-99", 2), "CLUBS-2026-100");
 
     const clubs = createSampleClubs();
-    const draw = simulateClubDraw({
+    const serverNonce = "0123456789abcdef0123456789abcdef";
+    const adminTag = "TEMPORADA-01";
+    const seed = deriveClubDrawEffectiveSeed({ serverNonce, adminTag });
+
+    const draw = runDeterministicClubDraw({
       clubs,
       participants,
-      seed: "CLUBS-2026-01",
-      respectDivisions: true,
+      seed,
+      drawMode: "division_pots",
     });
-    const verified = verifyClubDrawFingerprint({
-      seed: draw.seed,
-      fingerprint: draw.fingerprint,
-      respectDivisions: draw.respectDivisions,
+    const expectedFp = computeClubDrawFingerprint({
+      seed,
+      drawMode: "division_pots",
+      respectDivisions: true,
       pairs: draw.pairs,
     });
+    assert.equal(draw.fingerprint, expectedFp);
+
+    const verified = verifyClubDrawFingerprint({
+      seed,
+      fingerprint: draw.fingerprint,
+      drawMode: "division_pots",
+      respectDivisions: true,
+      pairs: draw.pairs,
+      serverNonce,
+      adminTag,
+    });
     assert.equal(verified.valid, true);
+    assert.equal(verified.seedVerified, true);
     assert.equal(verified.reason, "OK");
   });
 });

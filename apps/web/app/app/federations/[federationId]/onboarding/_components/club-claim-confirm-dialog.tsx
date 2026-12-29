@@ -30,6 +30,7 @@ interface ClubClaimConfirmDialogProps {
   club: OnboardingClub | null;
   federationName: string;
   isRosterMasked: boolean;
+  isMidSeason?: boolean;
   isSubmitting?: boolean;
   onOpenChange: (open: boolean) => void;
   onConfirm: () => void;
@@ -39,6 +40,7 @@ export function ClubClaimConfirmDialog({
   club,
   federationName,
   isRosterMasked,
+  isMidSeason = false,
   isSubmitting = false,
   onOpenChange,
   onConfirm,
@@ -111,7 +113,14 @@ export function ClubClaimConfirmDialog({
                   <span>Caixa Disponível</span>
                 </dt>
                 <dd className="mt-1 font-heading font-bold text-primary">
-                  {formatCompactCurrencyAmount(club.budget, club.currencySymbol)}
+                  {club.isBudgetMasked ? (
+                    <span className="inline-flex items-center gap-1 text-muted-foreground">
+                      <EyeOff className="size-3 shrink-0" aria-hidden="true" />
+                      <span>Oculto</span>
+                    </span>
+                  ) : (
+                    formatCompactCurrencyAmount(club.budget, club.currencySymbol)
+                  )}
                 </dd>
               </div>
 
@@ -138,7 +147,9 @@ export function ClubClaimConfirmDialog({
                 <dd className="mt-1 font-heading font-bold text-foreground">
                   {club.standing
                     ? `${club.standing.position}º lugar (${club.standing.points} pts)`
-                    : "Pré-temporada"}
+                    : isMidSeason
+                      ? "Em andamento"
+                      : "Pré-temporada"}
                 </dd>
               </div>
             </dl>

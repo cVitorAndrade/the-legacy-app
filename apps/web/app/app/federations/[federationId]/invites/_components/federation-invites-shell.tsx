@@ -25,13 +25,12 @@ interface FederationInvitesShellProps {
 export function FederationInvitesShell({
   federationId,
 }: FederationInvitesShellProps) {
-  const { memberships, selectFederation } = useActiveFederation();
-  const isMemberOfFederation = memberships.some(
-    (item) => item.federationId === federationId,
-  );
+  const { selectFederation } = useActiveFederation();
   const [headerInfo, setHeaderInfo] = useState<InvitesFederationHeader | null>(
     null,
   );
+  // Regra: A12-13 — se a tela de convites carregou o cabeçalho autenticado, o usuário é membro autorizado (owner/admin)
+  const isMemberOfFederation = headerInfo !== null;
 
   const handleFederationLoaded = useCallback(
     (federation: InvitesFederationHeader) => {
@@ -72,7 +71,7 @@ export function FederationInvitesShell({
             </button>
           ) : (
             <span className="font-heading font-bold uppercase tracking-wider text-muted-foreground">
-              {headerInfo?.federationName ?? "Federação"}
+              Federação
             </span>
           )}
           <span aria-hidden="true">/</span>

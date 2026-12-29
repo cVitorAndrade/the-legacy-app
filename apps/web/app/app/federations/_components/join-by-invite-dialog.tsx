@@ -16,6 +16,7 @@ import {
 import { Input } from "@repo/ui/components/ui/input";
 import { Label } from "@repo/ui/components/ui/label";
 import {
+  MIN_INVITE_CODE_LENGTH,
   buildInviteSharePath,
   normalizeInviteCode,
 } from "../_shared/federation-invites";
@@ -35,9 +36,9 @@ export function JoinByInviteDialog({
 
   const handleNavigateWithCode = (inputValue: string) => {
     const normalized = normalizeInviteCode(inputValue);
-    if (normalized.length < 4) {
+    if (normalized.length < MIN_INVITE_CODE_LENGTH) {
       setErrorMessage(
-        "Informe um código de convite válido (ex.: LGCY-MLB1-G202) ou cole o link completo recebido.",
+        "Informe um código de convite válido (mín. 6 caracteres, ex.: LGCY-MLB1-G202) ou cole o link completo recebido.",
       );
       return;
     }

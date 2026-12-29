@@ -14,7 +14,10 @@ import {
   UserCheck,
   type LucideIcon,
 } from "lucide-react";
-import type { UserFederationMembership } from "../app/app/federations/_shared/user-memberships";
+import {
+  canManageFederationInvites,
+  type UserFederationMembership,
+} from "../app/app/federations/_shared/user-memberships";
 
 export interface SidebarNavItem {
   title: string;
@@ -133,7 +136,8 @@ export function getMenuList(
     },
   ];
 
-  if (activeMembership.role !== "member") {
+  // Regra: FED-INV-03, T05-04 — Central de Convites exclusiva de owner e admin
+  if (canManageFederationInvites(activeMembership.role)) {
     navClub.push({
       title: "Convites",
       url: `${fedBasePath}/invites`,

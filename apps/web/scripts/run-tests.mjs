@@ -1,7 +1,8 @@
-import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
+import { run } from "node:test";
+import { spec } from "node:test/reporters";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
 const IGNORED_DIRS = new Set([
@@ -34,14 +35,31 @@ function collectTestFiles(dir, acc = []) {
 
 function resolveTargetFiles(rootDir, cliArgs) {
   const pathArgs = [];
-  const nodeTestFlags = [];
+  let concurrency = 4;
+  const testNamePatterns = [];
 
-  for (const arg of cliArgs) {
+  for (let i = 0; i < cliArgs.length; i += 1) {
+    const arg = cliArgs[i];
     if (arg === "--") {
       continue;
     }
+    if (arg.startsWith("--test-concurrency=")) {
+      const parsed = Number.parseInt(arg.slice("--test-concurrency=".length), 10);
+      if (Number.isFinite(parsed) && parsed > 0) {
+        concurrency = parsed;
+      }
+      continue;
+    }
+    if (arg.startsWith("--test-name-pattern=")) {
+      testNamePatterns.push(new RegExp(arg.slice("--test-name-pattern=".length)));
+      continue;
+    }
+    if (arg === "--test-name-pattern" && cliArgs[i + 1]) {
+      testNamePatterns.push(new RegExp(cliArgs[i + 1]));
+      i += 1;
+      continue;
+    }
     if (arg.startsWith("-")) {
-      nodeTestFlags.push(arg);
       continue;
     }
     pathArgs.push(arg);
@@ -50,7 +68,8 @@ function resolveTargetFiles(rootDir, cliArgs) {
   if (pathArgs.length === 0) {
     return {
       files: collectTestFiles(rootDir).sort(),
-      flags: nodeTestFlags,
+      concurrency,
+      testNamePatterns,
     };
   }
 
@@ -72,7 +91,8 @@ function resolveTargetFiles(rootDir, cliArgs) {
 
   return {
     files: [...new Set(files)].sort(),
-    flags: nodeTestFlags,
+    concurrency,
+    testNamePatterns,
   };
 }
 
@@ -80,42 +100,40 @@ const scriptDir = path.dirname(fileURLToPath(import.meta.url));
 const appRoot = path.resolve(scriptDir, "..");
 const loaderUrl = pathToFileURL(path.join(scriptDir, "test-loader.mjs")).href;
 
-const { files, flags } = resolveTargetFiles(appRoot, process.argv.slice(2));
+const { files, concurrency, testNamePatterns } = resolveTargetFiles(
+  appRoot,
+  process.argv.slice(2),
+);
 
 if (files.length === 0) {
   process.stderr.write("Nenhum arquivo *.test.ts(x) encontrado em apps/web.\n");
   process.exit(1);
 }
 
-const hasConcurrencyFlag = flags.some((flag) =>
-  flag.startsWith("--test-concurrency"),
-);
-const defaultFlags = hasConcurrencyFlag ? [] : ["--test-concurrency=4"];
+process.chdir(appRoot);
+Object.assign(process.env, { NODE_ENV: "test" });
 
-const result = spawnSync(
-  process.execPath,
-  [
-    "--experimental-test-module-mocks",
-    "--import",
-    loaderUrl,
-    "--test",
-    ...defaultFlags,
-    ...flags,
-    ...files,
-  ],
-  {
-    cwd: appRoot,
-    stdio: "inherit",
-    env: {
-      ...process.env,
-      NODE_ENV: "test",
-    },
-  },
-);
+// Usa a API programática `run({ files })` para que caminhos literais de rotas dinâmicas
+// do Next.js (ex.: `[federationId]`, `[code]`) não sejam interpretados como globs pelo CLI `node --test`.
+const stream = run({
+  files,
+  concurrency,
+  ...(testNamePatterns.length > 0 ? { testNamePatterns } : {}),
+  execArgv: ["--experimental-test-module-mocks", "--import", loaderUrl],
+});
 
-if (result.error) {
-  process.stderr.write(`${result.error.message}\n`);
-  process.exit(1);
-}
+let hasFailure = false;
+stream.on("test:fail", () => {
+  hasFailure = true;
+});
+stream.on("error", (error) => {
+  hasFailure = true;
+  process.stderr.write(`${error.message}\n`);
+});
 
-process.exit(result.status ?? 1);
+const reporter = stream.compose(spec);
+reporter.pipe(process.stdout);
+
+reporter.on("end", () => {
+  process.exitCode = hasFailure ? 1 : 0;
+});
