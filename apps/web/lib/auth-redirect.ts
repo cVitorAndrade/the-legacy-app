@@ -25,7 +25,10 @@ export function isGuestOnlyRoute(pathname: string | null | undefined): boolean {
 
 export function isProtectedRoute(pathname: string | null | undefined): boolean {
   if (!pathname) return false;
-  return matchesRouteSegment(pathname, "/app");
+  return (
+    matchesRouteSegment(pathname, "/app") ||
+    matchesRouteSegment(pathname, "/f")
+  );
 }
 
 export function shouldHydrateAuthOnRoute(

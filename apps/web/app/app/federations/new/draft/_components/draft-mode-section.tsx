@@ -19,7 +19,6 @@ import {
 import { ToggleSettingRow } from "../../_shared/toggle-setting-row";
 import {
   MAX_POST_DEPLOY_REROLLS,
-  MIN_POST_DEPLOY_REROLLS,
   type DraftConfig,
   type DraftExecutionTiming,
   type DraftMode,
@@ -228,7 +227,7 @@ export function DraftModeSection({
                   onChange={(value) =>
                     onUpdateConfig({ maxPostDeployRerolls: value })
                   }
-                  min={MIN_POST_DEPLOY_REROLLS}
+                  min={1}
                   max={MAX_POST_DEPLOY_REROLLS}
                   step={1}
                   suffix="x"

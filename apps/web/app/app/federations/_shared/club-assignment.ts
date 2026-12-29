@@ -1,13 +1,42 @@
+import {
+  normalizeClubAssignmentPolicy as normalizeClubAssignmentPolicyContract,
+  type ClubDrawMode,
+} from "@repo/contracts";
+
+export type { ClubDrawMode };
+
 export type ClubAssignmentMode = "self_pick" | "admin_assign" | "club_draw";
 
 export interface ClubAssignmentPolicy {
   mode: ClubAssignmentMode;
+  drawMode?: ClubDrawMode;
   allowPreferenceList: boolean;
   hidePreDrawnRoster: boolean;
   respectDivisionsOnDraw: boolean;
   allowWaitlistWhenFull: boolean;
   allowSpectatorOrAdminWithoutClub: boolean;
 }
+
+export const CLUB_DRAW_MODE_LABELS: Record<ClubDrawMode, string> = {
+  random_all: "Aleatório Geral",
+  top_down_divisions: "Aleatório Geral (Divisões de Cima p/ Baixo)",
+  division_pots: "Potes por Divisão no Lobby",
+};
+
+export const CLUB_DRAW_MODE_SHORT_LABELS: Record<ClubDrawMode, string> = {
+  random_all: "Aleatório Geral",
+  top_down_divisions: "Série A → Base",
+  division_pots: "Potes por Divisão",
+};
+
+export const CLUB_DRAW_MODE_DESCRIPTIONS: Record<ClubDrawMode, string> = {
+  random_all:
+    "Sorteia todos os técnicos confirmados entre os clubes disponíveis da divisão única usando seed auditável.",
+  top_down_divisions:
+    "Sorteia todos os técnicos em um pote único preenchendo primeiro a Série A e depois as divisões inferiores.",
+  division_pots:
+    "O organizador distribui os técnicos em potes separados por divisão no Lobby antes de executar o sorteio auditável.",
+};
 
 export const MAX_CLUB_PREFERENCES = 3;
 // TODO(fonte-unica): migrar para @repo/domain-rules quando o pacote compartilhado existir
@@ -52,11 +81,26 @@ export function createDefaultClubAssignmentPolicy(
     mode: "self_pick",
     allowPreferenceList: true,
     hidePreDrawnRoster: true,
-    respectDivisionsOnDraw: true,
+    respectDivisionsOnDraw: false,
     allowWaitlistWhenFull: true,
     allowSpectatorOrAdminWithoutClub: true,
     ...overrides,
   };
+}
+
+/**
+ * Normaliza `ClubAssignmentPolicy` conforme nº de divisões e modo do draft (`A11-10`, `FED-MEM-02`, Premissa #5).
+ * Delega para a fonte única em `@repo/contracts` (`normalizeClubAssignmentPolicy`).
+ */
+export function normalizeClubAssignmentPolicyForContext(params: {
+  policy: ClubAssignmentPolicy;
+  leaguesCount: number;
+  hasPreDeployAutoRoster: boolean;
+}): ClubAssignmentPolicy {
+  return normalizeClubAssignmentPolicyContract(params.policy, {
+    leaguesCount: params.leaguesCount,
+    hasPreDeployAutoRoster: params.hasPreDeployAutoRoster,
+  });
 }
 
 export interface OnboardingDivision {

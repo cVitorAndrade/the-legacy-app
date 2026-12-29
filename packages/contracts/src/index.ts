@@ -15,3 +15,4 @@ export * from "./pes6/aging-policy";
 export * from "./domain/money";
 export * from "./domain/overall";
 export * from "./domain/competitions";
+export * from "./domain/club-assignment";

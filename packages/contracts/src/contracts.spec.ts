@@ -38,6 +38,7 @@ import {
   PES6_SPECIAL_SKILL_TRAINING_CATALOG,
   POSITION_TRAINING_STATION_MAP,
   SURPLUS_POLICIES,
+  normalizeClubAssignmentPolicy,
   TIEBREAKER_IDS,
   WEEKDAYS,
   addDivisionToPyramid,
@@ -1003,5 +1004,55 @@ describe("@repo/contracts — Competições e Pirâmide de Divisões", () => {
       ]),
       { valid: false, reason: "INVALID_BOUNDS" },
     );
+  });
+
+  it("FED-MEM-02 / FED-MEM-05 / A11-10: normalizeClubAssignmentPolicy coerça random_all em multi-divisão e isola hidePreDrawnRoster em self_pick + pre_deploy", () => {
+    const multiWithRandomAll = normalizeClubAssignmentPolicy(
+      {
+        mode: "club_draw",
+        drawMode: "random_all",
+        allowPreferenceList: true,
+        hidePreDrawnRoster: true,
+        respectDivisionsOnDraw: false,
+        allowWaitlistWhenFull: true,
+        allowSpectatorOrAdminWithoutClub: false,
+      },
+      { leaguesCount: 2, hasPreDeployAutoRoster: true },
+    );
+    assert.equal(multiWithRandomAll.drawMode, "top_down_divisions");
+    assert.equal(multiWithRandomAll.respectDivisionsOnDraw, false);
+    assert.equal(multiWithRandomAll.hidePreDrawnRoster, false);
+    assert.equal(multiWithRandomAll.allowPreferenceList, false);
+
+    const singleDiv = normalizeClubAssignmentPolicy(
+      {
+        mode: "club_draw",
+        drawMode: "division_pots",
+        allowPreferenceList: false,
+        hidePreDrawnRoster: true,
+        respectDivisionsOnDraw: true,
+        allowWaitlistWhenFull: true,
+        allowSpectatorOrAdminWithoutClub: true,
+      },
+      { leaguesCount: 1, hasPreDeployAutoRoster: true },
+    );
+    assert.equal(singleDiv.drawMode, "random_all");
+    assert.equal(singleDiv.respectDivisionsOnDraw, false);
+
+    const selfPickPre = normalizeClubAssignmentPolicy(
+      {
+        mode: "self_pick",
+        drawMode: "division_pots",
+        allowPreferenceList: true,
+        hidePreDrawnRoster: true,
+        respectDivisionsOnDraw: true,
+        allowWaitlistWhenFull: false,
+        allowSpectatorOrAdminWithoutClub: false,
+      },
+      { leaguesCount: 2, hasPreDeployAutoRoster: true },
+    );
+    assert.equal(selfPickPre.drawMode, undefined);
+    assert.equal(selfPickPre.hidePreDrawnRoster, true);
+    assert.equal(selfPickPre.allowPreferenceList, false);
   });
 });

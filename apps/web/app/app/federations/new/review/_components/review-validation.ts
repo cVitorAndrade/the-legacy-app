@@ -19,11 +19,13 @@ import {
 } from "../../market/_components/operations-validation";
 import { computeDraftSnapshotFingerprint } from "../../draft/_components/draft-engine";
 import {
+  resolveEffectiveOpeningBidMode,
   validateDraftConfig,
   type DraftValidationSummary,
 } from "../../draft/_components/draft-validation";
 import type { DraftSimulationResult } from "../../draft/_components/draft-types";
 import {
+  MAX_CONNECTION_TYPE_LENGTH,
   MAX_FEDERATION_DESCRIPTION_LENGTH,
   MAX_FEDERATION_NAME_LENGTH,
   MAX_FEDERATION_SLUG_LENGTH,
@@ -33,6 +35,7 @@ import {
   MIN_FEDERATION_SLUG_LENGTH,
   MIN_SEASON_NAME_LENGTH,
   SLUG_PATTERN,
+  buildDraftFinancesContext,
   buildDraftSetupContext,
   buildFinancesContexts,
   buildOperationsContexts,
@@ -104,7 +107,7 @@ export function validateReviewAudit(params: {
 }): ReviewAuditSummary {
   const { snapshot, identity, allPlayers, catalogClubs, simulation } = params;
 
-  // 1. Re-executa os 5 validadores puros dos passos anteriores
+  // 1. Re-executa os 5 validadores puros dos passos anteriores com acoplamentos cruzados reais (T04-01, DRF-FIN-01)
   const step1Validation = validateDraftSetup(snapshot.step1, allPlayers);
   const step2Validation = validateCompetitions(
     snapshot.step2.leagues,
@@ -121,9 +124,10 @@ export function validateReviewAudit(params: {
     catalogClubs,
   );
   const selectedPlayerSet = new Set(snapshot.step1.selectedPlayerIds);
-  const poolOveralls = allPlayers
-    .filter((player) => selectedPlayerSet.has(player.id))
-    .map((player) => player.overall);
+  const selectedPoolPlayers = allPlayers.filter((player) =>
+    selectedPlayerSet.has(player.id),
+  );
+  const poolOveralls = selectedPoolPlayers.map((player) => player.overall);
 
   const step3Validation = validateFinancesConfig({
     config: snapshot.step3,
@@ -133,6 +137,20 @@ export function validateReviewAudit(params: {
     loansEnabled: snapshot.step4.loansEnabled,
     poolOveralls,
     squadSize: step1Validation.totalPlayersPerClub,
+    operationsContext: {
+      resultDetailLevel: snapshot.step4.resultDetailLevel,
+      playerRatingsMode: snapshot.step4.playerRatingsMode,
+    },
+    openingAuctionContext: {
+      draftMode: snapshot.step5.draftMode,
+      openingBidMode: resolveEffectiveOpeningBidMode(snapshot.step5),
+      fixedOpeningBid: snapshot.step5.fixedOpeningBid,
+      openingBidOvrPercent: snapshot.step5.openingBidOvrPercent,
+      positionCounts: snapshot.step1.positionCounts,
+      overallRules: snapshot.step1.overallRules,
+      preAllocatedPlayers: snapshot.step1.preAllocatedPlayers,
+      poolPlayers: selectedPoolPlayers,
+    },
   });
 
   const { competitions, finances } = buildOperationsContexts(
@@ -167,6 +185,7 @@ export function validateReviewAudit(params: {
     setup: draftSetupContext,
     simulation,
     isDrawLocked: effectiveIsDrawLocked,
+    finances: buildDraftFinancesContext(snapshot.step3),
   });
 
   // 2. Validações do Passo 06 (Identidade, Publicação e Confirmações)
@@ -272,7 +291,25 @@ export function validateReviewAudit(params: {
     });
   }
 
-  if (identity.description.trim().length > MAX_FEDERATION_DESCRIPTION_LENGTH) {
+  if (identity.connectionType.trim().length > MAX_CONNECTION_TYPE_LENGTH) {
+    step6Errors += 1;
+    items.push({
+      id: "review-connection-type-too-long",
+      severity: "error",
+      stepId: 6,
+      title: "Plataforma / Servidor Muito Longo",
+      description: `Informe até ${MAX_CONNECTION_TYPE_LENGTH} caracteres para a plataforma ou servidor da comunidade.`,
+      actions: [
+        {
+          key: "edit-connection-type",
+          label: "Ajustar Servidor",
+          targetSection: "step6-identity",
+        },
+      ],
+    });
+  }
+
+  if (identity.description.length > MAX_FEDERATION_DESCRIPTION_LENGTH) {
     step6Errors += 1;
     items.push({
       id: "review-description-too-long",
@@ -404,7 +441,7 @@ export function validateReviewAudit(params: {
       stepId: 3,
       title: `Passo 03 com ${step3Validation.errorCount} ${step3Validation.errorCount === 1 ? "bloqueante" : "bloqueantes"}`,
       description:
-        "Revise faixas de salário, premiações ou limites financeiros que impedem a publicação.",
+        "Revise faixas de salário, premiações, viabilidade do Leilão de Abertura ou limites financeiros que impedem a publicação.",
       actions: [
         {
           key: "fix-step3",
@@ -438,7 +475,7 @@ export function validateReviewAudit(params: {
       stepId: 4,
       title: `Passo 04 com ${step4Validation.errorCount} ${step4Validation.errorCount === 1 ? "bloqueante" : "bloqueantes"}`,
       description:
-        "Há conflitos nas regras de operação, disciplina ou janelas de transferências.",
+        "Há conflitos nas regras de operação, disciplina, prêmios individuais ou janelas de transferências.",
       actions: [
         {
           key: "fix-step4",
@@ -472,7 +509,7 @@ export function validateReviewAudit(params: {
       stepId: 5,
       title: `Passo 05 com ${step5Validation.errorCount} ${step5Validation.errorCount === 1 ? "bloqueante" : "bloqueantes"}`,
       description:
-        "O sorteio do draft possui inconsistências bloqueantes ou falhas de regras na simulação.",
+        "O sorteio do draft possui inconsistências bloqueantes, inviabilidade financeira ou falhas de regras.",
       actions: [
         {
           key: "fix-step5",
@@ -488,7 +525,7 @@ export function validateReviewAudit(params: {
       stepId: 5,
       title: `Passo 05 com ${step5Validation.warningCount} ${step5Validation.warningCount === 1 ? "aviso" : "avisos"}`,
       description:
-        "Existem recomendações no sorteio (como travar a seed oficial ou revisar a margem de excedentes).",
+        "Existem recomendações no sorteio (como meta de equilíbrio de OVR ou destino de excedentes).",
       actions: [
         {
           key: "review-step5-warn",
@@ -527,6 +564,62 @@ export function validateReviewAudit(params: {
     });
   }
 
+  const isPreDeployAutoDraft =
+    snapshot.step5.draftMode === "balanced_auto" &&
+    snapshot.step5.executionTiming === "pre_deploy";
+
+  // Regra: FED-CAD-01, A11-01 — `active_season` bloqueado se draft pós-deploy/interativo ou `club_draw`
+  if (identity.launchMode === "active_season" && !isPreDeployAutoDraft) {
+    step6Errors += 1;
+    items.push({
+      id: "cross-active-season-post-deploy-draft",
+      severity: "error",
+      stepId: 6,
+      title: "Temporada Ativa Incompatível com Draft Pós-Deploy",
+      description:
+        "O lançamento em 'Temporada Ativa' exige elencos já definidos (Sorteio Automático pré-deploy). Altere o lançamento para 'Inscrições Abertas' ou ajuste o Passo 05.",
+      actions: [
+        {
+          key: "adjust-launch-for-draft",
+          label: "Mudar p/ Inscrições Abertas",
+          targetSection: "step6-publication",
+        },
+        {
+          key: "adjust-draft-step5",
+          label: "Revisar Passo 05",
+          href: WIZARD_ROUTES.draft,
+        },
+      ],
+    });
+  }
+
+  if (
+    identity.launchMode === "active_season" &&
+    identity.clubAssignment.mode === "club_draw"
+  ) {
+    step6Errors += 1;
+    items.push({
+      id: "cross-active-season-club-draw",
+      severity: "error",
+      stepId: 6,
+      title: "Temporada Ativa Bloqueada com Sorteio de Clubes",
+      description:
+        "O modo 'Sorteio de Clubes' exige que os técnicos entrem no Lobby antes de sortear os times. Altere o lançamento para 'Inscrições Abertas' ou escolha outro modo de vínculo.",
+      actions: [
+        {
+          key: "adjust-launch-for-club-draw",
+          label: "Ajustar Estado Inicial",
+          targetSection: "step6-publication",
+        },
+        {
+          key: "adjust-club-assignment-mode",
+          label: "Alterar Vínculo",
+          targetSection: "step6-club-assignment",
+        },
+      ],
+    });
+  }
+
   if (snapshot.step5IsDrawLocked && !step5FingerprintMatches) {
     step6Warnings += 1;
     items.push({
@@ -535,7 +628,7 @@ export function validateReviewAudit(params: {
       stepId: 6,
       title: "Trava do Sorteio Desatualizada",
       description:
-        "A base do Passo 01 ou as divisões foram alteradas após travar o sorteio. Revalide e trave novamente a seed no Passo 05 para garantir o snapshot oficial.",
+        "A base do Passo 01 ou as divisões foram alteradas após travar o sorteio. Revalide os elencos no Passo 05 antes de publicar.",
       actions: [
         {
           key: "relock-step5",
@@ -547,38 +640,8 @@ export function validateReviewAudit(params: {
   }
 
   if (
-    identity.launchMode === "active_season" &&
-    snapshot.step5.draftMode === "balanced_auto" &&
-    snapshot.step5.executionTiming === "pre_deploy" &&
-    !effectiveIsDrawLocked
-  ) {
-    step6Warnings += 1;
-    items.push({
-      id: "cross-active-launch-unlocked-draw",
-      severity: "warning",
-      stepId: 6,
-      title: "Temporada Ativa com Sorteio Ainda Aberto",
-      description:
-        "Você escolheu iniciar em Temporada Ativa com sorteio pré-deploy, mas a seed ainda não está travada no Passo 05.",
-      actions: [
-        {
-          key: "lock-step5",
-          label: "Travar Seed no Passo 05",
-          href: WIZARD_ROUTES.draft,
-        },
-        {
-          key: "change-launch",
-          label: "Alterar Modo de Lançamento",
-          targetSection: "step6-publication",
-        },
-      ],
-    });
-  }
-
-  if (
     identity.clubAssignment.mode === "self_pick" &&
-    snapshot.step5.draftMode === "balanced_auto" &&
-    snapshot.step5.executionTiming === "pre_deploy" &&
+    isPreDeployAutoDraft &&
     !identity.clubAssignment.hidePreDrawnRoster
   ) {
     step6Warnings += 1;
@@ -599,37 +662,7 @@ export function validateReviewAudit(params: {
     });
   }
 
-  if (
-    identity.launchMode === "active_season" &&
-    identity.clubAssignment.mode === "club_draw"
-  ) {
-    step6Warnings += 1;
-    items.push({
-      id: "cross-active-season-club-draw",
-      severity: "warning",
-      stepId: 6,
-      title: "Temporada Ativa com Sorteio de Clubes Pendente",
-      description:
-        "O modo 'Sorteio de Clubes' exige que os técnicos entrem no Lobby antes de sortear os times. Prefira lançar em 'Inscrições Abertas' ou 'Pré-Temporada'.",
-      actions: [
-        {
-          key: "adjust-launch-for-club-draw",
-          label: "Ajustar Estado Inicial",
-          targetSection: "step6-publication",
-        },
-        {
-          key: "adjust-club-assignment-mode",
-          label: "Alterar Vínculo",
-          targetSection: "step6-club-assignment",
-        },
-      ],
-    });
-  }
-
-  if (
-    snapshot.step5.draftMode !== "balanced_auto" ||
-    snapshot.step5.executionTiming === "post_deploy"
-  ) {
+  if (!isPreDeployAutoDraft) {
     items.push({
       id: "cross-live-draft-club-binding",
       severity: "info",

@@ -65,10 +65,12 @@ jobs:
     env:
       API_IMAGE: thelegacy-api:arm64-ci
       WEB_IMAGE: thelegacy-web:arm64-ci
+      CADDY_HTTP_PORT: "18080"
+      CADDY_HTTPS_PORT: "18443"
       DOMAIN: ":80"
-      NEXT_PUBLIC_API_URL: http://localhost/api
-      WEB_URL: http://localhost
-      CORS_ORIGINS: http://localhost
+      NEXT_PUBLIC_API_URL: http://localhost:18080/api
+      WEB_URL: http://localhost:18080
+      CORS_ORIGINS: http://localhost:18080
       NODE_ENV: production
       API_PORT: "3001"
       TRUST_PROXY: "1"
@@ -117,7 +119,7 @@ jobs:
           load: true
           tags: thelegacy-web:arm64-ci
           build-args: |
-            NEXT_PUBLIC_API_URL=http://localhost/api
+            NEXT_PUBLIC_API_URL=http://localhost:18080/api
           cache-from: type=gha,scope=web-arm64
           cache-to: type=gha,mode=max,scope=web-arm64
 
@@ -129,10 +131,12 @@ jobs:
         run: |
           set -euo pipefail
 
+          BASE_URL="http://127.0.0.1:${CADDY_HTTP_PORT}"
+
           echo "=== 1. Healthcheck via Caddy (/api/health) ==="
           HEALTH_BODY=""
           for i in $(seq 1 30); do
-            if HEALTH_BODY="$(curl -fsS http://127.0.0.1/api/health 2>/dev/null)"; then
+            if HEALTH_BODY="$(curl -fsS "${BASE_URL}/api/health" 2>/dev/null)"; then
               break
             fi
             sleep 2
@@ -147,7 +151,7 @@ jobs:
           ' "$HEALTH_BODY"
 
           echo "=== 2. Frontend standalone via Caddy (/login) ==="
-          LOGIN_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' http://127.0.0.1/login)"
+          LOGIN_STATUS="$(curl -sS -o /dev/null -w '%{http_code}' "${BASE_URL}/login")"
           echo "GET /login -> HTTP ${LOGIN_STATUS}"
           test "$LOGIN_STATUS" = "200"
 
@@ -169,7 +173,7 @@ jobs:
           curl -fsS -D "$REG_HEADERS" \
             -H "Content-Type: application/json" \
             -d '{"name":"CI Smoke","username":"cismoke01","email":"cismoke01@thelegacy.gg","password":"StrongPassword#2026"}' \
-            http://127.0.0.1/api/auth/register >/dev/null
+            "${BASE_URL}/api/auth/register" >/dev/null
 
           REG_SET_COOKIE="$(extract_refresh_header "$REG_HEADERS")"
           echo "$REG_SET_COOKIE" | grep -iq 'httponly'
@@ -180,7 +184,7 @@ jobs:
 
           curl -fsS -D "$REF_HEADERS" \
             -H "Cookie: ${INITIAL_COOKIE}" \
-            -X POST http://127.0.0.1/api/auth/refresh >/dev/null
+            -X POST "${BASE_URL}/api/auth/refresh" >/dev/null
 
           REF_SET_COOKIE="$(extract_refresh_header "$REF_HEADERS")"
           echo "$REF_SET_COOKIE" | grep -iq 'httponly'
@@ -192,7 +196,7 @@ jobs:
 
           curl -fsS -D "$LOG_HEADERS" \
             -H "Cookie: ${ROTATED_COOKIE}" \
-            -X POST http://127.0.0.1/api/auth/logout >/dev/null
+            -X POST "${BASE_URL}/api/auth/logout" >/dev/null
 
           LOG_SET_COOKIE="$(extract_refresh_header "$LOG_HEADERS")"
           CLEARED_COOKIE="$(extract_cookie_pair "$LOG_SET_COOKIE")"

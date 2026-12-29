@@ -115,11 +115,15 @@ describe("auth-redirect (A01-03, A12-11)", () => {
 
     assert.equal(isProtectedRoute("/app"), true);
     assert.equal(isProtectedRoute("/app/federations"), true);
+    assert.equal(isProtectedRoute("/f/master-liga-brasil"), true);
+    assert.equal(isProtectedRoute("/f"), true);
+    assert.equal(isProtectedRoute("/federations"), false);
     assert.equal(isProtectedRoute("/apple"), false);
     assert.equal(isProtectedRoute("/"), false);
 
     assert.equal(shouldHydrateAuthOnRoute("/app"), true);
     assert.equal(shouldHydrateAuthOnRoute("/app/my-federations"), true);
+    assert.equal(shouldHydrateAuthOnRoute("/f/master-liga-brasil"), true);
     assert.equal(shouldHydrateAuthOnRoute("/login"), false);
     assert.equal(shouldHydrateAuthOnRoute("/signup"), false);
     assert.equal(shouldHydrateAuthOnRoute("/"), false);

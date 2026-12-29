@@ -16,6 +16,7 @@ import { RevokeFederationInviteUseCase } from './application/use-cases/invites/r
 import { RotateFederationInviteUseCase } from './application/use-cases/invites/rotate-federation-invite.use-case';
 import { ListPublicFederationsUseCase } from './application/use-cases/list-public-federations/list-public-federations.use-case';
 import { ListUserFederationsUseCase } from './application/use-cases/list-user-federations/list-user-federations.use-case';
+import { ResolveFederationBySlugUseCase } from './application/use-cases/resolve-federation-by-slug/resolve-federation-by-slug.use-case';
 import {
   ClaimClubUseCase,
   ManageWaitlistAndSpectatorUseCase,
@@ -109,6 +110,9 @@ describe('FederationModule', () => {
     );
     expect(moduleRef.get(GetFederationDashboardUseCase)).toBeInstanceOf(
       GetFederationDashboardUseCase,
+    );
+    expect(moduleRef.get(ResolveFederationBySlugUseCase)).toBeInstanceOf(
+      ResolveFederationBySlugUseCase,
     );
     expect(moduleRef.get(FederationController)).toBeInstanceOf(
       FederationController,

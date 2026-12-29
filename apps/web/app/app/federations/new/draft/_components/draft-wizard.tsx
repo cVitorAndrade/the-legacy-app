@@ -24,6 +24,7 @@ export function DraftWizard({ initialCatalog }: DraftWizardProps) {
     snapshotFallbackNotice,
     retryCatalog,
     setup,
+    finances,
     config,
     simulation,
     validation,
@@ -35,6 +36,7 @@ export function DraftWizard({ initialCatalog }: DraftWizardProps) {
     updateConfig,
     setManualClubOrder,
     resetManualClubOrder,
+    setPendingSeedDraft,
     runDrawWithSeed,
     rerollDraw,
     toggleDrawLock,
@@ -71,7 +73,11 @@ export function DraftWizard({ initialCatalog }: DraftWizardProps) {
           onResetManualClubOrder={resetManualClubOrder}
         />
 
-        <DraftTurnRulesSection config={config} onUpdateConfig={updateConfig} />
+        <DraftTurnRulesSection
+          config={config}
+          finances={finances}
+          onUpdateConfig={updateConfig}
+        />
 
         <DraftSimulatorSection
           config={config}
@@ -84,15 +90,19 @@ export function DraftWizard({ initialCatalog }: DraftWizardProps) {
           onRerollDraw={rerollDraw}
           onToggleLock={toggleDrawLock}
           onDismissAutoUnlockNote={dismissAutoUnlockNote}
+          onPendingSeedChange={setPendingSeedDraft}
         />
       </div>
 
       <div className="min-w-0">
         <DraftSummarySidebar
           config={config}
+          currencySymbol={finances.currencySymbol}
           simulation={simulation}
           validation={validation}
           isDrawLocked={isDrawLocked}
+          isLoadingSnapshot={isLoadingSnapshot}
+          snapshotLoadError={snapshotLoadError}
           draftSaved={draftSaved}
           submitError={submitError}
           onJumpToSection={scrollToDraftStepSection}

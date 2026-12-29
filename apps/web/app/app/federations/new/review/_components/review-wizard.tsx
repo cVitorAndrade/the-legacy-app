@@ -34,6 +34,7 @@ export function ReviewWizard({ initialCatalog }: ReviewWizardProps) {
     deployedReceipt,
     copiedField,
     submitError,
+    submitErrorCode,
     updateIdentity,
     setFederationName,
     setSlug,
@@ -46,9 +47,9 @@ export function ReviewWizard({ initialCatalog }: ReviewWizardProps) {
     executeDeploy,
     copyManifestJson,
     copyInviteCode,
+    copyInviteLink,
     downloadManifestJson,
     startFreshFederation,
-    reopenReviewFromReceipt,
   } = useReviewWizard(initialCatalog);
 
   if (deployedReceipt) {
@@ -56,14 +57,25 @@ export function ReviewWizard({ initialCatalog }: ReviewWizardProps) {
       <ReviewDeploySuccess
         receipt={deployedReceipt}
         isInviteCopied={copiedField === "invite"}
+        isInviteLinkCopied={copiedField === "invite_link"}
         submitError={submitError}
         onCopyInviteCode={copyInviteCode}
+        onCopyInviteLink={copyInviteLink}
         onDownloadManifest={downloadManifestJson}
         onCreateAnother={startFreshFederation}
-        onReopenReview={reopenReviewFromReceipt}
       />
     );
   }
+
+  const isPreDeployAutoDraft =
+    snapshot.step5.draftMode === "balanced_auto" &&
+    snapshot.step5.executionTiming === "pre_deploy";
+
+  const activeSeasonBlockedReason = !isPreDeployAutoDraft
+    ? "Exige Sorteio Automático pré-deploy no Passo 05 (elencos já definidos)"
+    : identity.clubAssignment.mode === "club_draw"
+      ? "Indisponível com Sorteio de Clubes (exige Lobby de Pré-Temporada)"
+      : null;
 
   return (
     <>
@@ -84,6 +96,10 @@ export function ReviewWizard({ initialCatalog }: ReviewWizardProps) {
           <ReviewIdentitySection
             identity={identity}
             optFileName={snapshot.step1.optFileName}
+            activeSeasonBlockedReason={activeSeasonBlockedReason}
+            hasSlugConflictError={
+              submitErrorCode === "FEDERATION_SLUG_ALREADY_EXISTS"
+            }
             onNameChange={setFederationName}
             onSlugChange={setSlug}
             onSyncSlug={syncSlugFromName}
@@ -130,6 +146,7 @@ export function ReviewWizard({ initialCatalog }: ReviewWizardProps) {
             isLoadingSnapshot={isLoadingSnapshot}
             snapshotLoadError={snapshotLoadError}
             submitError={submitError}
+            submitErrorCode={submitErrorCode}
             onJumpToSection={scrollToReviewSection}
             onDeployClick={openConfirmDeploy}
           />
@@ -144,6 +161,16 @@ export function ReviewWizard({ initialCatalog }: ReviewWizardProps) {
         warningCount={audit.allWarningCount}
         onOpenChange={setConfirmDialogOpen}
         onConfirm={executeDeploy}
+        onCloseAutoFocus={(event) => {
+          // Regra: A11-11 — ao fechar após conflito 409 de slug, substitui o foco padrão do Radix para o campo slug
+          if (submitErrorCode === "FEDERATION_SLUG_ALREADY_EXISTS") {
+            event.preventDefault();
+            scrollToReviewSection(
+              "step6-identity",
+              '[data-field="federation-slug"]',
+            );
+          }
+        }}
       />
     </>
   );

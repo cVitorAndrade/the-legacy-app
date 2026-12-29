@@ -2,11 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useReducer, useRef } from "react";
 import { useRouter } from "next/navigation";
-import axios from "axios";
-import z from "zod";
+import { hasCupSemifinals } from "@repo/contracts";
 import {
   buildDeployFederationApiPayload,
   deployFederationClient,
+  extractDeployApiError,
 } from "../../../../../../lib/federations.api";
 import {
   EMPTY_OPT_CATALOG,
@@ -15,8 +15,10 @@ import {
 import { useActiveOptCatalog } from "../../_shared/use-active-opt-catalog";
 import {
   createDefaultClubAssignmentPolicy,
+  normalizeClubAssignmentPolicyForContext,
   type ClubAssignmentPolicy,
 } from "../../../_shared/club-assignment";
+import { buildInviteSharePath } from "../../../_shared/federation-invites";
 import {
   notifyUserMembershipsChanged,
   saveActiveFederationId,
@@ -25,13 +27,16 @@ import {
   WIZARD_ROUTES,
   WIZARD_STORAGE_KEYS,
 } from "../../_shared/wizard-steps";
-import { hasCupSemifinals } from "@repo/contracts";
 import {
   normalizeStep4CoupledFlags,
   parseStep1SetupStorage,
   parseStep2CompetitionsStorage,
   parseStep3FinancesStorage,
   parseStep4MarketStorage,
+  parseStep5DraftStorage,
+  parseStep6ReviewStorage,
+  publishWizardStepStatus,
+  writeStep6ReviewStorage,
 } from "../../_shared/wizard-storage-schemas";
 import {
   DEFAULT_PLATFORM_BUDGET,
@@ -49,30 +54,21 @@ import {
 } from "../../market/_components/operations-types";
 import { normalizeHydratedTransferWindows } from "../../market/_components/use-operations-wizard";
 import {
-  MAX_DRAFT_SEED_LENGTH,
-  MAX_OVR_SPREAD_TENTHS,
-  MAX_PICK_TIMER_SECONDS,
-  MAX_POST_DEPLOY_REROLLS,
-  MIN_OVR_SPREAD_TENTHS,
-  MIN_PICK_TIMER_SECONDS,
-  MIN_POST_DEPLOY_REROLLS,
   createInitialDraftConfig,
   type DraftConfig,
   type DraftSimulationResult,
 } from "../../draft/_components/draft-types";
 import { simulateBalancedDraft } from "../../draft/_components/draft-engine";
+import { resolveEffectiveOpeningBidMode } from "../../draft/_components/draft-validation";
 import {
-  MAX_FEDERATION_DESCRIPTION_LENGTH,
-  MAX_FEDERATION_NAME_LENGTH,
   MAX_FEDERATION_SLUG_LENGTH,
-  MAX_PATCH_LABEL_LENGTH,
-  MAX_SEASON_NAME_LENGTH,
   buildDeployManifest,
   buildDraftSetupContext,
   buildFinancesContexts,
   createDefaultReviewSnapshot,
   createInitialReviewIdentity,
   slugifyFederationName,
+  suggestConnectionTypeFromPlatform,
   type DeployedFederationReceipt,
   type FederationDeployManifest,
   type FederationLaunchMode,
@@ -82,119 +78,6 @@ import {
   type ReviewSectionId,
 } from "./review-types";
 import { validateReviewAudit } from "./review-validation";
-
-const step5StorageSchema = z.object({
-  isDrawLocked: z.boolean().optional(),
-  lockedFingerprint: z.string().nullable().optional(),
-  hasExecutedDraw: z.boolean().optional(),
-  config: z
-    .object({
-      configVersion: z.number().int().min(1).optional(),
-      draftMode: z
-        .enum(["balanced_auto", "snake", "position_snake", "opening_auction"])
-        .optional(),
-      executionTiming: z.enum(["pre_deploy", "post_deploy"]).optional(),
-      allowPostDeployReroll: z.boolean().optional(),
-      maxPostDeployRerolls: z
-        .number()
-        .int()
-        .min(MIN_POST_DEPLOY_REROLLS)
-        .max(MAX_POST_DEPLOY_REROLLS)
-        .optional(),
-      balanceOvrEnabled: z.boolean().optional(),
-      maxOvrSpreadTenths: z
-        .number()
-        .int()
-        .min(MIN_OVR_SPREAD_TENTHS)
-        .max(MAX_OVR_SPREAD_TENTHS)
-        .optional(),
-      clubOrderMode: z.enum(["random_seed", "manual", "by_division"]).optional(),
-      divisionPriority: z.enum(["lower_first", "top_first"]).optional(),
-      manualClubOrder: z.array(z.string()).optional(),
-      surplusPolicy: z
-        .enum(["free_agents", "admin_pool", "auction_pool", "excluded"])
-        .transform((val): "free_agents" | "admin_pool" =>
-          val === "free_agents" ? "free_agents" : "admin_pool",
-        )
-        .optional(),
-      seed: z.string().max(MAX_DRAFT_SEED_LENGTH).optional(),
-      pickTimerSeconds: z
-        .number()
-        .int()
-        .min(MIN_PICK_TIMER_SECONDS)
-        .max(MAX_PICK_TIMER_SECONDS)
-        .optional(),
-      timeoutPolicy: z
-        .enum(["auto_pick_best_fit", "auto_pick_random_fit", "skip_turn"])
-        .transform((val): "auto_pick_best_fit" | "auto_pick_random_fit" =>
-          val === "auto_pick_random_fit"
-            ? "auto_pick_random_fit"
-            : "auto_pick_best_fit",
-        )
-        .optional(),
-      openingBidByOvrReference: z.boolean().optional(),
-    })
-    .optional(),
-});
-
-const clubAssignmentPolicyStorageSchema = z.object({
-  mode: z.enum(["self_pick", "admin_assign", "club_draw"]).optional(),
-  allowPreferenceList: z.boolean().optional(),
-  hidePreDrawnRoster: z.boolean().optional(),
-  respectDivisionsOnDraw: z.boolean().optional(),
-  allowWaitlistWhenFull: z.boolean().optional(),
-  allowSpectatorOrAdminWithoutClub: z.boolean().optional(),
-});
-
-const step6IdentityStorageSchema = z.object({
-  federationName: z.string().max(MAX_FEDERATION_NAME_LENGTH + 20).optional(),
-  slug: z.string().max(MAX_FEDERATION_SLUG_LENGTH + 20).optional(),
-  slugTouched: z.boolean().optional(),
-  seasonName: z.string().max(MAX_SEASON_NAME_LENGTH + 20).optional(),
-  patchLabel: z.string().max(MAX_PATCH_LABEL_LENGTH + 20).optional(),
-  description: z
-    .string()
-    .max(MAX_FEDERATION_DESCRIPTION_LENGTH + 40)
-    .optional(),
-  visibility: z.enum(["public", "request", "private"]).optional(),
-  launchMode: z
-    .enum(["open_registrations", "draft_only", "active_season"])
-    .optional(),
-  clubAssignment: clubAssignmentPolicyStorageSchema.optional(),
-});
-
-const deployedReceiptSchema = z.object({
-  federationId: z.string().min(1),
-  federationName: z.string().min(1),
-  slug: z.string().min(1),
-  seasonName: z.string().min(1),
-  patchLabel: z.string(),
-  inviteCode: z.string().min(1),
-  deployedAtIso: z.string().min(1),
-  manifestHash: z.string().min(1),
-  clubsCount: z.number().int().min(0),
-  playersPoolCount: z.number().int().min(0),
-  leaguesCount: z.number().int().min(0),
-  cupsCount: z.number().int().min(0),
-  draftMode: z.enum([
-    "balanced_auto",
-    "snake",
-    "position_snake",
-    "opening_auction",
-  ]),
-  draftSeed: z.string(),
-  isDrawLocked: z.boolean(),
-  launchMode: z.enum(["open_registrations", "draft_only", "active_season"]),
-  visibility: z.enum(["public", "request", "private"]),
-  clubAssignmentMode: z
-    .enum(["self_pick", "admin_assign", "club_draw"])
-    .default("self_pick"),
-});
-
-const deployedStorageEnvelopeSchema = z.object({
-  receipt: deployedReceiptSchema,
-  manifestSnapshot: z.unknown().optional(),
-});
 
 function reconcileManualOrder(
   currentOrder: readonly string[],
@@ -219,7 +102,7 @@ function reconcileManualOrder(
   return next;
 }
 
-function reconcileFinancesConfig(
+export function reconcileFinancesConfig(
   merged: FinancesConfig,
   divisions: ReturnType<typeof buildFinancesContexts>["divisions"],
   clubs: ReturnType<typeof buildFinancesContexts>["clubs"],
@@ -279,7 +162,7 @@ function reconcileFinancesConfig(
   };
 }
 
-function reconcileOperationsConfig(
+export function reconcileOperationsConfig(
   merged: OperationsConfig,
   timezone: string,
 ): OperationsConfig {
@@ -294,7 +177,19 @@ function reconcileOperationsConfig(
   };
 }
 
-type ReviewWizardState = {
+function generateIdempotencyKey(): string {
+  if (
+    typeof crypto !== "undefined" &&
+    typeof crypto.randomUUID === "function"
+  ) {
+    return crypto.randomUUID();
+  }
+  return `deploy-${Date.now()}-${Math.random().toString(16).slice(2, 14)}`;
+}
+
+export type ReviewCopiedField = "manifest" | "invite" | "invite_link" | null;
+
+export type ReviewWizardState = {
   isHydrated: boolean;
   snapshot: ReviewHydratedSnapshot;
   identity: ReviewIdentityConfig;
@@ -302,17 +197,16 @@ type ReviewWizardState = {
   isDeploying: boolean;
   deployedReceipt: DeployedFederationReceipt | null;
   deployedManifest: FederationDeployManifest | null;
-  copiedField: "manifest" | "invite" | null;
+  copiedField: ReviewCopiedField;
   submitError: string | null;
+  submitErrorCode: string | null;
 };
 
-type ReviewWizardAction =
+export type ReviewWizardAction =
   | {
       type: "HYDRATE";
       snapshot: ReviewHydratedSnapshot;
       identity: ReviewIdentityConfig;
-      deployedReceipt: DeployedFederationReceipt | null;
-      deployedManifest: FederationDeployManifest | null;
     }
   | { type: "UPDATE_IDENTITY"; patch: Partial<ReviewIdentityConfig> }
   | { type: "SET_FEDERATION_NAME"; name: string }
@@ -328,12 +222,11 @@ type ReviewWizardAction =
       receipt: DeployedFederationReceipt;
       manifest: FederationDeployManifest;
     }
-  | { type: "FAIL_DEPLOY"; message: string }
-  | { type: "SET_COPIED_FIELD"; field: "manifest" | "invite" | null }
-  | { type: "REOPEN_REVIEW" }
-  | { type: "RESET_DEPLOYED_STATE"; snapshot: ReviewHydratedSnapshot };
+  | { type: "FAIL_DEPLOY"; message: string; code?: string | null }
+  | { type: "SET_COPIED_FIELD"; field: ReviewCopiedField }
+  | { type: "RESET_DEPLOYED_STATE"; snapshot: ReviewHydratedSnapshot; optPlatform?: string | null };
 
-function createInitialReviewState(
+export function createInitialReviewState(
   initialCatalog: OptionFileCatalogResponse,
 ): ReviewWizardState {
   const snapshot = createDefaultReviewSnapshot(
@@ -346,6 +239,7 @@ function createInitialReviewState(
     snapshot,
     identity: createInitialReviewIdentity(
       snapshot.step1.optFileName ?? initialCatalog.snapshot?.name ?? null,
+      initialCatalog.snapshot?.platform ?? null,
     ),
     isConfirmDialogOpen: false,
     isDeploying: false,
@@ -353,10 +247,11 @@ function createInitialReviewState(
     deployedManifest: null,
     copiedField: null,
     submitError: null,
+    submitErrorCode: null,
   };
 }
 
-function reviewWizardReducer(
+export function reviewWizardReducer(
   state: ReviewWizardState,
   action: ReviewWizardAction,
 ): ReviewWizardState {
@@ -367,9 +262,8 @@ function reviewWizardReducer(
         isHydrated: true,
         snapshot: action.snapshot,
         identity: action.identity,
-        deployedReceipt: action.deployedReceipt,
-        deployedManifest: action.deployedManifest,
         submitError: null,
+        submitErrorCode: null,
       };
 
     case "UPDATE_IDENTITY":
@@ -380,6 +274,7 @@ function reviewWizardReducer(
           ...action.patch,
         },
         submitError: null,
+        submitErrorCode: null,
       };
 
     case "SET_FEDERATION_NAME": {
@@ -394,6 +289,7 @@ function reviewWizardReducer(
           slug: nextSlug,
         },
         submitError: null,
+        submitErrorCode: null,
       };
     }
 
@@ -409,6 +305,7 @@ function reviewWizardReducer(
           slugTouched: true,
         },
         submitError: null,
+        submitErrorCode: null,
       };
 
     case "SYNC_SLUG_FROM_NAME":
@@ -420,6 +317,7 @@ function reviewWizardReducer(
           slugTouched: false,
         },
         submitError: null,
+        submitErrorCode: null,
       };
 
     case "SET_VISIBILITY":
@@ -430,6 +328,7 @@ function reviewWizardReducer(
           visibility: action.visibility,
         },
         submitError: null,
+        submitErrorCode: null,
       };
 
     case "SET_LAUNCH_MODE":
@@ -440,26 +339,52 @@ function reviewWizardReducer(
           launchMode: action.launchMode,
         },
         submitError: null,
+        submitErrorCode: null,
       };
 
-    case "UPDATE_CLUB_ASSIGNMENT":
+    case "UPDATE_CLUB_ASSIGNMENT": {
+      const nextClubAssignment: ClubAssignmentPolicy = {
+        ...state.identity.clubAssignment,
+        ...action.patch,
+      };
+      // Sincroniza `respectDivisionsOnDraw` quando `drawMode` mudar diretamente
+      if (action.patch.drawMode !== undefined) {
+        nextClubAssignment.respectDivisionsOnDraw =
+          action.patch.drawMode === "division_pots";
+      } else if (action.patch.respectDivisionsOnDraw !== undefined) {
+        nextClubAssignment.drawMode =
+          state.snapshot.step2.leagues.length <= 1
+            ? "random_all"
+            : action.patch.respectDivisionsOnDraw
+              ? "division_pots"
+              : "top_down_divisions";
+      }
+
+      // Regra: FED-CAD-01, A11-01 — se selecionar `club_draw` com `active_season`, volta para `open_registrations`
+      const nextLaunchMode: FederationLaunchMode =
+        nextClubAssignment.mode === "club_draw" &&
+        state.identity.launchMode === "active_season"
+          ? "open_registrations"
+          : state.identity.launchMode;
+
       return {
         ...state,
         identity: {
           ...state.identity,
-          clubAssignment: {
-            ...state.identity.clubAssignment,
-            ...action.patch,
-          },
+          launchMode: nextLaunchMode,
+          clubAssignment: nextClubAssignment,
         },
         submitError: null,
+        submitErrorCode: null,
       };
+    }
 
     case "SET_CONFIRM_DIALOG_OPEN":
       return {
         ...state,
         isConfirmDialogOpen: action.open,
         submitError: action.open ? null : state.submitError,
+        submitErrorCode: action.open ? null : state.submitErrorCode,
       };
 
     case "START_DEPLOY":
@@ -467,6 +392,7 @@ function reviewWizardReducer(
         ...state,
         isDeploying: true,
         submitError: null,
+        submitErrorCode: null,
       };
 
     case "COMPLETE_DEPLOY":
@@ -477,6 +403,7 @@ function reviewWizardReducer(
         deployedReceipt: action.receipt,
         deployedManifest: action.manifest,
         submitError: null,
+        submitErrorCode: null,
       };
 
     case "FAIL_DEPLOY":
@@ -485,6 +412,7 @@ function reviewWizardReducer(
         isDeploying: false,
         isConfirmDialogOpen: false,
         submitError: action.message,
+        submitErrorCode: action.code ?? null,
       };
 
     case "SET_COPIED_FIELD":
@@ -493,32 +421,30 @@ function reviewWizardReducer(
         copiedField: action.field,
       };
 
-    case "REOPEN_REVIEW":
-      return {
-        ...state,
-        deployedReceipt: null,
-        deployedManifest: null,
-        copiedField: null,
-        submitError: null,
-      };
-
     case "RESET_DEPLOYED_STATE":
       return {
         ...state,
         isHydrated: false,
         snapshot: action.snapshot,
-        identity: createInitialReviewIdentity(action.snapshot.step1.optFileName),
+        identity: createInitialReviewIdentity(
+          action.snapshot.step1.optFileName,
+          action.optPlatform ?? null,
+        ),
         isConfirmDialogOpen: false,
         isDeploying: false,
         deployedReceipt: null,
         deployedManifest: null,
         copiedField: null,
         submitError: null,
+        submitErrorCode: null,
       };
   }
 }
 
-export function scrollToReviewSection(sectionId: ReviewSectionId) {
+export function scrollToReviewSection(
+  sectionId: ReviewSectionId,
+  focusFieldSelector?: string,
+) {
   if (typeof window === "undefined") return;
   const element = document.getElementById(sectionId);
   if (!element) return;
@@ -532,6 +458,15 @@ export function scrollToReviewSection(sectionId: ReviewSectionId) {
     block: "start",
   });
 
+  if (focusFieldSelector) {
+    const specificField =
+      element.querySelector<HTMLElement>(focusFieldSelector);
+    if (specificField) {
+      specificField.focus({ preventScroll: true });
+      return;
+    }
+  }
+
   const firstFocusable = element.querySelector<HTMLElement>(
     'input:not(:disabled):not([tabindex="-1"]), textarea:not(:disabled):not([tabindex="-1"]), button:not(:disabled):not([tabindex="-1"]), [tabindex]:not([tabindex="-1"])',
   );
@@ -542,27 +477,6 @@ export function scrollToReviewSection(sectionId: ReviewSectionId) {
 
   element.setAttribute("tabindex", "-1");
   element.focus({ preventScroll: true });
-}
-
-function extractDeployErrorMessage(error: unknown): string {
-  if (axios.isAxiosError(error)) {
-    const data = error.response?.data as
-      | { message?: string | string[] }
-      | undefined;
-    if (typeof data?.message === "string" && data.message.trim().length > 0) {
-      return data.message;
-    }
-    if (Array.isArray(data?.message) && data.message.length > 0) {
-      return data.message.join(" ");
-    }
-    if (error.response?.status === 401) {
-      return "Sua sessão expirou. Faça login novamente para publicar a federação.";
-    }
-    if (error.response?.status === 409) {
-      return "Já existe uma federação usando este slug. Escolha outro slug e tente novamente.";
-    }
-  }
-  return "Não foi possível publicar a federação no servidor. Verifique sua conexão e tente novamente.";
 }
 
 export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
@@ -586,6 +500,10 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
   const isMountedRef = useRef(true);
   const deployInFlightRef = useRef(false);
   const copyTimeoutRef = useRef<number | null>(null);
+  const deployIdempotencyRef = useRef<{
+    fingerprint: string;
+    key: string;
+  } | null>(null);
 
   const clearPendingTimers = useCallback(() => {
     if (copyTimeoutRef.current !== null) {
@@ -602,9 +520,12 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
     };
   }, [clearPendingTimers]);
 
-  // Hidrata os 5 passos anteriores + rascunho de identidade do Passo 06 com validação Zod e reconciliação
+  const isCatalogReady =
+    isSnapshotSettled && !isLoadingSnapshot && !snapshotLoadError;
+
+  // Hidrata os 5 passos anteriores + rascunho de identidade do Passo 06 via fonte única `wizard-storage-schemas.ts` (`T05-06`)
   useEffect(() => {
-    if (!isSnapshotSettled) return;
+    if (!isCatalogReady) return;
     const snapshotKey = catalog.snapshot?.id ?? "__empty__";
     if (hydratedSnapshotKeyRef.current === snapshotKey) return;
     hydratedSnapshotKeyRef.current = snapshotKey;
@@ -616,9 +537,11 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
     );
 
     const validClubIds = new Set(catalog.clubs.map((club) => club.id));
-    const validPlayerIds = new Set(catalog.players.map((player) => player.id));
+    const catalogPlayerById = new Map(
+      catalog.players.map((player) => [player.id, player]),
+    );
 
-    // Passo 01
+    // Passo 01 — sem mascarar vazios com defaults e sem descartar pré-alocações inválidas (A11-04, T01-06)
     try {
       const rawStep1 = window.sessionStorage.getItem(
         WIZARD_STORAGE_KEYS.step1Setup,
@@ -635,32 +558,32 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
           if (data.positionCounts) {
             snapshot.step1.positionCounts = data.positionCounts;
           }
-          if (data.selectedClubIds) {
-            const resolvedClubIds = data.selectedClubIds.filter((id) =>
+          if (data.selectedClubIds !== undefined) {
+            snapshot.step1.selectedClubIds = data.selectedClubIds.filter((id) =>
               validClubIds.has(id),
             );
-            if (resolvedClubIds.length > 0) {
-              snapshot.step1.selectedClubIds = resolvedClubIds;
-            }
           }
-          if (data.selectedPlayerIds) {
-            const resolvedPlayerIds = data.selectedPlayerIds.filter((id) =>
-              validPlayerIds.has(id),
+          if (data.selectedPlayerIds !== undefined) {
+            snapshot.step1.selectedPlayerIds = data.selectedPlayerIds.filter(
+              (id) => catalogPlayerById.has(id),
             );
-            if (resolvedPlayerIds.length > 0) {
-              snapshot.step1.selectedPlayerIds = resolvedPlayerIds;
-            }
           }
-          if (data.overallRules) {
+          if (data.overallRules !== undefined) {
             snapshot.step1.overallRules = data.overallRules;
           }
-          if (data.preAllocatedPlayers) {
-            snapshot.step1.preAllocatedPlayers =
-              data.preAllocatedPlayers.filter(
-                (item) =>
-                  validClubIds.has(item.allocatedClubId) &&
-                  validPlayerIds.has(item.playerId),
-              );
+          if (data.preAllocatedPlayers !== undefined) {
+            snapshot.step1.preAllocatedPlayers = data.preAllocatedPlayers.map(
+              (item) => {
+                const livePlayer = catalogPlayerById.get(item.playerId);
+                if (!livePlayer) return item;
+                return {
+                  ...item,
+                  name: livePlayer.name,
+                  overall: livePlayer.overall,
+                  positions: [livePlayer.position],
+                };
+              },
+            );
           }
         }
       }
@@ -679,7 +602,9 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
           snapshot.persistedSteps.step2 = true;
           snapshot.step2 = {
             timezone: parsed.timezone,
-            leagues: parsed.leagues,
+            leagues: [...parsed.leagues].sort(
+              (a, b) => a.divisionLevel - b.divisionLevel,
+            ),
             cups: parsed.cups,
           };
         }
@@ -735,8 +660,7 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
       if (rawStep4) {
         const parsed = parseStep4MarketStorage(JSON.parse(rawStep4));
         if (parsed) {
-          const hasFullConfig = Boolean(parsed.config);
-          if (hasFullConfig) {
+          if (parsed.config) {
             snapshot.persistedSteps.step4 = true;
           }
           const resolvedLoansEnabled =
@@ -757,7 +681,7 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
       // Mantém defaults do Passo 04
     }
 
-    // Passo 05 (reconciliando manualClubOrder com selectedClubIds)
+    // Passo 05 (via schema compartilhado — T05-06, reconciliando manualClubOrder na ordem de selectedClubIds)
     const defaultDraft = createInitialDraftConfig(
       snapshot.step1.selectedClubIds,
     );
@@ -768,137 +692,123 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
         WIZARD_STORAGE_KEYS.step5Draft,
       );
       if (rawStep5) {
-        const parsed = step5StorageSchema.safeParse(JSON.parse(rawStep5));
-        if (parsed.success && parsed.data.config) {
+        const parsed = parseStep5DraftStorage(JSON.parse(rawStep5));
+        if (parsed?.config) {
           snapshot.persistedSteps.step5 = true;
           const mergedDraft: DraftConfig = {
             ...defaultDraft,
-            ...(parsed.data.config as Partial<DraftConfig>),
+            ...(parsed.config as Partial<DraftConfig>),
           };
+          if (mergedDraft.draftMode !== "balanced_auto") {
+            mergedDraft.executionTiming = "post_deploy";
+          }
+          const resolvedBidMode = resolveEffectiveOpeningBidMode(mergedDraft);
+          mergedDraft.openingBidMode = resolvedBidMode;
+          mergedDraft.openingBidByOvrReference =
+            resolvedBidMode === "ovr_reference_pct";
           mergedDraft.manualClubOrder = reconcileManualOrder(
             mergedDraft.manualClubOrder,
             snapshot.step1.selectedClubIds,
           );
           snapshot.step5 = mergedDraft;
-          snapshot.step5IsDrawLocked = parsed.data.isDrawLocked ?? false;
-          snapshot.step5LockedFingerprint =
-            parsed.data.lockedFingerprint ?? null;
-          snapshot.step5HasExecutedDraw = parsed.data.hasExecutedDraw ?? true;
+          snapshot.step5IsDrawLocked = parsed.isDrawLocked ?? false;
+          snapshot.step5LockedFingerprint = parsed.lockedFingerprint ?? null;
+          snapshot.step5HasExecutedDraw = parsed.hasExecutedDraw ?? true;
         }
       }
     } catch {
       // Mantém defaults do Passo 05
     }
 
-    // Rascunho do Passo 06 (identidade/publicação)
+    // Rascunho do Passo 06 (identidade/publicação via schema compartilhado)
     let identity = createInitialReviewIdentity(
       snapshot.step1.optFileName ?? catalog.snapshot?.name ?? null,
+      catalog.snapshot?.platform ?? null,
     );
+
+    const isPreDeployAuto =
+      snapshot.step5.draftMode === "balanced_auto" &&
+      snapshot.step5.executionTiming === "pre_deploy";
+
     try {
       const rawStep6 = window.sessionStorage.getItem(
         WIZARD_STORAGE_KEYS.step6Review,
       );
       if (rawStep6) {
-        const parsed = step6IdentityStorageSchema.safeParse(
-          JSON.parse(rawStep6),
-        );
-        if (parsed.success) {
-          const { clubAssignment: parsedClubAssignment, ...restIdentity } =
-            parsed.data;
+        const parsed = parseStep6ReviewStorage(JSON.parse(rawStep6));
+        if (parsed) {
+          const {
+            clubAssignment: parsedClubAssignment,
+            connectionType: parsedConnectionType,
+            schemaVersion: _ignoredVersion,
+            ...restIdentity
+          } = parsed;
+          void _ignoredVersion;
+
+          const basePolicy = createDefaultClubAssignmentPolicy(
+            parsedClubAssignment,
+          );
+          const normalizedPolicy = normalizeClubAssignmentPolicyForContext({
+            policy: basePolicy,
+            leaguesCount: snapshot.step2.leagues.length,
+            hasPreDeployAutoRoster: isPreDeployAuto,
+          });
+
           identity = {
             ...identity,
             ...restIdentity,
-            clubAssignment: createDefaultClubAssignmentPolicy(
-              parsedClubAssignment,
-            ),
+            connectionType:
+              parsedConnectionType !== undefined
+                ? (parsedConnectionType ?? "")
+                : suggestConnectionTypeFromPlatform(catalog.snapshot?.platform),
+            clubAssignment: normalizedPolicy,
           };
         }
+      } else {
+        identity = {
+          ...identity,
+          clubAssignment: normalizeClubAssignmentPolicyForContext({
+            policy: identity.clubAssignment,
+            leaguesCount: snapshot.step2.leagues.length,
+            hasPreDeployAutoRoster: isPreDeployAuto,
+          }),
+        };
       }
     } catch {
       // Ignora rascunho corrompido
-    }
-
-    // Calcula o manifesto atual para descartar recibo obsoleto caso passos 01–05 tenham sido editados
-    const draftContext = buildDraftSetupContext(
-      snapshot,
-      catalog.players,
-      catalog.clubs,
-    );
-    const hydratedSimulation =
-      snapshot.step5HasExecutedDraw &&
-      snapshot.step5.seed.trim() &&
-      draftContext.selectedClubs.length > 0
-        ? simulateBalancedDraft(draftContext, snapshot.step5)
-        : null;
-    const currentManifest = buildDeployManifest({
-      snapshot,
-      identity,
-      simulation: hydratedSimulation,
-    });
-
-    // Recibo de deploy anterior (somente se ainda corresponder ao manifesto atual)
-    let deployedReceipt: DeployedFederationReceipt | null = null;
-    let deployedManifest: FederationDeployManifest | null = null;
-    try {
-      const rawDeployed = window.sessionStorage.getItem(
-        WIZARD_STORAGE_KEYS.deployedFederation,
-      );
-      if (rawDeployed) {
-        const parsedJson: unknown = JSON.parse(rawDeployed);
-        const envelope = deployedStorageEnvelopeSchema.safeParse(parsedJson);
-        if (
-          envelope.success &&
-          envelope.data.receipt.manifestHash === currentManifest.fingerprint
-        ) {
-          deployedReceipt = envelope.data.receipt;
-          deployedManifest = currentManifest;
-        } else {
-          window.sessionStorage.removeItem(
-            WIZARD_STORAGE_KEYS.deployedFederation,
-          );
-        }
-      }
-    } catch {
-      // Ignora recibo corrompido
     }
 
     dispatch({
       type: "HYDRATE",
       snapshot,
       identity,
-      deployedReceipt,
-      deployedManifest,
     });
-  }, [catalog, isSnapshotSettled]);
+  }, [catalog, isCatalogReady]);
 
-  // Persiste alterações de identidade SOMENTE após hidratação concluída (nunca no 1º mount nem pós-reset)
+  // Persiste alterações de identidade via schema compartilhado SOMENTE após hidratação concluída com catálogo OPT saudável
   useEffect(() => {
-    if (!state.isHydrated) return;
-    try {
-      window.sessionStorage.setItem(
-        WIZARD_STORAGE_KEYS.step6Review,
-        JSON.stringify({
-          federationName: state.identity.federationName,
-          slug: state.identity.slug,
-          slugTouched: state.identity.slugTouched,
-          seasonName: state.identity.seasonName,
-          patchLabel: state.identity.patchLabel,
-          description: state.identity.description,
-          visibility: state.identity.visibility,
-          launchMode: state.identity.launchMode,
-          clubAssignment: state.identity.clubAssignment,
-        }),
-      );
-    } catch {
-      // Ignora erro de quota/storage privado
-    }
+    if (!state.isHydrated || !isCatalogReady) return;
+    writeStep6ReviewStorage({
+      federationName: state.identity.federationName,
+      slug: state.identity.slug,
+      slugTouched: state.identity.slugTouched,
+      seasonName: state.identity.seasonName,
+      patchLabel: state.identity.patchLabel,
+      connectionType: state.identity.connectionType.trim() || null,
+      description: state.identity.description,
+      visibility: state.identity.visibility,
+      launchMode: state.identity.launchMode,
+      clubAssignment: state.identity.clubAssignment,
+    });
   }, [
     state.isHydrated,
+    isCatalogReady,
     state.identity.federationName,
     state.identity.slug,
     state.identity.slugTouched,
     state.identity.seasonName,
     state.identity.patchLabel,
+    state.identity.connectionType,
     state.identity.description,
     state.identity.visibility,
     state.identity.launchMode,
@@ -933,22 +843,48 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
     [state.snapshot, state.identity, catalog.players, catalog.clubs, simulation],
   );
 
+  const isPreDeployAuto =
+    state.snapshot.step5.draftMode === "balanced_auto" &&
+    state.snapshot.step5.executionTiming === "pre_deploy";
+
   const manifest = useMemo(
     () =>
       buildDeployManifest({
         snapshot: state.snapshot,
         identity: state.identity,
         simulation,
-        isDrawLockedEffective:
-          state.snapshot.step5IsDrawLocked && audit.step5FingerprintMatches,
+        isDrawLockedEffective: isPreDeployAuto ? true : false,
       }),
-    [
-      state.snapshot,
-      state.identity,
-      simulation,
-      audit.step5FingerprintMatches,
-    ],
+    [state.snapshot, state.identity, simulation, isPreDeployAuto],
   );
+
+  const effectiveIsLoadingSnapshot = isLoadingSnapshot || !isSnapshotSettled;
+
+  // Regra: T04-07 — publica status reativo do Passo 06 para o WizardStepHeader sem sobrescrever rascunho sob erro OPT
+  useEffect(() => {
+    if (effectiveIsLoadingSnapshot) return;
+    if (snapshotLoadError) {
+      publishWizardStepStatus(6, {
+        isValid: false,
+        blockingErrorsCount: 1,
+        warningsCount: 0,
+      });
+      return;
+    }
+    if (!state.isHydrated) return;
+    const step6Status = audit.stepStatuses[5];
+    if (!step6Status) return;
+    publishWizardStepStatus(6, {
+      isValid: step6Status.errorCount === 0,
+      blockingErrorsCount: step6Status.errorCount,
+      warningsCount: step6Status.warningCount,
+    });
+  }, [
+    state.isHydrated,
+    effectiveIsLoadingSnapshot,
+    snapshotLoadError,
+    audit.stepStatuses,
+  ]);
 
   const activeExportManifest = state.deployedManifest ?? manifest;
 
@@ -982,8 +918,6 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
     },
     [],
   );
-
-  const effectiveIsLoadingSnapshot = isLoadingSnapshot || !isSnapshotSettled;
 
   const openConfirmDeploy = useCallback(() => {
     if (effectiveIsLoadingSnapshot || deployInFlightRef.current) {
@@ -1024,6 +958,17 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
     deployInFlightRef.current = true;
     dispatch({ type: "START_DEPLOY" });
 
+    // Regra: A11-06 — Idempotency-Key estável por fingerprint do manifesto para retries seguros em timeout
+    if (
+      !deployIdempotencyRef.current ||
+      deployIdempotencyRef.current.fingerprint !== manifest.fingerprint
+    ) {
+      deployIdempotencyRef.current = {
+        fingerprint: manifest.fingerprint,
+        key: generateIdempotencyKey(),
+      };
+    }
+
     try {
       const payload = buildDeployFederationApiPayload({
         snapshot: state.snapshot,
@@ -1032,8 +977,19 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
         optSnapshotId: catalog.snapshot?.id ?? null,
       });
 
-      const receipt = await deployFederationClient(payload);
+      const apiReceipt = await deployFederationClient(payload, {
+        idempotencyKey: deployIdempotencyRef.current.key,
+      });
       if (!isMountedRef.current) return;
+
+      const enrichedReceipt: DeployedFederationReceipt = {
+        ...apiReceipt,
+        timezone: state.snapshot.step2.timezone,
+        executionTiming: state.snapshot.step5.executionTiming,
+        connectionType: state.identity.connectionType.trim() || null,
+      };
+
+      deployIdempotencyRef.current = null;
 
       try {
         window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.step1Setup);
@@ -1048,14 +1004,33 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
         // Ignora storage indisponível
       }
 
-      saveActiveFederationId(receipt.federationId);
+      saveActiveFederationId(enrichedReceipt.federationId);
       notifyUserMembershipsChanged();
-      dispatch({ type: "COMPLETE_DEPLOY", receipt, manifest });
+      router.refresh();
+      dispatch({
+        type: "COMPLETE_DEPLOY",
+        receipt: enrichedReceipt,
+        manifest: {
+          ...manifest,
+          serverManifestHash: enrichedReceipt.manifestHash,
+        },
+      });
     } catch (error) {
       if (!isMountedRef.current) return;
+      const extracted = extractDeployApiError(error);
+
+      // Se houve conflito de chave de idempotência ou slug, renova chave na próxima tentativa
+      if (
+        extracted.code === "DEPLOY_IDEMPOTENCY_KEY_CONFLICT" ||
+        extracted.code === "FEDERATION_SLUG_ALREADY_EXISTS"
+      ) {
+        deployIdempotencyRef.current = null;
+      }
+
       dispatch({
         type: "FAIL_DEPLOY",
-        message: extractDeployErrorMessage(error),
+        message: extracted.message,
+        code: extracted.code,
       });
     } finally {
       deployInFlightRef.current = false;
@@ -1065,13 +1040,14 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
     catalog.snapshot?.id,
     effectiveIsLoadingSnapshot,
     manifest,
+    router,
     snapshotLoadError,
     state.identity,
     state.isDeploying,
     state.snapshot,
   ]);
 
-  const scheduleCopiedReset = useCallback((field: "manifest" | "invite") => {
+  const scheduleCopiedReset = useCallback((field: ReviewCopiedField) => {
     if (!isMountedRef.current) return;
     dispatch({ type: "SET_COPIED_FIELD", field });
     if (copyTimeoutRef.current !== null) {
@@ -1115,6 +1091,24 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
     }
   }, [state.deployedReceipt, scheduleCopiedReset]);
 
+  const copyInviteLink = useCallback(async () => {
+    if (!state.deployedReceipt) return;
+    try {
+      const sharePath = buildInviteSharePath(state.deployedReceipt.inviteCode);
+      const origin =
+        typeof window !== "undefined" ? window.location.origin : "";
+      await navigator.clipboard.writeText(`${origin}${sharePath}`);
+      scheduleCopiedReset("invite_link");
+    } catch {
+      if (!isMountedRef.current) return;
+      dispatch({
+        type: "FAIL_DEPLOY",
+        message:
+          "Não foi possível copiar o link de convite para a área de transferência.",
+      });
+    }
+  }, [state.deployedReceipt, scheduleCopiedReset]);
+
   const downloadManifestJson = useCallback(() => {
     let url: string | null = null;
     try {
@@ -1144,6 +1138,7 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
 
   const startFreshFederation = useCallback(() => {
     clearPendingTimers();
+    deployIdempotencyRef.current = null;
     try {
       window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.step1Setup);
       window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.step2Competitions);
@@ -1151,13 +1146,13 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
       window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.step4Market);
       window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.step5Draft);
       window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.step6Review);
+      window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.stepStatuses);
       window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.deployedFederation);
       notifyUserMembershipsChanged();
     } catch {
       // Continua mesmo sem acesso ao storage
     }
 
-    // Aviso #4: limpa OPT customizado da federação anterior no contexto do layout
     void resetToDefault();
     const freshCatalog = defaultCatalog.snapshot ? defaultCatalog : catalog;
     dispatch({
@@ -1167,6 +1162,7 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
         freshCatalog.clubs,
         freshCatalog.snapshot?.id ?? null,
       ),
+      optPlatform: freshCatalog.snapshot?.platform ?? null,
     });
     router.push(WIZARD_ROUTES.setup);
   }, [
@@ -1176,17 +1172,6 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
     resetToDefault,
     router,
   ]);
-
-  const reopenReviewFromReceipt = useCallback(() => {
-    clearPendingTimers();
-    try {
-      window.sessionStorage.removeItem(WIZARD_STORAGE_KEYS.deployedFederation);
-      notifyUserMembershipsChanged();
-    } catch {
-      // Ignora erro de storage
-    }
-    dispatch({ type: "REOPEN_REVIEW" });
-  }, [clearPendingTimers]);
 
   return {
     catalog,
@@ -1204,6 +1189,7 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
     deployedReceipt: state.deployedReceipt,
     copiedField: state.copiedField,
     submitError: state.submitError,
+    submitErrorCode: state.submitErrorCode,
     updateIdentity,
     setFederationName,
     setSlug,
@@ -1216,8 +1202,8 @@ export function useReviewWizard(initialCatalog?: OptionFileCatalogResponse) {
     executeDeploy,
     copyManifestJson,
     copyInviteCode,
+    copyInviteLink,
     downloadManifestJson,
     startFreshFederation,
-    reopenReviewFromReceipt,
   };
 }

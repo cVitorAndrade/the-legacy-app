@@ -9,17 +9,21 @@ import {
   Copy,
   Dices,
   Download,
-  ExternalLink,
   Fingerprint,
   Globe,
+  Link2,
   Plus,
-  RotateCcw,
+  Radio,
   Shield,
   Ticket,
   Trophy,
   UserCheck,
   Users,
 } from "lucide-react";
+import {
+  DEFAULT_FEDERATION_TIMEZONE,
+  isValidIanaTimezone,
+} from "@repo/contracts";
 import { Button } from "@repo/ui/components/ui/button";
 import {
   notifyUserMembershipsChanged,
@@ -37,18 +41,24 @@ import {
 interface ReviewDeploySuccessProps {
   receipt: DeployedFederationReceipt;
   isInviteCopied: boolean;
+  isInviteLinkCopied: boolean;
   submitError: string | null;
   onCopyInviteCode: () => void;
+  onCopyInviteLink: () => void;
   onDownloadManifest: () => void;
   onCreateAnother: () => void;
-  onReopenReview: () => void;
 }
 
-function formatDeployedTimestamp(iso: string): string {
+// Regra: PLT-TIM-01, A11-08 — formata data no `Federation.timezone` configurado (nunca hardcoded)
+function formatDeployedTimestamp(iso: string, timezone?: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) {
     return iso;
   }
+  const safeTimezone =
+    timezone && isValidIanaTimezone(timezone)
+      ? timezone
+      : DEFAULT_FEDERATION_TIMEZONE;
   const parts = new Intl.DateTimeFormat("pt-BR", {
     day: "2-digit",
     month: "2-digit",
@@ -56,25 +66,30 @@ function formatDeployedTimestamp(iso: string): string {
     hour: "2-digit",
     minute: "2-digit",
     hourCycle: "h23",
-    timeZone: "America/Sao_Paulo",
+    timeZone: safeTimezone,
   }).formatToParts(date);
   const day = parts.find((part) => part.type === "day")?.value ?? "00";
   const month = parts.find((part) => part.type === "month")?.value ?? "00";
   const year = parts.find((part) => part.type === "year")?.value ?? "0000";
   const hour = parts.find((part) => part.type === "hour")?.value ?? "00";
   const minute = parts.find((part) => part.type === "minute")?.value ?? "00";
-  return `${day}/${month}/${year} ${hour}:${minute}`;
+  return `${day}/${month}/${year} ${hour}:${minute} (${safeTimezone})`;
 }
 
 export function ReviewDeploySuccess({
   receipt,
   isInviteCopied,
+  isInviteLinkCopied,
   submitError,
   onCopyInviteCode,
+  onCopyInviteLink,
   onDownloadManifest,
   onCreateAnother,
-  onReopenReview,
 }: ReviewDeploySuccessProps) {
+  const isPostDeployDraft =
+    receipt.draftMode !== "balanced_auto" ||
+    receipt.executionTiming === "post_deploy";
+
   return (
     <section
       aria-label="Confirmação de provisionamento da federação"
@@ -88,7 +103,9 @@ export function ReviewDeploySuccess({
       <p aria-live="polite" aria-atomic="true" className="sr-only">
         {isInviteCopied
           ? `Código de convite ${receipt.inviteCode} copiado para a área de transferência.`
-          : ""}
+          : isInviteLinkCopied
+            ? "Link de convite copiado para a área de transferência."
+            : ""}
       </p>
 
       <div className="relative space-y-6 p-6 md:p-8">
@@ -121,9 +138,12 @@ export function ReviewDeploySuccess({
             </h2>
 
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              <span className="break-all rounded-sm border border-border/70 bg-card px-2 py-0.5 font-mono font-bold text-secondary">
+              <Link
+                href={`/f/${receipt.slug}`}
+                className="break-all rounded-sm border border-border/70 bg-card px-2 py-0.5 font-mono font-bold text-secondary hover:border-secondary/50 transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
                 /f/{receipt.slug}
-              </span>
+              </Link>
               <span className="rounded-sm border border-border/70 bg-card px-2 py-0.5 font-heading font-bold uppercase tracking-wider text-foreground">
                 {receipt.seasonName}
               </span>
@@ -140,8 +160,8 @@ export function ReviewDeploySuccess({
             </div>
           </div>
 
-          {/* Código de convite */}
-          <div className="flex flex-col gap-2 rounded-lg border border-secondary/35 bg-card/70 p-4 md:min-w-[260px]">
+          {/* Código de convite — Regra: A11-07, A11-16 ("Copiar link de convite" no lugar de "Resgatar") */}
+          <div className="flex flex-col gap-2 rounded-lg border border-secondary/35 bg-card/70 p-4 md:min-w-[270px]">
             <span className="font-heading text-[10px] font-bold uppercase tracking-widest text-secondary">
               Código de Convite Oficial
             </span>
@@ -181,13 +201,23 @@ export function ReviewDeploySuccess({
               <span className="truncate font-mono text-muted-foreground tabular-nums">
                 {buildInviteSharePath(receipt.inviteCode)}
               </span>
-              <Link
-                href={buildInviteSharePath(receipt.inviteCode)}
-                className="inline-flex shrink-0 items-center gap-1 font-heading font-bold uppercase tracking-wider text-secondary transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              <button
+                type="button"
+                onClick={onCopyInviteLink}
+                className="inline-flex shrink-0 cursor-pointer items-center gap-1 font-heading font-bold uppercase tracking-wider text-secondary transition-colors hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
               >
-                <span>Resgatar</span>
-                <ExternalLink className="size-3" aria-hidden="true" />
-              </Link>
+                {isInviteLinkCopied ? (
+                  <>
+                    <Check className="size-3 text-primary" aria-hidden="true" />
+                    <span className="text-primary">Link copiado</span>
+                  </>
+                ) : (
+                  <>
+                    <Link2 className="size-3" aria-hidden="true" />
+                    <span>Copiar link de convite</span>
+                  </>
+                )}
+              </button>
             </div>
             <span className="break-all font-mono text-[10px] text-muted-foreground tabular-nums">
               ID: {receipt.federationId}
@@ -251,7 +281,7 @@ export function ReviewDeploySuccess({
               </span>
               <span className="mt-0.5 block truncate font-mono text-[10px] text-muted-foreground">
                 {receipt.draftSeed} •{" "}
-                {receipt.isDrawLocked ? "Travado" : "Aberto"}
+                {receipt.isDrawLocked ? "Travado" : "Ao Vivo / Pós-Deploy"}
               </span>
             </dd>
           </div>
@@ -284,19 +314,35 @@ export function ReviewDeploySuccess({
                   <strong className="font-mono text-foreground">
                     {receipt.inviteCode}
                   </strong>{" "}
-                  com os técnicos para liberarem acesso imediato à federação.
+                  ou o link de convite para os técnicos assumirem seus clubes no
+                  Lobby de Vínculo.
                 </span>
               </li>
-              <li className="flex items-start gap-2">
-                <CheckCircle2
-                  className="mt-0.5 size-3.5 shrink-0 text-primary"
-                  aria-hidden="true"
-                />
-                <span>
-                  Distribua o Option File ({receipt.patchLabel}) aos membros
-                  antes do apito inicial da Rodada 01.
-                </span>
-              </li>
+              {isPostDeployDraft ? (
+                <li className="flex items-start gap-2">
+                  <Radio
+                    className="mt-0.5 size-3.5 shrink-0 text-secondary"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Assim que os clubes estiverem vinculados, abra a{" "}
+                    <strong className="text-foreground">Sala de Draft</strong>{" "}
+                    para conduzir a distribuição oficial de elencos (
+                    {DRAFT_MODE_LABELS[receipt.draftMode]}) antes da Rodada 01.
+                  </span>
+                </li>
+              ) : (
+                <li className="flex items-start gap-2">
+                  <CheckCircle2
+                    className="mt-0.5 size-3.5 shrink-0 text-primary"
+                    aria-hidden="true"
+                  />
+                  <span>
+                    Distribua o Option File ({receipt.patchLabel}) aos membros
+                    antes do apito inicial da Rodada 01.
+                  </span>
+                </li>
+              )}
             </ul>
           </div>
 
@@ -321,13 +367,19 @@ export function ReviewDeploySuccess({
                 <div className="flex items-center justify-between gap-2">
                   <dt className="shrink-0 text-muted-foreground">Gerado em</dt>
                   <dd className="min-w-0 truncate text-right font-bold text-foreground">
-                    {formatDeployedTimestamp(receipt.deployedAtIso)}
+                    {formatDeployedTimestamp(
+                      receipt.deployedAtIso,
+                      receipt.timezone,
+                    )}
                   </dd>
                 </div>
                 <div className="flex items-center justify-between gap-2">
                   <dt className="shrink-0 text-muted-foreground">Base PES 6</dt>
                   <dd className="min-w-0 break-words text-right font-bold text-foreground">
                     {receipt.patchLabel}
+                    {receipt.connectionType
+                      ? ` • ${receipt.connectionType}`
+                      : ""}
                   </dd>
                 </div>
               </dl>
@@ -346,30 +398,19 @@ export function ReviewDeploySuccess({
           </div>
         </div>
 
-        {/* Footer CTAs */}
+        {/* Footer CTAs — Regra: A11-07 (sem "Voltar à Revisão", "Abrir Lobby de Vínculo" + atalho /draft) */}
         <div className="relative z-10 flex flex-col gap-3 border-t border-border/60 pt-5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between">
           <Button
             type="button"
-            variant="ghost"
-            size="sm"
-            onClick={onReopenReview}
-            className="h-9 cursor-pointer gap-1.5 font-heading text-xs font-bold uppercase tracking-widest text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            variant="outline"
+            onClick={onCreateAnother}
+            className="h-10 cursor-pointer gap-2 border-border/80 bg-card font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
           >
-            <RotateCcw className="size-3.5" aria-hidden="true" />
-            <span>Voltar à Revisão</span>
+            <Plus className="size-4" aria-hidden="true" />
+            <span>Criar Outra Federação</span>
           </Button>
 
           <div className="flex flex-col gap-2.5 sm:flex-row sm:flex-wrap sm:items-center sm:justify-end">
-            <Button
-              type="button"
-              variant="outline"
-              onClick={onCreateAnother}
-              className="h-10 cursor-pointer gap-2 border-border/80 bg-card font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
-            >
-              <Plus className="size-4" aria-hidden="true" />
-              <span>Criar Outra Federação</span>
-            </Button>
-
             <Button
               asChild
               variant="outline"
@@ -392,9 +433,24 @@ export function ReviewDeploySuccess({
                 href={`/app/federations/${receipt.federationId}/onboarding`}
               >
                 <UserCheck className="size-4" aria-hidden="true" />
-                <span>Testar Lobby de Vínculo</span>
+                <span>Abrir Lobby de Vínculo</span>
               </Link>
             </Button>
+
+            {isPostDeployDraft && (
+              <Button
+                asChild
+                variant="outline"
+                className="h-10 cursor-pointer gap-2 border-quaternary/45 bg-quaternary/10 font-heading text-xs font-bold uppercase tracking-widest text-quaternary hover:bg-quaternary hover:text-quaternary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
+              >
+                <Link
+                  href={`/app/federations/${receipt.federationId}/draft`}
+                >
+                  <Dices className="size-4" aria-hidden="true" />
+                  <span>Abrir Sala de Draft</span>
+                </Link>
+              </Button>
+            )}
 
             <Button
               asChild

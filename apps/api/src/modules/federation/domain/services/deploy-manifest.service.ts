@@ -6,7 +6,6 @@ import type {
   BudgetMode,
   CanonicalSalaryBillingCycle,
   CardCountScope,
-  ClubDrawMode,
   CompetitionIndividualPrizeOverride,
   CompetitionMatchBonusOverride,
   ConflictResolverRole,
@@ -57,6 +56,7 @@ import {
   DEFAULT_FEDERATION_TIMEZONE,
   WEEKDAYS,
   hasCupSemifinals,
+  normalizeClubAssignmentPolicy as normalizeClubAssignmentPolicyContract,
 } from '@repo/contracts';
 import {
   ClubAssignmentPolicy,
@@ -543,40 +543,7 @@ export function normalizeClubAssignmentPolicy(
     hasPreDeployAutoRoster: boolean;
   },
 ): ClubAssignmentPolicy {
-  const hasMultipleDivisions = context.leaguesCount > 1;
-  const isClubDraw = policy.mode === 'club_draw';
-  const isSelfPick = policy.mode === 'self_pick';
-  const isAdminAssign = policy.mode === 'admin_assign';
-
-  let drawMode: ClubDrawMode | undefined;
-  let respectDivisionsOnDraw = false;
-
-  if (isClubDraw) {
-    if (!hasMultipleDivisions) {
-      drawMode = 'random_all';
-      respectDivisionsOnDraw = false;
-    } else {
-      drawMode =
-        policy.drawMode ??
-        (policy.respectDivisionsOnDraw
-          ? 'division_pots'
-          : 'top_down_divisions');
-      respectDivisionsOnDraw = drawMode === 'division_pots';
-    }
-  }
-
-  return {
-    mode: policy.mode,
-    allowPreferenceList: isAdminAssign ? policy.allowPreferenceList : false,
-    hidePreDrawnRoster:
-      isSelfPick && context.hasPreDeployAutoRoster
-        ? policy.hidePreDrawnRoster
-        : false,
-    respectDivisionsOnDraw,
-    allowWaitlistWhenFull: policy.allowWaitlistWhenFull,
-    allowSpectatorOrAdminWithoutClub: policy.allowSpectatorOrAdminWithoutClub,
-    ...(drawMode !== undefined ? { drawMode } : {}),
-  };
+  return normalizeClubAssignmentPolicyContract(policy, context);
 }
 
 /**

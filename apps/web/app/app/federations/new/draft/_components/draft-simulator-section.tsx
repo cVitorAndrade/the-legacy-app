@@ -1,6 +1,6 @@
 "use client";
 
-import { type FormEvent, useEffect, useMemo, useState } from "react";
+import { type FormEvent, useEffect, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
   Check,
@@ -13,6 +13,7 @@ import {
   LockOpen,
   Play,
   RefreshCw,
+  Search,
   ShieldCheck,
   Users,
   X,
@@ -60,7 +61,12 @@ interface DraftSimulatorSectionProps {
   onRerollDraw: () => void;
   onToggleLock: () => void;
   onDismissAutoUnlockNote: () => void;
+  onPendingSeedChange?: (pendingSeed: string | null) => void;
 }
+
+const SURPLUS_ROW_HEIGHT = 52;
+const SURPLUS_VIEWPORT_HEIGHT = 320;
+const SURPLUS_OVERSCAN = 8;
 
 const SURPLUS_FILTERS: ReadonlyArray<{
   value: "ALL" | PositionCategory;
@@ -84,18 +90,21 @@ export function DraftSimulatorSection({
   onRerollDraw,
   onToggleLock,
   onDismissAutoUnlockNote,
+  onPendingSeedChange,
 }: DraftSimulatorSectionProps) {
   const [selectedClubId, setSelectedClubId] = useState<string | null>(null);
   const [surplusFilter, setSurplusFilter] = useState<"ALL" | PositionCategory>(
     "ALL",
   );
+  const [surplusSearch, setSurplusSearch] = useState("");
   const [seedDraft, setSeedDraft] = useState(config.seed);
   const [copiedSeed, setCopiedSeed] = useState(false);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
 
   useEffect(() => {
     setSeedDraft(config.seed);
-  }, [config.seed]);
+    onPendingSeedChange?.(null);
+  }, [config.seed, onPendingSeedChange]);
 
   const isPreDeployAuto =
     config.draftMode === "balanced_auto" &&
@@ -118,12 +127,23 @@ export function DraftSimulatorSection({
 
   const filteredSurplus = useMemo(() => {
     if (!simulation) return [];
-    if (surplusFilter === "ALL") return simulation.surplusPlayers;
-    return simulation.surplusPlayers.filter(
+    const byPos =
+      surplusFilter === "ALL"
+        ? simulation.surplusPlayers
+        : simulation.surplusPlayers.filter(
+            (player) =>
+              resolveDraftPositionCategory(player.position) === surplusFilter,
+          );
+    const query = surplusSearch.trim().toLowerCase();
+    if (!query) return byPos;
+    return byPos.filter(
       (player) =>
-        resolveDraftPositionCategory(player.position) === surplusFilter,
+        player.name.toLowerCase().includes(query) ||
+        player.position.toLowerCase().includes(query) ||
+        player.originalClub.toLowerCase().includes(query) ||
+        player.nationality.toLowerCase().includes(query),
     );
-  }, [simulation, surplusFilter]);
+  }, [simulation, surplusFilter, surplusSearch]);
 
   useEffect(() => {
     if (!copiedSeed) return;
@@ -186,7 +206,7 @@ export function DraftSimulatorSection({
       }
       description={
         isPreDeployAuto
-          ? "Execute o sorteio determinístico por seed, re-sorteie quantas vezes desejar e trave o snapshot quando os elencos estiverem equilibrados."
+          ? "Execute o sorteio determinístico por seed, re-sorteie quantas vezes desejar e use o cadeado opcional para evitar cliques acidentais (ao publicar no Passo 06, o servidor trava o snapshot automaticamente)."
           : "Teste a viabilidade das regras do Passo 01 com uma simulação balanceada reproduzível antes de publicar o draft ao vivo."
       }
       icon={<Dices className="size-4" />}
@@ -252,19 +272,36 @@ export function DraftSimulatorSection({
                 value={seedDraft}
                 maxLength={MAX_DRAFT_SEED_LENGTH}
                 disabled={isDrawLocked}
-                onChange={(e) => setSeedDraft(e.target.value.toUpperCase())}
+                onChange={(e) => {
+                  const nextVal = e.target.value.toUpperCase();
+                  setSeedDraft(nextVal);
+                  const trimmed = nextVal.trim();
+                  onPendingSeedChange?.(
+                    trimmed.length > 0 && trimmed !== config.seed.trim()
+                      ? trimmed
+                      : null,
+                  );
+                }}
+                onBlur={(event) => {
+                  if (isDrawLocked) return;
+                  const nextFocused = event.relatedTarget as HTMLElement | null;
+                  if (nextFocused?.dataset.seedReroll === "true") {
+                    return;
+                  }
+                  const trimmed = seedDraft.trim();
+                  if (trimmed.length === 0) {
+                    setSeedDraft(config.seed);
+                    onPendingSeedChange?.(null);
+                    return;
+                  }
+                  if (trimmed !== config.seed.trim()) {
+                    onRunDraw(trimmed);
+                    setLiveAnnouncement(`Sorteio simulado com a seed ${trimmed}.`);
+                  }
+                }}
                 placeholder="Ex: LEGACY-2026-01"
                 className="h-9 bg-background/80 border-border font-heading font-bold uppercase tracking-wider text-xs text-foreground"
               />
-              {hasPendingSeedEdit && !isDrawLocked && (
-                <Button
-                  type="submit"
-                  variant="outline"
-                  className="h-9 shrink-0 border-primary/45 bg-primary/10 px-3 font-heading text-xs font-bold uppercase tracking-widest text-primary hover:bg-primary hover:text-primary-foreground cursor-pointer focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
-                >
-                  Aplicar
-                </Button>
-              )}
               <Button
                 type="button"
                 variant="outline"
@@ -282,6 +319,14 @@ export function DraftSimulatorSection({
                   <Copy className="size-4" aria-hidden="true" />
                 )}
               </Button>
+              <Button
+                type="submit"
+                variant="outline"
+                disabled={!hasPendingSeedEdit || isDrawLocked}
+                className="h-9 shrink-0 border-primary/45 bg-primary/10 px-3 font-heading text-xs font-bold uppercase tracking-widest text-primary hover:bg-primary hover:text-primary-foreground cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
+              >
+                Aplicar
+              </Button>
             </div>
           </div>
 
@@ -298,6 +343,7 @@ export function DraftSimulatorSection({
               <Button
                 type="button"
                 variant="outline"
+                data-seed-reroll="true"
                 disabled={isDrawLocked}
                 onClick={handleRerollClick}
                 className="h-9 gap-2 border-secondary/45 bg-secondary/10 text-secondary hover:bg-secondary hover:text-secondary-foreground font-heading text-xs font-bold uppercase tracking-widest cursor-pointer disabled:cursor-not-allowed focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
@@ -672,7 +718,7 @@ export function DraftSimulatorSection({
             </TabsContent>
 
             <TabsContent value="surplus" className="mt-3 space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5">
                   {SURPLUS_FILTERS.map((filter) => {
                     const active = surplusFilter === filter.value;
@@ -695,63 +741,53 @@ export function DraftSimulatorSection({
                   })}
                 </div>
 
-                <span className="inline-flex items-center gap-1.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground tabular-nums">
-                  <Gavel className="size-3 text-secondary" aria-hidden="true" />
-                  {filteredSurplus.length} atletas exibidos
-                </span>
+                <div className="flex items-center gap-2">
+                  <div className="relative flex-1 sm:w-52">
+                    <Search
+                      className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 size-3.5 text-muted-foreground"
+                      aria-hidden="true"
+                    />
+                    <Input
+                      type="search"
+                      value={surplusSearch}
+                      onChange={(e) => setSurplusSearch(e.target.value)}
+                      placeholder="Buscar atleta ou clube..."
+                      aria-label="Buscar na pool excedente"
+                      className="h-7 pl-8 bg-background/70 border-border/70 text-xs"
+                    />
+                  </div>
+                  <span className="inline-flex items-center gap-1.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground tabular-nums shrink-0">
+                    <Gavel className="size-3 text-secondary" aria-hidden="true" />
+                    {filteredSurplus.length} atletas
+                  </span>
+                </div>
               </div>
 
               {filteredSurplus.length === 0 ? (
-                <div className="rounded-lg border border-dashed border-border/60 bg-card/30 px-4 py-8 text-center font-sans text-xs text-muted-foreground">
-                  Nenhum atleta excedente nesta categoria.
+                <div className="flex flex-col items-center justify-center gap-2.5 rounded-lg border border-dashed border-border/60 bg-card/30 px-4 py-8 text-center font-sans text-xs text-muted-foreground">
+                  <p>
+                    Nenhum atleta excedente encontrado com os filtros atuais.
+                  </p>
+                  {simulation.surplusPlayers.length > 0 && (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => {
+                        setSurplusFilter("ALL");
+                        setSurplusSearch("");
+                      }}
+                      className="h-7 cursor-pointer border-border/80 bg-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:text-secondary"
+                    >
+                      Limpar filtros
+                    </Button>
+                  )}
                 </div>
               ) : (
-                <div
-                  tabIndex={0}
-                  role="region"
-                  aria-label="Pool excedente de atletas para mercado"
-                  className="max-h-80 overflow-y-auto scrollbar-thin rounded-lg border border-border/60 bg-background/50 divide-y divide-border/40 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                >
-                  {filteredSurplus.map((player) => {
-                    const posStyle = getPlayerPositionStyle(player.position);
-                    return (
-                      <div
-                        key={player.id}
-                        className="flex items-center justify-between gap-3 px-3.5 py-2 hover:bg-card/50 transition-colors"
-                      >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <span
-                            className={cn(
-                              "w-11 text-center shrink-0 rounded-sm border px-1.5 py-0.5 font-heading text-[10px] font-bold uppercase",
-                              posStyle.bg,
-                              posStyle.border,
-                              posStyle.text,
-                            )}
-                          >
-                            {player.position}
-                          </span>
-                          <div className="min-w-0">
-                            <p className="truncate font-heading text-xs font-bold uppercase tracking-wide text-foreground">
-                              {player.name}
-                            </p>
-                            <p className="truncate font-sans text-[11px] text-muted-foreground">
-                              {player.originalClub} • {player.nationality}
-                            </p>
-                          </div>
-                        </div>
-
-                        <span
-                          className={cn(
-                            "font-heading text-base font-black tabular-nums",
-                            getRatingTextColor(player.overall),
-                          )}
-                        >
-                          {player.overall}
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
+                <VirtualizedSurplusList
+                  players={filteredSurplus}
+                  resetKey={`${surplusFilter}:${surplusSearch}:${simulation.seed}`}
+                />
               )}
             </TabsContent>
           </Tabs>
@@ -790,5 +826,104 @@ export function DraftSimulatorSection({
         </p>
       </div>
     </SectionCard>
+  );
+}
+
+interface VirtualizedSurplusListProps {
+  players: DraftSimulationResult["surplusPlayers"];
+  resetKey: string;
+}
+
+/**
+ * Regra: A11-14 — subcomponente isolado para virtualização da Pool Excedente.
+ * Mantém DOM constante mesmo com 5.000+ atletas, isola re-renders de scroll do restante do simulador
+ * e reinicia o offset automaticamente quando a aba é remontada.
+ */
+function VirtualizedSurplusList({
+  players,
+  resetKey,
+}: VirtualizedSurplusListProps) {
+  const [scrollTop, setScrollTop] = useState(0);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (scrollRef.current) {
+      scrollRef.current.scrollTop = 0;
+    }
+    setScrollTop(0);
+  }, [resetKey]);
+
+  const totalHeight = players.length * SURPLUS_ROW_HEIGHT;
+  const maxScrollTop = Math.max(0, totalHeight - SURPLUS_VIEWPORT_HEIGHT);
+  const clampedScrollTop = Math.min(scrollTop, maxScrollTop);
+  const startIndex = Math.max(
+    0,
+    Math.floor(clampedScrollTop / SURPLUS_ROW_HEIGHT) - SURPLUS_OVERSCAN,
+  );
+  const visibleCount =
+    Math.ceil(SURPLUS_VIEWPORT_HEIGHT / SURPLUS_ROW_HEIGHT) +
+    SURPLUS_OVERSCAN * 2;
+  const endIndex = Math.min(players.length, startIndex + visibleCount);
+  const visiblePlayers = players.slice(startIndex, endIndex);
+
+  return (
+    <div
+      ref={scrollRef}
+      tabIndex={0}
+      role="region"
+      aria-label="Pool excedente de atletas para mercado"
+      onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+      className="h-80 overflow-y-auto scrollbar-thin rounded-lg border border-border/60 bg-background/50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+    >
+      <div className="relative w-full" style={{ height: `${totalHeight}px` }}>
+        {visiblePlayers.map((player, offsetIndex) => {
+          const rowIndex = startIndex + offsetIndex;
+          const posStyle = getPlayerPositionStyle(player.position);
+          return (
+            <div
+              key={player.id}
+              style={{
+                position: "absolute",
+                top: `${rowIndex * SURPLUS_ROW_HEIGHT}px`,
+                left: 0,
+                right: 0,
+                height: `${SURPLUS_ROW_HEIGHT}px`,
+              }}
+              className="flex items-center justify-between gap-3 px-3.5 border-b border-border/40 hover:bg-card/50 transition-colors"
+            >
+              <div className="flex min-w-0 items-center gap-2.5">
+                <span
+                  className={cn(
+                    "w-11 text-center shrink-0 rounded-sm border px-1.5 py-0.5 font-heading text-[10px] font-bold uppercase",
+                    posStyle.bg,
+                    posStyle.border,
+                    posStyle.text,
+                  )}
+                >
+                  {player.position}
+                </span>
+                <div className="min-w-0">
+                  <p className="truncate font-heading text-xs font-bold uppercase tracking-wide text-foreground">
+                    {player.name}
+                  </p>
+                  <p className="truncate font-sans text-[11px] text-muted-foreground">
+                    {player.originalClub} • {player.nationality}
+                  </p>
+                </div>
+              </div>
+
+              <span
+                className={cn(
+                  "font-heading text-base font-black tabular-nums",
+                  getRatingTextColor(player.overall),
+                )}
+              >
+                {player.overall}
+              </span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
   );
 }

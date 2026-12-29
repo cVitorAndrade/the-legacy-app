@@ -1,15 +1,17 @@
 import axios from "axios";
+import { MAX_PATCH_LABEL_LENGTH } from "@repo/contracts";
 import { api } from "./api";
 import type { Federation } from "../app/app/federations/_components/federation-types";
-import type {
-  ClubAssignmentPolicy,
-  ClubBindingAuditEntry,
-  ClubDrawPair,
-  ClubDrawParticipant,
-  ClubPreferenceRequest,
-  OnboardingClub,
-  OnboardingDivision,
-  WaitlistEntry,
+import {
+  normalizeClubAssignmentPolicyForContext,
+  type ClubAssignmentPolicy,
+  type ClubBindingAuditEntry,
+  type ClubDrawPair,
+  type ClubDrawParticipant,
+  type ClubPreferenceRequest,
+  type OnboardingClub,
+  type OnboardingDivision,
+  type WaitlistEntry,
 } from "../app/app/federations/_shared/club-assignment";
 import type {
   CreateInviteInput,
@@ -41,7 +43,17 @@ import {
 } from "../app/app/federations/new/competitions/_components/types";
 import type { FinancesConfig } from "../app/app/federations/new/finances/_components/finances-types";
 import type { OperationsConfig } from "../app/app/federations/new/market/_components/operations-types";
-import type { DraftConfig } from "../app/app/federations/new/draft/_components/draft-types";
+import {
+  DEFAULT_AUCTION_ANTI_SNIPING_EXTENSION_SEC,
+  DEFAULT_AUCTION_ANTI_SNIPING_WINDOW_SEC,
+  DEFAULT_AUCTION_LOT_TIMER_SECONDS,
+  DEFAULT_FIXED_OPENING_BID,
+  DEFAULT_MIN_BID_INCREMENT,
+  DEFAULT_OPENING_BID_OVR_PERCENT,
+  DRAFT_CONFIG_VERSION,
+  type DraftConfig,
+} from "../app/app/federations/new/draft/_components/draft-types";
+import { resolveEffectiveOpeningBidMode } from "../app/app/federations/new/draft/_components/draft-validation";
 import type { FederationCatalogMetadata } from "../app/app/_components/active-federation-dashboard-utils";
 
 export interface FederationDashboardApiResponse {
@@ -126,6 +138,7 @@ export interface DeployFederationApiPayload {
     patchLabel: string;
     description: string;
     timezone: string;
+    connectionType?: string | null;
     visibility: ReviewIdentityConfig["visibility"];
     launchMode: ReviewIdentityConfig["launchMode"];
   };
@@ -208,34 +221,51 @@ export interface DeployFederationApiPayload {
       scheduleConfig: DeployBaseScheduleConfigPayload;
     }>;
   };
-  finances: {
-    budgetMode: ReviewHydratedSnapshot["step3"]["budgetMode"];
-    singleBudget: number;
-    divisionBudgets: Record<string, number>;
-    clubBudgets: Record<string, number>;
-    currencyPreset: string;
-    currencySymbol: string;
-    rawConfig: FinancesConfig;
-  };
-  operations: {
-    rawConfig: OperationsConfig;
-  };
+  finances: FinancesConfig;
+  operations: OperationsConfig;
   draft: {
     engineVersion: string;
+    configVersion: number;
     draftMode: ReviewHydratedSnapshot["step5"]["draftMode"];
     executionTiming: ReviewHydratedSnapshot["step5"]["executionTiming"];
     seed: string;
     isDrawLocked: boolean;
+    allowPostDeployReroll: boolean;
+    maxPostDeployRerolls: number;
+    balanceOvrEnabled: boolean;
+    maxOvrSpreadTenths: number;
+    clubOrderMode: DraftConfig["clubOrderMode"];
+    divisionPriority: DraftConfig["divisionPriority"];
+    manualClubOrder: string[];
+    surplusPolicy: DraftConfig["surplusPolicy"];
+    pickTimerSeconds: number;
+    timeoutPolicy: DraftConfig["timeoutPolicy"];
+    openingBidMode?: DraftConfig["openingBidMode"];
+    fixedOpeningBid?: number;
+    openingBidOvrPercent?: number;
+    minBidIncrement?: number;
+    auctionLotTimerSeconds?: number;
+    auctionAntiSnipingWindowSec?: number;
+    auctionAntiSnipingExtensionSec?: number;
     rosterSnapshot: {
       clubs: Array<{
         clubId: string;
         playerIds: string[];
       }>;
     } | null;
-    rawConfig: DraftConfig;
   };
-  manifestFingerprint: string;
-  manifestSnapshot: FederationDeployManifest;
+  manifestFingerprint?: string;
+  manifestSnapshot?: FederationDeployManifest;
+}
+
+export interface FederationBySlugApiResponse {
+  federationId: string;
+  slug: string;
+  name: string;
+  visibility: "public" | "request" | "private";
+  status: "open" | "request" | "closed";
+  isMember: boolean;
+  targetPath: string;
 }
 
 function getServerApiBaseUrl(): string {
@@ -275,13 +305,29 @@ export async function getFederationDashboardClient(
   return data;
 }
 
+export async function resolveFederationBySlugClient(
+  slug: string,
+): Promise<FederationBySlugApiResponse> {
+  const normalizedSlug = slug.trim().toLowerCase();
+  const { data } = await api.get<FederationBySlugApiResponse>(
+    `/federations/by-slug/${encodeURIComponent(normalizedSlug)}`,
+  );
+  return data;
+}
+
 export async function deployFederationClient(
   payload: DeployFederationApiPayload,
+  options?: { idempotencyKey?: string },
 ): Promise<DeployedFederationReceipt> {
+  const headers: Record<string, string> = {};
+  if (options?.idempotencyKey?.trim()) {
+    headers["Idempotency-Key"] = options.idempotencyKey.trim();
+  }
+
   const { data } = await api.post<{ receipt: DeployedFederationReceipt }>(
     "/federations/deploy",
     payload,
-    { timeout: 30_000 },
+    { timeout: 30_000, headers },
   );
   return data.receipt;
 }
@@ -293,35 +339,22 @@ export function buildDeployFederationApiPayload(params: {
   optSnapshotId: string | null;
 }): DeployFederationApiPayload {
   const { snapshot, identity, manifest, optSnapshotId } = params;
-  const selectedClubIdSet = new Set(snapshot.step1.selectedClubIds);
-  const selectedPlayerIdSet = new Set(snapshot.step1.selectedPlayerIds);
-  const seenPreAllocatedPlayerIds = new Set<string>();
-  const activePreAllocatedPlayers: Array<{
-    playerId: string;
-    allocatedClubId: string;
-  }> = [];
 
-  for (const alloc of snapshot.step1.preAllocatedPlayers) {
-    if (
-      !selectedClubIdSet.has(alloc.allocatedClubId) ||
-      !selectedPlayerIdSet.has(alloc.playerId) ||
-      seenPreAllocatedPlayerIds.has(alloc.playerId)
-    ) {
-      continue;
-    }
-    seenPreAllocatedPlayerIds.add(alloc.playerId);
-    activePreAllocatedPlayers.push({
-      playerId: alloc.playerId,
-      allocatedClubId: alloc.allocatedClubId,
-    });
-  }
+  // Regra: A04-04, T01-06 — não descarta silenciosamente pré-alocações; mantém fidelidade exata ao manifesto assinado
+  const preAllocatedPlayers = snapshot.step1.preAllocatedPlayers.map((alloc) => ({
+    playerId: alloc.playerId,
+    allocatedClubId: alloc.allocatedClubId,
+  }));
 
-  const totalFederationClubsCount = snapshot.step2.leagues.reduce(
+  const sortedLeagues = [...snapshot.step2.leagues].sort(
+    (a, b) => a.divisionLevel - b.divisionLevel,
+  );
+  const totalFederationClubsCount = sortedLeagues.reduce(
     (sum, league) => sum + league.clubsCount,
     0,
   );
   const leagueClubsCountById = new Map(
-    snapshot.step2.leagues.map((league) => [league.id, league.clubsCount]),
+    sortedLeagues.map((league) => [league.id, league.clubsCount]),
   );
 
   const filterStartRefIds = (ids: readonly string[]): string[] =>
@@ -333,18 +366,66 @@ export function buildDeployFederationApiPayload(params: {
       ),
     );
 
+  const isPreDeployAuto =
+    snapshot.step5.draftMode === "balanced_auto" &&
+    snapshot.step5.executionTiming === "pre_deploy";
+  const isPostDeployBalancedAuto =
+    snapshot.step5.draftMode === "balanced_auto" &&
+    snapshot.step5.executionTiming === "post_deploy";
+  const effectiveAllowPostDeployReroll =
+    isPostDeployBalancedAuto && snapshot.step5.allowPostDeployReroll;
+
+  // Regra: A11-10 — normaliza ClubAssignmentPolicy conforme nº de divisões e modo do draft
+  const normalizedClubAssignment = normalizeClubAssignmentPolicyForContext({
+    policy: identity.clubAssignment,
+    leaguesCount: sortedLeagues.length,
+    hasPreDeployAutoRoster: isPreDeployAuto,
+  });
+
+  const openingBidMode = resolveEffectiveOpeningBidMode(snapshot.step5);
+  const trimmedConnectionType = identity.connectionType.trim() || null;
+
+  const cleanedTransferWindows =
+    snapshot.step4.windowRegime === "fixed_windows"
+      ? snapshot.step4.transferWindows.map((win) => ({
+          id: win.id,
+          name: win.name.trim(),
+          openType: win.openType,
+          openDateTime:
+            win.openType === "date" ? win.openDateTime.trim() : "",
+          openCompetitionId:
+            win.openType === "competition_round"
+              ? win.openCompetitionId.trim()
+              : "none",
+          openRound: win.openType === "competition_round" ? win.openRound : 1,
+          closeType: win.closeType,
+          closeDateTime:
+            win.closeType === "date" ? win.closeDateTime.trim() : "",
+          closeCompetitionId:
+            win.closeType === "competition_round"
+              ? win.closeCompetitionId.trim()
+              : "none",
+          closeRound:
+            win.closeType === "competition_round" ? win.closeRound : 1,
+        }))
+      : [];
+
   return {
     identity: {
       name: identity.federationName.trim(),
       slug: identity.slug.trim(),
       seasonName: identity.seasonName.trim(),
-      patchLabel: (identity.patchLabel.trim() || "PES 6 Vanilla").slice(0, 48),
+      patchLabel: (identity.patchLabel.trim() || "PES 6 Vanilla").slice(
+        0,
+        MAX_PATCH_LABEL_LENGTH,
+      ),
       description: identity.description.trim(),
       timezone: snapshot.step2.timezone,
+      connectionType: trimmedConnectionType,
       visibility: identity.visibility,
       launchMode: identity.launchMode,
     },
-    clubAssignment: { ...identity.clubAssignment },
+    clubAssignment: normalizedClubAssignment,
     setup: {
       optSnapshotId,
       positionCounts: { ...snapshot.step1.positionCounts },
@@ -355,10 +436,10 @@ export function buildDeployFederationApiPayload(params: {
         range: { min: rule.range.min, max: rule.range.max },
         quantity: rule.quantity,
       })),
-      preAllocatedPlayers: activePreAllocatedPlayers,
+      preAllocatedPlayers,
     },
     competitions: {
-      leagues: snapshot.step2.leagues.map((league) => ({
+      leagues: sortedLeagues.map((league) => ({
         id: league.id,
         name: league.name.trim(),
         acronym: league.acronym.trim(),
@@ -519,35 +600,246 @@ export function buildDeployFederationApiPayload(params: {
       })),
     },
     finances: {
-      budgetMode: snapshot.step3.budgetMode,
-      singleBudget: snapshot.step3.singleBudget,
-      divisionBudgets: { ...snapshot.step3.divisionBudgets },
-      clubBudgets: { ...snapshot.step3.clubBudgets },
-      currencyPreset: snapshot.step3.currencyPreset,
+      ...snapshot.step3,
       currencySymbol: snapshot.step3.currencySymbol.trim() || "€",
-      rawConfig: snapshot.step3,
+      seasonRolloverMode: "accumulate",
+      salaryBillingCycle: "per_closed_round",
+      singleBudget:
+        snapshot.step3.budgetMode === "single_value"
+          ? snapshot.step3.singleBudget
+          : Math.max(1, snapshot.step3.singleBudget),
+      divisionBudgets:
+        snapshot.step3.budgetMode === "by_division"
+          ? { ...snapshot.step3.divisionBudgets }
+          : {},
+      clubBudgets:
+        snapshot.step3.budgetMode === "by_club"
+          ? { ...snapshot.step3.clubBudgets }
+          : {},
+      ovrSalaryTiers: snapshot.step3.salariesEnabled
+        ? snapshot.step3.ovrSalaryTiers.map((tier) => ({ ...tier }))
+        : [],
+      ovrReferenceValueTiers: snapshot.step3.ovrReferenceValueEnabled
+        ? snapshot.step3.ovrReferenceValueTiers.map((tier) => ({ ...tier }))
+        : [],
+      matchBonusAppliesTo: { ...snapshot.step3.matchBonusAppliesTo },
+      matchBonusOverridesByCompetition: Object.fromEntries(
+        Object.entries(snapshot.step3.matchBonusOverridesByCompetition).map(
+          ([id, value]) => [id, { ...value }],
+        ),
+      ),
+      positionPrizesByDivision: snapshot.step3.positionPrizesEnabled
+        ? Object.fromEntries(
+            Object.entries(snapshot.step3.positionPrizesByDivision).map(
+              ([id, tiers]) => [id, tiers.map((tier) => ({ ...tier }))],
+            ),
+          )
+        : {},
+      cupPrizesByCup: snapshot.step3.cupPrizesEnabled
+        ? Object.fromEntries(
+            Object.entries(snapshot.step3.cupPrizesByCup).map(([id, value]) => {
+              const isDisabled = !value.enabled;
+              return [
+                id,
+                {
+                  ...value,
+                  runnerUpAmount:
+                    isDisabled && value.runnerUpAmount === 0
+                      ? null
+                      : value.runnerUpAmount,
+                  semifinalistAmount:
+                    isDisabled && value.semifinalistAmount === 0
+                      ? null
+                      : value.semifinalistAmount,
+                },
+              ];
+            }),
+          )
+        : {},
+      individualPrizeOverridesByCompetition: Object.fromEntries(
+        Object.entries(
+          snapshot.step3.individualPrizeOverridesByCompetition,
+        ).map(([id, value]) => [id, { ...value }]),
+      ),
     },
     operations: {
-      rawConfig: snapshot.step4,
+      ...snapshot.step4,
+      trainingProgressBy: "closed_round",
+      transferWindows: cleanedTransferWindows,
     },
     draft: {
       engineVersion: manifest.draft.engineVersion,
+      configVersion: snapshot.step5.configVersion ?? DRAFT_CONFIG_VERSION,
       draftMode: snapshot.step5.draftMode,
       executionTiming: snapshot.step5.executionTiming,
-      seed: snapshot.step5.seed,
-      isDrawLocked: manifest.draft.isDrawLocked,
-      rosterSnapshot: manifest.draft.rosterSnapshot
+      seed: snapshot.step5.seed.trim(),
+      isDrawLocked: isPreDeployAuto ? true : manifest.draft.isDrawLocked,
+      allowPostDeployReroll: effectiveAllowPostDeployReroll,
+      maxPostDeployRerolls: effectiveAllowPostDeployReroll
+        ? snapshot.step5.maxPostDeployRerolls
+        : 0,
+      balanceOvrEnabled: snapshot.step5.balanceOvrEnabled,
+      maxOvrSpreadTenths: snapshot.step5.maxOvrSpreadTenths,
+      clubOrderMode: snapshot.step5.clubOrderMode,
+      divisionPriority: snapshot.step5.divisionPriority,
+      manualClubOrder: [...snapshot.step5.manualClubOrder],
+      surplusPolicy: snapshot.step5.surplusPolicy,
+      pickTimerSeconds: snapshot.step5.pickTimerSeconds,
+      timeoutPolicy: snapshot.step5.timeoutPolicy,
+      ...(snapshot.step5.draftMode === "opening_auction"
         ? {
-            clubs: manifest.draft.rosterSnapshot.clubs.map((club) => ({
-              clubId: club.clubId,
-              playerIds: [...club.playerIds],
-            })),
+            openingBidMode,
+            ...(openingBidMode === "fixed"
+              ? {
+                  fixedOpeningBid:
+                    snapshot.step5.fixedOpeningBid ?? DEFAULT_FIXED_OPENING_BID,
+                }
+              : {
+                  openingBidOvrPercent:
+                    snapshot.step5.openingBidOvrPercent ??
+                    DEFAULT_OPENING_BID_OVR_PERCENT,
+                }),
+            minBidIncrement:
+              snapshot.step5.minBidIncrement ?? DEFAULT_MIN_BID_INCREMENT,
+            auctionLotTimerSeconds:
+              snapshot.step5.auctionLotTimerSeconds ??
+              DEFAULT_AUCTION_LOT_TIMER_SECONDS,
+            auctionAntiSnipingWindowSec:
+              snapshot.step5.auctionAntiSnipingWindowSec ??
+              DEFAULT_AUCTION_ANTI_SNIPING_WINDOW_SEC,
+            auctionAntiSnipingExtensionSec:
+              snapshot.step5.auctionAntiSnipingExtensionSec ??
+              DEFAULT_AUCTION_ANTI_SNIPING_EXTENSION_SEC,
           }
-        : null,
-      rawConfig: snapshot.step5,
+        : {}),
+      rosterSnapshot:
+        isPreDeployAuto && manifest.draft.rosterSnapshot
+          ? {
+              clubs: manifest.draft.rosterSnapshot.clubs.map((club) => ({
+                clubId: club.clubId,
+                playerIds: [...club.playerIds],
+              })),
+            }
+          : null,
     },
     manifestFingerprint: manifest.fingerprint,
-    manifestSnapshot: manifest,
+  };
+}
+
+const KNOWN_DEPLOY_ERROR_MESSAGES: Readonly<Record<string, string>> = {
+  FEDERATION_SLUG_ALREADY_EXISTS:
+    "Já existe uma federação usando este slug. Escolha outro identificador na seção de Identidade e tente novamente.",
+  INVALID_DEPLOY_MANIFEST:
+    "Uma ou mais regras configuradas no wizard foram rejeitadas na validação do servidor. Revise os alertas e tente novamente.",
+  DEPLOY_IDEMPOTENCY_KEY_CONFLICT:
+    "Detectamos um conflito de chave de publicação com dados diferentes. Tente publicar novamente para gerar uma nova tentativa segura.",
+  INVALID_DEPLOY_IDEMPOTENCY_KEY:
+    "A chave de segurança da publicação está inválida. Recarregue a página e tente novamente.",
+  FEDERATION_INVITE_CONFLICT:
+    "Não foi possível reservar um código de convite exclusivo agora. Tente publicar novamente.",
+  VALIDATION_ERROR:
+    "Alguns campos enviados estão fora do formato permitido pelo servidor. Revise a identidade e os passos do wizard.",
+  UNAUTHENTICATED:
+    "Sua sessão expirou. Faça login novamente para publicar a federação.",
+  TOO_MANY_REQUESTS:
+    "Muitas tentativas de publicação em sequência. Aguarde um minuto e tente novamente.",
+  OPTION_FILE_SNAPSHOT_NOT_FOUND:
+    "O Option File selecionado não foi encontrado ou não pertence à sua conta. Reimporte o arquivo no Passo 01.",
+  MONETARY_RANGE_OVERFLOW:
+    "Um ou mais valores monetários ultrapassam o limite seguro suportado. Revise os valores no Passo 03.",
+};
+
+/**
+ * Mapeia erros de `POST /federations/deploy` estritamente por `code` (`A11-11`, `estados-de-interface`).
+ * Nunca expõe `message` cru do backend (evita vazar paths/inglês de `VALIDATION_ERROR`).
+ */
+export function extractDeployApiError(error: unknown): ExtractedApiError {
+  if (axios.isAxiosError(error)) {
+    const statusCode = error.response?.status ?? null;
+    if (error.code === "ECONNABORTED") {
+      return {
+        statusCode,
+        code: "REQUEST_TIMEOUT",
+        message:
+          "A publicação demorou mais que o esperado. Clique em 'Publicar Federação' novamente — o envio usa chave idempotente segura para evitar duplicação.",
+      };
+    }
+
+    const payload = error.response?.data as
+      | { code?: unknown }
+      | undefined;
+    const rawCode =
+      typeof payload?.code === "string" && payload.code.trim().length > 0
+        ? payload.code.trim()
+        : null;
+
+    if (rawCode && KNOWN_DEPLOY_ERROR_MESSAGES[rawCode]) {
+      return {
+        statusCode,
+        code: rawCode,
+        message: KNOWN_DEPLOY_ERROR_MESSAGES[rawCode]!,
+      };
+    }
+
+    if (statusCode === 401) {
+      return {
+        statusCode,
+        code: rawCode ?? "UNAUTHENTICATED",
+        message: KNOWN_DEPLOY_ERROR_MESSAGES.UNAUTHENTICATED!,
+      };
+    }
+    if (statusCode === 409) {
+      return {
+        statusCode,
+        code: rawCode ?? "CONFLICT",
+        message:
+          "Conflito ao publicar a federação. Revise os dados informados e tente novamente.",
+      };
+    }
+    if (statusCode === 413) {
+      return {
+        statusCode,
+        code: rawCode ?? "PAYLOAD_TOO_LARGE",
+        message:
+          "Os dados de configuração excederam o tamanho máximo aceito pelo servidor. Reduza o volume de seleções e tente novamente.",
+      };
+    }
+    if (statusCode === 429) {
+      return {
+        statusCode,
+        code: rawCode ?? "TOO_MANY_REQUESTS",
+        message: KNOWN_DEPLOY_ERROR_MESSAGES.TOO_MANY_REQUESTS!,
+      };
+    }
+    if (statusCode === 400) {
+      return {
+        statusCode,
+        code: rawCode ?? "VALIDATION_ERROR",
+        message: KNOWN_DEPLOY_ERROR_MESSAGES.VALIDATION_ERROR!,
+      };
+    }
+    if (statusCode === 422) {
+      return {
+        statusCode,
+        code: rawCode ?? "INVALID_DEPLOY_MANIFEST",
+        message: KNOWN_DEPLOY_ERROR_MESSAGES.INVALID_DEPLOY_MANIFEST!,
+      };
+    }
+    if (statusCode !== null && statusCode >= 500) {
+      return {
+        statusCode,
+        code: rawCode ?? "INTERNAL_SERVER_ERROR",
+        message:
+          "O servidor encontrou uma falha interna ao provisionar a federação. Tente novamente em instantes.",
+      };
+    }
+  }
+
+  return {
+    statusCode: null,
+    code: null,
+    message:
+      "Não foi possível publicar a federação no servidor. Verifique sua conexão e tente novamente.",
   };
 }
 
@@ -657,6 +949,8 @@ export interface ExtractedApiError {
 
 const KNOWN_ONBOARDING_ERROR_MESSAGES: Readonly<Record<string, string>> = {
   FEDERATION_NOT_FOUND: "Federação não encontrada ou sem permissão de acesso.",
+  TOO_MANY_REQUESTS:
+    "Muitas solicitações em sequência. Aguarde um instante e tente novamente.",
   INSUFFICIENT_FEDERATION_ROLE:
     "Você não possui permissão administrativa para executar esta ação.",
   NO_ACTIVE_SEASON:
