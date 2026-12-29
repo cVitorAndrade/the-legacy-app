@@ -1,4 +1,5 @@
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
+import { SharedClubAssignmentMode } from 'src/shared/domain/federation/federation-visibility.policy';
 
 export interface FinanceFederationMetaRecord {
   id: string;
@@ -10,6 +11,9 @@ export interface FinanceFederationMetaRecord {
   economyModel: string | null;
   patchUsed: string;
   organizerName: string;
+  timezone: string;
+  clubAssignmentMode: SharedClubAssignmentMode;
+  hidePreDrawnRoster: boolean;
 }
 
 export interface FinanceClubManagerBinding {

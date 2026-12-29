@@ -101,5 +101,15 @@ describe('Club Query Use Cases', () => {
     expect(listSeasonPayrollPlayers).toHaveBeenCalledWith('fed-1', 'season-1', [
       'club-1',
     ]);
+
+    await payrollUc.execute('fed-1', 'season-1', ['club-1'], {
+      includeLoanedOutByOriginClub: true,
+    });
+    expect(listSeasonPayrollPlayers).toHaveBeenCalledWith(
+      'fed-1',
+      'season-1',
+      ['club-1'],
+      { includeLoanedOutByOriginClub: true },
+    );
   });
 });

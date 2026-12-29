@@ -7,6 +7,9 @@ import {
 } from 'src/modules/finance/domain/services/finance-policy.service';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
 import {
+  buildEmptySerializedPayrollSummary,
+  serializeCashflowTimeline,
+  serializeCategoryBreakdown,
   serializeClubFinancialAccount,
   serializeFinancePolicy,
   serializeLedgerEntry,
@@ -351,13 +354,13 @@ describe('Finance Serialization DTOs (FIN-CAP-01, FIN-VAL-01, FIN-SAL-01, FIN-PR
     expect(diffDto.availableBalanceDiff).toBe(-1_000_000);
     expect(diffDto.sequenceDiff).toBe(-1);
 
-    // Overflow seguro de número monetário dispara DomainError tipado
-    const overflowAccount = new ClubFinancialAccount(
+    // Overflow seguro de número monetário na borda HTTP dispara DomainError tipado (ex.: maxBidPower = MAX_SAFE_INTEGER + limite)
+    const atMaxAccount = new ClubFinancialAccount(
       {
         federationId: 'fed-1',
         clubId: 'club-1',
-        accountingBalance: BigInt(Number.MAX_SAFE_INTEGER) + 1n,
-        availableBalance: BigInt(Number.MAX_SAFE_INTEGER) + 1n,
+        accountingBalance: BigInt(Number.MAX_SAFE_INTEGER),
+        availableBalance: BigInt(Number.MAX_SAFE_INTEGER),
         escrowReserved: 0n,
         lastSequence: 1,
         currentRoundNumber: 0,
@@ -365,13 +368,72 @@ describe('Finance Serialization DTOs (FIN-CAP-01, FIN-VAL-01, FIN-SAL-01, FIN-PR
         createdAt: now,
         updatedAt: now,
       },
-      'acc-ovf',
+      'acc-at-max',
     );
     expect(() =>
-      serializeClubFinancialAccount(overflowAccount, {
-        negativeBalanceMode: 'block',
-        negativeBalanceLimit: 0n,
+      serializeClubFinancialAccount(atMaxAccount, {
+        negativeBalanceMode: 'allow_up_to_limit',
+        negativeBalanceLimit: 10n,
       }),
     ).toThrow(DomainError);
+
+    // Novos serializadores do Bloco 5B: categoryBreakdown, cashflowTimeline e folha vazia mascarada
+    expect(
+      serializeCategoryBreakdown([
+        {
+          group: 'salaries',
+          label: 'Folha Salarial',
+          credits: 0n,
+          debits: 500_000n,
+          net: -500_000n,
+          entriesCount: 1,
+        },
+      ]),
+    ).toEqual([
+      {
+        group: 'salaries',
+        label: 'Folha Salarial',
+        credits: 0,
+        debits: 500_000,
+        net: -500_000,
+        entriesCount: 1,
+      },
+    ]);
+
+    expect(
+      serializeCashflowTimeline([
+        {
+          roundNumber: 1,
+          label: 'R01',
+          accountingBalance: 50_000_000n,
+          availableBalance: 45_000_000n,
+          runningEscrow: 5_000_000n,
+          credits: 1_000_000n,
+          debits: 500_000n,
+          netDelta: 500_000n,
+          isOffRound: false,
+        },
+      ]),
+    ).toEqual([
+      {
+        roundNumber: 1,
+        label: 'R01',
+        accountingBalance: 50_000_000,
+        availableBalance: 45_000_000,
+        runningEscrow: 5_000_000,
+        credits: 1_000_000,
+        debits: 500_000,
+        netDelta: 500_000,
+        isOffRound: false,
+      },
+    ]);
+
+    const emptyPayroll = buildEmptySerializedPayrollSummary({
+      salaryCapEnabled: true,
+      salaryCapAmount: 2_000_000n,
+    });
+    expect(emptyPayroll.players).toEqual([]);
+    expect(emptyPayroll.resolvedSalaryCapAmount).toBe(2_000_000);
+    expect(emptyPayroll.marketValueBasis).toBe('disabled');
   });
 });

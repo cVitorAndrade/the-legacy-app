@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { AuditLogSummaryDto } from 'src/modules/audit/application/dtos/audit-log-summary.dto';
 import {
+  AuditLogClubScope,
   AuditLogCursor,
   AuditLogRepository,
 } from 'src/modules/audit/domain/repositories/audit-log.repository';
@@ -9,7 +10,9 @@ export interface ListFederationAuditLogsRequest {
   federationId: string;
   limit?: number;
   actions?: readonly string[];
+  actionPrefixes?: readonly string[];
   entityType?: string;
+  clubScope?: AuditLogClubScope;
   cursor?: AuditLogCursor;
 }
 
@@ -27,9 +30,13 @@ export class ListFederationAuditLogsUseCase {
       ...(request.actions && request.actions.length > 0
         ? { actions: request.actions }
         : {}),
+      ...(request.actionPrefixes && request.actionPrefixes.length > 0
+        ? { actionPrefixes: request.actionPrefixes }
+        : {}),
       ...(request.entityType?.trim()
         ? { entityType: request.entityType.trim() }
         : {}),
+      ...(request.clubScope ? { clubScope: request.clubScope } : {}),
       ...(request.cursor ? { cursor: request.cursor } : {}),
     });
     return logs.map((log) => ({

@@ -1,3 +1,7 @@
+import {
+  MAX_SAFE_MONETARY_BIGINT,
+  MIN_SAFE_MONETARY_BIGINT,
+} from '@repo/contracts';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
 
 export interface ClubFinancialAccountProps {
@@ -35,8 +39,13 @@ export interface ReconcileAccountInput {
 export class ClubFinancialAccount {
   public readonly id: string;
   private readonly props: ClubFinancialAccountProps;
+  private readonly _persistedVersion: number;
 
-  constructor(props: ClubFinancialAccountProps, id: string) {
+  constructor(
+    props: ClubFinancialAccountProps,
+    id: string,
+    persistedVersion?: number,
+  ) {
     if (!id.trim()) {
       throw new DomainError(
         'Identificador da conta financeira é obrigatório.',
@@ -69,6 +78,19 @@ export class ClubFinancialAccount {
         { code: 'ACCOUNT_BALANCE_INVARIANT_VIOLATION', kind: 'DOMAIN_RULE' },
       );
     }
+    // Regra: FIN-LED-03 (A15-06) — impede saldos fora do intervalo seguro JSON antes de gravar no ledger
+    if (
+      props.availableBalance < MIN_SAFE_MONETARY_BIGINT ||
+      props.availableBalance > MAX_SAFE_MONETARY_BIGINT ||
+      props.accountingBalance < MIN_SAFE_MONETARY_BIGINT ||
+      props.accountingBalance > MAX_SAFE_MONETARY_BIGINT ||
+      props.escrowReserved > MAX_SAFE_MONETARY_BIGINT
+    ) {
+      throw new DomainError(
+        'O saldo financeiro resultante excede o limite monetário seguro permitido (Number.MAX_SAFE_INTEGER).',
+        { code: 'MONETARY_RANGE_OVERFLOW', kind: 'DOMAIN_RULE' },
+      );
+    }
     // Regra: FIN-LED-07 — sequence monotônico não negativo
     if (!Number.isSafeInteger(props.lastSequence) || props.lastSequence < 0) {
       throw new DomainError(
@@ -94,6 +116,7 @@ export class ClubFinancialAccount {
 
     this.id = id;
     this.props = { ...props };
+    this._persistedVersion = persistedVersion ?? props.version;
   }
 
   static open(params: {
@@ -151,6 +174,18 @@ export class ClubFinancialAccount {
     return this.props.version;
   }
 
+  /**
+   * Versão persistida no banco antes das mutações acumuladas em memória nesta unidade de trabalho.
+   * Permite múltiplos `applyDelta` (ex.: folha salarial ou transferência com taxa) antes de um único `save()` otimista.
+   */
+  get persistedVersion(): number {
+    return this._persistedVersion;
+  }
+
+  markPersisted(): ClubFinancialAccount {
+    return new ClubFinancialAccount(this.props, this.id, this.props.version);
+  }
+
   get createdAt(): Date {
     return this.props.createdAt;
   }
@@ -195,6 +230,7 @@ export class ClubFinancialAccount {
         updatedAt: input.updatedAt,
       },
       this.id,
+      this._persistedVersion,
     );
   }
 
@@ -210,6 +246,7 @@ export class ClubFinancialAccount {
         updatedAt: input.updatedAt,
       },
       this.id,
+      this._persistedVersion,
     );
   }
 }

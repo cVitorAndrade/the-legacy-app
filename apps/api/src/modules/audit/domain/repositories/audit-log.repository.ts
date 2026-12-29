@@ -5,11 +5,22 @@ export interface AuditLogCursor {
   id: string;
 }
 
+export interface AuditLogClubScope {
+  clubId: string;
+  includeActions?: readonly string[];
+  includeActionEntityPairs?: ReadonlyArray<{
+    action: string;
+    entityType: string;
+  }>;
+}
+
 export interface FindAuditLogsByFederationParams {
   federationId: string;
   limit: number;
   actions?: readonly string[];
+  actionPrefixes?: readonly string[];
   entityType?: string;
+  clubScope?: AuditLogClubScope;
   cursor?: AuditLogCursor;
 }
 

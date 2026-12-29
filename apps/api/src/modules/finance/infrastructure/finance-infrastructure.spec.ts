@@ -3,6 +3,7 @@ import { GUARDS_METADATA } from '@nestjs/common/constants';
 import { Test } from '@nestjs/testing';
 import { plainToInstance } from 'class-transformer';
 import { validate } from 'class-validator';
+import type { Response } from 'express';
 import { AuditModule } from 'src/modules/audit/audit.module';
 import { OutboxModule } from 'src/modules/outbox/outbox.module';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
@@ -13,6 +14,7 @@ import { FEDERATION_ROLES_KEY } from 'src/shared/infrastructure/http/decorators/
 import { FederationRoleGuard } from 'src/shared/infrastructure/http/guards/federation-role.guard';
 import { SharedKernelModule } from 'src/shared/infrastructure/shared-kernel.module';
 import {
+  AccountVersionConflictError,
   IdempotencyKeyConflictError,
   InvalidFinanceOperationError,
   LedgerEntryAlreadyReversedError,
@@ -20,6 +22,7 @@ import {
   LedgerSequenceConflictError,
 } from '../application/errors/finance.errors';
 import { BillPayrollRoundUseCase } from '../application/use-cases/bill-payroll-round/bill-payroll-round.use-case';
+import { ExportClubFinanceLedgerCsvUseCase } from '../application/use-cases/export-club-finance-ledger-csv/export-club-finance-ledger-csv.use-case';
 import { GetClubFinanceLedgerUseCase } from '../application/use-cases/get-club-finance-ledger/get-club-finance-ledger.use-case';
 import { GetFederationFinancesOverviewUseCase } from '../application/use-cases/get-federation-finances-overview/get-federation-finances-overview.use-case';
 import { InitializeClubFinancialAccountsUseCase } from '../application/use-cases/initialize-club-financial-accounts/initialize-club-financial-accounts.use-case';
@@ -36,6 +39,7 @@ import { PrismaFinancialLedgerRepository } from './database/prisma/repositories/
 import { FederationFinancesController } from './http/controllers/federation-finances.controller';
 import {
   BillPayrollRoundRequestDto,
+  ExportClubFinanceLedgerCsvQueryDto,
   GetClubFinanceLedgerQueryDto,
   PostAdminAdjustmentRequestDto,
   ReverseLedgerEntryRequestDto,
@@ -126,13 +130,15 @@ describe('Finance Infrastructure (Mapper, Repositories, DTOs, Controller, Module
     ).toThrow(DomainError);
   });
 
-  it('PrismaClubFinancialAccountRepository: ordena clubIds lexicograficamente antes do lock FOR UPDATE', async () => {
+  it('PrismaClubFinancialAccountRepository (A15-12): ordena clubIds antes do FOR UPDATE e aplica guarda otimista version - 1 em save()', async () => {
     const queryRaw = jest.fn().mockResolvedValue([]);
     const findMany = jest.fn().mockResolvedValue([]);
+    const updateMany = jest.fn().mockResolvedValue({ count: 1 });
     const repo = new PrismaClubFinancialAccountRepository({
       $queryRaw: queryRaw,
       clubFinancialAccount: {
         findMany,
+        updateMany,
       },
     } as unknown as PrismaService);
 
@@ -148,6 +154,69 @@ describe('Finance Infrastructure (Mapper, Repositories, DTOs, Controller, Module
       },
       orderBy: { clubId: 'asc' },
     });
+
+    const acc = ClubFinancialAccount.open({
+      id: 'acc-1',
+      federationId: 'fed-1',
+      clubId: 'club-a',
+      createdAt: now,
+    }).applyDelta({
+      signedAmount: 1000n,
+      escrowDelta: 0n,
+      nextSequence: 1,
+      updatedAt: now,
+    });
+    const saved = await repo.save(acc);
+    expect(saved.version).toBe(2);
+    expect(saved.persistedVersion).toBe(2);
+    expect(updateMany).toHaveBeenCalledTimes(1);
+    const updateCalls = updateMany.mock.calls as unknown[][];
+    expect(updateCalls[0]?.[0]).toMatchObject({
+      where: {
+        id: 'acc-1',
+        federationId: 'fed-1',
+        version: 1,
+      },
+      data: {
+        version: 2,
+        availableBalance: 1000n,
+      },
+    });
+
+    // Múltiplos deltas em memória (ex.: folha ou transferência com taxa) preservam persistedVersion=2 na guarda otimista
+    const multiDelta = saved
+      .applyDelta({
+        signedAmount: 200n,
+        escrowDelta: 0n,
+        nextSequence: 2,
+        updatedAt: now,
+      })
+      .applyDelta({
+        signedAmount: -50n,
+        escrowDelta: 0n,
+        nextSequence: 3,
+        updatedAt: now,
+      });
+    const savedMulti = await repo.save(multiDelta);
+    expect(savedMulti.version).toBe(4);
+    expect(savedMulti.persistedVersion).toBe(4);
+    expect(updateCalls[1]?.[0]).toMatchObject({
+      where: {
+        id: 'acc-1',
+        federationId: 'fed-1',
+        version: 2,
+      },
+      data: {
+        version: 4,
+        availableBalance: 1150n,
+      },
+    });
+
+    // Conflito de versão (count === 0) lança 409 AccountVersionConflictError
+    updateMany.mockResolvedValueOnce({ count: 0 });
+    await expect(repo.save(acc)).rejects.toBeInstanceOf(
+      AccountVersionConflictError,
+    );
   });
 
   it('PrismaFinancialLedgerRepository: traduz P2002/P2003 (idempotencyKey, reversedEntry, sequence, division FK), escopa idempotência por federationId e consulta cobranças de folha por divisão/temporada', async () => {
@@ -401,9 +470,158 @@ describe('Finance Infrastructure (Mapper, Repositories, DTOs, Controller, Module
         .size,
     ).toBe(0);
     expect(queryRaw).toHaveBeenCalledTimes(2);
+
+    // Novos métodos SQL indexados do Bloco 5B: findClubLedgerPage, exportClubLedgerRows,
+    // computeClubPeriodAnalytics, getRunningBalanceAtSequence, acquireCommandIdempotencyLock, tryRecordCommandIdempotency
+    const cmdCreateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const executeRaw = jest.fn().mockResolvedValue(0);
+    const sqlRepo = new PrismaFinancialLedgerRepository({
+      $executeRaw: executeRaw,
+      $queryRaw: jest
+        .fn()
+        .mockResolvedValueOnce([{ total: 2n }])
+        .mockResolvedValueOnce([
+          {
+            id: 'e-2',
+            federationId: 'fed-1',
+            clubId: 'club-1',
+            seasonId: 'season-1',
+            sequence: 2,
+            direction: 'credit',
+            amount: 500n,
+            signedAmount: 500n,
+            escrowDelta: 0n,
+            category: 'season_prize',
+            description: 'Prêmio',
+            causeRef: 'prize:1',
+            counterpartyLabel: 'Liga',
+            actorUserId: 'u-1',
+            actorRole: 'owner',
+            idempotencyKey: 'key-2',
+            requestPayloadHash: 'h-2',
+            reversedEntryId: null,
+            roundNumber: 1,
+            metadata: {},
+            createdAt: now,
+            runningBalance: 1500n,
+            runningEscrow: 0n,
+            isReversed: false,
+            resolvedActorName: 'Owner',
+          },
+          {
+            id: 'e-1',
+            federationId: 'fed-1',
+            clubId: 'club-1',
+            seasonId: 'season-1',
+            sequence: 1,
+            direction: 'credit',
+            amount: 1000n,
+            signedAmount: 1000n,
+            escrowDelta: 0n,
+            category: 'opening_balance',
+            description: 'Abertura',
+            causeRef: 'open:1',
+            counterpartyLabel: 'Tesouraria',
+            actorUserId: null,
+            actorRole: 'system',
+            idempotencyKey: 'key-1',
+            requestPayloadHash: 'h-1',
+            reversedEntryId: null,
+            roundNumber: 0,
+            metadata: {},
+            createdAt: now,
+            runningBalance: 1000n,
+            runningEscrow: 0n,
+            isReversed: false,
+            resolvedActorName: 'Sistema The Legacy',
+          },
+        ]),
+      financialLedgerEntry: {
+        aggregate: jest
+          .fn()
+          .mockResolvedValueOnce({ _sum: { signedAmount: 1500n } })
+          .mockResolvedValueOnce({
+            _sum: { signedAmount: 1500n, escrowDelta: 0n },
+            _max: { sequence: 2 },
+            _count: { _all: 2 },
+          })
+          .mockResolvedValueOnce({
+            _sum: { signedAmount: 1000n, escrowDelta: 0n },
+          }),
+        findMany: jest.fn().mockResolvedValueOnce([
+          {
+            id: 'e-2',
+            sequence: 2,
+            seasonId: 'season-2',
+            direction: 'credit',
+            amount: 500n,
+            signedAmount: 500n,
+            escrowDelta: 0n,
+            category: 'season_prize',
+            description: 'Prêmio',
+            causeRef: 'prize:1',
+            reversedEntryId: null,
+            roundNumber: 1,
+          },
+        ]),
+      },
+      financeIdempotencyRecord: {
+        createMany: cmdCreateMany,
+      },
+    } as unknown as PrismaService);
+
+    const page = await sqlRepo.findClubLedgerPage({
+      federationId: 'fed-1',
+      clubId: 'club-1',
+      limit: 1,
+      search: 'Prêmio',
+    });
+    expect(page.totalFilteredCount).toBe(2);
+    expect(page.items).toHaveLength(1);
+    expect(page.items[0].runningBalance).toBe(1500n);
+    expect(page.nextCursorSequence).toBe(2);
+
+    await sqlRepo.acquireCommandIdempotencyLock('fed-1', 'cmd-lock-1');
+    const runningAtSeq = await sqlRepo.getRunningBalanceAtSequence(
+      'fed-1',
+      'club-1',
+      2,
+    );
+    expect(runningAtSeq).toBe(1500n);
+
+    const analytics = await sqlRepo.computeClubPeriodAnalytics({
+      federationId: 'fed-1',
+      clubId: 'club-1',
+      seasonId: 'season-2',
+      priorSeasonIds: ['season-1'],
+    });
+    expect(analytics.period.carryOverAccountingBalance).toBe(1000n);
+    expect(analytics.period.netSeasonFlow).toBe(500n);
+
+    expect(
+      await sqlRepo.tryRecordCommandIdempotency({
+        idempotencyKey: 'k-1',
+        federationId: 'fed-1',
+        operation: 'bill_payroll_round',
+        requestPayloadHash: 'a'.repeat(64),
+        responseJson: {},
+        createdAt: now,
+      }),
+    ).toBe(true);
+    cmdCreateMany.mockResolvedValueOnce({ count: 0 });
+    expect(
+      await sqlRepo.tryRecordCommandIdempotency({
+        idempotencyKey: 'k-1',
+        federationId: 'fed-1',
+        operation: 'bill_payroll_round',
+        requestPayloadHash: 'a'.repeat(64),
+        responseJson: {},
+        createdAt: now,
+      }),
+    ).toBe(false);
   });
 
-  it('PrismaFinanceFederationReadAdapter: consulta metadados, técnicos, valida papel persistido e resolve nomes de usuários', async () => {
+  it('PrismaFinanceFederationReadAdapter: consulta metadados (incl. timezone/clubAssignmentMode/hidePreDrawnRoster), técnicos, valida papel persistido e resolve nomes de usuários', async () => {
     const memberFindMany = jest.fn().mockResolvedValue([
       {
         id: 'm-1',
@@ -424,6 +642,9 @@ describe('Finance Infrastructure (Mapper, Repositories, DTOs, Controller, Module
           currencyPreset: 'EUR',
           economyModel: 'Ledger + Salários',
           patchUsed: 'PES 6',
+          timezone: 'Europe/Lisbon',
+          clubAssignmentMode: 'self_pick',
+          clubAssignmentPolicy: { hidePreDrawnRoster: true },
           owner: { name: 'Alex' },
         }),
       },
@@ -437,6 +658,9 @@ describe('Finance Infrastructure (Mapper, Repositories, DTOs, Controller, Module
 
     const meta = await adapter.findFederationMeta('fed-1');
     expect(meta?.organizerName).toBe('Alex');
+    expect(meta?.timezone).toBe('Europe/Lisbon');
+    expect(meta?.clubAssignmentMode).toBe('self_pick');
+    expect(meta?.hidePreDrawnRoster).toBe(true);
     const managers = await adapter.listClubManagers('fed-1');
     expect(managers[0].clubId).toBe('club-1');
     const names = await adapter.findUserNamesByIds(['u-1']);
@@ -457,45 +681,94 @@ describe('Finance Infrastructure (Mapper, Repositories, DTOs, Controller, Module
     );
   });
 
-  it('DTOs HTTP: valida limites exatos de amount, description, reason, roundNumber e limit', async () => {
+  it('DTOs HTTP (A15-06, A15-08): aplica trim, normaliza string vazia em query numérica, valida teto 1T, direções por categoria e divisionCompetitionId', async () => {
     const badAdj = plainToInstance(PostAdminAdjustmentRequestDto, {
       direction: 'credit',
-      category: 'opening_balance', // proibido em ajuste manual
+      category: 'opening_balance',
       amount: 0,
-      description: 'abc', // < 4
+      description: '   ', // espaços em branco devem falhar após trim!
     });
     const adjErrors = await validate(badAdj);
     expect(adjErrors.map((e) => e.property)).toEqual(
       expect.arrayContaining(['category', 'amount', 'description']),
     );
 
+    // A15-06: teto 1 trilhão e direções estritas por categoria
+    const aboveCapAdj = plainToInstance(PostAdminAdjustmentRequestDto, {
+      direction: 'credit',
+      category: 'admin_adjustment',
+      amount: 1_000_000_000_001,
+      description: 'Acima de 1T',
+    });
+    expect((await validate(aboveCapAdj)).map((e) => e.property)).toContain(
+      'amount',
+    );
+
+    const fineCreditAdj = plainToInstance(PostAdminAdjustmentRequestDto, {
+      direction: 'credit',
+      category: 'fine',
+      amount: 1_000,
+      description: 'Multa inválida com crédito',
+    });
+    expect((await validate(fineCreditAdj)).map((e) => e.property)).toContain(
+      'direction',
+    );
+
+    const prizeDebitAdj = plainToInstance(PostAdminAdjustmentRequestDto, {
+      direction: 'debit',
+      category: 'season_prize',
+      amount: 1_000,
+      description: 'Prêmio inválido com débito',
+    });
+    expect((await validate(prizeDebitAdj)).map((e) => e.property)).toContain(
+      'direction',
+    );
+
     const okAdj = plainToInstance(PostAdminAdjustmentRequestDto, {
       direction: 'debit',
       category: 'fine',
-      amount: 1,
-      description: 'Multa justa',
+      amount: 1_000_000_000_000,
+      description: '  Multa justa  ',
     });
     expect(await validate(okAdj)).toHaveLength(0);
+    expect(okAdj.description).toBe('Multa justa');
 
-    const badRev = plainToInstance(ReverseLedgerEntryRequestDto, {
-      reason: 'abc',
+    const whitespaceRev = plainToInstance(ReverseLedgerEntryRequestDto, {
+      reason: '      ',
     });
-    expect(await validate(badRev)).toHaveLength(1);
+    expect(await validate(whitespaceRev)).toHaveLength(1);
 
     const badPayroll = plainToInstance(BillPayrollRoundRequestDto, {
       roundNumber: 0,
     });
     expect(await validate(badPayroll)).toHaveLength(1);
 
-    const payrollAboveMax = plainToInstance(BillPayrollRoundRequestDto, {
-      roundNumber: 63,
-    });
-    expect(await validate(payrollAboveMax)).toHaveLength(1);
-
-    const payrollAtMax = plainToInstance(BillPayrollRoundRequestDto, {
+    const payrollWithDivision = plainToInstance(BillPayrollRoundRequestDto, {
       roundNumber: 62,
+      divisionCompetitionId: '  div-serie-a  ',
     });
-    expect(await validate(payrollAtMax)).toHaveLength(0);
+    expect(await validate(payrollWithDivision)).toHaveLength(0);
+    expect(payrollWithDivision.divisionCompetitionId).toBe('div-serie-a');
+
+    // A15-08: ?roundNumber= vazio normaliza para undefined (nunca 0!)
+    const emptyQuery = plainToInstance(GetClubFinanceLedgerQueryDto, {
+      roundNumber: '',
+      limit: '   ',
+      cursorSequence: '',
+      seasonId: '   ',
+    });
+    expect(await validate(emptyQuery)).toHaveLength(0);
+    expect(emptyQuery.roundNumber).toBeUndefined();
+    expect(emptyQuery.limit).toBeUndefined();
+    expect(emptyQuery.cursorSequence).toBeUndefined();
+    expect(emptyQuery.seasonId).toBeUndefined();
+
+    const csvQuery = plainToInstance(ExportClubFinanceLedgerCsvQueryDto, {
+      roundNumber: '0',
+      direction: 'credit',
+    });
+    expect(await validate(csvQuery)).toHaveLength(0);
+    expect(csvQuery.roundNumber).toBe(0);
 
     const badQuery = plainToInstance(GetClubFinanceLedgerQueryDto, {
       limit: 201,
@@ -504,8 +777,35 @@ describe('Finance Infrastructure (Mapper, Repositories, DTOs, Controller, Module
     expect((await validate(badQuery)).length).toBeGreaterThanOrEqual(2);
   });
 
-  it('FIN-AUT-01 & PLT-TEN-02: FederationFinancesController protege leitura (@RequireFederationMember) e escrita (OWNER/ADMIN) e delega todas as 6 rotas', async () => {
-    const readMethods = ['getOverview', 'getClubLedger'] as const;
+  it('FIN-AUT-01, PLT-TEN-02 & A15-08: FederationFinancesController aplica @Throttle em todas as 7 rotas, protege leitura/escrita e delega inclusive divisionCompetitionId e export.csv', async () => {
+    const allMethods = [
+      'getOverview',
+      'getClubLedger',
+      'exportClubLedgerCsv',
+      'postAdminAdjustment',
+      'reverseEntry',
+      'billPayrollRound',
+      'reconcileClubAccount',
+    ] as const;
+
+    for (const methodName of allMethods) {
+      const descriptor = Object.getOwnPropertyDescriptor(
+        FederationFinancesController.prototype,
+        methodName,
+      );
+      const metadataKeys = Reflect.getMetadataKeys(descriptor!.value as object);
+      expect(
+        metadataKeys.some(
+          (key) => typeof key === 'string' && key.includes('THROTTLER:LIMIT'),
+        ),
+      ).toBe(true);
+    }
+
+    const readMethods = [
+      'getOverview',
+      'getClubLedger',
+      'exportClubLedgerCsv',
+    ] as const;
     for (const methodName of readMethods) {
       const descriptor = Object.getOwnPropertyDescriptor(
         FederationFinancesController.prototype,
@@ -542,6 +842,12 @@ describe('Finance Infrastructure (Mapper, Repositories, DTOs, Controller, Module
 
     const overviewExecute = jest.fn().mockResolvedValue({ ok: 'overview' });
     const clubLedgerExecute = jest.fn().mockResolvedValue({ ok: 'ledger' });
+    const exportCsvExecute = jest.fn().mockResolvedValue({
+      filename: 'extrato-juv-t1.csv',
+      csvContent: '\uFEFFSequencia;\r\n',
+      rowsCount: 0,
+      truncated: false,
+    });
     const postAdjExecute = jest.fn().mockResolvedValue({ ok: 'adj' });
     const reverseExecute = jest.fn().mockResolvedValue({ ok: 'rev' });
     const payrollExecute = jest.fn().mockResolvedValue({ ok: 'payroll' });
@@ -551,6 +857,9 @@ describe('Finance Infrastructure (Mapper, Repositories, DTOs, Controller, Module
         execute: overviewExecute,
       } as unknown as GetFederationFinancesOverviewUseCase,
       { execute: clubLedgerExecute } as unknown as GetClubFinanceLedgerUseCase,
+      {
+        execute: exportCsvExecute,
+      } as unknown as ExportClubFinanceLedgerCsvUseCase,
       { execute: postAdjExecute } as unknown as PostAdminAdjustmentUseCase,
       { execute: reverseExecute } as unknown as ReverseLedgerEntryUseCase,
       { execute: payrollExecute } as unknown as BillPayrollRoundUseCase,
@@ -589,6 +898,48 @@ describe('Finance Infrastructure (Mapper, Repositories, DTOs, Controller, Module
         federationId: 'fed-1',
         clubId: 'club-1',
         limit: 25,
+      }),
+    );
+
+    const setHeader = jest.fn();
+    const csvOut = await controller.exportClubLedgerCsv(
+      access,
+      user,
+      'club-1',
+      { seasonId: 'season-1', direction: 'credit' },
+      { setHeader } as unknown as Response,
+    );
+    expect(csvOut).toBe('\uFEFFSequencia;\r\n');
+    expect(setHeader).toHaveBeenCalledWith(
+      'Content-Type',
+      'text/csv; charset=utf-8',
+    );
+    expect(setHeader).toHaveBeenCalledWith(
+      'Content-Disposition',
+      'attachment; filename="extrato-juv-t1.csv"',
+    );
+    expect(setHeader).toHaveBeenCalledWith('Cache-Control', 'no-store');
+    expect(setHeader).not.toHaveBeenCalledWith('X-Export-Truncated', 'true');
+
+    // Quando o CSV excede o teto de linhas, sinaliza X-Export-Truncated: true
+    exportCsvExecute.mockResolvedValueOnce({
+      filename: 'extrato-juv-t1.csv',
+      csvContent: '\uFEFFSequencia;\r\n',
+      rowsCount: 10_000,
+      truncated: true,
+    });
+    const setHeaderTrunc = jest.fn();
+    await controller.exportClubLedgerCsv(access, user, 'club-1', {}, {
+      setHeader: setHeaderTrunc,
+    } as unknown as Response);
+    expect(setHeaderTrunc).toHaveBeenCalledWith('Cache-Control', 'no-store');
+    expect(setHeaderTrunc).toHaveBeenCalledWith('X-Export-Truncated', 'true');
+    expect(exportCsvExecute).toHaveBeenCalledWith(
+      expect.objectContaining({
+        federationId: 'fed-1',
+        clubId: 'club-1',
+        seasonId: 'season-1',
+        direction: 'credit',
       }),
     );
 
@@ -653,7 +1004,11 @@ describe('Finance Infrastructure (Mapper, Repositories, DTOs, Controller, Module
     await controller.billPayrollRound(
       access,
       user,
-      { roundNumber: 2, clubId: 'club-1' },
+      {
+        roundNumber: 2,
+        clubId: 'club-1',
+        divisionCompetitionId: 'div-serie-a',
+      },
       'pay-hdr-001',
       '127.0.0.1',
     );
@@ -662,6 +1017,7 @@ describe('Finance Infrastructure (Mapper, Repositories, DTOs, Controller, Module
         federationId: 'fed-1',
         roundNumber: 2,
         clubId: 'club-1',
+        divisionCompetitionId: 'div-serie-a',
         clientIdempotencyKey: 'pay-hdr-001',
       }),
     );
@@ -726,6 +1082,7 @@ describe('Finance Infrastructure (Mapper, Repositories, DTOs, Controller, Module
 
     expect(moduleRef.get(FederationFinancesController)).toBeDefined();
     expect(moduleRef.get(InitializeClubFinancialAccountsUseCase)).toBeDefined();
+    expect(moduleRef.get(ExportClubFinanceLedgerCsvUseCase)).toBeDefined();
     expect(moduleRef.get(BillPayrollRoundUseCase)).toBeDefined();
     expect(moduleRef.get(ReconcileClubAccountUseCase)).toBeDefined();
     await moduleRef.close();

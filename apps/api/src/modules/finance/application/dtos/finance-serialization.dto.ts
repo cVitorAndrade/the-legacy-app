@@ -5,6 +5,7 @@ import {
   BudgetMode,
   IndividualPrizeOverrideMode,
   LedgerActorRole,
+  LedgerCategoryGroup,
   LedgerDirection,
   LedgerEntryCategory,
   LoanSalaryPayer,
@@ -19,6 +20,8 @@ import {
 } from 'src/modules/finance/domain/enums/finance.enum';
 import {
   ClubMarketValueBasis,
+  ComputedCashflowTimelinePoint,
+  ComputedCategoryBreakdownItem,
   ComputedClubPayrollSummary,
   FederationFinancePolicy,
   ReconciliationDiffResult,
@@ -263,6 +266,27 @@ export interface SerializedClubPayrollSummaryDto {
     averageOverall: number;
   }>;
   topEarners: SerializedPayrollPlayerRowDto[];
+}
+
+export interface SerializedCategoryBreakdownItemDto {
+  group: LedgerCategoryGroup;
+  label: string;
+  credits: number;
+  debits: number;
+  net: number;
+  entriesCount: number;
+}
+
+export interface SerializedCashflowTimelinePointDto {
+  roundNumber: number;
+  label: string;
+  accountingBalance: number;
+  availableBalance: number;
+  runningEscrow: number;
+  credits: number;
+  debits: number;
+  netDelta: number;
+  isOffRound: boolean;
 }
 
 export interface SerializedReconciliationDiffDto {
@@ -632,6 +656,99 @@ export function serializePayrollSummary(
       averageOverall: sector.averageOverall,
     })),
     topEarners: players.slice(0, 5),
+  };
+}
+
+export function serializeCategoryBreakdown(
+  items: readonly ComputedCategoryBreakdownItem[],
+): SerializedCategoryBreakdownItemDto[] {
+  return items.map((item) => ({
+    group: item.group,
+    label: item.label,
+    credits: bigIntToSafeMonetaryNumber(item.credits),
+    debits: bigIntToSafeMonetaryNumber(item.debits),
+    net: bigIntToSafeMonetaryNumber(item.net),
+    entriesCount: item.entriesCount,
+  }));
+}
+
+export function serializeCashflowTimeline(
+  points: readonly ComputedCashflowTimelinePoint[],
+): SerializedCashflowTimelinePointDto[] {
+  return points.map((point) => ({
+    roundNumber: point.roundNumber,
+    label: point.label,
+    accountingBalance: bigIntToSafeMonetaryNumber(point.accountingBalance),
+    availableBalance: bigIntToSafeMonetaryNumber(point.availableBalance),
+    runningEscrow: bigIntToSafeMonetaryNumber(point.runningEscrow),
+    credits: bigIntToSafeMonetaryNumber(point.credits),
+    debits: bigIntToSafeMonetaryNumber(point.debits),
+    netDelta: bigIntToSafeMonetaryNumber(point.netDelta),
+    isOffRound: point.isOffRound,
+  }));
+}
+
+export function buildEmptySerializedPayrollSummary(
+  policy: Pick<FederationFinancePolicy, 'salaryCapEnabled' | 'salaryCapAmount'>,
+): SerializedClubPayrollSummaryDto {
+  const cap =
+    policy.salaryCapEnabled &&
+    policy.salaryCapAmount !== null &&
+    policy.salaryCapAmount > 0n
+      ? bigIntToSafeMonetaryNumber(policy.salaryCapAmount)
+      : null;
+
+  return {
+    players: [],
+    totalPlayersCount: 0,
+    totalRoundSalary: 0,
+    totalSeasonSalary: 0,
+    remainingSeasonSalary: 0,
+    salaryCapAmount: cap ?? 0,
+    resolvedSalaryCapAmount: cap,
+    salaryCapUsagePercent: 0,
+    salaryCapHeadroom: cap ?? 0,
+    resolvedSalaryCapHeadroom: cap,
+    isOverSalaryCap: false,
+    payrollCoverageRounds: null,
+    totalMarketValue: 0,
+    resolvedTotalMarketValue: null,
+    marketValueBasis: 'disabled',
+    sectorBreakdown: [
+      {
+        category: 'GK',
+        label: 'Goleiros',
+        playersCount: 0,
+        roundSalary: 0,
+        sharePercent: 0,
+        averageOverall: 0,
+      },
+      {
+        category: 'DEF',
+        label: 'Defensores',
+        playersCount: 0,
+        roundSalary: 0,
+        sharePercent: 0,
+        averageOverall: 0,
+      },
+      {
+        category: 'MID',
+        label: 'Meio-Campistas',
+        playersCount: 0,
+        roundSalary: 0,
+        sharePercent: 0,
+        averageOverall: 0,
+      },
+      {
+        category: 'FWD',
+        label: 'Atacantes',
+        playersCount: 0,
+        roundSalary: 0,
+        sharePercent: 0,
+        averageOverall: 0,
+      },
+    ],
+    topEarners: [],
   };
 }
 

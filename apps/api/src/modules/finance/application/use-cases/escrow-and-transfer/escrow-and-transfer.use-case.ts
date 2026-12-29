@@ -130,18 +130,6 @@ export class HoldEscrowUseCase {
           amount: request.amount.toString(),
         },
       },
-      outbox: {
-        aggregateType: 'club_financial_account',
-        aggregateId: request.clubId,
-        eventType: 'finance.escrow_held',
-        payload: {
-          federationId: request.federationId,
-          clubId: request.clubId,
-          seasonId: request.seasonId,
-          amount: request.amount.toString(),
-          causeRef: request.causeRef,
-        },
-      },
     });
 
     return {
@@ -202,18 +190,6 @@ export class ReleaseEscrowUseCase {
           summary: request.description,
           causeRef: request.causeRef,
           amount: request.amount.toString(),
-        },
-      },
-      outbox: {
-        aggregateType: 'club_financial_account',
-        aggregateId: request.clubId,
-        eventType: 'finance.escrow_released',
-        payload: {
-          federationId: request.federationId,
-          clubId: request.clubId,
-          seasonId: request.seasonId,
-          amount: request.amount.toString(),
-          causeRef: request.causeRef,
         },
       },
     });
@@ -347,20 +323,6 @@ export class TransferFundsUseCase {
         actorRole: request.actorRole,
         metadata: {
           summary: `${request.fromCounterpartyLabel} -> ${request.toCounterpartyLabel} (${request.amount.toString()})`,
-          fromClubId: request.fromClubId,
-          toClubId: request.toClubId,
-          amount: request.amount.toString(),
-          marketTaxAmount: marketTaxAmount.toString(),
-          causeRef: request.causeRef,
-        },
-      },
-      outbox: {
-        aggregateType: 'club_financial_account',
-        aggregateId: request.fromClubId,
-        eventType: 'finance.transfer_posted',
-        payload: {
-          federationId: request.federationId,
-          seasonId: request.seasonId,
           fromClubId: request.fromClubId,
           toClubId: request.toClubId,
           amount: request.amount.toString(),

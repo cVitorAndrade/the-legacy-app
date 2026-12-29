@@ -100,4 +100,56 @@ describe('PrismaAuditLogRepository', () => {
     expect(result[0].id).toBe('audit-1');
     expect(result[0].federationId).toBe('fed-tenant-a');
   });
+
+  it('PLT-AUD-01 (A15-08): aplica actionPrefixes e clubScope direto no SQL antes do LIMIT sem colidir com cursor', async () => {
+    findManyMock.mockResolvedValue([]);
+    const cursorDate = new Date('2026-12-06T23:00:00.000Z');
+
+    await repository.findManyByFederation({
+      federationId: 'fed-tenant-a',
+      limit: 15,
+      actions: ['FEDERATION_DEPLOYED'],
+      actionPrefixes: ['FINANCE_'],
+      clubScope: {
+        clubId: 'club-1',
+        includeActions: ['FEDERATION_DEPLOYED'],
+        includeActionEntityPairs: [
+          { action: 'FINANCE_PAYROLL_ROUND_BILLED', entityType: 'season' },
+        ],
+      },
+      cursor: { createdAt: cursorDate, id: 'audit-50' },
+    });
+
+    expect(findManyMock).toHaveBeenCalledWith({
+      where: {
+        federationId: 'fed-tenant-a',
+        AND: [
+          {
+            OR: [
+              { action: { in: ['FEDERATION_DEPLOYED'] } },
+              { action: { startsWith: 'FINANCE_' } },
+            ],
+          },
+          {
+            OR: [
+              { entityType: 'club_financial_account', entityId: 'club-1' },
+              { metadata: { path: ['clubId'], equals: 'club-1' } },
+              { metadata: { path: ['fromClubId'], equals: 'club-1' } },
+              { metadata: { path: ['toClubId'], equals: 'club-1' } },
+              { action: { in: ['FEDERATION_DEPLOYED'] } },
+              { action: 'FINANCE_PAYROLL_ROUND_BILLED', entityType: 'season' },
+            ],
+          },
+          {
+            OR: [
+              { createdAt: { lt: cursorDate } },
+              { createdAt: cursorDate, id: { lt: 'audit-50' } },
+            ],
+          },
+        ],
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      take: 15,
+    });
+  });
 });

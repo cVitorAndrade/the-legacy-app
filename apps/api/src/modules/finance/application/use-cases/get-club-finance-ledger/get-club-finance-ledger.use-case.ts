@@ -1,17 +1,18 @@
 import { Injectable } from '@nestjs/common';
 import { ListFederationAuditLogsUseCase } from 'src/modules/audit/application/use-cases/list-federation-audit-logs/list-federation-audit-logs.use-case';
 import {
+  FindClubsByIdsUseCase,
   ListSeasonClubsUseCase,
   ListSeasonSquadPayrollUseCase,
 } from 'src/modules/club/application/use-cases/club-queries/club-queries.use-case';
 import { ListSeasonCompetitionsUseCase } from 'src/modules/competition/application/use-cases/list-season-competitions/list-season-competitions.use-case';
 import {
   DEFAULT_LEDGER_PAGE_LIMIT,
-  LEDGER_CATEGORY_GROUP_BY_CATEGORY,
   LedgerCategoryGroup,
   LedgerDirection,
   MAX_LEDGER_PAGE_LIMIT,
   MIN_LEDGER_PAGE_LIMIT,
+  getCategoriesForLedgerGroup,
 } from 'src/modules/finance/domain/enums/finance.enum';
 import { ClubFinancialAccountRepository } from 'src/modules/finance/domain/repositories/club-financial-account.repository';
 import { FinancialLedgerRepository } from 'src/modules/finance/domain/repositories/financial-ledger.repository';
@@ -19,20 +20,29 @@ import {
   canViewerSeeClubFinance,
   canViewerSeeFinanceAuditLog,
   computeClubPayrollSummary,
-  computeLedgerChecksum,
   computeMinimumAllowedAvailableBalance,
   doesFinanceAuditLogBelongToClub,
   parseFederationFinancePolicy,
+  resolveEffectiveAuthBalanceVisibility,
 } from 'src/modules/finance/domain/services/finance-policy.service';
 import { bigIntToSafeMonetaryNumber } from 'src/modules/finance/domain/value-objects/money.vo';
 import { ListFederationSeasonsUseCase } from 'src/modules/season/application/use-cases/list-federation-seasons/list-federation-seasons.use-case';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
-import { selectActiveOrDraftSeason } from 'src/shared/domain/federation/federation-visibility.policy';
+import {
+  deriveIsPreDrawnRoster,
+  selectActiveOrDraftSeason,
+  shouldMaskClubRoster,
+} from 'src/shared/domain/federation/federation-visibility.policy';
 import {
   ClubFinancialAccountDto,
   FinancialLedgerEntryDto,
+  SerializedCashflowTimelinePointDto,
+  SerializedCategoryBreakdownItemDto,
   SerializedClubPayrollSummaryDto,
   SerializedFederationFinancePolicyDto,
+  buildEmptySerializedPayrollSummary,
+  serializeCashflowTimeline,
+  serializeCategoryBreakdown,
   serializeClubFinancialAccount,
   serializeFinancePolicy,
   serializeLedgerEntry,
@@ -68,6 +78,7 @@ export interface ClubFinanceSummaryDto {
   accountingBalance: number;
   maxBidPower: number;
   openingBalance: number;
+  carryOverBalance: number;
   totalOperationalCredits: number;
   totalOperationalDebits: number;
   netSeasonFlow: number;
@@ -90,19 +101,24 @@ export interface GetClubFinanceLedgerResponse {
     managerName: string | null;
     managerUsername: string | null;
   };
+  isRosterMasked: boolean;
+  participatedInSeason: boolean;
+  seasonRoundNumber: number;
   policy: SerializedFederationFinancePolicyDto;
   account: ClubFinancialAccountDto;
   summary: ClubFinanceSummaryDto;
   entries: FinancialLedgerEntryDto[];
   totalFilteredCount: number;
   nextCursorSequence: number | null;
+  categoryBreakdown: SerializedCategoryBreakdownItemDto[];
+  cashflowTimeline: SerializedCashflowTimelinePointDto[];
   payroll: SerializedClubPayrollSummaryDto;
   auditLogs: FinanceAuditItemDto[];
 }
 
 /**
- * Consulta autoritativa do livro-razão, saldo reconciliado e folha salarial real de um clube.
- * Regras: PLT-TEN-02, FIN-LED-05, FIN-LED-07, FIN-LED-08, FIN-SAL-01.
+ * Consulta autoritativa do livro-razão, saldo reconciliado, analytics de período e folha salarial real de um clube.
+ * Regras: PLT-TEN-02, FED-MEM-02, FIN-AUT-01, FIN-LED-05, FIN-LED-07, FIN-LED-08, FIN-ROL-01, FIN-SAL-01.
  */
 @Injectable()
 export class GetClubFinanceLedgerUseCase {
@@ -111,6 +127,7 @@ export class GetClubFinanceLedgerUseCase {
     private readonly listFederationSeasonsUseCase: ListFederationSeasonsUseCase,
     private readonly listSeasonCompetitionsUseCase: ListSeasonCompetitionsUseCase,
     private readonly listSeasonClubsUseCase: ListSeasonClubsUseCase,
+    private readonly findClubsByIdsUseCase: FindClubsByIdsUseCase,
     private readonly listSeasonSquadPayrollUseCase: ListSeasonSquadPayrollUseCase,
     private readonly accountRepository: ClubFinancialAccountRepository,
     private readonly ledgerRepository: FinancialLedgerRepository,
@@ -157,20 +174,36 @@ export class GetClubFinanceLedgerUseCase {
         : Promise.resolve([]),
     ]);
 
-    const club = seasonClubs.find((item) => item.id === request.clubId);
+    const seasonClub =
+      seasonClubs.find((item) => item.id === request.clubId) ?? null;
+    let club = seasonClub;
+    let participatedInSeason = Boolean(seasonClub);
+
+    // Regra: A15-07 — clube criado por expansão em temporada posterior não retorna 404 ao consultar temporada anterior
     if (!club) {
-      throw new FinanceAccountNotFoundError(request.clubId);
+      const baseClubs = await this.findClubsByIdsUseCase.execute(
+        [request.federationId],
+        [request.clubId],
+      );
+      const baseClub =
+        baseClubs.find((item) => item.id === request.clubId) ?? null;
+      if (!baseClub) {
+        throw new FinanceAccountNotFoundError(request.clubId);
+      }
+      club = baseClub;
+      participatedInSeason = false;
     }
 
     const divisions = competitions
       .filter((comp) => comp.kind === 'league')
       .sort((a, b) => (a.divisionLevel ?? 99) - (b.divisionLevel ?? 99));
-    const division =
-      (club.divisionCompetitionId
-        ? divisions.find((div) => div.id === club.divisionCompetitionId)
-        : undefined) ??
-      divisions[0] ??
-      null;
+    const division = participatedInSeason
+      ? ((club.divisionCompetitionId
+          ? divisions.find((div) => div.id === club.divisionCompetitionId)
+          : undefined) ??
+        divisions[0] ??
+        null)
+      : null;
     const cups = competitions
       .filter((comp) => comp.kind === 'cup')
       .map((comp) => ({
@@ -189,7 +222,7 @@ export class GetClubFinanceLedgerUseCase {
       economyModel: meta.economyModel,
       financesConfig: targetSeasonRaw?.financesConfig ?? null,
       operationsConfig: targetSeasonRaw?.operationsConfig ?? null,
-      clubInitialBudget: club.initialBudget,
+      clubInitialBudget: participatedInSeason ? club.initialBudget : undefined,
       targetDivision: division
         ? {
             id: division.id,
@@ -203,9 +236,26 @@ export class GetClubFinanceLedgerUseCase {
       cups,
     });
 
-    // Regra: PLT-TEN-02 / balanceVisibility — validação server-side estrita ANTES de carregar ledger/folha/auditoria
+    const activeSeasonPolicy =
+      activeSeasonRaw && activeSeasonRaw.id !== targetSeasonRaw?.id
+        ? parseFederationFinancePolicy({
+            federationId: request.federationId,
+            currencySymbol: meta.currencySymbol,
+            economyModel: meta.economyModel,
+            financesConfig: activeSeasonRaw.financesConfig ?? null,
+            operationsConfig: activeSeasonRaw.operationsConfig ?? null,
+          })
+        : null;
+    // Regra: FIN-AUT-01, PLT-TEN-02 — impede bypass de `club_and_admins` vigente via `?seasonId=<temporada_anterior_publica>`
+    const effectiveAuthBalanceVisibility =
+      resolveEffectiveAuthBalanceVisibility(
+        policy.balanceVisibility,
+        activeSeasonPolicy?.balanceVisibility,
+      );
+
+    // Regra: PLT-TEN-02 / FIN-AUT-01 / balanceVisibility — validação server-side estrita ANTES de carregar ledger/folha/auditoria
     const allowed = canViewerSeeClubFinance({
-      balanceVisibility: policy.balanceVisibility,
+      balanceVisibility: effectiveAuthBalanceVisibility,
       viewerRole: request.viewerRole,
       viewerClubId: request.viewerClubId,
       targetClubId: request.clubId,
@@ -214,154 +264,25 @@ export class GetClubFinanceLedgerUseCase {
       throw new LedgerVisibilityForbiddenError();
     }
 
-    const [managers, auditLogs, payrollRecords, allClubEntries] =
-      await Promise.all([
-        this.financeFederationReadPort.listClubManagers(request.federationId),
-        this.listFederationAuditLogsUseCase.execute({
-          federationId: request.federationId,
-          limit: 40,
-        }),
-        targetSeasonRaw
-          ? this.listSeasonSquadPayrollUseCase.execute(
-              request.federationId,
-              targetSeasonRaw.id,
-              [request.clubId],
-            )
-          : Promise.resolve([]),
-        // Regra: FIN-LED-08 — histórico contínuo em ordem crescente para calcular runningBalance e integridade com 100% de precisão
-        this.ledgerRepository.listByClub({
-          federationId: request.federationId,
-          clubId: request.clubId,
-        }),
-      ]);
-
-    // Cálculo exato em bigint sobre o livro-razão contínuo
-    const orderedAsc = [...allClubEntries].sort(
-      (a, b) => a.sequence - b.sequence,
+    const managers = await this.financeFederationReadPort.listClubManagers(
+      request.federationId,
     );
-    let runningAvailable = 0n;
-    let runningEscrow = 0n;
-    let openingBalance = 0n;
-    let totalOperationalCredits = 0n;
-    let totalOperationalDebits = 0n;
-    let reversalsCount = 0;
+    const manager =
+      managers.find((item) => item.clubId === request.clubId) ?? null;
 
-    const reversedEntryIds = new Set<string>();
-    const runningBalanceByEntryId = new Map<string, bigint>();
-    const actorUserIds = new Set<string>();
-
-    for (const entry of orderedAsc) {
-      runningAvailable += entry.signedAmount;
-      runningEscrow += entry.escrowDelta;
-      runningBalanceByEntryId.set(entry.id, runningAvailable);
-
-      if (entry.actorUserId) {
-        actorUserIds.add(entry.actorUserId);
-      }
-      if (entry.reversedEntryId) {
-        reversedEntryIds.add(entry.reversedEntryId);
-      }
-      if (entry.category === 'reversal') {
-        reversalsCount += 1;
-      }
-      if (entry.category === 'opening_balance') {
-        openingBalance += entry.amount;
-      } else if (
-        entry.escrowDelta === 0n &&
-        entry.category !== 'escrow_hold' &&
-        entry.category !== 'escrow_release'
-      ) {
-        if (entry.direction === 'credit') {
-          totalOperationalCredits += entry.amount;
-        } else {
-          totalOperationalDebits += entry.amount;
-        }
-      }
-    }
-
-    const expectedAccounting = runningAvailable + runningEscrow;
-    const expectedLastSequence =
-      orderedAsc.length > 0 ? orderedAsc[orderedAsc.length - 1].sequence : 0;
-    const integrityVerified =
-      runningEscrow >= 0n &&
-      runningAvailable === account.availableBalance &&
-      runningEscrow === account.escrowReserved &&
-      expectedAccounting === account.accountingBalance &&
-      expectedLastSequence === account.lastSequence;
-
-    const minAllowed = computeMinimumAllowedAvailableBalance(policy);
-    const rawMaxBid = account.availableBalance - minAllowed;
-    const maxBidPower = rawMaxBid > 0n ? rawMaxBid : 0n;
-
-    const actorNamesById =
-      actorUserIds.size > 0
-        ? await this.financeFederationReadPort.findUserNamesByIds(
-            Array.from(actorUserIds),
-          )
-        : new Map<string, string>();
-
-    const resolveActorName = (
-      actorUserId: string | null,
-      metadata: Record<string, unknown>,
-    ): string => {
-      if (actorUserId) {
-        const found = actorNamesById.get(actorUserId);
-        if (found) return found;
-      }
-      const metaName = metadata['actorName'];
-      if (typeof metaName === 'string' && metaName.trim().length > 0) {
-        return metaName.trim();
-      }
-      return 'Sistema The Legacy';
-    };
-
-    // Filtragem (preservando runningBalance exato do livro-razão contínuo!)
-    const normalizedSearch = request.search?.trim().toLowerCase() ?? '';
-    const filteredDesc = [...orderedAsc].reverse().filter((entry) => {
-      if (request.seasonId && entry.seasonId !== request.seasonId) {
-        return false;
-      }
-      if (request.direction && entry.direction !== request.direction) {
-        return false;
-      }
-      if (
-        request.group &&
-        LEDGER_CATEGORY_GROUP_BY_CATEGORY[entry.category] !== request.group
-      ) {
-        return false;
-      }
-      if (
-        request.roundNumber !== undefined &&
-        entry.roundNumber !== request.roundNumber
-      ) {
-        return false;
-      }
-      if (normalizedSearch.length > 0) {
-        const actorName = resolveActorName(entry.actorUserId, entry.metadata);
-        const haystack = [
-          entry.description,
-          entry.counterpartyLabel,
-          entry.causeRef,
-          entry.idempotencyKey,
-          actorName,
-          `#${entry.sequence}`,
-        ]
-          .join(' ')
-          .toLowerCase();
-        if (!haystack.includes(normalizedSearch)) {
-          return false;
-        }
-      }
-      return true;
+    // Regra: FED-MEM-02 (T05-03) — clubes vagos pré-sorteados sob hidePreDrawnRoster ocultam elenco/folha (nunca em temporadas finished)
+    const isPreDrawnRoster =
+      targetSeasonRaw?.status !== 'finished' &&
+      deriveIsPreDrawnRoster(targetSeasonRaw);
+    const isRosterMasked = shouldMaskClubRoster({
+      hidePreDrawnRoster: meta.hidePreDrawnRoster,
+      isPreDrawnRoster,
+      assignmentMode: meta.clubAssignmentMode,
+      viewerRole: request.viewerRole,
+      viewerClubId: request.viewerClubId,
+      clubId: request.clubId,
+      isOccupied: manager !== null,
     });
-
-    const totalFilteredCount = filteredDesc.length;
-    const afterCursor =
-      request.cursorSequence !== undefined
-        ? filteredDesc.filter(
-            (entry) => entry.sequence < request.cursorSequence!,
-          )
-        : filteredDesc;
 
     const clampedLimit = Math.max(
       MIN_LEDGER_PAGE_LIMIT,
@@ -370,42 +291,146 @@ export class GetClubFinanceLedgerUseCase {
         request.limit ?? DEFAULT_LEDGER_PAGE_LIMIT,
       ),
     );
-    const pageSlice = afterCursor.slice(0, clampedLimit);
-    const nextCursorSequence =
-      afterCursor.length > clampedLimit && pageSlice.length > 0
-        ? pageSlice[pageSlice.length - 1].sequence
-        : null;
+    const categoriesForGroup = request.group
+      ? getCategoriesForLedgerGroup(request.group)
+      : undefined;
 
-    const serializedEntries = pageSlice.map((entry) =>
-      serializeLedgerEntry({
-        entry,
-        runningBalance: runningBalanceByEntryId.get(entry.id) ?? 0n,
-        isReversed: reversedEntryIds.has(entry.id),
-        actorName: resolveActorName(entry.actorUserId, entry.metadata),
+    const priorSeasonIds =
+      request.seasonId && targetSeasonRaw
+        ? seasons
+            .filter((season) => season.number < targetSeasonRaw.number)
+            .map((season) => season.id)
+        : [];
+
+    const includeLoanedOutByOriginClub =
+      policy.loanSalaryPayer === 'origin_club';
+
+    const [
+      ledgerPage,
+      periodAnalytics,
+      clubSeasonRoundMap,
+      payrollRecords,
+      auditLogs,
+    ] = await Promise.all([
+      // Regra: A15-07 — filtragem, contagem e paginação por cursor direto no PostgreSQL indexado
+      this.ledgerRepository.findClubLedgerPage({
+        federationId: request.federationId,
+        clubId: request.clubId,
+        seasonId: request.seasonId,
+        direction: request.direction,
+        categories: categoriesForGroup,
+        roundNumber: request.roundNumber,
+        search: request.search,
+        limit: clampedLimit,
+        cursorSequence: request.cursorSequence,
       }),
-    );
+      // Regra: A15-07, A15-13, A15-14 — summary, categoryBreakdown e cashflowTimeline no período completo
+      this.ledgerRepository.computeClubPeriodAnalytics({
+        federationId: request.federationId,
+        clubId: request.clubId,
+        seasonId: request.seasonId,
+        priorSeasonIds,
+      }),
+      targetSeasonRaw
+        ? this.ledgerRepository.findClubLastBilledRoundBySeason(
+            request.federationId,
+            targetSeasonRaw.id,
+            [request.clubId],
+          )
+        : Promise.resolve(new Map<string, number>()),
+      targetSeasonRaw && participatedInSeason && !isRosterMasked
+        ? this.listSeasonSquadPayrollUseCase.execute(
+            request.federationId,
+            targetSeasonRaw.id,
+            [request.clubId],
+            { includeLoanedOutByOriginClub },
+          )
+        : Promise.resolve([]),
+      // Regra: PLT-AUD-01 (A15-08) — filtra FINANCE_* + clube direto no SQL antes do LIMIT
+      this.listFederationAuditLogsUseCase.execute({
+        federationId: request.federationId,
+        actions: ['FEDERATION_DEPLOYED'],
+        actionPrefixes: ['FINANCE_'],
+        clubScope: {
+          clubId: request.clubId,
+          includeActions: ['FEDERATION_DEPLOYED'],
+          includeActionEntityPairs: [
+            {
+              action: 'FINANCE_PAYROLL_ROUND_BILLED',
+              entityType: 'season',
+            },
+          ],
+        },
+        limit: 15,
+      }),
+    ]);
 
-    const payrollSummary = computeClubPayrollSummary({
-      players: payrollRecords.map((record) => ({
-        playerId: record.playerId,
-        shirtNumber: record.shirtNumber,
-        name: record.name,
-        registeredPosition: record.registeredPosition,
-        overall: record.overall,
-        age: record.age,
-        salary: record.salary,
-        acquiredPrice: record.acquiredPrice,
-        isOnLoan: record.isOnLoan,
-        loanFromClubId: record.loanFromClubId,
-        isPreAllocated: record.isPreAllocated,
-      })),
-      policy,
-      currentRoundNumber: account.currentRoundNumber,
-      availableBalance: account.availableBalance,
+    const { globalTotals, period } = periodAnalytics;
+    const expectedAccounting =
+      globalTotals.availableBalance + globalTotals.escrowReserved;
+    const integrityVerified =
+      globalTotals.escrowReserved >= 0n &&
+      globalTotals.availableBalance === account.availableBalance &&
+      globalTotals.escrowReserved === account.escrowReserved &&
+      expectedAccounting === account.accountingBalance &&
+      globalTotals.lastSequence === account.lastSequence;
+
+    const minAllowed = computeMinimumAllowedAvailableBalance(policy);
+    const rawMaxBid = account.availableBalance - minAllowed;
+    const maxBidPower = rawMaxBid > 0n ? rawMaxBid : 0n;
+    const seasonRoundNumber = clubSeasonRoundMap.get(request.clubId) ?? 0;
+
+    const ROSTER_SENSITIVE_CATEGORIES = new Set([
+      'salary_payroll',
+      'transfer_in',
+      'transfer_out',
+      'auction_win',
+      'release_refund',
+    ]);
+
+    const serializedEntries = ledgerPage.items.map((item) => {
+      const dto = serializeLedgerEntry({
+        entry: item.entry,
+        runningBalance: item.runningBalance,
+        isReversed: item.isReversed,
+        actorName: item.actorName,
+      });
+      // Regra: FED-MEM-02 — impede vazamento de nomes de atletas ou tamanho do elenco na descrição enquanto clube vago estiver mascarado
+      if (isRosterMasked && ROSTER_SENSITIVE_CATEGORIES.has(dto.category)) {
+        return {
+          ...dto,
+          description: 'Lançamento oculto (elenco pré-sorteado mascarado).',
+          counterpartyLabel: 'Elenco mascarado',
+          causeRef: 'masked',
+        };
+      }
+      return dto;
     });
 
-    const manager =
-      managers.find((item) => item.clubId === request.clubId) ?? null;
+    const serializedPayroll =
+      isRosterMasked || !participatedInSeason
+        ? buildEmptySerializedPayrollSummary(policy)
+        : serializePayrollSummary(
+            computeClubPayrollSummary({
+              players: payrollRecords.map((record) => ({
+                playerId: record.playerId,
+                shirtNumber: record.shirtNumber,
+                name: record.name,
+                registeredPosition: record.registeredPosition,
+                overall: record.overall,
+                age: record.age,
+                salary: record.salary,
+                acquiredPrice: record.acquiredPrice,
+                isOnLoan: record.isOnLoan,
+                loanFromClubId: record.loanFromClubId,
+                isPreAllocated: record.isPreAllocated,
+                isLoanedOutByClub: record.isLoanedOutByClub === true,
+              })),
+              policy,
+              currentRoundNumber: seasonRoundNumber,
+              availableBalance: account.availableBalance,
+            }),
+          );
 
     const clubAuditLogs: FinanceAuditItemDto[] = auditLogs
       .filter(
@@ -422,7 +447,7 @@ export class GetClubFinanceLedgerUseCase {
             entityType: log.entityType,
             entityId: log.entityId,
             metadata: log.metadata,
-            balanceVisibility: policy.balanceVisibility,
+            balanceVisibility: effectiveAuthBalanceVisibility,
             viewerRole: request.viewerRole,
             viewerClubId: request.viewerClubId,
           }),
@@ -449,6 +474,8 @@ export class GetClubFinanceLedgerUseCase {
         };
       });
 
+    const accountDto = serializeClubFinancialAccount(account, policy);
+
     return {
       club: {
         id: club.id,
@@ -456,14 +483,24 @@ export class GetClubFinanceLedgerUseCase {
         abbreviation: club.abbreviation,
         logoUrl: club.logoUrl ?? '',
         divisionId: division?.id ?? 'unassigned',
-        divisionName: division?.name ?? 'Divisão Principal',
+        divisionName:
+          division?.name ??
+          (participatedInSeason
+            ? 'Divisão Principal'
+            : 'Não participou da temporada'),
         divisionLevel: division?.divisionLevel ?? 1,
         isEconomyFrozen: club.isEconomyFrozen,
         managerName: manager?.userName ?? null,
         managerUsername: manager?.username ?? null,
       },
+      isRosterMasked,
+      participatedInSeason,
+      seasonRoundNumber,
       policy: serializeFinancePolicy(policy),
-      account: serializeClubFinancialAccount(account, policy),
+      account: {
+        ...accountDto,
+        currentRoundNumber: seasonRoundNumber,
+      },
       summary: {
         availableBalance: bigIntToSafeMonetaryNumber(account.availableBalance),
         escrowReserved: bigIntToSafeMonetaryNumber(account.escrowReserved),
@@ -471,25 +508,28 @@ export class GetClubFinanceLedgerUseCase {
           account.accountingBalance,
         ),
         maxBidPower: bigIntToSafeMonetaryNumber(maxBidPower),
-        openingBalance: bigIntToSafeMonetaryNumber(openingBalance),
+        openingBalance: bigIntToSafeMonetaryNumber(period.openingBalance),
+        carryOverBalance: bigIntToSafeMonetaryNumber(
+          period.carryOverAccountingBalance,
+        ),
         totalOperationalCredits: bigIntToSafeMonetaryNumber(
-          totalOperationalCredits,
+          period.totalOperationalCredits,
         ),
         totalOperationalDebits: bigIntToSafeMonetaryNumber(
-          totalOperationalDebits,
+          period.totalOperationalDebits,
         ),
-        netSeasonFlow: bigIntToSafeMonetaryNumber(
-          account.accountingBalance - openingBalance,
-        ),
-        entriesCount: orderedAsc.length,
-        reversalsCount,
+        netSeasonFlow: bigIntToSafeMonetaryNumber(period.netSeasonFlow),
+        entriesCount: period.entriesCount,
+        reversalsCount: period.reversalsCount,
         integrityVerified,
-        ledgerChecksum: computeLedgerChecksum(orderedAsc),
+        ledgerChecksum: period.ledgerChecksum,
       },
       entries: serializedEntries,
-      totalFilteredCount,
-      nextCursorSequence,
-      payroll: serializePayrollSummary(payrollSummary),
+      totalFilteredCount: ledgerPage.totalFilteredCount,
+      nextCursorSequence: ledgerPage.nextCursorSequence,
+      categoryBreakdown: serializeCategoryBreakdown(period.categoryBreakdown),
+      cashflowTimeline: serializeCashflowTimeline(period.cashflowTimeline),
+      payroll: serializedPayroll,
       auditLogs: clubAuditLogs,
     };
   }

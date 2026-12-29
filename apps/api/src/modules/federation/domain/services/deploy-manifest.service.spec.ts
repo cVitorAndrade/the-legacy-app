@@ -733,6 +733,7 @@ describe('deploy-manifest.service', () => {
     expect(
       alwaysOpenTranslated.operationsConfig['windowTransferLimitsEnabled'],
     ).toBe(false);
+    expect(alwaysOpenTranslated.financesConfig['economyEnabled']).toBe(true);
     expect(alwaysOpenTranslated.financesConfig['clubBudgets']).toEqual({
       'club-uuid-0': 60_000_000,
     });
@@ -834,6 +835,7 @@ describe('deploy-manifest.service', () => {
 
     expect(draftSnap['rosterSnapshot']).toBeUndefined();
     expect(draftSnap['openingBidMode']).toBeUndefined();
+    expect(financesSnap['economyEnabled']).toBe(true);
     expect(financesSnap['injectedSecret']).toBeUndefined();
     expect(financesSnap['ovrSalaryTiers']).toEqual([]);
     expect(financesSnap['positionPrizesByDivision']).toBeUndefined();
