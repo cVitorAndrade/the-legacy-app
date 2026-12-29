@@ -29,10 +29,6 @@ import {
   type LeagueConfig,
 } from "../../competitions/_components/types";
 import {
-  calculateTotalRounds,
-  getCupStage1RoundsCount,
-} from "../../competitions/_components/competition-validation";
-import {
   createInitialFinancesConfig,
   type FinancesConfig,
   type WizardClubContext,
@@ -41,10 +37,12 @@ import {
 } from "../../finances/_components/finances-types";
 import {
   createInitialOperationsConfig,
+  resolveOperationFinancesContext,
   type OperationCompetitionContext,
   type OperationFinancesContext,
   type OperationsConfig,
 } from "../../market/_components/operations-types";
+import { buildOperationCompetitionsFromStep2 } from "../../market/_components/use-operations-wizard";
 import {
   DRAFT_ENGINE_VERSION,
   createInitialDraftConfig,
@@ -210,7 +208,6 @@ export interface FederationDeployManifestPayload {
     windowRegime: OperationsConfig["windowRegime"];
     transferWindowsCount: number;
     loansEnabled: boolean;
-    releaseClauseEnabled: boolean;
   };
   draft: {
     engineVersion: string;
@@ -391,56 +388,14 @@ export function buildOperationsContexts(
   competitions: OperationCompetitionContext[];
   finances: OperationFinancesContext;
 } {
-  const leagues: OperationCompetitionContext[] = step2.leagues.map((league) => ({
-    id: league.id,
-    name: league.name.trim() || `${league.divisionLevel}ª Divisão`,
-    kind: "league",
-    color: league.color,
-    hasKnockout: league.leagueFormat === "points_knockout",
-    roundDateModel: league.roundDateModel,
-    roundDurationDays: league.roundDurationDays,
-    roundsCount: calculateTotalRounds(league.clubsCount, league.format),
-    hasYellowCardTiebreaker: league.tiebreakers.some(
-      (item) => item.id === "yellow_cards" && item.enabled,
-    ),
-    hasRedCardTiebreaker: league.tiebreakers.some(
-      (item) => item.id === "red_cards" && item.enabled,
-    ),
-  }));
-
-  const cups: OperationCompetitionContext[] = step2.cups.map((cup) => {
-    const hasPointsStage = cup.cupFormat !== "knockout";
-    return {
-      id: cup.id,
-      name: cup.name.trim() || "Copa",
-      kind: "cup",
-      color: cup.color,
-      hasKnockout: true,
-      roundDateModel: cup.roundDateModel,
-      roundDurationDays: cup.roundDurationDays,
-      roundsCount: getCupStage1RoundsCount(cup, step2.leagues, step2.cups),
-      hasYellowCardTiebreaker:
-        hasPointsStage &&
-        cup.tiebreakers.some(
-          (item) => item.id === "yellow_cards" && item.enabled,
-        ),
-      hasRedCardTiebreaker:
-        hasPointsStage &&
-        cup.tiebreakers.some(
-          (item) => item.id === "red_cards" && item.enabled,
-        ),
-    };
-  });
-
-  const finances: OperationFinancesContext = {
-    currencySymbol: step3.currencySymbol.trim() || "€",
-    topScorerPrizeEnabled: step3.topScorerPrizeEnabled,
-    fairPlayPrizeEnabled: step3.fairPlayPrizeEnabled,
-    ovrReferenceValueEnabled: step3.ovrReferenceValueEnabled,
-  };
+  const competitions = buildOperationCompetitionsFromStep2(
+    step2.leagues,
+    step2.cups,
+  );
+  const finances = resolveOperationFinancesContext(step3, competitions);
 
   return {
-    competitions: [...leagues, ...cups],
+    competitions,
     finances,
   };
 }
@@ -655,7 +610,6 @@ export function buildDeployManifest(params: {
       windowRegime: snapshot.step4.windowRegime,
       transferWindowsCount: snapshot.step4.transferWindows.length,
       loansEnabled: snapshot.step4.loansEnabled,
-      releaseClauseEnabled: snapshot.step4.releaseClauseEnabled,
     },
     draft: {
       engineVersion: DRAFT_ENGINE_VERSION,

@@ -23,10 +23,7 @@ import {
 } from "../../_shared/default-player-pool";
 import { createInitialCompetitionsForClubs } from "../../competitions/_components/types";
 import { useActiveOptCatalog } from "../../_shared/use-active-opt-catalog";
-import {
-  WIZARD_ROUTES,
-  WIZARD_STORAGE_KEYS,
-} from "../../_shared/wizard-steps";
+import { WIZARD_ROUTES } from "../../_shared/wizard-steps";
 import {
   publishWizardStepStatus,
   readStep1SetupStorage,
@@ -35,6 +32,7 @@ import {
   readStep4MarketStorage,
   readStep5DraftStorage,
   writeStep3FinancesStorage,
+  writeStep4LoansOverrideStorage,
 } from "../../_shared/wizard-storage-schemas";
 import {
   INITIAL_OVERALL_RULES,
@@ -1266,7 +1264,9 @@ export function useFinancesWizard(initialCatalog?: OptionFileCatalogResponse) {
     const step4Data = readStep4MarketStorage();
     if (step4Data) {
       const resolvedLoans =
-        step4Data.config?.loansEnabled ?? step4Data.loansEnabled;
+        step4Data.config?.directProposalsEnabled === false
+          ? false
+          : (step4Data.config?.loansEnabled ?? step4Data.loansEnabled);
       if (typeof resolvedLoans === "boolean") {
         loansEnabled = resolvedLoans;
       }
@@ -1388,42 +1388,12 @@ export function useFinancesWizard(initialCatalog?: OptionFileCatalogResponse) {
     validation.warningCount,
   ]);
 
-  // Sincronização completa de `loansEnabled` no `step4Market` (raiz + `config.loansEnabled` — A08-06)
+  // Sincronização canônica de `loansEnabled` no `step4Market` (`A10-10`, `T04-07`)
   const setLoansEnabled = useCallback(
     (loansEnabled: boolean) => {
       if (!isCatalogReady || !state.isHydrated) return;
       dispatch({ type: "SET_LOANS_ENABLED", loansEnabled });
-      try {
-        const rawExisting = window.sessionStorage.getItem(
-          WIZARD_STORAGE_KEYS.step4Market,
-        );
-        let existingRecord: Record<string, unknown> = {};
-        if (rawExisting) {
-          const parsed: unknown = JSON.parse(rawExisting);
-          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-            existingRecord = parsed as Record<string, unknown>;
-          }
-        }
-        const existingConfig =
-          existingRecord.config &&
-          typeof existingRecord.config === "object" &&
-          !Array.isArray(existingRecord.config)
-            ? (existingRecord.config as Record<string, unknown>)
-            : undefined;
-
-        window.sessionStorage.setItem(
-          WIZARD_STORAGE_KEYS.step4Market,
-          JSON.stringify({
-            ...existingRecord,
-            loansEnabled,
-            ...(existingConfig
-              ? { config: { ...existingConfig, loansEnabled } }
-              : {}),
-          }),
-        );
-      } catch {
-        // Ignora indisponibilidade de sessionStorage
-      }
+      writeStep4LoansOverrideStorage(loansEnabled);
     },
     [isCatalogReady, state.isHydrated],
   );

@@ -157,7 +157,7 @@ function TrainingSessionSheetBody({
   );
 
   const cycleUnit = getCycleUnitLabel(policy.progressBy, session.cyclesRequired);
-  const cyclePrefix = policy.progressBy === "calendar_week" ? "S" : "R";
+  const cyclePrefix = "R";
 
   const handleDismissCancelConfirm = () => {
     setConfirmingCancel(false);

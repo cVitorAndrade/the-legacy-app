@@ -55,6 +55,7 @@ interface NumberStepperProps {
   suffix?: string;
   tone?: StepperTone;
   disabled?: boolean;
+  invalid?: boolean;
   label?: string;
   describedBy?: string;
   className?: string;
@@ -70,6 +71,7 @@ export function NumberStepper({
   suffix,
   tone = "primary",
   disabled = false,
+  invalid = false,
   label = "Valor",
   describedBy,
   className,
@@ -153,6 +155,7 @@ export function NumberStepper({
       className={cn(
         "flex items-center h-10 rounded-md border bg-background shadow-sm ring-offset-background focus-within:ring-1 focus-within:ring-offset-1 transition-all overflow-hidden",
         styles.wrapper,
+        invalid && "border-destructive/75 focus-within:ring-destructive/40",
         disabled && "opacity-50 pointer-events-none",
         className,
       )}
@@ -181,6 +184,7 @@ export function NumberStepper({
           aria-valuenow={value}
           aria-valuetext={suffix ? `${value} ${suffix}` : String(value)}
           aria-label={id ? undefined : label}
+          aria-invalid={invalid || undefined}
           aria-describedby={describedBy}
           value={isEditing ? draft : String(value)}
           disabled={disabled}

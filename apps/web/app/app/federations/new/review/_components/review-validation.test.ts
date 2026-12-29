@@ -281,6 +281,15 @@ describe("validateReviewAudit", () => {
         { id: "p-2", positionFrom: 2, positionTo: 2, amount: 2_500_000 },
       ],
     };
+    snapshot.step4.transferWindows = [
+      {
+        ...snapshot.step4.transferWindows[0]!,
+        openCompetitionId: snapshot.step2.leagues[0]!.id,
+        openRound: 4,
+        closeCompetitionId: snapshot.step2.leagues[0]!.id,
+        closeRound: 6,
+      },
+    ];
     const identity = createInitialReviewIdentity();
     const draftSetup = buildDraftSetupContext(snapshot, SAMPLE_PLAYERS, SAMPLE_CLUBS);
     const simulation = simulateBalancedDraft(draftSetup, snapshot.step5);

@@ -1,4 +1,4 @@
-import { CalendarClock, Coins, Layers, Trophy } from "lucide-react";
+import { CalendarClock, Coins, Globe, Layers, Trophy } from "lucide-react";
 import type {
   OperationCompetitionContext,
   OperationFinancesContext,
@@ -6,12 +6,14 @@ import type {
 import type { OperationsValidationSummary } from "./operations-validation";
 
 interface OperationsContextBarProps {
+  timezone: string;
   competitions: readonly OperationCompetitionContext[];
   finances: OperationFinancesContext;
   validation: OperationsValidationSummary;
 }
 
 export function OperationsContextBar({
+  timezone,
   competitions,
   finances,
   validation,
@@ -23,6 +25,9 @@ export function OperationsContextBar({
     validation.shortestRoundDurationHours !== null
       ? Math.round(validation.shortestRoundDurationHours / 24)
       : null;
+
+  const hasManualDates = validation.competitionsWithManualDates.length > 0;
+  const hasNoDates = validation.competitionsWithoutDates.length > 0;
 
   return (
     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-lg border border-border/60 bg-bento-card/70 px-4 py-3">
@@ -63,9 +68,22 @@ export function OperationsContextBar({
                 {shortestDays} {shortestDays === 1 ? "dia" : "dias"}
               </strong>
             </>
+          ) : validation.allCompetitionsWithoutDates ? (
+            <span>Sem datas fixas</span>
+          ) : hasManualDates && hasNoDates ? (
+            <span>Manual e Sem datas</span>
           ) : (
-            <span>Calendário manual / sem datas</span>
+            <span>Calendário manual (por rodada)</span>
           )}
+        </span>
+        <span aria-hidden="true" className="text-muted-foreground/50">
+          •
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <Globe className="size-3.5 text-secondary/80" aria-hidden="true" />
+          <span className="font-mono text-[11px] text-foreground">
+            {timezone}
+          </span>
         </span>
         <span aria-hidden="true" className="text-muted-foreground/50">
           •

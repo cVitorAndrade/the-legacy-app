@@ -1111,12 +1111,9 @@ export function getClubTrainingGroundName(club: OnboardingClub): string {
 }
 
 export function getCycleUnitLabel(
-  progressBy: TrainingProgressBy,
+  _progressBy: TrainingProgressBy,
   count: number,
 ): string {
-  if (progressBy === "calendar_week") {
-    return count === 1 ? "semana" : "semanas";
-  }
   return count === 1 ? "rodada" : "rodadas";
 }
 
@@ -1159,7 +1156,7 @@ export function buildFederationTrainingPolicy(params: {
     : federationId === "3"
       ? {
           trainingEnabled: true,
-          progressBy: "calendar_week",
+          progressBy: "closed_round",
           allowStats: true,
           allowSpecialSkills: true,
           durationMultiplier: "0.5",
@@ -1712,7 +1709,7 @@ export function buildInitialClubTrainingState(params: {
       id: `tr-audit-${club.id}-3`,
       action: "cycle_advanced",
       actorName: "Sistema da Federação",
-      summary: `${policy.progressBy === "calendar_week" ? "Semana" : "Rodada"} ${currentCycleNumber} contabilizada no ${trainingGroundName}.`,
+      summary: `Rodada ${currentCycleNumber} contabilizada no ${trainingGroundName}.`,
       timestampIso: "2026-12-03T22:00:00.000Z",
     },
     ...(sessions[0]
@@ -2182,10 +2179,7 @@ export function advanceTrainingCycle(params: {
     };
   });
 
-  const cycleLabel =
-    policy.progressBy === "calendar_week"
-      ? `Semana ${nextCycle}`
-      : `Rodada ${nextCycle}`;
+  const cycleLabel = `Rodada ${nextCycle}`;
 
   const auditEntry: TrainingAuditEntry = {
     id: `tr-audit-${state.version + 1}`,

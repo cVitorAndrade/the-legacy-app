@@ -1,22 +1,60 @@
 import {
   CURRENCY_SYMBOL_MAX_LENGTH,
   DEFAULT_FEDERATION_TIMEZONE,
+  MAX_AUCTION_ANTI_SNIPING_MINUTES,
+  MAX_AUCTION_DURATION_HOURS,
+  MAX_AUCTION_INCREMENT_PERCENT,
+  MAX_AUTO_APPROVAL_HOURS,
   MAX_CLUBS,
   MAX_CLUBS_PER_LEAGUE,
+  MAX_DIRECT_PROPOSAL_RESPONSE_HOURS,
+  MAX_EARLY_WARNING_HOURS,
+  MAX_EXPIRE_EXTEND_HOURS,
+  MAX_LEAGUE_ROUNDS,
+  MAX_LOAN_DURATION_ROUNDS,
   MAX_MARKET_PURCHASE_TAX_PERCENT,
+  MAX_MAX_ATTRIBUTE_CAP,
   MAX_MONETARY_ENTRY_AMOUNT_NUMBER,
   MAX_OVR,
   MAX_PLAYER_RELEASE_REFUND_PERCENT,
   MAX_POINTS_VALUE,
+  MAX_POST_ROUND_GRACE_HOURS,
   MAX_QUALIFICATION_RULES_PER_CUP,
+  MAX_RED_CARD_SUSPENSION_MATCHES,
   MAX_ROUND_DURATION_DAYS,
   MAX_SALARY_CAP_POINTS_DEDUCTION,
   MAX_SQUAD_SIZE,
+  MAX_TRAINING_CLUB_SLOTS,
+  MAX_TRANSFER_PRICE_OVR_PERCENT,
+  MAX_TRANSFER_WINDOWS,
+  MAX_WINDOW_TRANSFER_LIMIT,
+  MAX_WO_SEASON_LIMIT,
+  MAX_WO_WINNER_GOALS,
+  MAX_YELLOW_CARD_RESET_ROUNDS,
+  MAX_YELLOW_CARDS_THRESHOLD,
+  MIN_AUCTION_ANTI_SNIPING_MINUTES,
+  MIN_AUCTION_DURATION_HOURS,
+  MIN_AUCTION_INCREMENT_PERCENT,
+  MIN_AUTO_APPROVAL_HOURS,
   MIN_CLUBS,
   MIN_CLUBS_PER_LEAGUE,
+  MIN_DIRECT_PROPOSAL_RESPONSE_HOURS,
+  MIN_EARLY_WARNING_HOURS,
+  MIN_EXPIRE_EXTEND_HOURS,
+  MIN_LOAN_DURATION_ROUNDS,
+  MIN_MAX_ATTRIBUTE_CAP,
   MIN_OVR,
   MIN_POINTS_VALUE,
+  MIN_POST_ROUND_GRACE_HOURS,
+  MIN_RED_CARD_SUSPENSION_MATCHES,
   MIN_ROUND_DURATION_DAYS,
+  MIN_TRAINING_CLUB_SLOTS,
+  MIN_TRANSFER_PRICE_OVR_PERCENT,
+  MIN_WINDOW_TRANSFER_LIMIT,
+  MIN_WO_SEASON_LIMIT,
+  MIN_WO_WINNER_GOALS,
+  MIN_YELLOW_CARD_RESET_ROUNDS,
+  MIN_YELLOW_CARDS_THRESHOLD,
   WEEKDAYS,
   getEffectiveCupKnockoutSlots,
   isStrictUtcIsoDateTime,
@@ -1487,21 +1525,321 @@ export function writeStep3FinancesStorage(
 }
 
 // =============================================================================
-// Passo 04 — Operação & Mercado (schema canônico compartilhado — T05-06)
+// Passo 04 — Operação & Mercado (schema canônico compartilhado — T05-06, A07/09/10)
 // =============================================================================
 
+const step4MonetaryAmountSchema = z
+  .number()
+  .int()
+  .min(0)
+  .max(MAX_MONETARY_ENTRY_AMOUNT_NUMBER);
+
 export const step4TransferWindowItemSchema = z.object({
-  id: z.string().min(1),
-  name: z.string().default(""),
+  id: z.string().min(1).max(64),
+  name: z
+    .string()
+    .max(60)
+    .nullish()
+    .transform((v) => v ?? ""),
   openType: z.enum(["date", "competition_round", "manual"]),
-  openDateTime: z.string().default(""),
-  openCompetitionId: z.string().default("none"),
-  openRound: z.number().int().min(1).default(1),
+  openDateTime: z
+    .string()
+    .nullish()
+    .transform((v) => v ?? ""),
+  openCompetitionId: z
+    .string()
+    .nullish()
+    .transform((v) => v ?? "none"),
+  openRound: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_LEAGUE_ROUNDS)
+    .nullish()
+    .transform((v) => v ?? 1),
   closeType: z.enum(["date", "competition_round", "manual"]),
-  closeDateTime: z.string().default(""),
-  closeCompetitionId: z.string().default("none"),
-  closeRound: z.number().int().min(1).default(1),
+  closeDateTime: z
+    .string()
+    .nullish()
+    .transform((v) => v ?? ""),
+  closeCompetitionId: z
+    .string()
+    .nullish()
+    .transform((v) => v ?? "none"),
+  closeRound: z
+    .number()
+    .int()
+    .min(1)
+    .max(MAX_LEAGUE_ROUNDS)
+    .nullish()
+    .transform((v) => v ?? 1),
 });
+
+const step4RawOperationsConfigSchema = z.object({
+  // 04A. Registro de Resultados, Notas & Conflitos
+  registerMode: z.enum(["any", "winner", "admin"]).optional(),
+  autoConfirmMatchingScore: z.boolean().optional(),
+  resultDetailLevel: z
+    .enum([
+      "score_only",
+      "score_and_scorers",
+      "score_goals_assists",
+      "full_with_cards",
+    ])
+    .transform(
+      (value): "score_only" | "score_and_scorers" | "full_with_cards" =>
+        value === "score_goals_assists" ? "score_and_scorers" : value,
+    )
+    .optional(),
+  playerRatingsMode: z.enum(["off", "optional", "required"]).optional(),
+  technicalStatsEnabled: z.boolean().optional(),
+  requireScoreScreenshot: z.boolean().optional(),
+  approvalMode: z
+    .enum(["manual", "auto_timed", "auto_immediate"])
+    .transform((value): "manual" | "auto_timed" =>
+      value === "auto_immediate" ? "auto_timed" : value,
+    )
+    .optional(),
+  autoApprovalHours: z
+    .number()
+    .int()
+    .min(MIN_AUTO_APPROVAL_HOURS)
+    .max(MAX_AUTO_APPROVAL_HOURS)
+    .optional(),
+  conflictResolver: z
+    .enum(["admin", "admin_or_commissioner", "admin_or_moderator"])
+    .transform((value): "admin" | "admin_or_commissioner" =>
+      value === "admin_or_moderator" ? "admin_or_commissioner" : value,
+    )
+    .optional(),
+
+  // 04B. Prazos e W.O.
+  postRoundGraceHours: z
+    .number()
+    .int()
+    .min(MIN_POST_ROUND_GRACE_HOURS)
+    .max(MAX_POST_ROUND_GRACE_HOURS)
+    .optional(),
+  expireAction: z
+    .enum(["notify_admin", "auto_wo", "extend_once", "mark_not_played"])
+    .optional(),
+  expireExtendHours: z
+    .number()
+    .int()
+    .min(MIN_EXPIRE_EXTEND_HOURS)
+    .max(MAX_EXPIRE_EXTEND_HOURS)
+    .optional(),
+  earlyWarningEnabled: z.boolean().optional(),
+  earlyWarningHours: z
+    .number()
+    .int()
+    .min(MIN_EARLY_WARNING_HOURS)
+    .max(MAX_EARLY_WARNING_HOURS)
+    .optional(),
+  woDefaultWinnerGoals: z
+    .number()
+    .int()
+    .min(MIN_WO_WINNER_GOALS)
+    .max(MAX_WO_WINNER_GOALS)
+    .optional(),
+  woFineEnabled: z.boolean().optional(),
+  woFineAmount: step4MonetaryAmountSchema.optional(),
+  woSeasonLimitEnabled: z.boolean().optional(),
+  woSeasonLimitCount: z
+    .number()
+    .int()
+    .min(MIN_WO_SEASON_LIMIT)
+    .max(MAX_WO_SEASON_LIMIT)
+    .optional(),
+
+  // 04C. Disciplina
+  cardCountScope: z.enum(["per_competition", "federation_wide"]).optional(),
+  yellowCardSuspensionEnabled: z.boolean().optional(),
+  yellowCardsThreshold: z
+    .number()
+    .int()
+    .min(MIN_YELLOW_CARDS_THRESHOLD)
+    .max(MAX_YELLOW_CARDS_THRESHOLD)
+    .optional(),
+  yellowCardResetMode: z
+    .enum(["never", "each_knockout_phase", "every_x_rounds"])
+    .optional(),
+  yellowCardResetRounds: z
+    .number()
+    .int()
+    .min(MIN_YELLOW_CARD_RESET_ROUNDS)
+    .max(MAX_YELLOW_CARD_RESET_ROUNDS)
+    .optional(),
+  redCardSuspensionEnabled: z.boolean().optional(),
+  redCardSuspensionMatches: z
+    .number()
+    .int()
+    .min(MIN_RED_CARD_SUSPENSION_MATCHES)
+    .max(MAX_RED_CARD_SUSPENSION_MATCHES)
+    .optional(),
+
+  // 04D. Treinos & Evolução
+  trainingEnabled: z.boolean().optional(),
+  trainingProgressBy: z
+    .enum(["closed_round", "calendar_week"])
+    .transform((): "closed_round" => "closed_round")
+    .optional(),
+  trainingAllowStats: z.boolean().optional(),
+  trainingAllowSpecialSkills: z.boolean().optional(),
+  trainingAllowPositions: z.boolean().optional(),
+  trainingDurationMultiplier: z.enum(["0.5", "1", "2"]).optional(),
+  trainingClubSlotLimit: z
+    .union([
+      z.number().int().min(MIN_TRAINING_CLUB_SLOTS).max(MAX_TRAINING_CLUB_SLOTS),
+      z.null(),
+    ])
+    .transform((value): number => value ?? MAX_TRAINING_CLUB_SLOTS)
+    .optional(),
+  maxAttributeCap: z
+    .number()
+    .int()
+    .min(MIN_MAX_ATTRIBUTE_CAP)
+    .max(MAX_MAX_ATTRIBUTE_CAP)
+    .optional(),
+
+  // 04E. Mercado, Propostas, Janelas, Leilões & Empréstimos
+  auctionOpenerRole: z
+    .enum([
+      "admin_only",
+      "members_with_approval",
+      "members_without_approval",
+    ])
+    .optional(),
+  directProposalsEnabled: z.boolean().optional(),
+  directProposalApprovalMode: z
+    .enum([
+      "admin_after_accept",
+      "admin_or_moderator_after_accept",
+      "auto_on_accept",
+    ])
+    .transform((value): "admin_after_accept" | "auto_on_accept" =>
+      value === "admin_or_moderator_after_accept"
+        ? "admin_after_accept"
+        : value,
+    )
+    .optional(),
+  directProposalResponseHours: z
+    .number()
+    .int()
+    .min(MIN_DIRECT_PROPOSAL_RESPONSE_HOURS)
+    .max(MAX_DIRECT_PROPOSAL_RESPONSE_HOURS)
+    .optional(),
+  allowCounterProposals: z.boolean().optional(),
+  allowPlayerSwaps: z.boolean().optional(),
+  minTransferPriceMode: z
+    .enum(["none", "fixed_amount", "ovr_reference_pct"])
+    .optional(),
+  minTransferPriceFixedAmount: step4MonetaryAmountSchema.optional(),
+  minTransferPriceOvrPercent: z
+    .number()
+    .int()
+    .min(MIN_TRANSFER_PRICE_OVR_PERCENT)
+    .max(MAX_TRANSFER_PRICE_OVR_PERCENT)
+    .optional(),
+  /** Campo legado aceito na leitura e migrado para `minTransferPriceOvrPercent` (`ADR 0008`). */
+  minTransferPriceOvrPct: z
+    .number()
+    .int()
+    .min(MIN_TRANSFER_PRICE_OVR_PERCENT)
+    .max(200)
+    .optional(),
+  windowRegime: z.enum(["always_open", "fixed_windows", "closed"]).optional(),
+  transferWindows: z
+    .array(step4TransferWindowItemSchema)
+    .max(MAX_TRANSFER_WINDOWS)
+    .optional(),
+  windowTransferLimitsEnabled: z.boolean().optional(),
+  maxIncomingPerWindow: z
+    .number()
+    .int()
+    .min(MIN_WINDOW_TRANSFER_LIMIT)
+    .max(MAX_WINDOW_TRANSFER_LIMIT)
+    .optional(),
+  maxOutgoingPerWindow: z
+    .number()
+    .int()
+    .min(MIN_WINDOW_TRANSFER_LIMIT)
+    .max(MAX_WINDOW_TRANSFER_LIMIT)
+    .optional(),
+  auctionDefaultDurationHours: z
+    .number()
+    .int()
+    .min(MIN_AUCTION_DURATION_HOURS)
+    .max(MAX_AUCTION_DURATION_HOURS)
+    .optional(),
+  auctionMinIncrementMode: z.enum(["fixed_amount", "percentage"]).optional(),
+  auctionMinIncrementFixedAmount: step4MonetaryAmountSchema.optional(),
+  auctionMinIncrementPercent: z
+    .number()
+    .int()
+    .min(MIN_AUCTION_INCREMENT_PERCENT)
+    .max(MAX_AUCTION_INCREMENT_PERCENT)
+    .optional(),
+  /** Campo legado aceito na leitura e migrado para `auctionMinIncrementPercent` (`ADR 0008`). */
+  auctionMinIncrementPct: z
+    .number()
+    .int()
+    .min(MIN_AUCTION_INCREMENT_PERCENT)
+    .max(MAX_AUCTION_INCREMENT_PERCENT)
+    .optional(),
+  auctionHiddenReserveEnabled: z.boolean().optional(),
+  auctionAntiSnipingEnabled: z.boolean().optional(),
+  auctionAntiSnipingWindowMinutes: z
+    .number()
+    .int()
+    .min(MIN_AUCTION_ANTI_SNIPING_MINUTES)
+    .max(MAX_AUCTION_ANTI_SNIPING_MINUTES)
+    .optional(),
+  auctionAntiSnipingExtensionMinutes: z
+    .number()
+    .int()
+    .min(MIN_AUCTION_ANTI_SNIPING_MINUTES)
+    .max(MAX_AUCTION_ANTI_SNIPING_MINUTES)
+    .optional(),
+  loansEnabled: z.boolean().optional(),
+  loanMaxDurationRounds: z
+    .number()
+    .int()
+    .min(MIN_LOAN_DURATION_ROUNDS)
+    .max(MAX_LOAN_DURATION_ROUNDS)
+    .optional(),
+  loanOriginCanRecall: z.boolean().optional(),
+});
+
+export const step4OperationsConfigSchema =
+  step4RawOperationsConfigSchema.transform((raw) => {
+    const { minTransferPriceOvrPct, auctionMinIncrementPct, ...rest } = raw;
+
+    const migratedMinTransferPriceOvrPercent =
+      rest.minTransferPriceOvrPercent === undefined &&
+      minTransferPriceOvrPct !== undefined
+        ? Math.min(
+            MAX_TRANSFER_PRICE_OVR_PERCENT,
+            Math.max(MIN_TRANSFER_PRICE_OVR_PERCENT, minTransferPriceOvrPct),
+          )
+        : rest.minTransferPriceOvrPercent;
+
+    const migratedAuctionMinIncrementPercent =
+      rest.auctionMinIncrementPercent === undefined &&
+      auctionMinIncrementPct !== undefined
+        ? auctionMinIncrementPct
+        : rest.auctionMinIncrementPercent;
+
+    return {
+      ...rest,
+      ...(migratedMinTransferPriceOvrPercent !== undefined
+        ? { minTransferPriceOvrPercent: migratedMinTransferPriceOvrPercent }
+        : {}),
+      ...(migratedAuctionMinIncrementPercent !== undefined
+        ? { auctionMinIncrementPercent: migratedAuctionMinIncrementPercent }
+        : {}),
+    };
+  });
 
 export const step4MarketStorageSchema = z.object({
   schemaVersion: z
@@ -1510,130 +1848,163 @@ export const step4MarketStorageSchema = z.object({
     .min(1)
     .default(WIZARD_STORAGE_SCHEMA_VERSION),
   loansEnabled: z.boolean().optional(),
-  config: z
-    .object({
-      registerMode: z.enum(["any", "winner", "admin"]).optional(),
-      autoConfirmMatchingScore: z.boolean().optional(),
-      resultDetailLevel: z
-        .enum([
-          "score_only",
-          "score_and_scorers",
-          "score_goals_assists",
-          "full_with_cards",
-        ])
-        .transform(
-          (value): "score_only" | "score_and_scorers" | "full_with_cards" =>
-            value === "score_goals_assists" ? "score_and_scorers" : value,
-        )
-        .optional(),
-      playerRatingsMode: z.enum(["off", "optional", "required"]).optional(),
-      technicalStatsEnabled: z.boolean().optional(),
-      requireScoreScreenshot: z.boolean().optional(),
-      approvalMode: z
-        .enum(["manual", "auto_timed", "auto_immediate"])
-        .transform((value): "manual" | "auto_timed" =>
-          value === "auto_immediate" ? "auto_timed" : value,
-        )
-        .optional(),
-      autoApprovalHours: z.number().int().optional(),
-      conflictResolver: z
-        .enum(["admin", "admin_or_commissioner", "admin_or_moderator"])
-        .transform((value): "admin" | "admin_or_commissioner" =>
-          value === "admin_or_moderator" ? "admin_or_commissioner" : value,
-        )
-        .optional(),
-      postRoundGraceHours: z.number().int().optional(),
-      expireAction: z
-        .enum(["notify_admin", "auto_wo", "extend_once", "mark_not_played"])
-        .optional(),
-      expireExtendHours: z.number().int().optional(),
-      earlyWarningEnabled: z.boolean().optional(),
-      earlyWarningHours: z.number().int().optional(),
-      woDefaultWinnerGoals: z.number().int().optional(),
-      woFineEnabled: z.boolean().optional(),
-      woFineAmount: z.number().int().optional(),
-      woSeasonLimitEnabled: z.boolean().optional(),
-      woSeasonLimitCount: z.number().int().optional(),
-      cardCountScope: z
-        .enum(["per_competition", "federation_wide"])
-        .optional(),
-      yellowCardSuspensionEnabled: z.boolean().optional(),
-      yellowCardsThreshold: z.number().int().optional(),
-      yellowCardResetMode: z
-        .enum(["never", "each_knockout_phase", "every_x_rounds"])
-        .optional(),
-      yellowCardResetRounds: z.number().int().optional(),
-      redCardSuspensionEnabled: z.boolean().optional(),
-      redCardSuspensionMatches: z.number().int().optional(),
-      trainingEnabled: z.boolean().optional(),
-      trainingProgressBy: z
-        .enum(["closed_round", "calendar_week"])
-        .optional(),
-      trainingAllowStats: z.boolean().optional(),
-      trainingAllowSpecialSkills: z.boolean().optional(),
-      trainingAllowPositions: z.boolean().optional(),
-      trainingDurationMultiplier: z.enum(["0.5", "1", "2"]).optional(),
-      trainingClubSlotLimit: z.number().int().min(1).max(32).nullable().optional(),
-      maxAttributeCap: z.number().int().min(85).max(99).optional(),
-      auctionOpenerRole: z
-        .enum([
-          "admin_only",
-          "members_with_approval",
-          "members_without_approval",
-        ])
-        .optional(),
-      directProposalsEnabled: z.boolean().optional(),
-      directProposalApprovalMode: z
-        .enum([
-          "admin_after_accept",
-          "admin_or_moderator_after_accept",
-          "auto_on_accept",
-        ])
-        .optional(),
-      directProposalResponseHours: z.number().int().optional(),
-      allowCounterProposals: z.boolean().optional(),
-      allowPlayerSwaps: z.boolean().optional(),
-      minTransferPriceMode: z
-        .enum(["none", "fixed_amount", "ovr_reference_pct"])
-        .optional(),
-      minTransferPriceFixedAmount: z.number().int().optional(),
-      minTransferPriceOvrPct: z.number().int().optional(),
-      windowRegime: z
-        .enum(["always_open", "fixed_windows", "closed"])
-        .optional(),
-      transferWindows: z.array(step4TransferWindowItemSchema).optional(),
-      windowTransferLimitsEnabled: z.boolean().optional(),
-      maxIncomingPerWindow: z.number().int().min(0).max(32).optional(),
-      maxOutgoingPerWindow: z.number().int().min(0).max(32).optional(),
-      auctionDefaultDurationHours: z.number().int().optional(),
-      auctionMinIncrementMode: z
-        .enum(["fixed_amount", "percentage"])
-        .optional(),
-      auctionMinIncrementFixedAmount: z.number().int().optional(),
-      auctionMinIncrementPct: z.number().int().optional(),
-      auctionHiddenReserveEnabled: z.boolean().optional(),
-      auctionAntiSnipingEnabled: z.boolean().optional(),
-      auctionAntiSnipingWindowMinutes: z.number().int().optional(),
-      auctionAntiSnipingExtensionMinutes: z.number().int().optional(),
-      loansEnabled: z.boolean().optional(),
-      loanMaxDurationRounds: z.number().int().optional(),
-      loanOriginCanRecall: z.boolean().optional(),
-    })
-    .optional(),
+  config: step4OperationsConfigSchema.optional(),
 });
+
+export type Step4OperationsConfigStoragePayload = z.output<
+  typeof step4OperationsConfigSchema
+>;
 
 export type Step4MarketStoragePayload = z.output<
   typeof step4MarketStorageSchema
 >;
 
+/**
+ * Normaliza flags acopladas cujos controles ficam ocultos no Passo 04 e bloqueadas
+ * em `DeployOperationsDto` (`registerMode: "admin"`, `approvalMode: "manual"`,
+ * `resultDetailLevel !== "full_with_cards"` e `trainingProgressBy: "closed_round"`).
+ */
+export function normalizeStep4CoupledFlags<
+  T extends Pick<
+    Step4OperationsConfigStoragePayload,
+    | "registerMode"
+    | "approvalMode"
+    | "resultDetailLevel"
+    | "autoConfirmMatchingScore"
+    | "requireScoreScreenshot"
+    | "playerRatingsMode"
+    | "trainingProgressBy"
+  >,
+>(config: T): T {
+  const autoConfirmMatchingScore =
+    config.registerMode === "admin" || config.approvalMode === "manual"
+      ? false
+      : config.autoConfirmMatchingScore;
+
+  const requireScoreScreenshot =
+    config.registerMode === "admin" ? false : config.requireScoreScreenshot;
+
+  const playerRatingsMode =
+    config.resultDetailLevel && config.resultDetailLevel !== "full_with_cards"
+      ? ("off" as const)
+      : config.playerRatingsMode;
+
+  return {
+    ...config,
+    ...(autoConfirmMatchingScore !== undefined
+      ? { autoConfirmMatchingScore }
+      : {}),
+    ...(requireScoreScreenshot !== undefined ? { requireScoreScreenshot } : {}),
+    ...(playerRatingsMode !== undefined ? { playerRatingsMode } : {}),
+    ...(config.trainingProgressBy !== undefined
+      ? { trainingProgressBy: "closed_round" as const }
+      : {}),
+  };
+}
+
+/**
+ * Parsing resiliente por subcampo para `step4Market`: um único subcampo corrompido ou
+ * fora de faixa legado nunca descarta o restante do rascunho operacional (`T05-06`, `A09-12`, `A10-13`).
+ */
 export function parseStep4MarketStorage(
   raw: unknown,
 ): Step4MarketStoragePayload | null {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     return null;
   }
-  const parsed = step4MarketStorageSchema.safeParse(raw);
-  return parsed.success ? parsed.data : null;
+
+  const direct = step4MarketStorageSchema.safeParse(raw);
+  if (direct.success) {
+    const hasConfigKeys =
+      direct.data.config !== undefined &&
+      Object.keys(direct.data.config).length > 0;
+    if (hasConfigKeys || direct.data.loansEnabled !== undefined) {
+      return {
+        ...direct.data,
+        ...(direct.data.config
+          ? { config: normalizeStep4CoupledFlags(direct.data.config) }
+          : {}),
+      };
+    }
+  }
+
+  const rootRecord = raw as Record<string, unknown>;
+  const rootLoansRes = z.boolean().safeParse(rootRecord.loansEnabled);
+  const rawConfig =
+    typeof rootRecord.config === "object" &&
+    rootRecord.config !== null &&
+    !Array.isArray(rootRecord.config)
+      ? (rootRecord.config as Record<string, unknown>)
+      : null;
+
+  const recoveredRaw: Record<string, unknown> = {};
+  let hasAnyConfigField = false;
+
+  if (rawConfig) {
+    const shape = step4RawOperationsConfigSchema.shape;
+    for (const key of Object.keys(shape) as Array<keyof typeof shape>) {
+      if (!(key in rawConfig)) continue;
+      const rawValue = rawConfig[key];
+      const parsedField = shape[key].safeParse(rawValue);
+      if (parsedField.success && parsedField.data !== undefined) {
+        recoveredRaw[key] = parsedField.data;
+        hasAnyConfigField = true;
+        continue;
+      }
+
+      if (key === "transferWindows") {
+        const recoveredWindows = recoverValidArrayItems(
+          rawValue,
+          step4TransferWindowItemSchema,
+          MAX_TRANSFER_WINDOWS,
+        );
+        if (recoveredWindows) {
+          recoveredRaw.transferWindows = recoveredWindows;
+          hasAnyConfigField = true;
+        }
+      }
+    }
+  }
+
+  if (!hasAnyConfigField && !rootLoansRes.success) {
+    return null;
+  }
+
+  const normalizedConfig = hasAnyConfigField
+    ? step4OperationsConfigSchema.safeParse(recoveredRaw)
+    : null;
+
+  return {
+    schemaVersion: WIZARD_STORAGE_SCHEMA_VERSION,
+    ...(rootLoansRes.success ? { loansEnabled: rootLoansRes.data } : {}),
+    ...(normalizedConfig?.success &&
+    Object.keys(normalizedConfig.data).length > 0
+      ? { config: normalizeStep4CoupledFlags(normalizedConfig.data) }
+      : {}),
+  };
+}
+
+export function sanitizeStep4MarketForStorage(
+  config: Step4OperationsConfigStoragePayload,
+  schemaVersion = WIZARD_STORAGE_SCHEMA_VERSION,
+): Step4MarketStoragePayload {
+  const coupled = normalizeStep4CoupledFlags(config);
+  const transferWindows =
+    coupled.windowRegime && coupled.windowRegime !== "fixed_windows"
+      ? []
+      : coupled.transferWindows?.map((win) => ({ ...win }));
+
+  const sanitizedConfig: Step4OperationsConfigStoragePayload = {
+    ...coupled,
+    trainingProgressBy: "closed_round",
+    transferWindows,
+  };
+
+  return {
+    schemaVersion,
+    loansEnabled: sanitizedConfig.loansEnabled,
+    config: sanitizedConfig,
+  };
 }
 
 export function readStep4MarketStorage(): Step4MarketStoragePayload | null {
@@ -1644,6 +2015,53 @@ export function readStep4MarketStorage(): Step4MarketStoragePayload | null {
     return parseStep4MarketStorage(JSON.parse(raw));
   } catch {
     return null;
+  }
+}
+
+export function writeStep4MarketStorage(
+  config: Step4OperationsConfigStoragePayload,
+): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const sanitized = sanitizeStep4MarketForStorage(config);
+    window.sessionStorage.setItem(
+      WIZARD_STORAGE_KEYS.step4Market,
+      JSON.stringify(sanitized),
+    );
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Sincronização segura de `loansEnabled` disparada a partir do Passo 03 (Finanças — `A10-10`, `T04-07`).
+ * Mantém `schemaVersion`, `loansEnabled` e `config.loansEnabled` sempre coerentes.
+ */
+export function writeStep4LoansOverrideStorage(loansEnabled: boolean): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    const existing = readStep4MarketStorage();
+    if (existing?.config) {
+      return writeStep4MarketStorage({
+        ...existing.config,
+        loansEnabled,
+        ...(loansEnabled && existing.config.directProposalsEnabled === false
+          ? { directProposalsEnabled: true }
+          : {}),
+      });
+    }
+
+    window.sessionStorage.setItem(
+      WIZARD_STORAGE_KEYS.step4Market,
+      JSON.stringify({
+        schemaVersion: WIZARD_STORAGE_SCHEMA_VERSION,
+        loansEnabled,
+      }),
+    );
+    return true;
+  } catch {
+    return false;
   }
 }
 
