@@ -42,7 +42,9 @@ export function DraftTurnCountdown({
     return Math.max(0, endsAtMs - (Date.now() + serverOffsetMs));
   });
 
-  const expiredNotifiedRef = useRef(false);
+  // Regra: AUC-AUT-01 (A14-15) — rastreia o `endsAtMs` já notificado para garantir disparo
+  // também quando um novo lote/turno já chega vencido (00:00) logo após outro expirado.
+  const notifiedEndsAtRef = useRef<number | null>(null);
   const onExpiredRef = useRef(onExpired);
 
   useEffect(() => {
@@ -51,11 +53,13 @@ export function DraftTurnCountdown({
 
   useEffect(() => {
     if (isPaused) {
+      notifiedEndsAtRef.current = null;
       setRemainingMs(Math.max(0, pausedRemainingMs ?? 0));
       return;
     }
 
     if (endsAtMs === null) {
+      notifiedEndsAtRef.current = null;
       setRemainingMs(0);
       return;
     }
@@ -67,21 +71,23 @@ export function DraftTurnCountdown({
     setRemainingMs(initial);
 
     if (initial <= 0) {
-      if (!expiredNotifiedRef.current) {
-        expiredNotifiedRef.current = true;
+      if (notifiedEndsAtRef.current !== endsAtMs) {
+        notifiedEndsAtRef.current = endsAtMs;
         onExpiredRef.current?.();
       }
       return;
     }
 
-    expiredNotifiedRef.current = false;
+    if (notifiedEndsAtRef.current === endsAtMs) {
+      notifiedEndsAtRef.current = null;
+    }
 
     const intervalId = window.setInterval(() => {
       const next = computeRemaining();
       setRemainingMs(next);
       if (next <= 0) {
-        if (!expiredNotifiedRef.current) {
-          expiredNotifiedRef.current = true;
+        if (notifiedEndsAtRef.current !== endsAtMs) {
+          notifiedEndsAtRef.current = endsAtMs;
           onExpiredRef.current?.();
         }
         window.clearInterval(intervalId);

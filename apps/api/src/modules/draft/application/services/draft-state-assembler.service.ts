@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
+  DEFAULT_FEDERATION_TIMEZONE,
   MAX_MONETARY_ENTRY_AMOUNT_NUMBER,
   MAX_OPENING_AUCTION_ANTI_SNIPING_SEC,
   MAX_OPENING_AUCTION_LOT_TIMER_SECONDS,
@@ -553,6 +554,7 @@ export class DraftStateAssemblerService {
       overall: p.overall,
       nationality: p.nationality,
       originalClub: p.originalClubName ?? 'Sem Clube',
+      ...(p.growthType !== undefined ? { growthType: p.growthType } : {}),
     }));
   }
 
@@ -1174,7 +1176,8 @@ export class DraftStateAssemblerService {
     viewerRole: FederationMemberRole;
     viewerClubId: string | null;
   }): DraftRoomState {
-    // Regra: FIN-AUT-01 (A14-08) — respeita `balanceVisibility = 'club_and_admins'` fora do `opening_auction`.
+    // Regra: FIN-AUT-01 (A14-08) — respeita `balanceVisibility = 'club_and_admins'` fora do `opening_auction`
+    // em andamento. Após `status === 'completed'`, volta a mascarar saldos rivais (impedindo bypass da Tesouraria).
     // Apenas `owner`/`admin` veem saldos rivais; `commissioner` permanece restrito ao próprio clube.
     const isRestrictedBalance =
       params.context.season.financesConfig['balanceVisibility'] ===
@@ -1182,10 +1185,13 @@ export class DraftStateAssemblerService {
     const canBypassBalanceVisibility = canUserControlDraftRoom(
       params.viewerRole,
     );
+    const isOpenAuctionTransparencyActive =
+      params.roomState.config.draftMode === 'opening_auction' &&
+      params.roomState.status !== 'completed';
     const shouldMaskRivalBudgets =
       isRestrictedBalance &&
       !canBypassBalanceVisibility &&
-      params.roomState.config.draftMode !== 'opening_auction';
+      !isOpenAuctionTransparencyActive;
 
     // Regra: FED-MEM-02 (T05-02) — mascara picks, pré-alocações, seed determinística e balancedSimulation
     // de clubes vagos em `self_pick` com `hidePreDrawnRoster = true` (`balanced_auto + pre_deploy`, nunca em `finished`).
@@ -1395,6 +1401,9 @@ export class DraftStateAssemblerService {
       federationId: params.context.federation.id,
       seasonId: params.context.season.id,
       seasonStatus: params.context.season.status,
+      timezone:
+        params.context.federation.timezone?.trim() ||
+        DEFAULT_FEDERATION_TIMEZONE,
       allowVacantClubs: params.session?.allowVacantClubs ?? false,
       vacantClubs,
       clubAssignmentMode: params.context.federation.clubAssignmentMode,

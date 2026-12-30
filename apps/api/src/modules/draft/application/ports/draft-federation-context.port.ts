@@ -34,6 +34,8 @@ export interface DraftFederationPlayerContext {
   overall: number;
   nationality: string;
   originalClubName: string | null;
+  /** Byte 86 (`growthType`) para exibição na Sala de Draft (A03-05, A14-17). */
+  growthType?: number | null;
   /** Carregado exclusivamente quando `includeFinalizationData: true` (A14-13). */
   attributes99?: Pes6Attributes99;
 }
@@ -57,6 +59,8 @@ export interface DraftFederationContext {
     slug: string;
     patchUsed: string;
     currencySymbol: string;
+    /** Fuso IANA de referência da federação (PLT-TIM-01, A14-17). */
+    timezone?: string;
     optSnapshotId: string | null;
     ownerName: string;
     visibility?: FederationVisibility;

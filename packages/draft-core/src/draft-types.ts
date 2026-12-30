@@ -107,6 +107,8 @@ export interface DraftPlayer {
   overall: number;
   nationality: string;
   originalClub: string;
+  /** Byte 86 (`growthType`) decodificável via `decodePes6GrowthType` (`A03-05`, `A14-17`). */
+  growthType?: number | null;
 }
 
 export type DraftMode =

@@ -1453,4 +1453,24 @@ describe("@repo/draft-core (DRF-*, AUC-*, FIN-VAL-01, CMP-DIV-01)", () => {
     const maxOvrInPool = Math.max(...started.state.pool.map((p) => p.overall));
     assert.equal(best?.player.overall, maxOvrInPool);
   });
+
+  it("DRF-CFG-01 / A03-05 [regressão 6C]: campo aditivo DraftPlayer.growthType não altera computeDraftSnapshotFingerprint", () => {
+    const roomWithoutGrowth = makeRoomState("snake");
+    const setupWithout = buildDraftSetupContextFromState(roomWithoutGrowth);
+    const setupWithGrowth: DraftSetupContext = {
+      ...setupWithout,
+      selectedPlayers: setupWithout.selectedPlayers.map((p, idx) => ({
+        ...p,
+        growthType: idx % 2 === 0 ? 51 : null,
+      })),
+    };
+    const cfg = createInitialDraftConfig(
+      setupWithout.selectedClubs.map((c) => c.id),
+    );
+
+    assert.equal(
+      computeDraftSnapshotFingerprint(setupWithGrowth, cfg),
+      computeDraftSnapshotFingerprint(setupWithout, cfg),
+    );
+  });
 });

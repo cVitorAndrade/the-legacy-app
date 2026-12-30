@@ -963,10 +963,138 @@ describe('DraftStateAssemblerService (DRF-FIN-01, SQD-ELE-01, FIN-AUT-01)', () =
 
     expect(wire.clubAssignmentMode).toBe('club_draw');
     expect(wire.clubDrawPending).toBe(true);
+    expect(wire.timezone).toBe('America/Sao_Paulo');
     expect(wire.openingAuctionFeasibility).not.toBeNull();
     expect(wire.openingAuctionFeasibility?.feasible).toBe(false);
     expect(wire.roomState.config.salaryCapEnabled).toBe(true);
     expect(wire.roomState.config.salaryCapAmount).toBe(1_500_000);
     expect(wire.roomState.config.salaryCapExceedAction).toBe('block_signings');
+  });
+
+  it('PLT-TIM-01 / TRN-AGE-01 (A14-17): propaga Federation.timezone customizado no wire e growthType de cada atleta na pool', () => {
+    const ctx = makeContext({ draftMode: 'snake' });
+    ctx.federation.timezone = 'Europe/Lisbon';
+    ctx.players[0] = { ...ctx.players[0], growthType: 51 };
+    ctx.players[1] = { ...ctx.players[1], growthType: null };
+
+    const core = assembler.assembleCoreState({
+      context: ctx,
+      session: null,
+      picks: [],
+      openLot: null,
+      openLotBids: [],
+      shortlists: [],
+      events: [],
+      viewerClubId: 'club-1',
+      includeAllShortlists: false,
+    });
+    const wire = assembler.buildWireResponse({
+      context: ctx,
+      session: null,
+      roomState: core,
+      viewerUserId: 'user-1',
+      viewerRole: FederationMemberRole.MEMBER,
+      viewerClubId: 'club-1',
+      serverNowMs: NOW.getTime(),
+    });
+
+    expect(wire.timezone).toBe('Europe/Lisbon');
+    expect(wire.roomState.pool.find((p) => p.id === 'p-1')?.growthType).toBe(
+      51,
+    );
+    expect(wire.roomState.pool.find((p) => p.id === 'p-2')?.growthType).toBe(
+      null,
+    );
+  });
+
+  it('FIN-AUT-01 [regressão 6C]: após encerramento de opening_auction (completed), volta a mascarar saldos rivais sob club_and_admins para member e commissioner', () => {
+    const ctx = makeContext({
+      draftMode: 'opening_auction',
+      balanceVisibility: 'club_and_admins',
+      seasonStatus: 'active',
+    });
+    const blueprint = assembler.buildInitialBlueprint({ context: ctx });
+    const completedSession = new DraftSession(
+      {
+        federationId: 'fed-1',
+        seasonId: 'season-1',
+        kind: 'initial',
+        mode: 'opening_auction',
+        status: 'completed',
+        allowVacantClubs: false,
+        configVersion: 1,
+        configSnapshot: blueprint.configSnapshot,
+        snapshotFingerprint: blueprint.snapshotFingerprint,
+        clubOrder: ['club-1', 'club-2'],
+        schedule: [],
+        currentSlotIndex: 0,
+        turnStartedAt: null,
+        turnEndsAt: null,
+        pausedRemainingMs: null,
+        rerollCount: 0,
+        balancedPreview: null,
+        sequence: 10,
+        version: 10,
+        startedAt: NOW,
+        completedAt: NOW,
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
+      'sess-completed',
+    );
+    const core = assembler.assembleCoreState({
+      context: ctx,
+      session: completedSession,
+      picks: [],
+      openLot: null,
+      openLotBids: [],
+      shortlists: [],
+      events: [],
+      viewerClubId: 'club-1',
+      includeAllShortlists: false,
+    });
+
+    const memberWire = assembler.buildWireResponse({
+      context: ctx,
+      session: completedSession,
+      roomState: core,
+      viewerUserId: 'user-1',
+      viewerRole: FederationMemberRole.MEMBER,
+      viewerClubId: 'club-1',
+      serverNowMs: NOW.getTime(),
+    });
+    const commissionerWire = assembler.buildWireResponse({
+      context: ctx,
+      session: completedSession,
+      roomState: core,
+      viewerUserId: 'user-comm',
+      viewerRole: FederationMemberRole.COMMISSIONER,
+      viewerClubId: 'club-1',
+      serverNowMs: NOW.getTime(),
+    });
+    const ownerWire = assembler.buildWireResponse({
+      context: ctx,
+      session: completedSession,
+      roomState: core,
+      viewerUserId: 'user-owner',
+      viewerRole: FederationMemberRole.OWNER,
+      viewerClubId: null,
+      serverNowMs: NOW.getTime(),
+    });
+
+    // Próprio clube visível; clube rival mascarado em 0 para member e commissioner pós-draft
+    expect(memberWire.roomState.clubs[0]?.availableBalance).toBe(40_000_000);
+    expect(memberWire.roomState.clubs[1]?.availableBalance).toBe(0);
+    expect(memberWire.roomState.clubs[1]?.remainingBudget).toBe(0);
+    expect(memberWire.roomState.clubs[1]?.escrowReserved).toBe(0);
+
+    expect(commissionerWire.roomState.clubs[0]?.availableBalance).toBe(
+      40_000_000,
+    );
+    expect(commissionerWire.roomState.clubs[1]?.availableBalance).toBe(0);
+    expect(commissionerWire.roomState.clubs[1]?.remainingBudget).toBe(0);
+
+    // Owner continua vendo todos os saldos
+    expect(ownerWire.roomState.clubs[1]?.availableBalance).toBe(50_000_000);
   });
 });

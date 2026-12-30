@@ -12,6 +12,7 @@ import type {
   StartDraftRoomPayload,
   SubmitDraftPickPayload,
   UpdateDraftShortlistApiResponse,
+  UpdateLobbyAuctionConfigPayload,
 } from "../types/draft";
 
 export const DRAFT_ROOM_UPDATED_EVENT = "the-legacy:draft-room-updated";
@@ -29,6 +30,36 @@ const DRAFT_ERROR_MESSAGES_BY_CODE = {
     "Você não tem permissão para executar escolhas, lances ou editar a fila deste clube.",
   DRAFT_VACANT_CLUBS_NOT_ALLOWED:
     "Existem clubes sem técnico vinculado. Habilite a opção para abrir com clubes vagos ou aguarde os vínculos.",
+  DRAFT_CLUB_DRAW_PENDING:
+    "O sorteio de clubes (club_draw) ainda não possui nenhuma rodada travada. Trave o sorteio no Onboarding ou habilite a abertura com clubes vagos.",
+  DRAFT_AUCTION_BUDGET_INFEASIBLE:
+    "O orçamento atual de um ou mais clubes é insuficiente para fechar as cotas mínimas do Leilão de Abertura. Ajuste os aportes, o piso ou a tabela OVR no Lobby.",
+  DRAFT_VACANT_CLUB_BID_FORBIDDEN:
+    "Clubes vagos não podem dar lances competitivos manuais contra técnicos humanos no Leilão de Abertura.",
+  DRAFT_ALREADY_COMPLETED:
+    "O draft desta temporada já foi concluído e não aceita mais alterações.",
+  DRAFT_SEASON_NOT_IN_DRAFT:
+    "A temporada atual não está na fase de draft para esta operação.",
+  DRAFT_PAUSE_UNSUPPORTED_MODE:
+    "O modo Sorteio Balanceado não possui relógio de turno para ser pausado.",
+  DRAFT_CLUB_NOT_IN_ROOM:
+    "O clube informado não faz parte desta Sala de Draft.",
+  DRAFT_CLUB_HAS_ESCROW:
+    "Não é possível ajustar o orçamento de um clube que já possui saldo retido em escrow.",
+  INVALID_OPENING_BID_CONFIG:
+    "Configuração inválida do Leilão de Abertura. Verifique piso mínimo (>= 1), fator percentual (10%–100%) e temporizadores.",
+  INVALID_OVR_REFERENCE_TIERS:
+    "Tabela de Valor por OVR inválida. As faixas devem cobrir continuamente 1–99 sem buracos ou sobreposição e com valores positivos.",
+  INVALID_CLUB_BUDGET_TARGET:
+    "Valor de orçamento alvo inválido para ajuste de clube no Lobby.",
+  DUPLICATE_CLUB_BUDGET_ADJUSTMENT:
+    "Cada clube pode ser ajustado apenas uma vez por operação no Lobby.",
+  FINANCE_ACCOUNT_NOT_FOUND:
+    "Conta financeira de um dos clubes não foi encontrada nesta federação.",
+  INVALID_DRAFT_SEED_TAG:
+    "A tag opcional de auditoria da seed contém formato ou tamanho inválido.",
+  MONETARY_RANGE_OVERFLOW:
+    "O valor monetário informado ultrapassa o limite seguro permitido pela plataforma.",
   DRAFT_CONFIG_IMMUTABLE:
     "O formato da sala não pode mais ser alterado após a abertura do draft.",
   DRAFT_ALREADY_STARTED: "A Sala de Draft já foi aberta.",
@@ -276,6 +307,21 @@ export async function changeLobbyDraftModeApi(params: {
   return data;
 }
 
+/**
+ * Regra: DRF-FIN-01 / FIN-VAL-01 (A14-02) — ajustes administrativos de viabilidade
+ * do Leilão de Abertura diretamente no Lobby antes de travar o snapshot.
+ */
+export async function updateLobbyAuctionConfigApi(params: {
+  federationId: string;
+  payload: UpdateLobbyAuctionConfigPayload;
+}): Promise<DraftRoomApiResponse> {
+  const { data } = await api.patch<DraftRoomApiResponse>(
+    `/federations/${encodeURIComponent(params.federationId)}/draft/lobby/auction-config`,
+    params.payload,
+  );
+  return data;
+}
+
 export async function startDraftRoomApi(params: {
   federationId: string;
   payload: StartDraftRoomPayload;
@@ -387,11 +433,12 @@ export async function resolveDraftTimeoutApi(params: {
 
 export async function rerollBalancedDraftApi(params: {
   federationId: string;
-  customSeed?: string;
+  seedTag?: string;
 }): Promise<DraftRoomApiResponse> {
+  const trimmedTag = params.seedTag?.trim();
   const { data } = await api.post<DraftRoomApiResponse>(
     `/federations/${encodeURIComponent(params.federationId)}/draft/balanced/reroll`,
-    params.customSeed ? { customSeed: params.customSeed } : {},
+    trimmedTag ? { seedTag: trimmedTag } : {},
   );
   return data;
 }

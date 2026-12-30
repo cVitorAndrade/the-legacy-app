@@ -10,11 +10,13 @@ import {
   UserPlus,
   X,
 } from "lucide-react";
+import { decodePes6GrowthType } from "@repo/contracts";
 import {
   DRAFT_SURPLUS_LABELS,
   computeOpeningAuctionBid,
   formatDraftCurrency,
   formatDraftRuleViolation,
+  resolveDraftPlayerSalaryByOvr,
   resolveRoomOpeningBidPolicy,
   type DraftPlayer,
   type DraftRoomState,
@@ -96,8 +98,23 @@ export function DraftPoolPanel({
   onToggleShortlist,
   onSelectCandidate,
 }: DraftPoolPanelProps) {
-  const [visibleLimit, setVisibleLimit] = useState(POOL_PAGE_SIZE);
+  const filterKey = `${searchQuery}|${sectorFilter}|${onlyEligible}|${sortKey}`;
+  // Regra: A14-18 — reseta paginação incremental automaticamente ao trocar qualquer filtro/busca/ordenação
+  const [paginationState, setPaginationState] = useState<{
+    filterKey: string;
+    limit: number;
+  }>({ filterKey, limit: POOL_PAGE_SIZE });
+  const visibleLimit =
+    paginationState.filterKey === filterKey
+      ? paginationState.limit
+      : POOL_PAGE_SIZE;
+
   const isAuctionMode = roomState.config.draftMode === "opening_auction";
+  const isPoolDryRunPaused =
+    isAuctionMode &&
+    roomState.status === "live" &&
+    roomState.activeAuction !== null;
+  const openingBidPolicy = resolveRoomOpeningBidPolicy(roomState.config).policy;
   const visiblePool = filteredPool.slice(0, visibleLimit);
   const remainingCount = Math.max(0, filteredPool.length - visiblePool.length);
   const isCompleted = roomState.status === "completed";
@@ -209,16 +226,24 @@ export function DraftPoolPanel({
           {hasOperatingClub && !isCompleted && (
             <label
               htmlFor="draft-pool-only-eligible"
-              className="flex cursor-pointer items-center gap-2 text-[11px] text-muted-foreground"
+              className={cn(
+                "flex items-center gap-2 text-[11px] text-muted-foreground",
+                isPoolDryRunPaused
+                  ? "cursor-not-allowed opacity-70"
+                  : "cursor-pointer",
+              )}
             >
               <Switch
                 id="draft-pool-only-eligible"
-                checked={onlyEligible}
+                checked={isPoolDryRunPaused ? false : onlyEligible}
+                disabled={isPoolDryRunPaused}
                 onCheckedChange={onOnlyEligibleChange}
                 className="border border-border/80 data-[state=unchecked]:bg-muted [&>span]:data-[state=unchecked]:bg-muted-foreground"
               />
               <span className="tabular-nums">
-                Apenas elegíveis ({eligiblePoolCount})
+                {isPoolDryRunPaused
+                  ? "Pré-validação pausada durante lote aberto"
+                  : `Apenas elegíveis (${eligiblePoolCount})`}
               </span>
             </label>
           )}
@@ -253,10 +278,15 @@ export function DraftPoolPanel({
                 : null;
               const openingBid =
                 isAuctionMode && !isCompleted
-                  ? computeOpeningAuctionBid(
-                      player.overall,
-                      resolveRoomOpeningBidPolicy(roomState.config).policy,
-                    )
+                  ? computeOpeningAuctionBid(player.overall, openingBidPolicy)
+                  : null;
+              const playerSalary = resolveDraftPlayerSalaryByOvr(
+                player.overall,
+                roomState.config,
+              );
+              const decodedGrowth =
+                player.growthType !== undefined && player.growthType !== null
+                  ? decodePes6GrowthType(player.growthType)
                   : null;
               const isPendingThisPlayer = pendingAction?.playerId === player.id;
 
@@ -309,6 +339,24 @@ export function DraftPoolPanel({
                               openingBid,
                               roomState.config.currencySymbol,
                             )}
+                          </span>
+                        )}
+                        {playerSalary > 0 && (
+                          <span className="rounded-sm border border-secondary/35 bg-secondary/10 px-1.5 py-0.5 font-mono text-[10px] font-bold text-secondary tabular-nums">
+                            Sal.{" "}
+                            {formatDraftCurrency(
+                              playerSalary,
+                              roomState.config.currencySymbol,
+                            )}
+                            /rod
+                          </span>
+                        )}
+                        {decodedGrowth && (
+                          <span
+                            title={`Curva de evolução PES 6: ${decodedGrowth.labelPtBr}`}
+                            className="rounded-sm border border-border/80 bg-background/80 px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
+                          >
+                            {decodedGrowth.shortLabelPtBr}
                           </span>
                         )}
                       </div>
@@ -439,7 +487,10 @@ export function DraftPoolPanel({
                   variant="outline"
                   size="sm"
                   onClick={() =>
-                    setVisibleLimit((prev) => prev + POOL_PAGE_SIZE)
+                    setPaginationState({
+                      filterKey,
+                      limit: visibleLimit + POOL_PAGE_SIZE,
+                    })
                   }
                   className="h-8 cursor-pointer border-border/80 bg-card px-4 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:text-primary"
                 >

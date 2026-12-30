@@ -57,6 +57,11 @@ export function DraftBoardView({
     return { rounds: sortedRounds, pickById: pMap };
   }, [roomState.config.draftMode, roomState.picks, roomState.schedule]);
 
+  const clubById = useMemo(
+    () => new Map(roomState.clubs.map((club) => [club.id, club])),
+    [roomState.clubs],
+  );
+
   const preAllocByClubId = useMemo(() => {
     const map = new Map<string, DraftPickRecord[]>();
     for (const pick of roomState.picks) {
@@ -260,6 +265,10 @@ export function DraftBoardView({
 
                   if (pick) {
                     const posStyle = getPlayerPositionStyle(pick.playerPosition);
+                    const winnerClub =
+                      pick.clubId !== slot.clubId
+                        ? (clubById.get(pick.clubId) ?? null)
+                        : null;
                     return (
                       <td
                         key={club.id}
@@ -292,6 +301,15 @@ export function DraftBoardView({
                           <p className="mt-1 truncate font-sans text-xs font-semibold text-foreground">
                             {pick.playerName}
                           </p>
+                          {/* Regra: A14-15 — identifica explicitamente o clube arrematante quando difere do nomeador */}
+                          {winnerClub && (
+                            <p
+                              title={`Arrematado por ${winnerClub.name}`}
+                              className="mt-1 truncate rounded-sm border border-secondary/45 bg-secondary/12 px-1.5 py-0.5 font-heading text-[9px] font-black uppercase tracking-wider text-secondary"
+                            >
+                              Arrematado por {winnerClub.abbreviation}
+                            </p>
+                          )}
                           <div className="mt-0.5 flex items-center justify-between font-mono text-[9px] text-muted-foreground tabular-nums">
                             <span>#{slot.overallPickNumber}</span>
                             {pick.pricePaid !== null && (

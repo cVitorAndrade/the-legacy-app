@@ -28,6 +28,7 @@ import {
   DRAFT_MODE_LABELS,
   DRAFT_ROOM_STATUS_LABELS,
   DRAFT_ROOM_VIEW_DESCRIPTORS,
+  DRAFT_SURPLUS_LABELS,
   DRAFT_TIMEOUT_LABELS,
   formatOvrAverage,
   type DraftRoomKpiSummary,
@@ -336,8 +337,9 @@ export const DraftRoomHeader = memo(function DraftRoomHeader({
                         {statusLabel}
                       </span>
                       <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                        Seed {roomState.config.seed} • #
-                        {roomState.config.snapshotFingerprint.slice(0, 8)}
+                        {roomState.config.seed
+                          ? `Seed ${roomState.config.seed} • #${roomState.config.snapshotFingerprint.slice(0, 8)}`
+                          : "Seed protegida até vínculo"}
                       </span>
                     </div>
                     {shouldShowAction &&
@@ -376,16 +378,19 @@ export const DraftRoomHeader = memo(function DraftRoomHeader({
                       : `Snapshot v${roomState.config.configVersion} travado`}
                   </span>
                 </span>
-                <span className="inline-flex items-center gap-1 rounded-md border border-border/75 bg-background/65 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
-                  <ShieldCheck
-                    className="size-2.5 text-secondary"
-                    aria-hidden="true"
-                  />
-                  <span>
-                    Timeout:{" "}
-                    {DRAFT_TIMEOUT_LABELS[roomState.config.timeoutPolicy]}
+                {/* Regra: A14-17 — oculta badge de Timeout em balanced_auto (modo sem relógio de turno) */}
+                {roomState.config.draftMode !== "balanced_auto" && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-border/75 bg-background/65 px-2 py-0.5 font-mono text-[10px] text-muted-foreground">
+                    <ShieldCheck
+                      className="size-2.5 text-secondary"
+                      aria-hidden="true"
+                    />
+                    <span>
+                      Timeout:{" "}
+                      {DRAFT_TIMEOUT_LABELS[roomState.config.timeoutPolicy]}
+                    </span>
                   </span>
-                </span>
+                )}
               </div>
             </div>
           </div>
@@ -429,7 +434,8 @@ export const DraftRoomHeader = memo(function DraftRoomHeader({
                   {kpis.availablePoolCount}
                 </p>
                 <p className="mt-0.5 font-sans text-[11px] text-muted-foreground">
-                  +{kpis.surplusProjected} excedente previsto p/ mercado
+                  +{kpis.surplusProjected} excedente →{" "}
+                  {DRAFT_SURPLUS_LABELS[roomState.config.surplusPolicy]}
                 </p>
               </dd>
             </div>

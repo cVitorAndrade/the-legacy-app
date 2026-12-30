@@ -25,6 +25,7 @@ import FederationDraftLoading from "../loading";
 import { DraftBalancedLivePanel } from "./draft-balanced-live-panel";
 import { DraftBoardView } from "./draft-board-view";
 import { DraftLiveAuctionStage } from "./draft-live-auction-stage";
+import { DraftLobbyAuctionConfigDialog } from "./draft-lobby-auction-config-dialog";
 import { DraftMyClubSidebar } from "./draft-my-club-sidebar";
 import { DraftPickConfirmDialog } from "./draft-pick-confirm-dialog";
 import { DraftPoolPanel } from "./draft-pool-panel";
@@ -60,6 +61,10 @@ export function DraftRoomShell({
     reconnectSocket,
     syncRoomNow,
     roomState,
+    federationTimezone,
+    clubDrawPending,
+    serverNonce,
+    openingAuctionFeasibility,
     vacantClubs,
     allowVacantClubsDraft,
     setAllowVacantClubsDraft,
@@ -68,9 +73,11 @@ export function DraftRoomShell({
     canControlRoom,
     isMemberOfFederation,
     operatingClubId,
+    operatingClub,
     isOperatingVacantClub,
     canManageShortlist,
     userClubSummary,
+    viewerOwnClubSummary,
     clubSummaries,
     kpis,
     isUsersTurn,
@@ -98,6 +105,7 @@ export function DraftRoomShell({
     openPickConfirm,
     closePickConfirm,
     handleChangeLobbyMode,
+    handleUpdateLobbyAuctionConfig,
     handleStartDraft,
     handlePauseDraft,
     handleResumeDraft,
@@ -118,6 +126,8 @@ export function DraftRoomShell({
 
   const [adminConfirm, setAdminConfirm] =
     useState<PendingAdminConfirmation | null>(null);
+  const [isLobbyAuctionConfigOpen, setIsLobbyAuctionConfigOpen] =
+    useState(false);
 
   if (isLoading) {
     return <FederationDraftLoading />;
@@ -318,12 +328,15 @@ export function DraftRoomShell({
         isUsersTurn={isUsersTurn}
         isOperatingVacantClub={isOperatingVacantClub}
         canControlRoom={canControlRoom}
+        clubDrawPending={clubDrawPending}
+        openingAuctionFeasibility={openingAuctionFeasibility}
         vacantClubs={vacantClubs}
         allowVacantClubsDraft={allowVacantClubsDraft}
         onToggleAllowVacantClubs={setAllowVacantClubsDraft}
         serverOffsetMs={serverOffsetMs}
         pendingAction={pendingAction}
         onChangeLobbyMode={handleChangeLobbyMode}
+        onOpenLobbyAuctionConfig={() => setIsLobbyAuctionConfigOpen(true)}
         onStartDraft={handleStartDraft}
         onPauseDraft={handlePauseDraft}
         onResumeDraft={handleResumeDraft}
@@ -357,6 +370,7 @@ export function DraftRoomShell({
             {isBalancedLive ? (
               <DraftBalancedLivePanel
                 roomState={roomState}
+                serverNonce={serverNonce}
                 canControlRoom={canControlRoom}
                 pendingAction={pendingAction}
                 onReroll={handleRerollBalanced}
@@ -368,7 +382,7 @@ export function DraftRoomShell({
                   roomState.activeAuction && (
                     <DraftLiveAuctionStage
                       roomState={roomState}
-                      userClubSummary={userClubSummary}
+                      userClubSummary={viewerOwnClubSummary}
                       canControlRoom={canControlRoom}
                       serverOffsetMs={serverOffsetMs}
                       pendingAction={pendingAction}
@@ -437,19 +451,40 @@ export function DraftRoomShell({
           />
         )}
 
-        {activeTab === "audit" && <DraftAuditView roomState={roomState} />}
+        {activeTab === "audit" && (
+          <DraftAuditView
+            roomState={roomState}
+            federationTimezone={federationTimezone}
+            serverNonce={serverNonce}
+          />
+        )}
       </div>
 
-      {/* Modal de confirmação de pick / nomeação com pré-validação completa */}
+      {/* Modal de confirmação de pick / nomeação com pré-validação completa e openingBidOverride */}
       <DraftPickConfirmDialog
         roomState={roomState}
         player={candidatePlayer}
+        operatingClub={operatingClub}
+        operatingClubSummary={userClubSummary}
+        isOperatingVacantClub={isOperatingVacantClub}
         validation={candidateValidation}
         submitErrors={candidateSubmitErrors}
         pendingAction={pendingAction}
         onClose={closePickConfirm}
         onConfirm={handleConfirmPick}
       />
+
+      {/* Modal administrativo de ajustes do Leilão de Abertura & Orçamentos no Lobby (DRF-FIN-01) */}
+      {canControlRoom && roomState.status === "lobby" && (
+        <DraftLobbyAuctionConfigDialog
+          open={isLobbyAuctionConfigOpen}
+          onOpenChange={setIsLobbyAuctionConfigOpen}
+          roomState={roomState}
+          feasibility={openingAuctionFeasibility}
+          pendingAction={pendingAction}
+          onSave={handleUpdateLobbyAuctionConfig}
+        />
+      )}
 
       {/* Confirmação explícita para ações administrativas irreversíveis (estados-de-interface.md) */}
       <Dialog
