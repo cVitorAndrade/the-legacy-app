@@ -50,9 +50,13 @@ export class FindClubsByIdsUseCase {
       seasonIds,
       clubIds,
     );
-    const seasonClubByClubId = new Map(
-      seasonClubs.map((entry) => [entry.clubId, entry]),
-    );
+    // Regra: CMP-TEM-01 (A16-06) — preserva a 1ª entrada (temporada prioritária) sem sobrescrita arbitrária
+    const seasonClubByClubId = new Map<string, (typeof seasonClubs)[number]>();
+    for (const entry of seasonClubs) {
+      if (!seasonClubByClubId.has(entry.clubId)) {
+        seasonClubByClubId.set(entry.clubId, entry);
+      }
+    }
     return clubs.map((club) =>
       toClubSummaryDto(club, seasonClubByClubId.get(club.id) ?? null),
     );

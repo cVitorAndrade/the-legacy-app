@@ -26,7 +26,7 @@ export interface InitializeClubSquadGamePlansInput {
 
 /**
  * Inicializa em lote os planos táticos PES 6 (364B) para clubes com >= 11 jogadores
- * e sincroniza `club_players.opt_slot_index` (0..10 titulares, 11..N-1 reservas).
+ * e sincroniza `club_players.opt_slot_index` apenas para clubes cujo plano foi efetivamente criado (A16-06).
  * Regra: SQD-TAC-01.
  */
 @Injectable()
@@ -85,19 +85,28 @@ export class InitializeClubSquadGamePlansUseCase {
       });
     }
 
-    if (toCreate.length > 0) {
-      await this.squadGamePlanRepository.createMany(toCreate);
-      for (const batch of slotSyncBatches) {
-        await this.squadGamePlanRepository.syncClubPlayerOptSlots({
-          federationId: input.federationId,
-          seasonId: input.seasonId,
-          clubId: batch.clubId,
-          orderedPlayerIds: batch.orderedPlayerIds,
-          updatedAt: now,
-        });
-      }
+    if (toCreate.length === 0) {
+      return { createdCount: 0 };
     }
 
-    return { createdCount: toCreate.length };
+    // Regra: A16-06 — sincroniza optSlotIndex apenas para clubes cujo SquadGamePlan foi realmente criado
+    const createdClubIds =
+      await this.squadGamePlanRepository.createMany(toCreate);
+    const createdClubIdSet = new Set(createdClubIds);
+
+    for (const batch of slotSyncBatches) {
+      if (!createdClubIdSet.has(batch.clubId)) {
+        continue;
+      }
+      await this.squadGamePlanRepository.syncClubPlayerOptSlots({
+        federationId: input.federationId,
+        seasonId: input.seasonId,
+        clubId: batch.clubId,
+        orderedPlayerIds: batch.orderedPlayerIds,
+        updatedAt: now,
+      });
+    }
+
+    return { createdCount: createdClubIds.length };
   }
 }

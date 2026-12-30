@@ -67,7 +67,9 @@ export class ListPublicFederationsUseCase {
 
     const federationIds = records.map((item) => item.federation.id);
     const [seasonsByFederation, occupiedByFederation] = await Promise.all([
-      this.findActiveSeasonsByFederationsUseCase.execute(federationIds),
+      this.findActiveSeasonsByFederationsUseCase.execute(federationIds, {
+        includeFinished: true,
+      }),
       this.federationMemberRepository.countOccupiedClubsByFederationIds(
         federationIds,
       ),

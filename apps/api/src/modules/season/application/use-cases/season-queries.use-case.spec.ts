@@ -21,6 +21,7 @@ describe('Season Query Use Cases', () => {
 
   const seasonRepo: SeasonRepository = {
     create: jest.fn(),
+    updateConfigs: jest.fn(),
     findManyByFederation: jest.fn().mockResolvedValue([season]),
     findLatestByFederation: jest.fn().mockResolvedValue(season),
     findLatestByFederationIds: jest
@@ -75,5 +76,12 @@ describe('Season Query Use Cases', () => {
     expect((await uc.execute('fed-1', { includeFinished: true }))?.id).toBe(
       'season-finished',
     );
+
+    const batchUc = new FindActiveSeasonsByFederationsUseCase(finishedRepo);
+    expect((await batchUc.execute(['fed-1'])).size).toBe(0);
+    expect(
+      (await batchUc.execute(['fed-1'], { includeFinished: true })).get('fed-1')
+        ?.id,
+    ).toBe('season-finished');
   });
 });

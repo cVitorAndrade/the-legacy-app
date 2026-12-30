@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   Dices,
   EyeOff,
+  FileSpreadsheet,
   RefreshCw,
   Shield,
   UserCheck,
@@ -116,6 +117,7 @@ export function SquadPageShell({ federationId }: SquadPageShellProps) {
     resetQueryParams,
     apiData,
     squadState,
+    rosterPlayers,
     activePlan,
     starterSlotByPlayerId,
     kpiSummary,
@@ -153,6 +155,7 @@ export function SquadPageShell({ federationId }: SquadPageShellProps) {
     feedback,
     dismissFeedback,
     handleSwitchPlan,
+    handlePromotePlanToPrimary,
     handleChangeFormation,
     handleAssignOrSwapToSlot,
     handleSwapPlayers,
@@ -228,9 +231,9 @@ export function SquadPageShell({ federationId }: SquadPageShellProps) {
             variant="outline"
             className="h-10 border-border/80 bg-card font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:text-secondary"
           >
-            <Link href="/app/federations">
+            <Link href="/app/my-federations">
               <ArrowLeft className="size-4" aria-hidden="true" />
-              <span>Voltar para Federações</span>
+              <span>Voltar para Minhas Federações</span>
             </Link>
           </Button>
         </div>
@@ -241,16 +244,20 @@ export function SquadPageShell({ federationId }: SquadPageShellProps) {
   const inspectedStarterSlot = inspectedPlayer
     ? (starterSlotByPlayerId.get(inspectedPlayer.id) ?? null)
     : null;
-  const isSheetOpen = Boolean(inspectedPlayer && squadState && activePlan);
-  const showActiveTabs = Boolean(
-    !isDraftLocked && !isRosterMasked && squadState && activePlan && kpiSummary,
-  );
+  const isSheetOpen = Boolean(inspectedPlayer);
+  const hasRosterAvailable =
+    !isDraftLocked && !isRosterMasked && rosterPlayers.length > 0;
+  const hasTacticsAvailable = Boolean(squadState && activePlan);
+  const showActiveTabs = Boolean(hasRosterAvailable && kpiSummary);
+  const primaryPlanFormationId =
+    squadState?.plans.plan_a.formationId ?? null;
 
   return (
     <div className="flex flex-col gap-5 pb-12 pt-4">
       <SquadHeader
         apiData={apiData}
         activePlan={activePlan}
+        primaryPlanFormationId={primaryPlanFormationId}
         kpiSummary={kpiSummary}
         activeTab={activeTab}
         showTabs={showActiveTabs}
@@ -262,34 +269,23 @@ export function SquadPageShell({ federationId }: SquadPageShellProps) {
         isLoading={isLoading}
       />
 
-      {/* Feedback reativo de ações (suprimido enquanto o Sheet estiver aberto) */}
+      {/* Regiões live estáveis (suprimidas enquanto o Sheet estiver aberto) */}
       {!isSheetOpen && (
-        <div
-          role={feedback?.tone === "tertiary" ? "alert" : "status"}
-          aria-live={feedback?.tone === "tertiary" ? "assertive" : "polite"}
-          aria-atomic="true"
-        >
-          {feedback && (
-            <div
-              key={feedback.id}
-              className={cn(
-                "flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs",
-                feedback.tone === "primary"
-                  ? "border-primary/45 bg-primary/12 text-foreground"
-                  : feedback.tone === "secondary"
-                    ? "border-secondary/45 bg-secondary/12 text-foreground"
-                    : feedback.tone === "quaternary"
-                      ? "border-quaternary/45 bg-quaternary/12 text-foreground"
-                      : "border-tertiary/50 bg-tertiary/12 text-foreground",
-              )}
-            >
-              <div className="flex items-center gap-2.5">
-                {feedback.tone === "tertiary" ? (
-                  <AlertTriangle
-                    className="size-4 shrink-0 text-tertiary"
-                    aria-hidden="true"
-                  />
-                ) : (
+        <>
+          <div role="status" aria-live="polite" aria-atomic="true">
+            {feedback && feedback.tone !== "tertiary" && (
+              <div
+                key={feedback.id}
+                className={cn(
+                  "flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs",
+                  feedback.tone === "primary"
+                    ? "border-primary/45 bg-primary/12 text-foreground"
+                    : feedback.tone === "secondary"
+                      ? "border-secondary/45 bg-secondary/12 text-foreground"
+                      : "border-quaternary/45 bg-quaternary/12 text-foreground",
+                )}
+              >
+                <div className="flex items-center gap-2.5">
                   <CheckCircle2
                     className={cn(
                       "size-4 shrink-0",
@@ -301,26 +297,9 @@ export function SquadPageShell({ federationId }: SquadPageShellProps) {
                     )}
                     aria-hidden="true"
                   />
-                )}
-                <p className="font-sans font-medium">{feedback.message}</p>
-              </div>
+                  <p className="font-sans font-medium">{feedback.message}</p>
+                </div>
 
-              <div className="flex items-center gap-2">
-                {feedback.isVersionConflict && (
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      dismissFeedback();
-                      void reloadSquad();
-                    }}
-                    className="h-7 cursor-pointer gap-1.5 border-tertiary/60 bg-tertiary/15 px-2.5 font-heading text-[10px] font-black uppercase tracking-wider text-tertiary hover:bg-tertiary/25"
-                  >
-                    <RefreshCw className="size-3" aria-hidden="true" />
-                    <span>Recarregar Prancheta</span>
-                  </Button>
-                )}
                 <button
                   type="button"
                   aria-label="Fechar aviso"
@@ -330,9 +309,51 @@ export function SquadPageShell({ federationId }: SquadPageShellProps) {
                   <X className="size-3.5" aria-hidden="true" />
                 </button>
               </div>
-            </div>
-          )}
-        </div>
+            )}
+          </div>
+          <div role="alert" aria-live="assertive" aria-atomic="true">
+            {feedback && feedback.tone === "tertiary" && (
+              <div
+                key={feedback.id}
+                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-tertiary/50 bg-tertiary/12 px-4 py-3 text-xs text-foreground"
+              >
+                <div className="flex items-center gap-2.5">
+                  <AlertTriangle
+                    className="size-4 shrink-0 text-tertiary"
+                    aria-hidden="true"
+                  />
+                  <p className="font-sans font-medium">{feedback.message}</p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {feedback.isVersionConflict && (
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        dismissFeedback();
+                        void reloadSquad();
+                      }}
+                      className="h-7 cursor-pointer gap-1.5 border-tertiary/60 bg-tertiary/15 px-2.5 font-heading text-[10px] font-black uppercase tracking-wider text-tertiary hover:bg-tertiary/25"
+                    >
+                      <RefreshCw className="size-3" aria-hidden="true" />
+                      <span>Recarregar Prancheta</span>
+                    </Button>
+                  )}
+                  <button
+                    type="button"
+                    aria-label="Fechar aviso"
+                    onClick={dismissFeedback}
+                    className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
+        </>
       )}
 
       {/* Estado 1: Draft Pendente */}
@@ -377,17 +398,18 @@ export function SquadPageShell({ federationId }: SquadPageShellProps) {
           }
         />
       ) : isRosterMasked ? (
-        /* Estado 2: Elenco mascarado (FED-MEM-02: self_pick cego) */
+        /* Estado 2: Elenco mascarado (FED-MEM-02: clubes vagos pré-sorteados em self_pick cego) */
         <SquadStateNotice
           tone="tertiary"
           eyebrow="Sigilo de Pré-Sorteio (FED-MEM-02)"
-          title="Elenco Oculto Durante a Escolha de Clubes"
+          title="Elenco de Clube Vago em Sigilo"
           icon={<EyeOff className="size-6" aria-hidden="true" />}
           description={
             <>
-              A política desta federação oculta os elencos pré-sorteados de
-              clubes rivais enquanto o modo de escolha livre (self-pick) estiver
-              em sigilo.{" "}
+              A política desta federação oculta os elencos pré-sorteados de{" "}
+              <strong className="text-foreground">clubes vagos</strong> no modo
+              de escolha livre (self-pick). Assim que um técnico assume o clube,
+              o elenco é revelado automaticamente.{" "}
               {apiData.viewer.clubId
                 ? "Selecione seu próprio clube no menu acima para editar sua prancheta."
                 : "Assuma um clube no lobby para revelar e gerenciar seu elenco."}
@@ -416,19 +438,19 @@ export function SquadPageShell({ federationId }: SquadPageShellProps) {
             )
           }
         />
-      ) : !squadState || !activePlan || !kpiSummary ? (
-        /* Estado 3: Elenco insuficiente (< 11 atletas) */
+      ) : !hasRosterAvailable || !kpiSummary ? (
+        /* Estado 3: Clube sem nenhum atleta (0 jogadores) */
         <SquadStateNotice
           tone="primary"
-          eyebrow="Elenco Incompleto"
-          title="Aguardando Provisionamento de 11 Atletas"
+          eyebrow="Elenco Vazio"
+          title="Nenhum Atleta Provisionado Neste Clube"
           icon={<UserCheck className="size-6" aria-hidden="true" />}
           description={
             <>
               O clube{" "}
               <strong className="text-foreground">{apiData.club.name}</strong>{" "}
-              possui atualmente {apiData.roster.length} atleta(s). O PES 6 exige
-              pelo menos 11 jogadores registrados para ativar a prancheta tática.
+              ainda não possui atletas registrados nesta temporada. O PES 6
+              exige pelo menos 11 jogadores para ativar a prancheta tática.
             </>
           }
           actions={
@@ -445,18 +467,87 @@ export function SquadPageShell({ federationId }: SquadPageShellProps) {
           }
         />
       ) : (
-        /* Estado 4: Central de Elenco Ativa */
+        /* Estado 4: Central de Elenco Ativa (1..10 libera aba Contratos; >= 11 libera todas) */
         <div
           id={`squad-tabpanel-${activeTab}`}
           role="tabpanel"
           aria-labelledby={`squad-tab-${activeTab}`}
         >
-          {activeTab === "tactics" ? (
+          {activeTab === "roster" ? (
+            <SquadContractsView
+              key={`${apiData.club.id}:${apiData.season.id}`}
+              players={rosterPlayers}
+              currencySymbol={apiData.federation.currencySymbol}
+              salariesEnabled={apiData.season.salariesEnabled}
+              ovrReferenceValueEnabled={apiData.season.ovrReferenceValueEnabled}
+              loansEnabled={apiData.season.loansEnabled}
+              windowRegime={apiData.season.windowRegime}
+              hasOpenEmergencyWindow={apiData.season.hasOpenEmergencyWindow}
+              canListForSale={apiData.season.canListForSale}
+              canListForLoan={apiData.season.canListForLoan}
+              clubIsEconomyFrozen={apiData.club.isEconomyFrozen}
+              maxRosterSize={apiData.summary.maxRosterSize}
+              kpiSummary={kpiSummary}
+              starterSlotByPlayerId={starterSlotByPlayerId}
+              canManage={canManageSquad}
+              isSaving={isSaving}
+              onInspectPlayer={openPlayerInspector}
+              onUpdateTransferListing={(pid, listing) =>
+                void handleUpdateTransferListing(pid, listing)
+              }
+            />
+          ) : !hasTacticsAvailable || !squadState || !activePlan ? (
+            /* Regra: D5 (A16-13) — bloqueio < 11 atletas restrito às abas táticas */
+            <SquadStateNotice
+              tone="primary"
+              eyebrow="Prancheta Bloqueada • Menos de 11 Atletas"
+              title="Aguardando Provisionamento de 11 Atletas"
+              icon={<UserCheck className="size-6" aria-hidden="true" />}
+              description={
+                <>
+                  O clube{" "}
+                  <strong className="text-foreground">
+                    {apiData.club.name}
+                  </strong>{" "}
+                  possui atualmente {rosterPlayers.length} atleta(s). O PES 6
+                  exige pelo menos 11 jogadores registrados para montar a
+                  prancheta tática, mas você já pode consultar contratos e
+                  fichas na aba <strong>Elenco &amp; Contratos</strong>.
+                </>
+              }
+              actions={
+                <>
+                  <Button
+                    type="button"
+                    onClick={() => setActiveTab("roster")}
+                    className="h-9 cursor-pointer gap-1.5 bg-primary px-4 font-heading text-[11px] font-black uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+                  >
+                    <FileSpreadsheet
+                      className="size-3.5"
+                      aria-hidden="true"
+                    />
+                    <span>Abrir Elenco &amp; Contratos</span>
+                  </Button>
+                  <Button
+                    asChild
+                    variant="outline"
+                    className="h-9 gap-1.5 border-border/80 bg-card px-4 font-heading text-[11px] font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:text-secondary"
+                  >
+                    <Link href={`/app/federations/${federationId}/onboarding`}>
+                      <UserCheck className="size-3.5" aria-hidden="true" />
+                      <span>Voltar ao Lobby</span>
+                    </Link>
+                  </Button>
+                </>
+              }
+            />
+          ) : activeTab === "tactics" ? (
             <div className="flex flex-col gap-5 lg:flex-row lg:items-start lg:group-data-[state=expanded]/sidebar-wrapper:flex-col xl:group-data-[state=expanded]/sidebar-wrapper:flex-row">
               <div className="min-w-0 flex-1">
                 <SquadPitchCanvas
                   activePlan={activePlan}
                   setPieces={squadState.setPieces}
+                  quickStrategies={squadState.quickStrategies}
                   cbOverlapStarterIndex={squadState.cbOverlapStarterIndex}
                   players={squadState.players}
                   kpiSummary={kpiSummary}
@@ -472,7 +563,10 @@ export function SquadPageShell({ federationId }: SquadPageShellProps) {
                   onToggleArmPlayer={toggleArmPlayer}
                   onDragStartPlayer={setDraggingPlayerId}
                   onDragEndPlayer={() => setDraggingPlayerId(null)}
-                  onSwitchPlan={(id) => void handleSwitchPlan(id)}
+                  onSwitchPlan={handleSwitchPlan}
+                  onPromotePlanToPrimary={(src) =>
+                    void handlePromotePlanToPrimary(src)
+                  }
                   onChangeFormation={(f) => void handleChangeFormation(f)}
                   onAssignOrSwapToSlot={(pid, idx) =>
                     void handleAssignOrSwapToSlot(pid, idx)
@@ -520,30 +614,19 @@ export function SquadPageShell({ federationId }: SquadPageShellProps) {
                 />
               </div>
             </div>
-          ) : activeTab === "roster" ? (
-            <SquadContractsView
-              squadState={squadState}
-              currencySymbol={apiData.federation.currencySymbol}
-              salariesEnabled={apiData.season.salariesEnabled}
-              maxRosterSize={apiData.summary.maxRosterSize}
-              kpiSummary={kpiSummary}
-              starterSlotByPlayerId={starterSlotByPlayerId}
-              canManage={canManageSquad}
-              isSaving={isSaving}
-              onInspectPlayer={openPlayerInspector}
-              onUpdateTransferListing={(pid, listing) =>
-                void handleUpdateTransferListing(pid, listing)
-              }
-            />
           ) : (
             <SquadStrategyView
               federationId={apiData.federation.id}
+              federationTimezone={apiData.federation.timezone}
               squadState={squadState}
               activePlan={activePlan}
               sectorDepth={sectorDepth}
               canManage={canManageSquad}
               isSaving={isSaving}
-              onSwitchPlan={(id) => void handleSwitchPlan(id)}
+              onSwitchPlan={handleSwitchPlan}
+              onPromotePlanToPrimary={(src) =>
+                void handlePromotePlanToPrimary(src)
+              }
               onUpdateSetPiece={(role, pid) =>
                 void handleUpdateSetPiece(role, pid)
               }
@@ -564,11 +647,20 @@ export function SquadPageShell({ federationId }: SquadPageShellProps) {
         </div>
       )}
 
-      {/* Drawer Lateral de Raio-X PES 6 & Gestão do Atleta */}
+      {/* Drawer Lateral de Raio-X PES 6 & Gestão do Atleta (funciona inclusive com 1..10 atletas) */}
       <SquadPlayerSheet
         federationId={apiData.federation.id}
         currencySymbol={apiData.federation.currencySymbol}
         salariesEnabled={apiData.season.salariesEnabled}
+        ovrReferenceValueEnabled={apiData.season.ovrReferenceValueEnabled}
+        loansEnabled={apiData.season.loansEnabled}
+        windowRegime={apiData.season.windowRegime}
+        hasOpenEmergencyWindow={apiData.season.hasOpenEmergencyWindow}
+        canListForSale={apiData.season.canListForSale}
+        canListForLoan={apiData.season.canListForLoan}
+        clubIsEconomyFrozen={apiData.club.isEconomyFrozen}
+        trainingEnabled={apiData.season.trainingEnabled}
+        trainingAllowPositions={apiData.season.trainingAllowPositions}
         player={inspectedPlayer}
         squadState={squadState}
         activePlan={activePlan}

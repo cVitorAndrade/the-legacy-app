@@ -125,7 +125,9 @@ export class ListUserFederationsUseCase {
       .filter((id): id is string => id !== null);
 
     const seasonsByFederation =
-      await this.findActiveSeasonsByFederationsUseCase.execute(federationIds);
+      await this.findActiveSeasonsByFederationsUseCase.execute(federationIds, {
+        includeFinished: true,
+      });
     const seasonIds = Array.from(seasonsByFederation.values()).map((s) => s.id);
 
     const [boundClubs, rosterStatsByClub, competitionsBySeason] =

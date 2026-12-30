@@ -5,7 +5,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   extractSquadApiError,
   getClubSquad,
-  switchActiveGamePlan,
+  promotePrimaryGamePlan,
   updateClubTactics,
   updatePlayerShirtNumberApi,
   updatePlayerTransferListingApi,
@@ -15,6 +15,7 @@ import type { PositionCategory } from "../../../../../../types/players";
 import type {
   GetClubSquadApiResponse,
   Pes6DefenseMentality,
+  SquadClubAuditEntryApi,
   SquadTeamSettings364BApi,
 } from "../../../../../../types/squad";
 import {
@@ -23,12 +24,15 @@ import {
   assignOrSwapPlayerToSlot,
   autoAssignAllSetPieces,
   changeActiveFormation,
+  computeRosterOnlyKpiSummary,
   computeSectorDepth,
   computeSquadKpiSummary,
   getActiveGamePlan,
   getStarterSlotByPlayerId,
+  hydrateSquadRosterFromApi,
   hydrateSquadStateFromApi,
   isSquadViewTab,
+  promoteEditingPlanToPrimary,
   repositionPitchSlot,
   resetActiveFormationPositions,
   serializeSquadStateToTacticsPayload,
@@ -73,6 +77,8 @@ export interface UseFederationSquadState {
   resetQueryParams: () => void;
   apiData: GetClubSquadApiResponse | null;
   squadState: ClubSquadState | null;
+  /** Lista de jogadores hidratada mesmo para clubes temporariamente com 1..10 atletas (D5, A16-13). */
+  rosterPlayers: SquadPlayer[];
   activePlan: SquadGamePlanUi | null;
   starterSlotByPlayerId: Map<string, PitchSlotAssignment>;
   kpiSummary: SquadKpiSummary | null;
@@ -112,7 +118,10 @@ export interface UseFederationSquadState {
   closePlayerInspector: () => void;
   feedback: SquadFeedbackBanner | null;
   dismissFeedback: () => void;
-  handleSwitchPlan: (planId: GamePlanId) => Promise<void>;
+  /** Regra: D1 (A16-05) — alterna apenas qual plano (A/B/C) está aberto para edição na prancheta. */
+  handleSwitchPlan: (planId: GamePlanId) => void;
+  /** Regra: D1 (A16-05) — promove Plano B ou C para Plano A (Normal / Slot 0) no PES 6. */
+  handlePromotePlanToPrimary: (sourcePlanId: "plan_b" | "plan_c") => Promise<void>;
   handleChangeFormation: (formationId: string) => Promise<void>;
   handleAssignOrSwapToSlot: (
     playerId: string,
@@ -165,6 +174,17 @@ const POSITION_SORT_ORDER: Record<PositionCategory, number> = {
   MID: 2,
   FWD: 3,
 };
+
+function prependAuditEntry(
+  current: readonly SquadClubAuditEntryApi[],
+  nextEntry: SquadClubAuditEntryApi | null | undefined,
+): SquadClubAuditEntryApi[] {
+  if (!nextEntry) {
+    return [...current];
+  }
+  const deduped = current.filter((item) => item.id !== nextEntry.id);
+  return [nextEntry, ...deduped].slice(0, 12);
+}
 
 export function useFederationSquad(params: {
   federationId: string;
@@ -232,9 +252,33 @@ export function useFederationSquad(params: {
   }, [federationId, urlClubId, urlSeasonId]);
 
   const applyApiAndSquadState = useCallback(
-    (nextApi: GetClubSquadApiResponse | null) => {
+    (
+      nextApi: GetClubSquadApiResponse | null,
+      options?: { preserveEditingPlanId?: GamePlanId },
+    ) => {
+      const prevSquad = squadStateRef.current;
+      const sameClubContext =
+        Boolean(prevSquad && nextApi) &&
+        prevSquad?.clubId === nextApi?.club.id &&
+        prevSquad?.seasonId === nextApi?.season.id;
+      const previousBaseFormations =
+        sameClubContext && prevSquad
+          ? {
+              plan_a: prevSquad.plans.plan_a.baseFormationId,
+              plan_b: prevSquad.plans.plan_b.baseFormationId,
+              plan_c: prevSquad.plans.plan_c.baseFormationId,
+            }
+          : undefined;
+
       apiDataRef.current = nextApi;
-      const nextSquad = nextApi ? hydrateSquadStateFromApi(nextApi) : null;
+      const nextSquad = nextApi
+        ? hydrateSquadStateFromApi(nextApi, {
+            preserveEditingPlanId:
+              options?.preserveEditingPlanId ??
+              (sameClubContext ? prevSquad?.activePlanId : "plan_a"),
+            previousBaseFormations,
+          })
+        : null;
       squadStateRef.current = nextSquad;
       setApiData(nextApi);
       setSquadState(nextSquad);
@@ -283,6 +327,13 @@ export function useFederationSquad(params: {
     [pathname, router, searchParams],
   );
 
+  const resetLocalFilters = useCallback(() => {
+    setSearchQuery("");
+    setPositionFilter("ALL");
+    setLineupFilter("all");
+    setSortKey("overall");
+  }, []);
+
   const setActiveTab = useCallback(
     (tab: SquadViewTab) => {
       setArmedPlayerId(null);
@@ -291,6 +342,7 @@ export function useFederationSquad(params: {
     [updateUrlParams],
   );
 
+  // Regra: A16-13 — limpa filtros locais e seleções ao trocar de clube ou temporada
   const selectClub = useCallback(
     (clubId: string) => {
       setArmedPlayerId(null);
@@ -298,9 +350,10 @@ export function useFederationSquad(params: {
       setSelectedTacticalSlotIndex(null);
       setPitchMode("swap");
       setFeedback(null);
+      resetLocalFilters();
       updateUrlParams({ club: clubId });
     },
-    [updateUrlParams],
+    [resetLocalFilters, updateUrlParams],
   );
 
   const selectSeason = useCallback(
@@ -310,15 +363,17 @@ export function useFederationSquad(params: {
       setSelectedTacticalSlotIndex(null);
       setPitchMode("swap");
       setFeedback(null);
+      resetLocalFilters();
       updateUrlParams({ season: seasonId });
     },
-    [updateUrlParams],
+    [resetLocalFilters, updateUrlParams],
   );
 
   const resetQueryParams = useCallback(() => {
     setFeedback(null);
+    resetLocalFilters();
     updateUrlParams({ club: null, season: null });
-  }, [updateUrlParams]);
+  }, [resetLocalFilters, updateUrlParams]);
 
   const fetchSquad = useCallback(async () => {
     if (!isAuthHydrated) return;
@@ -361,35 +416,6 @@ export function useFederationSquad(params: {
     urlSeasonId,
   ]);
 
-  const refreshAuditLogsSilently = useCallback(
-    async (contextKey: string, clubId: string, seasonId: string) => {
-      try {
-        const fresh = await getClubSquad(federationId, { clubId, seasonId });
-        if (!mountedRef.current || activeContextKeyRef.current !== contextKey) {
-          return;
-        }
-        const currentApi = apiDataRef.current;
-        if (!currentApi || currentApi.club.id !== clubId) return;
-        const merged: GetClubSquadApiResponse = {
-          ...currentApi,
-          recentAuditLogs: fresh.recentAuditLogs,
-        };
-        apiDataRef.current = merged;
-        setApiData(merged);
-        if (squadStateRef.current) {
-          const nextSquad: ClubSquadState = {
-            ...squadStateRef.current,
-            auditLog: [...fresh.recentAuditLogs],
-          };
-          applySquadOnly(nextSquad);
-        }
-      } catch {
-        // Atualização silenciosa de auditoria não deve sobrescrever o estado salvo
-      }
-    },
-    [applySquadOnly, federationId],
-  );
-
   useEffect(() => {
     void fetchSquad();
   }, [fetchSquad]);
@@ -427,6 +453,12 @@ export function useFederationSquad(params: {
   const isRosterMasked = Boolean(apiData?.isRosterMasked);
   const isSaving = pendingMutations > 0;
 
+  const rosterPlayers = useMemo(() => {
+    if (squadState) return squadState.players;
+    if (!apiData || apiData.isRosterMasked) return [];
+    return hydrateSquadRosterFromApi(apiData);
+  }, [apiData, squadState]);
+
   const activePlan = useMemo(
     () => (squadState ? getActiveGamePlan(squadState) : null),
     [squadState],
@@ -440,14 +472,22 @@ export function useFederationSquad(params: {
     [activePlan],
   );
 
-  const kpiSummary = useMemo(
-    () => (squadState ? computeSquadKpiSummary(squadState) : null),
-    [squadState],
-  );
+  const kpiSummary = useMemo(() => {
+    if (squadState) {
+      return computeSquadKpiSummary(squadState, apiData?.summary ?? null);
+    }
+    if (rosterPlayers.length > 0) {
+      return computeRosterOnlyKpiSummary(
+        rosterPlayers,
+        apiData?.summary ?? null,
+      );
+    }
+    return null;
+  }, [apiData?.summary, rosterPlayers, squadState]);
 
   const sectorDepth = useMemo(
-    () => (squadState ? computeSectorDepth(squadState.players) : []),
-    [squadState],
+    () => computeSectorDepth(rosterPlayers),
+    [rosterPlayers],
   );
 
   const filteredSidebarPlayers = useMemo(() => {
@@ -503,9 +543,9 @@ export function useFederationSquad(params: {
   }, [armedPlayerId, squadState]);
 
   const inspectedPlayer = useMemo(() => {
-    if (!inspectedPlayerId || !squadState) return null;
-    return squadState.players.find((p) => p.id === inspectedPlayerId) ?? null;
-  }, [inspectedPlayerId, squadState]);
+    if (!inspectedPlayerId) return null;
+    return rosterPlayers.find((p) => p.id === inspectedPlayerId) ?? null;
+  }, [inspectedPlayerId, rosterPlayers]);
 
   const commitTacticsMutation = useCallback(
     async (
@@ -531,6 +571,7 @@ export function useFederationSquad(params: {
           return;
         }
 
+        const editingPlanId = result.state.activePlanId;
         applySquadOnly(result.state);
         try {
           const payload = serializeSquadStateToTacticsPayload(result.state);
@@ -549,14 +590,15 @@ export function useFederationSquad(params: {
           const refreshedApi: GetClubSquadApiResponse = {
             ...latestApi,
             gamePlan: saved,
+            recentAuditLogs: prependAuditEntry(
+              latestApi.recentAuditLogs,
+              saved.auditEntry,
+            ),
           };
-          applyApiAndSquadState(refreshedApi);
+          applyApiAndSquadState(refreshedApi, {
+            preserveEditingPlanId: editingPlanId,
+          });
           pushFeedback(successTone, result.message);
-          void refreshAuditLogsSilently(
-            capturedContextKey,
-            latestApi.club.id,
-            latestApi.season.id,
-          );
         } catch (error) {
           if (
             !mountedRef.current ||
@@ -580,40 +622,56 @@ export function useFederationSquad(params: {
       enqueueMutation,
       federationId,
       pushFeedback,
-      refreshAuditLogsSilently,
     ],
   );
 
+  // Regra: SQD-TAC-01, OPT-EXP-01 (A16-05, D1) — alternar entre A/B/C apenas muda o plano em edição localmente
   const handleSwitchPlan = useCallback(
-    async (planId: GamePlanId) => {
+    (planId: GamePlanId) => {
+      const previous = squadStateRef.current;
+      if (!previous || previous.activePlanId === planId) return;
+      setSelectedTacticalSlotIndex(null);
+      applySquadOnly({ ...previous, activePlanId: planId });
+    },
+    [applySquadOnly],
+  );
+
+  // Regra: SQD-TAC-01, OPT-EXP-01 (A16-05, D1) — ação explícita "Tornar este o Plano Principal (Trocar com Plano A)"
+  const handlePromotePlanToPrimary = useCallback(
+    async (sourcePlanId: "plan_b" | "plan_c") => {
       await enqueueMutation(async (capturedContextKey) => {
         const currentApi = apiDataRef.current;
         const previous = squadStateRef.current;
         if (!previous || !currentApi) return;
-        if (previous.activePlanId === planId) return;
 
         if (!currentApi.viewer.canEdit) {
-          applySquadOnly({ ...previous, activePlanId: planId });
+          pushFeedback(
+            "tertiary",
+            "Modo somente leitura: apenas o técnico do clube ou admin pode alterar o Plano Principal.",
+          );
           return;
         }
 
-        const nextVirtualState: ClubSquadState = {
-          ...previous,
-          activePlanId: planId,
-        };
-        applySquadOnly(nextVirtualState);
+        const promoted = promoteEditingPlanToPrimary(previous, sourcePlanId);
+        if (!promoted.ok) {
+          pushFeedback("tertiary", promoted.message);
+          return;
+        }
+
+        applySquadOnly(promoted.state);
         try {
           const saved =
             previous.version === 0
               ? await updateClubTactics(
                   federationId,
                   currentApi.club.id,
-                  serializeSquadStateToTacticsPayload(nextVirtualState),
+                  serializeSquadStateToTacticsPayload(promoted.state),
                 )
-              : await switchActiveGamePlan(federationId, currentApi.club.id, {
-                  activePlanId: planId,
+              : await promotePrimaryGamePlan(federationId, currentApi.club.id, {
+                  sourcePlanId,
                   expectedVersion: previous.version,
                 });
+
           if (
             !mountedRef.current ||
             activeContextKeyRef.current !== capturedContextKey
@@ -624,20 +682,15 @@ export function useFederationSquad(params: {
           const refreshedApi: GetClubSquadApiResponse = {
             ...latestApi,
             gamePlan: saved,
+            recentAuditLogs: prependAuditEntry(
+              latestApi.recentAuditLogs,
+              saved.auditEntry,
+            ),
           };
-          applyApiAndSquadState(refreshedApi);
-          const label =
-            saved.activePlanId === "plan_a"
-              ? "Plano A (Normal)"
-              : saved.activePlanId === "plan_b"
-                ? "Plano B (Strategy A)"
-                : "Plano C (Strategy B)";
-          pushFeedback("secondary", `${label} ativado e salvo no PES 6.`);
-          void refreshAuditLogsSilently(
-            capturedContextKey,
-            latestApi.club.id,
-            latestApi.season.id,
-          );
+          applyApiAndSquadState(refreshedApi, {
+            preserveEditingPlanId: "plan_a",
+          });
+          pushFeedback("primary", promoted.message);
         } catch (error) {
           if (
             !mountedRef.current ||
@@ -661,7 +714,6 @@ export function useFederationSquad(params: {
       enqueueMutation,
       federationId,
       pushFeedback,
-      refreshAuditLogsSilently,
     ],
   );
 
@@ -836,7 +888,14 @@ export function useFederationSquad(params: {
             }
             return p;
           });
-          applyApiAndSquadState({ ...latestApi, roster: updatedRoster });
+          applyApiAndSquadState({
+            ...latestApi,
+            roster: updatedRoster,
+            recentAuditLogs: prependAuditEntry(
+              latestApi.recentAuditLogs,
+              res.auditEntry,
+            ),
+          });
 
           const targetName =
             latestApi.roster.find((p) => p.id === playerId)?.name ?? "Atleta";
@@ -844,11 +903,6 @@ export function useFederationSquad(params: {
             ? `${targetName} assumiu a camisa #${res.shirtNumber} (troca automática com ${res.swappedWithPlayerName}, agora #${res.previousShirtNumber}).`
             : `${targetName} agora veste a camisa #${res.shirtNumber}.`;
           pushFeedback("primary", msg);
-          void refreshAuditLogsSilently(
-            capturedContextKey,
-            latestApi.club.id,
-            latestApi.season.id,
-          );
         } catch (error) {
           if (
             !mountedRef.current ||
@@ -861,13 +915,7 @@ export function useFederationSquad(params: {
         }
       });
     },
-    [
-      applyApiAndSquadState,
-      enqueueMutation,
-      federationId,
-      pushFeedback,
-      refreshAuditLogsSilently,
-    ],
+    [applyApiAndSquadState, enqueueMutation, federationId, pushFeedback],
   );
 
   const handleUpdateTransferListing = useCallback(
@@ -894,7 +942,27 @@ export function useFederationSquad(params: {
               ? { ...p, transferListing: res.transferListing }
               : p,
           );
-          applyApiAndSquadState({ ...latestApi, roster: updatedRoster });
+          const listedForSaleCount = updatedRoster.filter(
+            (p) => p.transferListing === "for_sale",
+          ).length;
+          const listedForLoanCount = updatedRoster.filter(
+            (p) => p.transferListing === "for_loan",
+          ).length;
+
+          // Regra: A16-13 — atualiza summary e auditLog localmente sem GET /squad integral duplicado
+          applyApiAndSquadState({
+            ...latestApi,
+            roster: updatedRoster,
+            summary: {
+              ...latestApi.summary,
+              listedForSaleCount,
+              listedForLoanCount,
+            },
+            recentAuditLogs: prependAuditEntry(
+              latestApi.recentAuditLogs,
+              res.auditEntry,
+            ),
+          });
 
           const targetName =
             latestApi.roster.find((p) => p.id === playerId)?.name ?? "Atleta";
@@ -905,11 +973,6 @@ export function useFederationSquad(params: {
                 ? "Disponível p/ Empréstimo"
                 : "Inegociável";
           pushFeedback("quaternary", `${targetName} marcado como ${label}.`);
-          void refreshAuditLogsSilently(
-            capturedContextKey,
-            latestApi.club.id,
-            latestApi.season.id,
-          );
         } catch (error) {
           if (
             !mountedRef.current ||
@@ -922,13 +985,7 @@ export function useFederationSquad(params: {
         }
       });
     },
-    [
-      applyApiAndSquadState,
-      enqueueMutation,
-      federationId,
-      pushFeedback,
-      refreshAuditLogsSilently,
-    ],
+    [applyApiAndSquadState, enqueueMutation, federationId, pushFeedback],
   );
 
   const toggleArmPlayer = useCallback((playerId: string) => {
@@ -952,6 +1009,7 @@ export function useFederationSquad(params: {
     resetQueryParams,
     apiData,
     squadState,
+    rosterPlayers,
     activePlan,
     starterSlotByPlayerId,
     kpiSummary,
@@ -992,6 +1050,7 @@ export function useFederationSquad(params: {
     feedback,
     dismissFeedback,
     handleSwitchPlan,
+    handlePromotePlanToPrimary,
     handleChangeFormation,
     handleAssignOrSwapToSlot,
     handleSwapPlayers,

@@ -16,6 +16,8 @@ import {
   canUserEditClubSquad,
   detectFormationPresetId,
   findFirstUnusedShirtNumber,
+  reconcileSquadGamePlanWithRoster,
+  swapPlanWithPrimary,
   validateSquadTactics364B,
 } from './pes6-tactics.service';
 import { SquadGamePlanSnapshotData } from '../types/squad-game-plan.types';
@@ -79,7 +81,7 @@ function makeValidSnapshot(formationId = '4-4-2 A'): SquadGamePlanSnapshotData {
       penalty: starters[9],
       captain: starters[1],
     },
-    quickStrategies: [0, 7, 8, 10],
+    quickStrategies: [6, 7, 8, 10],
     cbOverlapStarterIndex: 1,
     strategyAuto: false,
     plans: {
@@ -146,6 +148,28 @@ describe('pes6-tactics.service (SQD-TAC-01, SQD-AUT-01, SQD-ELE-02)', () => {
       cbOverlapStarterIndex: 9,
     };
     expect(validateSquadTactics364B(badCbOverlap, rosterSet).valid).toBe(false);
+
+    // Regra D2 (A16-05, A16-11): CB Overlap > 0 sem código 6 em quickStrategies é rejeitado
+    const cbWithoutCode6 = {
+      ...base,
+      quickStrategies: [0, 7, 8, 10] as [number, number, number, number],
+      cbOverlapStarterIndex: 1,
+    };
+    expect(validateSquadTactics364B(cbWithoutCode6, rosterSet).valid).toBe(
+      false,
+    );
+
+    // Regra D2: CB Overlap validado contra plan_a mesmo quando activePlanId = plan_b
+    const cbActivePlanB = makeValidSnapshot();
+    const customB = buildPresetPlan364B('plan_b', '4-3-3 A');
+    const s1 = { ...customB.slots[1] };
+    const s3 = { ...customB.slots[3] };
+    customB.slots[1] = { ...s3, slotIndex: 1 };
+    customB.slots[3] = { ...s1, slotIndex: 3 };
+    cbActivePlanB.plans.plan_b = customB;
+    cbActivePlanB.activePlanId = 'plan_b';
+    cbActivePlanB.cbOverlapStarterIndex = 1; // Slot 1 continua CB no plan_a!
+    expect(validateSquadTactics364B(cbActivePlanB, rosterSet).valid).toBe(true);
   });
 
   it('SQD-TAC-01: rejeita violações rígidas de slot GK, role duplicado, exclusividade LWB/RWB, limites DEF/MID/ATT, clamping X/Y e setas > 2', () => {
@@ -261,6 +285,54 @@ describe('pes6-tactics.service (SQD-TAC-01, SQD-AUT-01, SQD-ELE-02)', () => {
     expect(validateSquadTactics364B(longFormationId, rosterSet).valid).toBe(
       false,
     );
+
+    // Regra A16-11: CWP(4) e ASW(5) simultâneos são rejeitados no mesmo plano
+    const dualSweeper = makeValidSnapshot();
+    dualSweeper.plans.plan_a.slots[1] = {
+      ...dualSweeper.plans.plan_a.slots[1],
+      roleCode: 4,
+      pesX: 5,
+      pesY: 50,
+    };
+    dualSweeper.plans.plan_a.slots[2] = {
+      ...dualSweeper.plans.plan_a.slots[2],
+      roleCode: 5,
+      pesX: 5,
+      pesY: 54,
+    };
+    expect(validateSquadTactics364B(dualSweeper, rosterSet).valid).toBe(false);
+  });
+
+  it('SQD-TAC-01 (A16-05, A16-06): swapPlanWithPrimary e reconcileSquadGamePlanWithRoster preservam invariantes 364B', () => {
+    const base = makeValidSnapshot('4-4-2 A');
+    const swapped = swapPlanWithPrimary(base, 'plan_c');
+    expect(swapped.activePlanId).toBe('plan_a');
+    expect(swapped.plans.plan_a.formationId).toBe('5-3-2 A');
+    expect(swapped.plans.plan_c.formationId).toBe('4-4-2 A');
+    expect(
+      validateSquadTactics364B(swapped, new Set(swapped.starterPlayerIds))
+        .valid,
+    ).toBe(true);
+
+    const roster = makeRoster(14);
+    const reducedRoster = roster.filter(
+      (p) => p.playerId !== 'p-1' && p.playerId !== 'p-10',
+    );
+    const reconciled = reconcileSquadGamePlanWithRoster({
+      existing: base,
+      roster: reducedRoster,
+    });
+    expect(reconciled).not.toBeNull();
+    expect(reconciled!.changed).toBe(true);
+    expect(reconciled!.replacedPlayerIds).toEqual(['p-1', 'p-10']);
+    // Slot 0 (GK) recebe o goleiro reserva p-12!
+    expect(reconciled!.data.starterPlayerIds[0]).toBe('p-12');
+    expect(
+      validateSquadTactics364B(
+        reconciled!.data,
+        new Set(reducedRoster.map((p) => p.playerId)),
+      ).valid,
+    ).toBe(true);
   });
 
   it('SQD-TAC-01: buildInitialSquadGamePlan364B herda layout .opt com XI ótimo por padrão (nunca põe linha no gol) e só preserva slots crus com preserveOptStarterSlots=true + GK no slot 0', () => {
@@ -280,7 +352,7 @@ describe('pes6-tactics.service (SQD-TAC-01, SQD-AUT-01, SQD-ELE-02)', () => {
     const planC = buildPresetPlan364B('plan_c', '5-4-1 A');
     const optFormation: ParsedOptFormation = {
       optClubIndex: 10,
-      quickStrategies: [2, 3, 7, 8],
+      quickStrategies: [2, 6, 7, 8],
       cbOverlapStarterIndex: 1,
       strategyAuto: true,
       setPieces: {
@@ -329,7 +401,7 @@ describe('pes6-tactics.service (SQD-TAC-01, SQD-AUT-01, SQD-ELE-02)', () => {
       preserveOptStarterSlots: false,
     });
     expect(inheritedDrafted.plans.plan_a.formationId).toBe('4-3-3 A');
-    expect(inheritedDrafted.quickStrategies).toEqual([2, 3, 7, 8]);
+    expect(inheritedDrafted.quickStrategies).toEqual([2, 6, 7, 8]);
     expect(inheritedDrafted.cbOverlapStarterIndex).toBe(1);
     expect(inheritedDrafted.strategyAuto).toBe(true);
     expect(inheritedDrafted.plans.plan_a.teamSettings.backLine).toBe('A');

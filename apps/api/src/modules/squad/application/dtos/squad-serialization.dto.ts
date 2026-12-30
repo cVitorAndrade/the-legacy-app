@@ -1,18 +1,26 @@
+import { type TransferWindowRegime } from '@repo/contracts';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
-import {
-  bigIntToSafeMonetaryNumber,
-  estimatePlayerReferenceValue,
-} from 'src/shared/domain/pes6/pes6-squad.constants';
 import {
   Pes6Attributes8,
   Pes6Attributes99,
   Pes6FavouredSide,
+  Pes6GrowthCurveId,
   Pes6InjuryTolerance,
   Pes6Position,
   Pes6PreferredFoot,
   Pes6SpecialSkill,
+  decodePes6GrowthType,
 } from 'src/shared/domain/pes6/pes6-player.constants';
+import {
+  SharedLoanSalaryPayer,
+  SharedOvrReferenceValueTier,
+  SharedOvrSalaryTier,
+  resolveSharedPlayerMarketValue,
+  resolveSharedPlayerPayrollEvaluation,
+} from 'src/shared/domain/pes6/pes6-salary.policy';
+import { bigIntToSafeMonetaryNumber } from 'src/shared/domain/pes6/pes6-squad.constants';
 import { Pes6GamePlanId } from 'src/shared/domain/pes6/pes6-tactics.constants';
+import { JsonObject } from 'src/shared/domain/types/json.type';
 import { SquadGamePlan } from '../../domain/entities/squad-game-plan.entity';
 import { SquadTransferListing } from '../../domain/enums/squad.enum';
 import { SquadRosterPlayerRecord } from '../../domain/repositories/squad-game-plan.repository';
@@ -21,6 +29,8 @@ import {
   SquadSetPieces364B,
 } from '../../domain/types/squad-game-plan.types';
 import { SquadClubAuditEntry } from '../ports/squad-federation-read.port';
+
+export type SquadMarketValueBasis = 'ovr_table' | 'acquired_cost' | 'none';
 
 export interface SquadPlayerWireDto {
   clubPlayerId: string;
@@ -41,23 +51,30 @@ export interface SquadPlayerWireDto {
   injuryTolerance: Pes6InjuryTolerance;
   registeredPosition: Pes6Position;
   playablePositions: Pes6Position[];
+  basePlayablePositions: Pes6Position[];
   attributes99: Pes6Attributes99;
   baseAttributes99: Pes6Attributes99;
   attributes8: Pes6Attributes8;
   baseAttributes8: Pes6Attributes8;
   specialSkills: Pes6SpecialSkill[];
   baseSpecialSkills: Pes6SpecialSkill[];
+  growthType: number | null;
+  growthCurveId: Pes6GrowthCurveId;
+  growthCurveLabel: string;
+  growthCurveShortLabel: string;
+  retiringAtSeasonEnd: boolean;
   overall: number;
   baseOverall: number;
-  marketValue: number;
+  marketValue: number | null;
   acquiredPrice: number;
   salary: number;
+  effectivePayrollSalary: number;
+  isSalaryPaidByOriginClub: boolean;
   isPreAllocated: boolean;
   isOnLoan: boolean;
   loanFromClubId: string | null;
   loanFromClubName: string | null;
   transferListing: SquadTransferListing;
-  releaseClause: number | null;
   closingOverall: number | null;
   closingAge: number | null;
   isRetired: boolean;
@@ -76,6 +93,7 @@ export interface SquadGamePlanWireDto {
   plans: SquadGamePlanPlansMap;
   version: number;
   updatedAtIso: string;
+  auditEntry?: SquadClubAuditEntry | null;
 }
 
 export interface SquadClubSelectorItemDto {
@@ -99,6 +117,7 @@ export interface GetClubSquadResponseDto {
     name: string;
     slug: string;
     currencySymbol: string;
+    timezone: string;
   };
   season: {
     id: string;
@@ -108,6 +127,15 @@ export interface GetClubSquadResponseDto {
     isReadOnly: boolean;
     isLiveDraftPending: boolean;
     salariesEnabled: boolean;
+    loanSalaryPayer: SharedLoanSalaryPayer;
+    ovrReferenceValueEnabled: boolean;
+    loansEnabled: boolean;
+    windowRegime: TransferWindowRegime;
+    hasOpenEmergencyWindow: boolean;
+    canListForSale: boolean;
+    canListForLoan: boolean;
+    trainingEnabled: boolean;
+    trainingAllowPositions: boolean;
   };
   seasons: Array<{
     id: string;
@@ -144,7 +172,8 @@ export interface GetClubSquadResponseDto {
     rosterCount: number;
     maxRosterSize: number;
     totalPayrollPerRound: number;
-    totalMarketValue: number;
+    totalMarketValue: number | null;
+    marketValueBasis: SquadMarketValueBasis;
     averageOverall: number;
     averageAge: number;
     startersAverageOverall: number;
@@ -155,18 +184,89 @@ export interface GetClubSquadResponseDto {
   recentAuditLogs: SquadClubAuditEntry[];
 }
 
-export function resolveSquadPlayerMarketValue(
-  record: Pick<SquadRosterPlayerRecord, 'acquiredPrice' | 'overall'>,
-): bigint {
-  return record.acquiredPrice > 0n
-    ? record.acquiredPrice
-    : estimatePlayerReferenceValue(record.overall);
+export interface SquadOperationsPolicy {
+  directProposalsEnabled: boolean;
+  loansEnabled: boolean;
+  windowRegime: TransferWindowRegime;
+  hasOpenEmergencyWindow: boolean;
+  trainingEnabled: boolean;
+  trainingAllowPositions: boolean;
+}
+
+/**
+ * Regra: MKT-LOA-01, MKT-TRF-02, TRN-EVO-01 (A10-04, A16-01, A16-07) —
+ * extrai política efetiva de operações a partir de `season.operationsConfig`.
+ */
+export function parseSquadOperationsPolicy(
+  operationsConfig: JsonObject | null | undefined,
+): SquadOperationsPolicy {
+  const cfg = operationsConfig ?? {};
+  const directProposalsEnabled = cfg['directProposalsEnabled'] !== false;
+  const loansEnabled = directProposalsEnabled && cfg['loansEnabled'] !== false;
+  const rawRegime = cfg['windowRegime'];
+  const windowRegime: TransferWindowRegime =
+    rawRegime === 'always_open' ||
+    rawRegime === 'fixed_windows' ||
+    rawRegime === 'closed'
+      ? rawRegime
+      : 'fixed_windows';
+  const hasOpenEmergencyWindow = cfg['hasOpenEmergencyWindow'] === true;
+  const trainingEnabled = cfg['trainingEnabled'] !== false;
+  const trainingAllowPositions =
+    trainingEnabled && cfg['trainingAllowPositions'] !== false;
+
+  return {
+    directProposalsEnabled,
+    loansEnabled,
+    windowRegime,
+    hasOpenEmergencyWindow,
+    trainingEnabled,
+    trainingAllowPositions,
+  };
+}
+
+export interface SerializeSquadPlayerContext {
+  isHistoricalSeason: boolean;
+  salariesEnabled: boolean;
+  loanSalaryPayer: SharedLoanSalaryPayer;
+  salaryTiers: readonly SharedOvrSalaryTier[];
+  ovrReferenceValueEnabled: boolean;
+  ovrReferenceValueTiers: readonly SharedOvrReferenceValueTier[];
 }
 
 export function serializeSquadPlayer(
   record: SquadRosterPlayerRecord,
+  context: SerializeSquadPlayerContext,
 ): SquadPlayerWireDto {
-  const marketValue = resolveSquadPlayerMarketValue(record);
+  // Regra: SQD-ELE-03 (A16-04) — em temporada `finished`, utiliza o retrato congelado `closingOverall`/`closingAge`
+  const effectiveOverall = context.isHistoricalSeason
+    ? (record.closingOverall ?? record.overall)
+    : record.overall;
+  const effectiveAge = context.isHistoricalSeason
+    ? (record.closingAge ?? record.age)
+    : record.age;
+
+  // Regra: FIN-VAL-01 (A16-03) — sem tabela hardcoded; `null` quando mercado livre e `acquiredPrice === 0`
+  const marketValueBigInt = resolveSharedPlayerMarketValue({
+    overall: effectiveOverall,
+    acquiredPrice: record.acquiredPrice,
+    ovrReferenceValueEnabled: context.ovrReferenceValueEnabled,
+    ovrReferenceValueTiers: context.ovrReferenceValueTiers,
+  });
+
+  // Regra: FIN-SAL-01 (T03-01) — mesma função pura de domínio usada pelo módulo `finance`
+  const payrollEval = resolveSharedPlayerPayrollEvaluation({
+    overall: effectiveOverall,
+    currentContractSalary: record.salary,
+    isOnLoan: record.isOnLoan,
+    isLoanedOutByClub: false,
+    salariesEnabled: context.salariesEnabled,
+    loanSalaryPayer: context.loanSalaryPayer,
+    tiers: context.salaryTiers,
+  });
+
+  const decodedGrowth = decodePes6GrowthType(record.growthType);
+
   return {
     clubPlayerId: record.clubPlayerId,
     id: record.playerId,
@@ -178,7 +278,7 @@ export function serializeSquadPlayer(
     originalClubName: record.originalClubName,
     nationality: record.nationality,
     nationalityCode: record.nationalityCode,
-    age: record.age,
+    age: effectiveAge,
     heightCm: record.heightCm,
     weightKg: record.weightKg,
     preferredFoot: record.preferredFoot,
@@ -186,26 +286,37 @@ export function serializeSquadPlayer(
     injuryTolerance: record.injuryTolerance,
     registeredPosition: record.registeredPosition,
     playablePositions: [...record.playablePositions],
+    basePlayablePositions:
+      record.basePlayablePositions.length > 0
+        ? [...record.basePlayablePositions]
+        : [...record.playablePositions],
     attributes99: { ...record.attributes99 },
     baseAttributes99: { ...record.baseAttributes99 },
     attributes8: { ...record.attributes8 },
     baseAttributes8: { ...record.baseAttributes8 },
     specialSkills: [...record.specialSkills],
     baseSpecialSkills: [...record.baseSpecialSkills],
-    overall: record.overall,
+    growthType: record.growthType,
+    growthCurveId: decodedGrowth.curveId,
+    growthCurveLabel: decodedGrowth.labelPtBr,
+    growthCurveShortLabel: decodedGrowth.shortLabelPtBr,
+    retiringAtSeasonEnd: record.retiringAtSeasonEnd,
+    overall: effectiveOverall,
     baseOverall: record.baseOverall,
-    marketValue: bigIntToSafeMonetaryNumber(marketValue),
+    marketValue:
+      marketValueBigInt !== null
+        ? bigIntToSafeMonetaryNumber(marketValueBigInt)
+        : null,
     acquiredPrice: bigIntToSafeMonetaryNumber(record.acquiredPrice),
-    salary: bigIntToSafeMonetaryNumber(record.salary),
+    salary: bigIntToSafeMonetaryNumber(payrollEval.contractSalaryPerRound),
+    effectivePayrollSalary: bigIntToSafeMonetaryNumber(payrollEval.roundSalary),
+    isSalaryPaidByOriginClub:
+      record.isOnLoan && context.loanSalaryPayer === 'origin_club',
     isPreAllocated: record.isPreAllocated,
     isOnLoan: record.isOnLoan,
     loanFromClubId: record.loanFromClubId,
     loanFromClubName: record.loanFromClubName,
     transferListing: record.transferListing,
-    releaseClause:
-      record.releaseClause !== null
-        ? bigIntToSafeMonetaryNumber(record.releaseClause)
-        : null,
     closingOverall: record.closingOverall,
     closingAge: record.closingAge,
     isRetired: record.isRetired,
@@ -214,6 +325,7 @@ export function serializeSquadPlayer(
 
 export function serializeSquadGamePlan(
   plan: SquadGamePlan,
+  auditEntry?: SquadClubAuditEntry | null,
 ): SquadGamePlanWireDto {
   return {
     id: plan.id,
@@ -228,5 +340,6 @@ export function serializeSquadGamePlan(
     plans: plan.plans,
     version: plan.version,
     updatedAtIso: plan.updatedAt.toISOString(),
+    ...(auditEntry !== undefined ? { auditEntry } : {}),
   };
 }

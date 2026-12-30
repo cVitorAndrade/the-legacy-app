@@ -20,9 +20,9 @@ export default function FederationSquadNotFound() {
         asChild
         className="mt-5 h-10 gap-2 bg-primary font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
       >
-        <Link href="/app/federations">
+        <Link href="/app/my-federations">
           <ArrowLeft className="size-4" aria-hidden="true" />
-          <span>Voltar para Federações</span>
+          <span>Voltar para Minhas Federações</span>
         </Link>
       </Button>
     </div>

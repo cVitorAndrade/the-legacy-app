@@ -24,7 +24,7 @@ import {
   SharedOvrSalaryTier,
   parseSharedOvrReferenceValueTiers,
   parseSharedOvrSalaryTiers,
-  resolveContractSalaryAndRenewalProjection,
+  resolveSharedPlayerPayrollEvaluation,
   resolveSharedReferenceValueByOverall,
   resolveSharedSalaryPerRoundByOverall,
 } from 'src/shared/domain/pes6/pes6-salary.policy';
@@ -1612,35 +1612,23 @@ export function computeClubPayrollSummary(params: {
   const preliminary = players.map((player) => {
     const isLoanedOut = player.isLoanedOutByClub === true;
     const isBorrowedIn = player.isOnLoan && !isLoanedOut;
-    const isExcludedByLoanPayer = isLoanedOut
-      ? policy.loanSalaryPayer !== 'origin_club'
-      : isBorrowedIn && policy.loanSalaryPayer === 'origin_club';
 
-    // Regra: FIN-SAL-01 (T03-02) — cobra o salário vigente do contrato e projeta separadamente a renovação
-    const salaryResolution = resolveContractSalaryAndRenewalProjection({
+    // Regra: FIN-SAL-01 (T03-01, T03-02) — função única compartilhada entre /finances e /squad
+    const payrollEval = resolveSharedPlayerPayrollEvaluation({
       overall: player.overall,
       currentContractSalary: player.salary,
+      isOnLoan: player.isOnLoan,
+      isLoanedOutByClub: isLoanedOut,
+      salariesEnabled: policy.salariesEnabled,
+      loanSalaryPayer: policy.loanSalaryPayer,
       tiers: policy.ovrSalaryTiers,
     });
 
-    const roundSalary =
-      !policy.salariesEnabled || isExcludedByLoanPayer
-        ? 0n
-        : salaryResolution.contractSalaryPerRound;
-    const projectedNextSeasonSalary =
-      !policy.salariesEnabled || isExcludedByLoanPayer
-        ? 0n
-        : salaryResolution.projectedNextSeasonSalary;
-    const contractTierLabel = !policy.salariesEnabled
-      ? 'Sem salários'
-      : salaryResolution.contractTierLabel;
-    const projectedTierLabel = !policy.salariesEnabled
-      ? 'Sem salários'
-      : salaryResolution.projectedTierLabel;
-    const hasRenewalSalaryChange =
-      policy.salariesEnabled &&
-      !isExcludedByLoanPayer &&
-      salaryResolution.hasRenewalSalaryChange;
+    const roundSalary = payrollEval.roundSalary;
+    const projectedNextSeasonSalary = payrollEval.projectedNextSeasonSalary;
+    const contractTierLabel = payrollEval.contractTierLabel;
+    const projectedTierLabel = payrollEval.projectedTierLabel;
+    const hasRenewalSalaryChange = payrollEval.hasRenewalSalaryChange;
 
     const seasonSalary = roundSalary * totalRoundsBig;
     const remainingSeasonSalary = roundSalary * remainingRoundsBig;

@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
 import { RecordAuditLogUseCase } from 'src/modules/audit/application/use-cases/record-audit-log/record-audit-log.use-case';
-import { EnqueueOutboxEventUseCase } from 'src/modules/outbox/application/use-cases/enqueue-outbox-event/enqueue-outbox-event.use-case';
 import { SquadGamePlanRepository } from 'src/modules/squad/domain/repositories/squad-game-plan.repository';
 import { canUserEditClubSquad } from 'src/modules/squad/domain/services/pes6-tactics.service';
 import { TransactionManagerService } from 'src/shared/application/database/protocols/transaction-manager.protocol';
@@ -28,7 +27,10 @@ import {
   SquadTacticsValidationError,
   SquadTacticsVersionConflictError,
 } from '../../errors/squad.errors';
-import { SquadFederationReadPort } from '../../ports/squad-federation-read.port';
+import {
+  SquadClubAuditEntry,
+  SquadFederationReadPort,
+} from '../../ports/squad-federation-read.port';
 
 const VALID_PLAN_IDS: ReadonlySet<string> = new Set(PES6_GAME_PLAN_IDS);
 
@@ -36,6 +38,7 @@ export interface SwitchActiveGamePlanInput {
   federationId: string;
   clubId: string;
   actorUserId: string;
+  actorName?: string;
   actorRole: FederationMemberRole;
   actorClubId: string | null;
   ipAddress?: string | null;
@@ -44,9 +47,9 @@ export interface SwitchActiveGamePlanInput {
 }
 
 /**
- * Alterna o plano tático ativo (plan_a / plan_b / plan_c) com trava otimista obrigatória,
- * auditoria e evento de outbox.
- * Regras: SQD-TAC-01, SQD-AUT-01.
+ * Alterna o marcador `activePlanId` com trava otimista obrigatória e auditoria por `seasonId`,
+ * preservando `cbOverlapStarterIndex` vinculado ao Plano A (Normal / Slot 0).
+ * Regras: SQD-TAC-01, SQD-AUT-01, PLT-AUD-01.
  */
 @Injectable()
 export class SwitchActiveGamePlanUseCase {
@@ -54,7 +57,6 @@ export class SwitchActiveGamePlanUseCase {
     private readonly federationReadPort: SquadFederationReadPort,
     private readonly squadGamePlanRepository: SquadGamePlanRepository,
     private readonly recordAuditLogUseCase: RecordAuditLogUseCase,
-    private readonly enqueueOutboxEventUseCase: EnqueueOutboxEventUseCase,
     private readonly transactionManagerService: TransactionManagerService,
     private readonly clock: Clock,
   ) {}
@@ -98,7 +100,13 @@ export class SwitchActiveGamePlanUseCase {
     if (activeSeason.status === 'finished') {
       throw new SquadSeasonReadOnlyError();
     }
-    if (deriveIsLiveDraftPending(activeSeason)) {
+    if (
+      deriveIsLiveDraftPending(activeSeason) ||
+      (await this.federationReadPort.hasActiveDraftSession({
+        federationId: federation.id,
+        seasonId: activeSeason.id,
+      }))
+    ) {
       throw new SquadDraftPendingError();
     }
 
@@ -113,8 +121,8 @@ export class SwitchActiveGamePlanUseCase {
 
     const now = this.clock.now();
 
-    const updatedPlan = await this.transactionManagerService.execute(
-      async () => {
+    const { updatedPlan, auditEntry } =
+      await this.transactionManagerService.execute(async () => {
         const existing = await this.squadGamePlanRepository.findBySeasonAndClub(
           {
             federationId: federation.id,
@@ -143,16 +151,21 @@ export class SwitchActiveGamePlanUseCase {
           throw new SquadTacticsVersionConflictError(expectedVersion);
         }
 
-        await this.recordAuditLogUseCase.execute({
+        const recordedAudit = await this.recordAuditLogUseCase.execute({
           federationId: federation.id,
           actorUserId: input.actorUserId,
           actorRole: input.actorRole,
           action: 'SQUAD_ACTIVE_PLAN_SWITCHED',
           entityType: 'SquadGamePlan',
           entityId: targetClub.clubId,
-          before: { activePlanId: previousPlanId, version: expectedVersion },
+          before: {
+            seasonId: activeSeason.id,
+            activePlanId: previousPlanId,
+            version: expectedVersion,
+          },
           after: {
             gamePlanId: existing.id,
+            seasonId: activeSeason.id,
             clubId: targetClub.clubId,
             clubName: targetClub.name,
             activePlanId: existing.activePlanId,
@@ -162,24 +175,17 @@ export class SwitchActiveGamePlanUseCase {
           ipAddress: input.ipAddress ?? null,
         });
 
-        await this.enqueueOutboxEventUseCase.execute({
-          federationId: federation.id,
-          aggregateType: 'SquadGamePlan',
-          aggregateId: existing.id,
-          eventType: 'SquadActivePlanSwitched',
-          payload: {
-            federationId: federation.id,
-            seasonId: activeSeason.id,
-            clubId: targetClub.clubId,
-            activePlanId: existing.activePlanId,
-            version: existing.version,
-          },
-        });
+        const entry: SquadClubAuditEntry = {
+          id: recordedAudit.id,
+          action: 'SQUAD_ACTIVE_PLAN_SWITCHED',
+          actorName: input.actorName?.trim() || 'Gestor',
+          summary: `Plano tático selecionado alterado para ${existing.activePlanId.toUpperCase()}.`,
+          timestampIso: recordedAudit.createdAt.toISOString(),
+        };
 
-        return existing;
-      },
-    );
+        return { updatedPlan: existing, auditEntry: entry };
+      });
 
-    return serializeSquadGamePlan(updatedPlan);
+    return serializeSquadGamePlan(updatedPlan, auditEntry);
   }
 }

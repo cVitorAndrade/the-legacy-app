@@ -17,6 +17,26 @@ export interface ClubSummaryDto {
   version: number;
 }
 
+export interface ClubEconomyStateDto {
+  id: string;
+  federationId: string;
+  name: string;
+  abbreviation: string;
+  isEconomyFrozen: boolean;
+  version: number;
+}
+
+export function toClubEconomyStateDto(club: Club): ClubEconomyStateDto {
+  return {
+    id: club.id,
+    federationId: club.federationId,
+    name: club.name,
+    abbreviation: club.abbreviation,
+    isEconomyFrozen: club.isEconomyFrozen,
+    version: club.version,
+  };
+}
+
 export function toClubSummaryDto(
   club: Club,
   seasonClub?: SeasonClub | null,

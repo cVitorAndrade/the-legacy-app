@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
 import { RecordAuditLogUseCase } from 'src/modules/audit/application/use-cases/record-audit-log/record-audit-log.use-case';
-import { EnqueueOutboxEventUseCase } from 'src/modules/outbox/application/use-cases/enqueue-outbox-event/enqueue-outbox-event.use-case';
 import {
   SQUAD_SHIRT_MAX,
   SQUAD_SHIRT_MIN,
@@ -9,18 +8,25 @@ import { SquadGamePlanRepository } from 'src/modules/squad/domain/repositories/s
 import { canUserEditClubSquad } from 'src/modules/squad/domain/services/pes6-tactics.service';
 import { TransactionManagerService } from 'src/shared/application/database/protocols/transaction-manager.protocol';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
-import { selectActiveOrDraftSeason } from 'src/shared/domain/federation/federation-visibility.policy';
+import {
+  deriveIsLiveDraftPending,
+  selectActiveOrDraftSeason,
+} from 'src/shared/domain/federation/federation-visibility.policy';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
 import {
   InvalidShirtNumberError,
   SquadClubNotFoundError,
+  SquadDraftPendingError,
   SquadEditForbiddenError,
   SquadFederationNotFoundError,
   SquadPlayerNotFoundError,
   SquadSeasonNotFoundError,
   SquadSeasonReadOnlyError,
 } from '../../errors/squad.errors';
-import { SquadFederationReadPort } from '../../ports/squad-federation-read.port';
+import {
+  SquadClubAuditEntry,
+  SquadFederationReadPort,
+} from '../../ports/squad-federation-read.port';
 
 export interface UpdatePlayerShirtNumberInput {
   federationId: string;
@@ -28,6 +34,7 @@ export interface UpdatePlayerShirtNumberInput {
   playerId: string;
   shirtNumber: number;
   actorUserId: string;
+  actorName?: string;
   actorRole: FederationMemberRole;
   actorClubId: string | null;
   ipAddress?: string | null;
@@ -39,13 +46,14 @@ export interface UpdatePlayerShirtNumberResponse {
   shirtNumber: number;
   swappedWithPlayerId: string | null;
   swappedWithPlayerName: string | null;
+  auditEntry?: SquadClubAuditEntry | null;
 }
 
 /**
  * Altera o número de camisa (1..99) de um jogador no elenco da temporada ativa,
- * sob lock pessimista ordenado (`FOR UPDATE`) com troca atômica via número livre temporário,
- * auditoria e evento de outbox.
- * Regras: SQD-ELE-02, SQD-AUT-01.
+ * sob lock pessimista ordenado (`FOR UPDATE`) com troca atômica via número livre temporário
+ * e auditoria com `seasonId` (sem outbox órfão — A16-09).
+ * Regras: SQD-ELE-02, SQD-AUT-01, DRF-CFG-01, PLT-AUD-01.
  */
 @Injectable()
 export class UpdatePlayerShirtNumberUseCase {
@@ -53,7 +61,6 @@ export class UpdatePlayerShirtNumberUseCase {
     private readonly federationReadPort: SquadFederationReadPort,
     private readonly squadGamePlanRepository: SquadGamePlanRepository,
     private readonly recordAuditLogUseCase: RecordAuditLogUseCase,
-    private readonly enqueueOutboxEventUseCase: EnqueueOutboxEventUseCase,
     private readonly transactionManagerService: TransactionManagerService,
     private readonly clock: Clock,
   ) {}
@@ -96,6 +103,16 @@ export class UpdatePlayerShirtNumberUseCase {
     if (activeSeason.status === 'finished') {
       throw new SquadSeasonReadOnlyError();
     }
+    // Regra: DRF-CFG-01 (A16-01) — bloqueia mutação de camisas durante draft pendente ou ativo
+    if (
+      deriveIsLiveDraftPending(activeSeason) ||
+      (await this.federationReadPort.hasActiveDraftSession({
+        federationId: federation.id,
+        seasonId: activeSeason.id,
+      }))
+    ) {
+      throw new SquadDraftPendingError();
+    }
 
     const seasonClubs = await this.federationReadPort.listSeasonClubs(
       federation.id,
@@ -124,8 +141,10 @@ export class UpdatePlayerShirtNumberUseCase {
         throw new SquadPlayerNotFoundError(input.playerId);
       }
 
+      let auditEntry: SquadClubAuditEntry | null = null;
+
       if (swapResult.previousShirtNumber !== swapResult.newShirtNumber) {
-        await this.recordAuditLogUseCase.execute({
+        const recordedAudit = await this.recordAuditLogUseCase.execute({
           federationId: federation.id,
           actorUserId: input.actorUserId,
           actorRole: input.actorRole,
@@ -133,11 +152,13 @@ export class UpdatePlayerShirtNumberUseCase {
           entityType: 'ClubPlayer',
           entityId: targetClub.clubId,
           before: {
+            seasonId: activeSeason.id,
             playerId: swapResult.playerId,
             playerName: swapResult.playerName,
             shirtNumber: swapResult.previousShirtNumber,
           },
           after: {
+            seasonId: activeSeason.id,
             clubId: targetClub.clubId,
             playerId: swapResult.playerId,
             playerName: swapResult.playerName,
@@ -148,21 +169,15 @@ export class UpdatePlayerShirtNumberUseCase {
           ipAddress: input.ipAddress ?? null,
         });
 
-        await this.enqueueOutboxEventUseCase.execute({
-          federationId: federation.id,
-          aggregateType: 'ClubPlayer',
-          aggregateId: swapResult.playerId,
-          eventType: 'SquadShirtNumberUpdated',
-          payload: {
-            federationId: federation.id,
-            seasonId: activeSeason.id,
-            clubId: targetClub.clubId,
-            playerId: swapResult.playerId,
-            previousShirtNumber: swapResult.previousShirtNumber,
-            shirtNumber: swapResult.newShirtNumber,
-            swappedWithPlayerId: swapResult.swappedWithPlayerId,
-          },
-        });
+        auditEntry = {
+          id: recordedAudit.id,
+          action: 'SQUAD_SHIRT_NUMBER_UPDATED',
+          actorName: input.actorName?.trim() || 'Gestor',
+          summary: swapResult.swappedWithPlayerName
+            ? `${swapResult.playerName} assumiu a camisa #${swapResult.newShirtNumber} (troca com ${swapResult.swappedWithPlayerName}).`
+            : `${swapResult.playerName} assumiu a camisa #${swapResult.newShirtNumber}.`,
+          timestampIso: recordedAudit.createdAt.toISOString(),
+        };
       }
 
       return {
@@ -171,6 +186,7 @@ export class UpdatePlayerShirtNumberUseCase {
         shirtNumber: swapResult.newShirtNumber,
         swappedWithPlayerId: swapResult.swappedWithPlayerId,
         swappedWithPlayerName: swapResult.swappedWithPlayerName,
+        auditEntry,
       };
     });
   }

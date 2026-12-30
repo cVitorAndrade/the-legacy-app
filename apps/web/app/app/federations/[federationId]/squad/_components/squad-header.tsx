@@ -36,6 +36,7 @@ import { useActiveFederation } from "../../../../../../components/active-federat
 import type { GetClubSquadApiResponse } from "../../../../../../types/squad";
 import { getSafeImageUrl } from "../../../_components/federation-types";
 import {
+  formatOverallDecimal,
   formatSquadCurrency,
   SQUAD_VIEW_DESCRIPTORS,
   type SquadGamePlanUi,
@@ -52,6 +53,7 @@ const TAB_ICONS: Record<SquadViewTab, LucideIcon> = {
 interface SquadHeaderProps {
   apiData: GetClubSquadApiResponse;
   activePlan: SquadGamePlanUi | null;
+  primaryPlanFormationId: string | null;
   kpiSummary: SquadKpiSummary | null;
   activeTab: SquadViewTab;
   showTabs: boolean;
@@ -66,6 +68,7 @@ interface SquadHeaderProps {
 export function SquadHeader({
   apiData,
   activePlan,
+  primaryPlanFormationId,
   kpiSummary,
   activeTab,
   showTabs,
@@ -104,6 +107,27 @@ export function SquadHeader({
     }
   };
 
+  const primaryFormationLabel =
+    primaryPlanFormationId === "custom"
+      ? "Personalizada"
+      : primaryPlanFormationId;
+
+  const statusBadgeText = isSaving
+    ? "Salvando no PES 6..."
+    : isLoading
+      ? "Atualizando elenco..."
+      : season.isLiveDraftPending
+        ? "Pré-Temporada • Draft Pendente"
+        : !canManageSquad
+          ? season.isReadOnly
+            ? "Histórico • Somente Leitura"
+            : "Inspeção • Somente Leitura"
+          : activePlan
+            ? activePlan.id === "plan_a"
+              ? `Plano A (Principal) • ${primaryFormationLabel ?? "4-4-2 A"}`
+              : `Editando ${activePlan.shortLabel} • Principal: ${primaryFormationLabel ?? "4-4-2 A"}`
+            : "Elenco em Preparação";
+
   return (
     <div className="flex flex-col gap-4">
       {/* Breadcrumb + atalhos */}
@@ -113,11 +137,11 @@ export function SquadHeader({
       >
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
           <Link
-            href="/app/federations"
+            href="/app/my-federations"
             className="inline-flex items-center gap-1.5 font-heading font-bold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
             <ArrowLeft className="size-3.5" aria-hidden="true" />
-            <span>Federações</span>
+            <span>Minhas Federações</span>
           </Link>
           <span aria-hidden="true">/</span>
           <button
@@ -139,28 +163,46 @@ export function SquadHeader({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {/* Regra: A16-13 / A15-15 — propaga ?club= ao navegar para /finances */}
           <Button
             asChild
             variant="outline"
             size="sm"
             className="h-8 gap-1.5 border-border/80 bg-bento-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:bg-card hover:text-primary"
           >
-            <Link href={`/app/federations/${federation.id}/finances`}>
+            <Link
+              href={`/app/federations/${federation.id}/finances?club=${encodeURIComponent(club.id)}`}
+            >
               <Wallet className="size-3.5 text-quaternary" aria-hidden="true" />
               <span>Finanças</span>
             </Link>
           </Button>
-          <Button
-            asChild
-            variant="outline"
-            size="sm"
-            className="h-8 gap-1.5 border-border/80 bg-bento-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:bg-card hover:text-primary"
-          >
-            <Link href={`/app/federations/${federation.id}/training`}>
-              <Dumbbell className="size-3.5 text-primary" aria-hidden="true" />
-              <span>Treinos</span>
-            </Link>
-          </Button>
+          {/* Regra: A16-07 — reflete estado real de trainingEnabled */}
+          {season.trainingEnabled ? (
+            <Button
+              asChild
+              variant="outline"
+              size="sm"
+              className="h-8 gap-1.5 border-border/80 bg-bento-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:bg-card hover:text-primary"
+            >
+              <Link href={`/app/federations/${federation.id}/training`}>
+                <Dumbbell className="size-3.5 text-primary" aria-hidden="true" />
+                <span>Treinos</span>
+              </Link>
+            </Button>
+          ) : (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled
+              title="Treinos & Evolução estão desativados nesta federação."
+              className="h-8 gap-1.5 border-border/60 bg-bento-card/60 px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground"
+            >
+              <Dumbbell className="size-3.5" aria-hidden="true" />
+              <span>Treinos (Off)</span>
+            </Button>
+          )}
           <Button
             asChild
             variant="outline"
@@ -249,21 +291,7 @@ export function SquadHeader({
                         )}
                       />
                     )}
-                    <span>
-                      {isSaving
-                        ? "Salvando no PES 6..."
-                        : isLoading
-                          ? "Atualizando elenco..."
-                          : season.isLiveDraftPending
-                            ? "Pré-Temporada • Draft Pendente"
-                            : !canManageSquad
-                              ? season.isReadOnly
-                                ? "Histórico • Somente Leitura"
-                                : "Inspeção • Somente Leitura"
-                              : activePlan
-                                ? `${activePlan.shortLabel} • ${activePlan.formationId === "custom" ? "Personalizada" : activePlan.formationId}`
-                                : "Prancheta Ativa"}
-                    </span>
+                    <span>{statusBadgeText}</span>
                   </span>
 
                   <span className="rounded-sm border border-border/80 bg-background/75 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground">
@@ -340,12 +368,18 @@ export function SquadHeader({
 
               {kpiSummary && (
                 <div className="grid grid-cols-3 gap-2">
-                  <div className="rounded-xl border border-border/80 bg-background/70 px-3 py-2 text-center">
+                  {/* Regra: SQD-OVR-01, T01-07, A16-15 — "XI Titular" com 1 casa decimal sobre o OVR natural do Plano A */}
+                  <div
+                    className="rounded-xl border border-border/80 bg-background/70 px-3 py-2 text-center"
+                    title="Média de OVR natural dos 11 titulares reais do Plano A (Normal)"
+                  >
                     <span className="block font-heading text-[9px] font-bold uppercase tracking-widest text-muted-foreground">
-                      OVR XI
+                      XI Titular
                     </span>
                     <span className="font-heading text-lg font-black tabular-nums text-primary">
-                      {kpiSummary.startingOverall}
+                      {kpiSummary.filledStartersCount > 0
+                        ? formatOverallDecimal(kpiSummary.startingOverall)
+                        : "—"}
                     </span>
                   </div>
                   <div className="rounded-xl border border-border/80 bg-background/70 px-3 py-2 text-center">

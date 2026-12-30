@@ -8,6 +8,7 @@ import {
   DEFAULT_PES6_FORMATION_ID,
   PES6_ATTACK_ARROW_GK_MASK,
   PES6_ATTACK_ARROW_MAX_BITS,
+  PES6_CB_OVERLAP_STRATEGY_CODE,
   PES6_COORD_X_BOUNDS,
   PES6_COORD_Y_LEFT_MAX,
   PES6_COORD_Y_MAX,
@@ -16,6 +17,8 @@ import {
   PES6_DEFENSE_MENTALITIES,
   PES6_FORMATION_PRESETS,
   PES6_GAME_PLAN_IDS,
+  PES6_LEGACY_ASW_ROLE_CODE,
+  PES6_LIBERO_CWP_ROLE_CODE,
   PES6_QUICK_STRATEGY_MAX,
   PES6_QUICK_STRATEGY_MIN,
   PES6_QUICK_STRATEGY_SLOTS_COUNT,
@@ -260,22 +263,32 @@ export function validateSquadTactics364B(
     validatePlanSlots(planId, plan.slots, violations);
   }
 
-  // Valida cbOverlapStarterIndex contra o plano ativo (PES 6 exige zagueiro 1..7)
+  // Regra: SQD-TAC-01 (A16-05, D2) — cbOverlapStarterIndex é sempre validado contra o Plano A (Normal / Slot 0)
+  // e exige que a estratégia código 6 (CB Overlap) esteja presente nos 4 botões rápidos.
   if (
     Number.isInteger(data.cbOverlapStarterIndex) &&
     data.cbOverlapStarterIndex >= 1 &&
-    data.cbOverlapStarterIndex <= 10 &&
-    VALID_PLAN_IDS.has(data.activePlanId)
+    data.cbOverlapStarterIndex <= 10
   ) {
-    const activePlan = data.plans[data.activePlanId];
-    const targetSlot = activePlan?.slots?.find(
+    const hasCbOverlapQuickStrategy =
+      Array.isArray(data.quickStrategies) &&
+      data.quickStrategies.includes(PES6_CB_OVERLAP_STRATEGY_CODE);
+    if (!hasCbOverlapQuickStrategy) {
+      violations.push({
+        field: 'cbOverlapStarterIndex',
+        message:
+          'Zagueiro Surpresa (CB Overlap) só pode ser configurado quando a estratégia código 6 estiver atribuída a um dos 4 botões rápidos.',
+      });
+    }
+    const primaryPlan = data.plans.plan_a;
+    const targetSlot = primaryPlan?.slots?.find(
       (s) => s.slotIndex === data.cbOverlapStarterIndex,
     );
     if (!targetSlot || !isCenterBackRoleCode(targetSlot.roleCode)) {
       violations.push({
         field: 'cbOverlapStarterIndex',
         message:
-          'O jogador selecionado para Zagueiro Surpresa (CB Overlap) precisa atuar como zagueiro/líbero (roleCode 1..7) no plano ativo.',
+          'O jogador selecionado para Zagueiro Surpresa (CB Overlap) precisa atuar como zagueiro/líbero (roleCode 1..7) no Plano A (Normal).',
       });
     }
   }
@@ -510,6 +523,17 @@ function validatePlanSlots(
     violations.push({
       field: `plans.${planId}.slots`,
       message: `Plano "${planId}" tem ${attCount} atacantes; o PES 6 exige entre ${PES6_SECTOR_COUNT_BOUNDS.ATT.min} e ${PES6_SECTOR_COUNT_BOUNDS.ATT.max}.`,
+    });
+  }
+
+  // Regra: SQD-TAC-01 (A16-11) — no PES 6 não podem coexistir dois líberos (CWP=4 e ASW=5 legado)
+  if (
+    seenOutfieldRoles.has(PES6_LIBERO_CWP_ROLE_CODE) &&
+    seenOutfieldRoles.has(PES6_LEGACY_ASW_ROLE_CODE)
+  ) {
+    violations.push({
+      field: `plans.${planId}.slots`,
+      message: `Plano "${planId}" viola regra do PES 6: não é permitido escalar dois líberos (CWP 4 e ASW 5) simultaneamente.`,
     });
   }
 
@@ -833,7 +857,11 @@ export function buildInitialSquadGamePlan364B(params: {
     const planASlotAtCb = plans.plan_a.slots.find(
       (s) => s.slotIndex === optFormation.cbOverlapStarterIndex,
     );
+    const hasCbOverlapCode = optFormation.quickStrategies.includes(
+      PES6_CB_OVERLAP_STRATEGY_CODE,
+    );
     const safeCbOverlap =
+      hasCbOverlapCode &&
       optFormation.cbOverlapStarterIndex >= 1 &&
       optFormation.cbOverlapStarterIndex <= 10 &&
       planASlotAtCb &&
@@ -907,6 +935,173 @@ export function buildInitialSquadGamePlan364B(params: {
       plan_b: planB,
       plan_c: planC,
     },
+  };
+}
+
+/**
+ * Regra: SQD-TAC-01, OPT-EXP-01 (A16-05, D1) — promove `plan_b` ou `plan_c` para o Slot 0 (`plan_a` / Normal)
+ * trocando integralmente formação, slots, setas, mentalidade e ajustes coletivos com o `plan_a`.
+ */
+export function swapPlanWithPrimary(
+  data: SquadGamePlanSnapshotData,
+  sourcePlanId: 'plan_b' | 'plan_c',
+): SquadGamePlanSnapshotData {
+  const prevPrimary = data.plans.plan_a;
+  const prevSource = data.plans[sourcePlanId];
+
+  const nextPlanA: SquadTacticalPlan364B = {
+    planId: 'plan_a',
+    formationId: prevSource.formationId,
+    slots: prevSource.slots.map((slot) => ({ ...slot })),
+    teamSettings: { ...prevSource.teamSettings },
+  };
+  const nextSource: SquadTacticalPlan364B = {
+    planId: sourcePlanId,
+    formationId: prevPrimary.formationId,
+    slots: prevPrimary.slots.map((slot) => ({ ...slot })),
+    teamSettings: { ...prevPrimary.teamSettings },
+  };
+
+  const hasCbOverlapCode = data.quickStrategies.includes(
+    PES6_CB_OVERLAP_STRATEGY_CODE,
+  );
+  let nextCbOverlap = hasCbOverlapCode ? data.cbOverlapStarterIndex : 0;
+  if (nextCbOverlap >= 1 && nextCbOverlap <= 10) {
+    const slotInNewPrimary = nextPlanA.slots.find(
+      (s) => s.slotIndex === nextCbOverlap,
+    );
+    if (!slotInNewPrimary || !isCenterBackRoleCode(slotInNewPrimary.roleCode)) {
+      nextCbOverlap = 0;
+    }
+  }
+
+  return {
+    ...data,
+    activePlanId: 'plan_a',
+    cbOverlapStarterIndex: nextCbOverlap,
+    plans: {
+      ...data.plans,
+      plan_a: nextPlanA,
+      [sourcePlanId]: nextSource,
+    },
+  };
+}
+
+export interface ReconcileSquadGamePlanResult {
+  data: SquadGamePlanSnapshotData;
+  changed: boolean;
+  replacedPlayerIds: string[];
+}
+
+/**
+ * Regra: SQD-TAC-01, SQD-ELE-03 (A16-06) — reconcilia um `SquadGamePlan` após saídas/transferências/aposentadorias,
+ * substituindo automaticamente titulares removidos pelo melhor reserva disponível e corrigindo cobradores/CB Overlap.
+ */
+export function reconcileSquadGamePlanWithRoster(params: {
+  existing: SquadGamePlanSnapshotData;
+  roster: readonly SquadSeedPlayerCandidate[];
+}): ReconcileSquadGamePlanResult | null {
+  const { existing, roster } = params;
+  if (roster.length < SQUAD_STARTERS_COUNT) {
+    return null;
+  }
+
+  const byId = new Map(roster.map((p) => [p.playerId, p]));
+  const keptStarterSet = new Set<string>();
+  const nextStarters: Array<string | null> = Array.from(
+    { length: SQUAD_STARTERS_COUNT },
+    () => null,
+  );
+  const replacedPlayerIds: string[] = [];
+
+  for (let idx = 0; idx < SQUAD_STARTERS_COUNT; idx++) {
+    const currentId = existing.starterPlayerIds[idx];
+    if (currentId && byId.has(currentId) && !keptStarterSet.has(currentId)) {
+      nextStarters[idx] = currentId;
+      keptStarterSet.add(currentId);
+    } else if (currentId) {
+      replacedPlayerIds.push(currentId);
+    }
+  }
+
+  const availableBench = roster.filter((p) => !keptStarterSet.has(p.playerId));
+  const orderedPlanASlots = [...existing.plans.plan_a.slots].sort(
+    (a, b) => a.slotIndex - b.slotIndex,
+  );
+
+  for (let idx = 0; idx < SQUAD_STARTERS_COUNT; idx++) {
+    if (nextStarters[idx] !== null) continue;
+    const roleCode = orderedPlanASlots[idx]?.roleCode ?? (idx === 0 ? 0 : 19);
+    let bestIdx = 0;
+    let bestScore = -Infinity;
+    for (let i = 0; i < availableBench.length; i++) {
+      const candidate = availableBench[i];
+      const score = scorePlayerForRole(candidate, roleCode);
+      const currentBest = availableBench[bestIdx];
+      if (
+        score > bestScore ||
+        (score === bestScore &&
+          (candidate.overall > currentBest.overall ||
+            (candidate.overall === currentBest.overall &&
+              candidate.playerId.localeCompare(currentBest.playerId) < 0)))
+      ) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+    const [picked] = availableBench.splice(bestIdx, 1);
+    nextStarters[idx] = picked.playerId;
+    keptStarterSet.add(picked.playerId);
+  }
+
+  const finalStarters = nextStarters as string[];
+  const optimalSetPieces = pickBestSetPieces(finalStarters, byId);
+  const setPieceKeys: ReadonlyArray<keyof SquadSetPieces364B> = [
+    'longFreeKick',
+    'shortFreeKick',
+    'leftCorner',
+    'rightCorner',
+    'penalty',
+    'captain',
+  ];
+  const nextSetPieces: SquadSetPieces364B = { ...existing.setPieces };
+  let setPiecesChanged = false;
+  for (const key of setPieceKeys) {
+    if (!keptStarterSet.has(nextSetPieces[key])) {
+      nextSetPieces[key] = optimalSetPieces[key];
+      setPiecesChanged = true;
+    }
+  }
+
+  const hasCbOverlapCode = existing.quickStrategies.includes(
+    PES6_CB_OVERLAP_STRATEGY_CODE,
+  );
+  const planACbSlot = existing.plans.plan_a.slots.find(
+    (s) => s.slotIndex === existing.cbOverlapStarterIndex,
+  );
+  const nextCbOverlap =
+    hasCbOverlapCode &&
+    existing.cbOverlapStarterIndex >= 1 &&
+    existing.cbOverlapStarterIndex <= 10 &&
+    planACbSlot &&
+    isCenterBackRoleCode(planACbSlot.roleCode)
+      ? existing.cbOverlapStarterIndex
+      : 0;
+
+  const startersChanged = finalStarters.some(
+    (id, idx) => id !== existing.starterPlayerIds[idx],
+  );
+  const cbChanged = nextCbOverlap !== existing.cbOverlapStarterIndex;
+
+  return {
+    data: {
+      ...existing,
+      starterPlayerIds: finalStarters,
+      setPieces: nextSetPieces,
+      cbOverlapStarterIndex: nextCbOverlap,
+    },
+    changed: startersChanged || setPiecesChanged || cbChanged,
+    replacedPlayerIds,
   };
 }
 

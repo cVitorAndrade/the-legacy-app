@@ -44,7 +44,6 @@ export interface ClubPlayerProps {
   isOnLoan: boolean;
   loanFromClubId: string | null;
   transferListing: ClubPlayerTransferListing;
-  releaseClause: bigint | null;
   closingOverall: number | null;
   closingAge: number | null;
   createdAt: Date;
@@ -66,7 +65,6 @@ export class ClubPlayer {
         isOnLoan?: boolean;
         loanFromClubId?: string | null;
         transferListing?: ClubPlayerTransferListing;
-        releaseClause?: bigint | null;
         closingOverall?: number | null;
         closingAge?: number | null;
         createdAt?: Date;
@@ -113,12 +111,7 @@ export class ClubPlayer {
 
     const acquiredPrice = props.acquiredPrice ?? 0n;
     const salary = props.salary ?? 0n;
-    const releaseClause = props.releaseClause ?? null;
-    if (
-      acquiredPrice < 0n ||
-      salary < 0n ||
-      (releaseClause !== null && releaseClause < 0n)
-    ) {
+    if (acquiredPrice < 0n || salary < 0n) {
       throw new DomainError(
         'Valores financeiros do contrato não podem ser negativos.',
         { code: 'INVALID_CLUB_PLAYER' },
@@ -128,10 +121,16 @@ export class ClubPlayer {
     const isOnLoan = props.isOnLoan ?? false;
     const loanFromClubId = props.loanFromClubId?.trim() || null;
     const trimmedClubId = props.clubId.trim();
-    // Regra: SQD-ELE-03
+    // Regra: SQD-ELE-03 (A16-10) — equivalência estrita isOnLoan <-> loanFromClubId !== null
     if (isOnLoan && !loanFromClubId) {
       throw new DomainError(
         'Jogador emprestado (isOnLoan) exige loanFromClubId informado.',
+        { code: 'INVALID_CLUB_PLAYER' },
+      );
+    }
+    if (!isOnLoan && loanFromClubId !== null) {
+      throw new DomainError(
+        'loanFromClubId só pode ser informado quando isOnLoan = true.',
         { code: 'INVALID_CLUB_PLAYER' },
       );
     }
@@ -195,7 +194,6 @@ export class ClubPlayer {
       isOnLoan,
       loanFromClubId,
       transferListing,
-      releaseClause,
       closingOverall,
       closingAge,
       createdAt: now,
@@ -241,9 +239,6 @@ export class ClubPlayer {
   }
   get transferListing(): ClubPlayerTransferListing {
     return this.props.transferListing;
-  }
-  get releaseClause(): bigint | null {
-    return this.props.releaseClause;
   }
   get closingOverall(): number | null {
     return this.props.closingOverall;

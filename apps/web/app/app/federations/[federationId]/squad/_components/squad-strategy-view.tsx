@@ -3,6 +3,7 @@
 import Link from "next/link";
 import {
   AlertTriangle,
+  ArrowLeftRight,
   Compass,
   Crown,
   Gamepad2,
@@ -33,8 +34,11 @@ import type {
 } from "../../../../../../types/squad";
 import {
   computeSquadKpiSummary,
+  formatAuditTimestampInTimezone,
+  formatOverallDecimal,
   GAME_PLAN_META,
   getSetPieceRoleTopStatHint,
+  isCbOverlapQuickStrategyActive,
   isCenterBackRoleCode,
   PES6_QUICK_STRATEGY_BUTTONS,
   PES6_QUICK_STRATEGY_OPTIONS,
@@ -59,12 +63,14 @@ const SET_PIECE_KEYS: readonly SetPieceRoleKey[] = [
 
 interface SquadStrategyViewProps {
   federationId: string;
+  federationTimezone: string;
   squadState: ClubSquadState;
   activePlan: SquadGamePlanUi;
   sectorDepth: SectorDepthEntry[];
   canManage: boolean;
   isSaving: boolean;
   onSwitchPlan: (planId: GamePlanId) => void;
+  onPromotePlanToPrimary: (sourcePlanId: "plan_b" | "plan_c") => void;
   onUpdateSetPiece: (role: SetPieceRoleKey, playerId: string) => void;
   onAutoAssignSetPieces: () => void;
   onUpdateTeamSettings: (patch: Partial<SquadTeamSettings364BApi>) => void;
@@ -74,21 +80,16 @@ interface SquadStrategyViewProps {
   onJumpToPitch: () => void;
 }
 
-function formatAuditDate(iso: string): string {
-  const part = iso.slice(0, 10);
-  const segs = part.split("-");
-  if (segs.length === 3) return `${segs[2]}/${segs[1]}`;
-  return part;
-}
-
 export function SquadStrategyView({
   federationId,
+  federationTimezone,
   squadState,
   activePlan,
   sectorDepth,
   canManage,
   isSaving,
   onSwitchPlan,
+  onPromotePlanToPrimary,
   onUpdateSetPiece,
   onAutoAssignSetPieces,
   onUpdateTeamSettings,
@@ -106,7 +107,11 @@ export function SquadStrategyView({
     .map((id) => playerMap.get(id))
     .filter((p): p is SquadPlayer => Boolean(p));
 
-  const cbEligibleSlots = activePlan.slots.filter(
+  // Regra: SQD-TAC-01 (A16-05, A16-11, D2) — CB Overlap sempre vinculado ao Plano A (Normal) e ao código 6
+  const cbOverlapStrategyActive = isCbOverlapQuickStrategyActive(
+    squadState.quickStrategies,
+  );
+  const cbEligibleSlots = squadState.plans.plan_a.slots.filter(
     (slot) =>
       slot.slotIndex >= 1 &&
       slot.slotIndex <= 10 &&
@@ -301,13 +306,24 @@ export function SquadStrategyView({
                   Zagueiro Surpresa (CB Overlap)
                 </h3>
                 <p className="font-sans text-[11px] text-muted-foreground">
-                  Escolha qual zagueiro (CB/SW) sobe ao ataque quando a
-                  estratégia código 6 for acionada no PES 6.
+                  Vinculado aos zagueiros (CB/SW) do{" "}
+                  <strong className="text-foreground">Plano A (Normal)</strong>{" "}
+                  quando a estratégia código 6 está atribuída a um botão rápido.
                 </p>
+                {!cbOverlapStrategyActive && (
+                  <p className="font-sans text-[11px] font-medium text-quaternary">
+                    Atribua o código 6 (CB Overlap) em ○, ×, △ ou □ acima para
+                    habilitar esta seleção.
+                  </p>
+                )}
               </div>
               <Select
-                value={String(squadState.cbOverlapStarterIndex)}
-                disabled={controlsDisabled}
+                value={String(
+                  cbOverlapStrategyActive
+                    ? squadState.cbOverlapStarterIndex
+                    : 0,
+                )}
+                disabled={controlsDisabled || !cbOverlapStrategyActive}
                 onValueChange={(val) => onUpdateCbOverlap(Number(val))}
               >
                 <SelectTrigger
@@ -462,10 +478,14 @@ export function SquadStrategyView({
             {GAME_PLAN_META.map((meta) => {
               const plan = squadState.plans[meta.id];
               const isSelected = squadState.activePlanId === meta.id;
+              const isPrimaryPlan = meta.id === "plan_a";
               const planKpi = computeSquadKpiSummary({
                 ...squadState,
                 activePlanId: meta.id,
               });
+              const displayOverall = isPrimaryPlan
+                ? planKpi.startingOverall
+                : planKpi.startingEffectiveOverall;
 
               return (
                 <div
@@ -478,46 +498,84 @@ export function SquadStrategyView({
                   )}
                 >
                   <div className="flex items-center justify-between gap-2">
-                    <div>
-                      <p className="font-heading text-xs font-black uppercase tracking-wider text-foreground">
-                        {plan.name}
-                      </p>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="font-heading text-xs font-black uppercase tracking-wider text-foreground">
+                          {plan.name}
+                        </p>
+                        {isPrimaryPlan && (
+                          <span className="rounded-sm border border-primary/50 bg-primary/14 px-1.5 py-0.5 font-heading text-[8px] font-black uppercase tracking-wider text-primary">
+                            Principal (.opt)
+                          </span>
+                        )}
+                      </div>
                       <p className="font-mono text-[10px] text-muted-foreground">
-                        {plan.formationId} • Lin:{plan.teamSettings.backLine} ·
-                        Pre:{plan.teamSettings.pressure} · Imp:
+                        {plan.formationId === "custom"
+                          ? "Personalizada"
+                          : plan.formationId}{" "}
+                        • Lin:{plan.teamSettings.backLine} · Pre:
+                        {plan.teamSettings.pressure} · Imp:
                         {plan.teamSettings.offsideTrap} · CA:
                         {plan.teamSettings.counterAttack}
                       </p>
                     </div>
-                    <span
-                      className={cn(
-                        "font-heading text-xl font-black tabular-nums",
-                        getRatingTextColor(planKpi.startingOverall),
-                      )}
-                    >
-                      {planKpi.startingOverall}
-                    </span>
+                    <div className="flex shrink-0 flex-col items-end tabular-nums">
+                      <span
+                        className={cn(
+                          "font-heading text-xl font-black leading-none",
+                          getRatingTextColor(displayOverall),
+                        )}
+                      >
+                        {formatOverallDecimal(displayOverall)}
+                      </span>
+                      <span className="font-mono text-[9px] uppercase text-muted-foreground">
+                        {isPrimaryPlan ? "XI Nat." : "Tát."}
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="mt-2.5 flex items-center justify-between gap-2 border-t border-border/55 pt-2">
+                  <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 border-t border-border/55 pt-2">
                     <span className="font-mono text-[10px] text-muted-foreground tabular-nums">
                       ATA {planKpi.attackRating} • MEI {planKpi.midfieldRating}{" "}
                       • DEF {planKpi.defenseRating}
                     </span>
-                    {!isSelected ? (
-                      <button
-                        type="button"
-                        onClick={() => onSwitchPlan(meta.id)}
-                        className="cursor-pointer rounded-md border border-border/80 bg-card px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider text-foreground hover:border-primary/55 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                      >
-                        {canManage ? "Ativar" : "Visualizar"}
-                      </button>
-                    ) : (
-                      <span className="inline-flex items-center gap-1 font-heading text-[10px] font-black uppercase tracking-wider text-primary">
-                        <Sparkles className="size-3" aria-hidden="true" />
-                        <span>Ativo</span>
-                      </span>
-                    )}
+                    <div className="flex items-center gap-1.5">
+                      {!isPrimaryPlan && canManage && (
+                        <button
+                          type="button"
+                          disabled={isSaving}
+                          aria-label={`Tornar ${plan.shortLabel} o Plano Principal (trocar com Plano A)`}
+                          onClick={() =>
+                            onPromotePlanToPrimary(
+                              meta.id as "plan_b" | "plan_c",
+                            )
+                          }
+                          className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-secondary/50 bg-secondary/12 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider text-secondary hover:bg-secondary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-45"
+                        >
+                          <ArrowLeftRight
+                            className="size-2.5"
+                            aria-hidden="true"
+                          />
+                          <span>Tornar Principal</span>
+                        </button>
+                      )}
+                      {!isSelected ? (
+                        <button
+                          type="button"
+                          disabled={isSaving}
+                          aria-label={`${canManage ? "Editar" : "Visualizar"} ${plan.shortLabel}`}
+                          onClick={() => onSwitchPlan(meta.id)}
+                          className="cursor-pointer rounded-md border border-border/80 bg-card px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider text-foreground hover:border-primary/55 hover:text-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          {canManage ? "Editar" : "Visualizar"}
+                        </button>
+                      ) : (
+                        <span className="inline-flex items-center gap-1 font-heading text-[10px] font-black uppercase tracking-wider text-primary">
+                          <Sparkles className="size-3" aria-hidden="true" />
+                          <span>Em edição</span>
+                        </span>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -591,10 +649,14 @@ export function SquadStrategyView({
                     <span
                       className={cn(
                         "font-heading text-sm font-black tabular-nums",
-                        getRatingTextColor(sector.averageOverall),
+                        sector.count > 0
+                          ? getRatingTextColor(sector.averageOverall)
+                          : "text-muted-foreground",
                       )}
                     >
-                      {sector.averageOverall}
+                      {sector.count > 0
+                        ? formatOverallDecimal(sector.averageOverall)
+                        : "—"}
                     </span>
                   </div>
                 </div>
@@ -617,14 +679,19 @@ export function SquadStrategyView({
 
         {/* Histórico Real Auditável */}
         <section className="overflow-hidden rounded-2xl border border-border/85 bg-bento-card shadow-xl">
-          <div className="flex items-center gap-2 border-b border-border/75 bg-card/65 px-4 py-3.5">
-            <History
-              className="size-4 text-muted-foreground"
-              aria-hidden="true"
-            />
-            <h2 className="font-heading text-xs font-black uppercase tracking-widest text-foreground">
-              Auditoria Recente
-            </h2>
+          <div className="flex items-center justify-between gap-2 border-b border-border/75 bg-card/65 px-4 py-3.5">
+            <div className="flex items-center gap-2">
+              <History
+                className="size-4 text-muted-foreground"
+                aria-hidden="true"
+              />
+              <h2 className="font-heading text-xs font-black uppercase tracking-widest text-foreground">
+                Auditoria Recente
+              </h2>
+            </div>
+            <span className="font-mono text-[9px] text-muted-foreground">
+              {federationTimezone}
+            </span>
           </div>
 
           {squadState.auditLog.length === 0 ? (
@@ -641,7 +708,10 @@ export function SquadStrategyView({
                       {entry.actorName}
                     </span>
                     <span className="shrink-0 tabular-nums">
-                      {formatAuditDate(entry.timestampIso)}
+                      {formatAuditTimestampInTimezone(
+                        entry.timestampIso,
+                        federationTimezone,
+                      )}
                     </span>
                   </div>
                   <p className="font-sans text-[11px] leading-snug text-muted-foreground">

@@ -17,6 +17,7 @@ import {
   Move,
   RotateCcw,
   Sparkles,
+  Star,
   Wand2,
   X,
 } from "lucide-react";
@@ -41,10 +42,12 @@ import {
   countSetBits8,
   derivePes6PreviewRole,
   evaluatePlayerAtRole,
+  formatOverallDecimal,
   FORMATION_MAP,
   FORMATIONS_CATALOG,
   GAME_PLAN_META,
   getPlayerSetPieceBadges,
+  isCbOverlapQuickStrategyActive,
   PES6_ATTACK_ARROW_DIRECTIONS,
   PES6_DEFENSE_MENTALITY_LABELS,
   type GamePlanId,
@@ -89,6 +92,7 @@ interface PendingPointerDrag {
 interface SquadPitchCanvasProps {
   activePlan: SquadGamePlanUi;
   setPieces: SquadSetPieces364BApi;
+  quickStrategies: [number, number, number, number];
   cbOverlapStarterIndex: number;
   players: SquadPlayer[];
   kpiSummary: SquadKpiSummary;
@@ -105,6 +109,7 @@ interface SquadPitchCanvasProps {
   onDragStartPlayer: (playerId: string) => void;
   onDragEndPlayer: () => void;
   onSwitchPlan: (planId: GamePlanId) => void;
+  onPromotePlanToPrimary: (sourcePlanId: "plan_b" | "plan_c") => void;
   onChangeFormation: (formationId: string) => void;
   onAssignOrSwapToSlot: (playerId: string, targetSlotIndex: number) => void;
   onRepositionSlot: (slotIndex: number, webX: number, webY: number) => void;
@@ -151,6 +156,7 @@ function AttackArrowOverlay({ attackArrows }: { attackArrows: number }) {
 export function SquadPitchCanvas({
   activePlan,
   setPieces,
+  quickStrategies,
   cbOverlapStarterIndex,
   players,
   kpiSummary,
@@ -167,6 +173,7 @@ export function SquadPitchCanvas({
   onDragStartPlayer,
   onDragEndPlayer,
   onSwitchPlan,
+  onPromotePlanToPrimary,
   onChangeFormation,
   onAssignOrSwapToSlot,
   onRepositionSlot,
@@ -178,6 +185,7 @@ export function SquadPitchCanvas({
   onInspectPlayer,
 }: SquadPitchCanvasProps) {
   const pitchRef = useRef<HTMLDivElement | null>(null);
+  const instructionsPanelRef = useRef<HTMLDivElement | null>(null);
   const pendingPointerRef = useRef<PendingPointerDrag | null>(null);
   const didDragRef = useRef(false);
 
@@ -189,7 +197,8 @@ export function SquadPitchCanvas({
   const activeDragOverSlotIndex = draggingPlayerId ? dragOverSlotIndex : null;
 
   const playerById = useMemo(
-    () => new Map<string, SquadPlayer>(players.map((player) => [player.id, player])),
+    () =>
+      new Map<string, SquadPlayer>(players.map((player) => [player.id, player])),
     [players],
   );
 
@@ -200,6 +209,11 @@ export function SquadPitchCanvas({
   const currentFormation = FORMATION_MAP[activePlan.formationId] ?? null;
   const isPositionMode = canManage && pitchMode === "position";
   const controlsDisabled = !canManage || isSaving;
+  // Regra: D2 (A16-05, A16-11) — badge CB só aparece no Plano A quando código 6 estiver nos botões rápidos
+  const isCbOverlapEnabledOnPitch =
+    activePlan.id === "plan_a" &&
+    isCbOverlapQuickStrategyActive(quickStrategies) &&
+    cbOverlapStarterIndex > 0;
 
   const selectedSlot =
     selectedTacticalSlotIndex !== null
@@ -265,7 +279,10 @@ export function SquadPitchCanvas({
 
     const dx = event.clientX - pending.startClientX;
     const dy = event.clientY - pending.startClientY;
-    if (!pending.active && Math.hypot(dx, dy) < DRAG_ACTIVATION_THRESHOLD_PX) {
+    if (
+      !pending.active &&
+      Math.hypot(dx, dy) < DRAG_ACTIVATION_THRESHOLD_PX
+    ) {
       return;
     }
 
@@ -377,9 +394,20 @@ export function SquadPitchCanvas({
     }
 
     if (isPositionMode) {
-      onSelectTacticalSlot(
-        selectedTacticalSlotIndex === slot.slotIndex ? null : slot.slotIndex,
-      );
+      const nextSelected =
+        selectedTacticalSlotIndex === slot.slotIndex ? null : slot.slotIndex;
+      onSelectTacticalSlot(nextSelected);
+      // Regra: A16-11 — traz o painel de setas/mentalidade para a área visível respeitando prefers-reduced-motion
+      if (nextSelected !== null) {
+        const prefersReduced =
+          typeof window !== "undefined" &&
+          typeof window.matchMedia === "function" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        instructionsPanelRef.current?.scrollIntoView?.({
+          behavior: prefersReduced ? "auto" : "smooth",
+          block: "nearest",
+        });
+      }
       return;
     }
 
@@ -409,32 +437,65 @@ export function SquadPitchCanvas({
       {/* Barra superior: Planos A/B/C + Formação + Ações */}
       <div className="flex flex-col gap-3 border-b border-border/75 bg-card/65 p-4">
         <div className="flex flex-wrap items-center justify-between gap-2.5">
-          {/* Planos de jogo A/B/C */}
-          <div
-            role="group"
-            aria-label="Planos de jogo PES 6"
-            className="inline-flex items-center rounded-xl border border-border/80 bg-background/80 p-1"
-          >
-            {GAME_PLAN_META.map((planMeta) => {
-              const isSelected = activePlan.id === planMeta.id;
-              return (
-                <button
-                  key={planMeta.id}
+          {/* Planos de jogo A/B/C (D1: alternar abas apenas muda o plano aberto para edição) */}
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              role="group"
+              aria-label="Selecionar plano tático PES 6 para edição"
+              className="inline-flex items-center rounded-xl border border-border/80 bg-background/80 p-1"
+            >
+              {GAME_PLAN_META.map((planMeta) => {
+                const isSelected = activePlan.id === planMeta.id;
+                return (
+                  <button
+                    key={planMeta.id}
+                    type="button"
+                    disabled={isSaving}
+                    aria-pressed={isSelected}
+                    onClick={() => onSwitchPlan(planMeta.id)}
+                    className={cn(
+                      "inline-flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 font-heading text-[10px] font-black uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
+                      isSelected
+                        ? "bg-primary text-primary-foreground shadow-sm"
+                        : "text-muted-foreground hover:text-foreground",
+                    )}
+                  >
+                    <span>{planMeta.shortLabel}</span>
+                    {planMeta.id === "plan_a" && (
+                      <span
+                        className={cn(
+                          "rounded-xs px-1 py-0.5 text-[8px] font-black uppercase",
+                          isSelected
+                            ? "bg-primary-foreground/20 text-primary-foreground"
+                            : "bg-primary/15 text-primary",
+                        )}
+                      >
+                        Principal
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {canManage &&
+              (activePlan.id === "plan_b" || activePlan.id === "plan_c") && (
+                <Button
                   type="button"
+                  size="sm"
+                  variant="outline"
                   disabled={isSaving}
-                  aria-pressed={isSelected}
-                  onClick={() => onSwitchPlan(planMeta.id)}
-                  className={cn(
-                    "cursor-pointer rounded-lg px-2.5 py-1.5 font-heading text-[10px] font-black uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-60",
-                    isSelected
-                      ? "bg-primary text-primary-foreground shadow-sm"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
+                  onClick={() =>
+                    onPromotePlanToPrimary(
+                      activePlan.id as "plan_b" | "plan_c",
+                    )
+                  }
+                  className="h-8 cursor-pointer gap-1.5 border-quaternary/55 bg-quaternary/12 px-2.5 font-heading text-[10px] font-black uppercase tracking-wider text-quaternary hover:bg-quaternary/20 hover:text-quaternary"
                 >
-                  {planMeta.shortLabel}
-                </button>
-              );
-            })}
+                  <Star className="size-3" aria-hidden="true" />
+                  <span>Tornar Plano Principal (Trocar com A)</span>
+                </Button>
+              )}
           </div>
 
           {/* Seletor das 21 formações oficiais do PES 6 */}
@@ -554,20 +615,38 @@ export function SquadPitchCanvas({
                 className="inline-flex cursor-pointer items-center gap-1 rounded-md border border-border/75 bg-background/70 px-2 py-1 font-heading text-[10px] font-bold uppercase tracking-wider text-muted-foreground hover:border-secondary/50 hover:text-secondary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:opacity-50"
               >
                 <RotateCcw className="size-3" aria-hidden="true" />
-                <span>Resetar Posições</span>
+                <span>Resetar para {activePlan.baseFormationId}</span>
               </button>
             )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2 font-mono text-[11px] tabular-nums">
             <span className="rounded-md border border-border/75 bg-background/75 px-2 py-0.5 text-muted-foreground">
-              ATA <strong className="text-foreground">{kpiSummary.attackRating}</strong>
+              ATA{" "}
+              <strong className="text-foreground">
+                {kpiSummary.attackRating}
+              </strong>
             </span>
             <span className="rounded-md border border-border/75 bg-background/75 px-2 py-0.5 text-muted-foreground">
-              MEI <strong className="text-foreground">{kpiSummary.midfieldRating}</strong>
+              MEI{" "}
+              <strong className="text-foreground">
+                {kpiSummary.midfieldRating}
+              </strong>
             </span>
             <span className="rounded-md border border-border/75 bg-background/75 px-2 py-0.5 text-muted-foreground">
-              DEF <strong className="text-foreground">{kpiSummary.defenseRating}</strong>
+              DEF{" "}
+              <strong className="text-foreground">
+                {kpiSummary.defenseRating}
+              </strong>
+            </span>
+            <span
+              title="Média tática adaptada do plano em edição (com penalidades de posicionamento)"
+              className="rounded-md border border-border/75 bg-background/75 px-2 py-0.5 text-muted-foreground"
+            >
+              Tát.{" "}
+              <strong className="text-secondary">
+                {formatOverallDecimal(kpiSummary.startingEffectiveOverall)}
+              </strong>
             </span>
             <span
               className={cn(
@@ -653,7 +732,7 @@ export function SquadPitchCanvas({
             const isTacticalSelected =
               selectedTacticalSlotIndex === slot.slotIndex;
             const isCbOverlapTarget =
-              cbOverlapStarterIndex > 0 &&
+              isCbOverlapEnabledOnPitch &&
               cbOverlapStarterIndex === slot.slotIndex;
             const previewFit =
               targetPlayer && !isPositionMode && targetPlayer.id !== player?.id
@@ -680,7 +759,7 @@ export function SquadPitchCanvas({
                 )}
               >
                 <div className="relative flex flex-col items-center">
-                  {/* Botão principal do token (sem botões aninhados) */}
+                  {/* Botão principal do token (sem botões aninhados; touch-none no modo posição — A16-11) */}
                   <button
                     type="button"
                     draggable={Boolean(
@@ -699,11 +778,12 @@ export function SquadPitchCanvas({
                     onClick={() => handleSlotClick(slot)}
                     aria-label={
                       player
-                        ? `${displayRole}: #${player.shirtNumber} ${player.name}, OVR ${evalFit?.effectiveOverall ?? player.overall}`
+                        ? `${displayRole}: #${player.shirtNumber} ${player.name}, OVR ${evalFit?.effectiveOverall ?? player.overall}${evalFit?.isInvertedFoot ? ", pé invertido" : ""}`
                         : `Vaga ${displayRole}`
                     }
                     className={cn(
                       "flex flex-col items-center rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+                      isPositionMode && slot.slotIndex > 0 && "touch-none",
                       isDraggingThis
                         ? "cursor-grabbing"
                         : isPositionMode && slot.slotIndex > 0
@@ -773,7 +853,7 @@ export function SquadPitchCanvas({
                   </button>
 
                   {/* Placa abaixo com role + nome + botão irmão de inspeção (acessível por teclado) */}
-                  <div className="mt-1 flex max-w-[100px] flex-col items-center gap-0.5 rounded-md border border-border/80 bg-background/92 px-1.5 py-0.5 shadow-md backdrop-blur-xs">
+                  <div className="mt-1 flex max-w-[104px] flex-col items-center gap-0.5 rounded-md border border-border/80 bg-background/92 px-1.5 py-0.5 shadow-md backdrop-blur-xs">
                     <div className="flex items-center gap-1">
                       <span
                         className={cn(
@@ -811,9 +891,17 @@ export function SquadPitchCanvas({
                         </button>
                       )}
                     </div>
-                    <span className="max-w-[86px] truncate font-sans text-[10px] font-bold leading-tight text-foreground">
+                    <span className="max-w-[88px] truncate font-sans text-[10px] font-bold leading-tight text-foreground">
                       {player?.name ?? "Vaga"}
                     </span>
+                    {evalFit?.isInvertedFoot && !previewFit && (
+                      <span
+                        title="Pé invertido: atua no flanco oposto ao preferido (sem penalidade de OVR no PES 6)"
+                        className="rounded-xs bg-secondary/15 px-1 font-mono text-[8px] font-bold text-secondary"
+                      >
+                        Pé invertido
+                      </span>
+                    )}
                     {previewFit && (
                       <span className="font-mono text-[9px] font-bold text-primary tabular-nums">
                         → {previewFit.effectiveOverall}
@@ -828,7 +916,10 @@ export function SquadPitchCanvas({
       </div>
 
       {/* Painel Individual de Setas de Ataque & Mentalidade Defensiva (364B PES 6) */}
-      <div className="border-t border-border/75 bg-card/55 p-4">
+      <div
+        ref={instructionsPanelRef}
+        className="border-t border-border/75 bg-card/55 p-4"
+      >
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-center gap-2">
             <Compass className="size-4 text-secondary" aria-hidden="true" />

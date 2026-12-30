@@ -11,6 +11,7 @@ export interface SquadFederationMetaRecord {
   name: string;
   slug: string;
   currencySymbol: string;
+  timezone: string;
   optSnapshotId: string | null;
   assignmentMode: SharedClubAssignmentMode;
   hidePreDrawnRoster: boolean;
@@ -23,6 +24,7 @@ export interface SquadSeasonRecord {
   status: SharedSeasonStatus;
   draftConfig: JsonObject;
   financesConfig: JsonObject;
+  operationsConfig: JsonObject;
   setupConfig: JsonObject;
   updatedAt: Date;
 }
@@ -70,7 +72,16 @@ export abstract class SquadFederationReadPort {
   abstract listSeasonClubs(
     federationId: string,
     seasonId: string,
+    options?: { isFinishedSeason?: boolean },
   ): Promise<SquadSeasonClubSummary[]>;
+
+  /**
+   * Regra: DRF-CFG-01 (A16-01) — verifica se existe DraftSession ativa (`live` ou `paused`) na temporada.
+   */
+  abstract hasActiveDraftSession(params: {
+    federationId: string;
+    seasonId: string;
+  }): Promise<boolean>;
 
   abstract findOptClubFormation(params: {
     optSnapshotId: string;
@@ -80,6 +91,7 @@ export abstract class SquadFederationReadPort {
   abstract listRecentSquadAuditLogs(params: {
     federationId: string;
     clubId: string;
+    seasonId: string;
     limit: number;
   }): Promise<SquadClubAuditEntry[]>;
 }

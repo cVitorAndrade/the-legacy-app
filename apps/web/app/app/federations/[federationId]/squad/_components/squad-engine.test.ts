@@ -16,10 +16,18 @@ import {
   assignOrSwapPlayerToSlot,
   autoAssignAllSetPieces,
   changeActiveFormation,
+  computeRosterOnlyKpiSummary,
   computeSquadKpiSummary,
+  evaluatePlayerAtRole,
+  formatAuditTimestampInTimezone,
+  hydrateSquadRosterFromApi,
   hydrateSquadStateFromApi,
+  mapApiPlayerToSquadPlayer,
   pesToWebCoords,
+  promoteEditingPlanToPrimary,
   repositionPitchSlot,
+  resetActiveFormationPositions,
+  resolvePlayerListingLockReason,
   serializeSquadStateToTacticsPayload,
   toggleSlotAttackArrow,
   updateActivePlanTeamSettings,
@@ -125,6 +133,7 @@ function makeApiFixture(): GetClubSquadApiResponse {
     injuryTolerance: "B",
     registeredPosition: pos,
     playablePositions: [pos],
+    basePlayablePositions: [pos],
     attributes99: makeAttrs99({
       freeKickAccuracy: idx === 8 ? 93 : 72,
       shotAccuracy: idx === 9 ? 94 : 74,
@@ -145,17 +154,23 @@ function makeApiFixture(): GetClubSquadApiResponse {
     },
     specialSkills: ["drible"],
     baseSpecialSkills: ["drible"],
+    growthType: 4,
+    growthCurveId: "standard",
+    growthCurveLabel: "Padrão",
+    growthCurveShortLabel: "Padrão",
+    retiringAtSeasonEnd: false,
     overall: 85 - idx,
     baseOverall: 85 - idx,
     marketValue: 10_000_000,
     acquiredPrice: 5_000_000,
     salary: 200_000,
+    effectivePayrollSalary: 200_000,
+    isSalaryPaidByOriginClub: false,
     isPreAllocated: false,
     isOnLoan: false,
     loanFromClubId: null,
     loanFromClubName: null,
     transferListing: "none",
-    releaseClause: null,
     closingOverall: null,
     closingAge: null,
     isRetired: false,
@@ -176,7 +191,7 @@ function makeApiFixture(): GetClubSquadApiResponse {
       penalty: starters[9] ?? "p-10",
       captain: starters[1] ?? "p-2",
     },
-    quickStrategies: [0, 7, 8, 10],
+    quickStrategies: [6, 7, 8, 10],
     cbOverlapStarterIndex: 1,
     strategyAuto: false,
     plans: {
@@ -194,17 +209,29 @@ function makeApiFixture(): GetClubSquadApiResponse {
       name: "Liga PES 6",
       slug: "liga-pes-6",
       currencySymbol: "€",
+      timezone: "America/Sao_Paulo",
     },
     season: {
       id: "season-1",
       number: 1,
       name: "Temporada 1",
-      status: "in_progress",
+      status: "active",
       isReadOnly: false,
       isLiveDraftPending: false,
       salariesEnabled: true,
+      loanSalaryPayer: "receiving_club",
+      ovrReferenceValueEnabled: true,
+      loansEnabled: true,
+      windowRegime: "always_open",
+      hasOpenEmergencyWindow: false,
+      canListForSale: true,
+      canListForLoan: true,
+      trainingEnabled: true,
+      trainingAllowPositions: true,
     },
-    seasons: [{ id: "season-1", number: 1, name: "Temporada 1", status: "in_progress" }],
+    seasons: [
+      { id: "season-1", number: 1, name: "Temporada 1", status: "active" },
+    ],
     viewer: { role: "member", clubId: "club-1", canEdit: true },
     club: {
       id: "club-1",
@@ -231,9 +258,10 @@ function makeApiFixture(): GetClubSquadApiResponse {
       maxRosterSize: 32,
       totalPayrollPerRound: 3_200_000,
       totalMarketValue: 160_000_000,
+      marketValueBasis: "ovr_table",
       averageOverall: 77.5,
       averageAge: 24,
-      startersAverageOverall: 80,
+      startersAverageOverall: 80.0,
       listedForSaleCount: 0,
       listedForLoanCount: 0,
       onLoanCount: 0,
@@ -253,7 +281,7 @@ describe("squad-engine (PES 6 364B)", () => {
     const payload = serializeSquadStateToTacticsPayload(state);
     assert.equal(payload.expectedVersion, 3);
     assert.equal(payload.starterPlayerIds.length, 11);
-    assert.deepEqual(payload.quickStrategies, [0, 7, 8, 10]);
+    assert.deepEqual(payload.quickStrategies, [6, 7, 8, 10]);
   });
 
   it("SQD-TAC-01: respeita limites de setas de ataque (máx 2 bits, GK apenas 0x11) e mentalidade defensiva", () => {
@@ -289,7 +317,7 @@ describe("squad-engine (PES 6 364B)", () => {
     }
   });
 
-  it("SQD-TAC-01: conversões web↔pes respeitam clamping de setor/flanco e reposicionamento gera roleCode único", () => {
+  it("SQD-TAC-01 (A16-11): conversões web↔pes respeitam clamping, nunca emitem ASW(5), preservam baseFormationId e impedem teleporte entre setores", () => {
     const clampedLb = webToPesCoordsForRole(8, 90, 10); // LB é DEF + left flank
     assert.ok(clampedLb.pesX >= 2 && clampedLb.pesX <= 15);
     assert.ok(clampedLb.pesY <= 50);
@@ -297,40 +325,209 @@ describe("squad-engine (PES 6 364B)", () => {
     const webBack = pesToWebCoords(clampedLb.pesX, clampedLb.pesY);
     assert.ok(webBack.x >= 4 && webBack.x <= 96);
 
-    // Zona de Líbero (SW: pesX <= 6) deve ser alcançável em y=86
+    // Zona de Líbero (SW: pesX <= 6) deve atribuir exclusivamente CWP(4), nunca ASW(5)
     const state = hydrateSquadStateFromApi(makeApiFixture())!;
     const swMove = repositionPitchSlot(state, 1, 50, 86);
     assert.equal(swMove.ok, true);
     if (swMove.ok) {
       const slot1 = swMove.state.plans.plan_a.slots[1];
-      assert.ok(slot1 && (slot1.roleCode === 4 || slot1.roleCode === 5));
-      assert.equal(slot1.role, "SW");
+      assert.equal(slot1?.roleCode, 4);
+      assert.equal(slot1?.role, "SW");
       assert.equal(swMove.state.plans.plan_a.formationId, "custom");
+      assert.equal(swMove.state.plans.plan_a.baseFormationId, "4-4-2 A");
+
+      // Reset restaura o preset base (4-4-2 A) em vez de cair em fallback arbitrário
+      const restored = resetActiveFormationPositions(swMove.state);
+      assert.equal(restored.ok, true);
+      if (restored.ok) {
+        assert.equal(restored.state.plans.plan_a.formationId, "4-4-2 A");
+      }
+    }
+
+    // Mudar para 3-5-2 A -> mover slot -> reset restaura 3-5-2 A (não 4-4-2 A!)
+    const switched352 = changeActiveFormation(state, "3-5-2 A");
+    assert.equal(switched352.ok, true);
+    if (switched352.ok) {
+      const custom352 = repositionPitchSlot(switched352.state, 8, 25, 25);
+      assert.equal(custom352.ok, true);
+      if (custom352.ok) {
+        const reset352 = resetActiveFormationPositions(custom352.state);
+        assert.equal(reset352.ok, true);
+        if (reset352.ok) {
+          assert.equal(reset352.state.plans.plan_a.formationId, "3-5-2 A");
+        }
+      }
     }
 
     const gkMove = repositionPitchSlot(state, 0, 50, 50);
     assert.equal(gkMove.ok, false);
 
-    const moved = repositionPitchSlot(state, 8, 20, 22);
-    assert.equal(moved.ok, true);
-    if (moved.ok) {
-      const roles = moved.state.plans.plan_a.slots
-        .slice(1)
-        .map((s) => s.roleCode);
-      assert.equal(new Set(roles).size, 10);
-      // Exclusividade lateral LWB(15) vs LB(8)/LM(22) e RWB(16) vs RB(9)/RM(23)
-      const roleSet = new Set(roles);
-      assert.ok(!(roleSet.has(15) && (roleSet.has(8) || roleSet.has(22))));
-      assert.ok(!(roleSet.has(16) && (roleSet.has(9) || roleSet.has(23))));
+    // Tentativa de colocar um 6º defensor em formação 5-3-2 A é rejeitada sem teleportar para MID
+    const state532 = changeActiveFormation(state, "5-3-2 A");
+    assert.equal(state532.ok, true);
+    if (state532.ok) {
+      // Slot 6 é MID; tentar arrastá-lo para zona DEF (y=80) com 5 defensores já ocupados
+      const overDef = repositionPitchSlot(state532.state, 6, 50, 80);
+      assert.equal(overDef.ok, false);
     }
   });
 
-  it("SQD-TAC-01: orientação dos 8 bits de setas, Team Settings A/B/C e modo automático", () => {
-    // Bit 4 (0x10 = PES6 → ataque) deve apontar para cima (0°) na prancheta vertical
+  it("SQD-TAC-01 (A16-05, D1, D2): promoteEditingPlanToPrimary troca com Plano A e CB Overlap exige código 6 no Plano A", () => {
+    const state = hydrateSquadStateFromApi(makeApiFixture())!;
+
+    // Promove plan_b (4-3-3 A) para plan_a (Normal / Slot 0)
+    const promoted = promoteEditingPlanToPrimary(state, "plan_b");
+    assert.equal(promoted.ok, true);
+    if (promoted.ok) {
+      assert.equal(promoted.state.activePlanId, "plan_a");
+      assert.equal(promoted.state.plans.plan_a.formationId, "4-3-3 A");
+      assert.equal(promoted.state.plans.plan_b.formationId, "4-4-2 A");
+    }
+
+    // Remove estratégia código 6 -> zera cbOverlapStarterIndex e bloqueia nova seleção até recolocar código 6
+    const removedCode6 = updateQuickStrategySlot(state, 0, 0);
+    assert.equal(removedCode6.ok, true);
+    if (removedCode6.ok) {
+      assert.equal(removedCode6.state.cbOverlapStarterIndex, 0);
+      assert.equal(updateCbOverlapStarter(removedCode6.state, 1).ok, false);
+
+      // Recolocar código 6 auto-seleciona primeiro zagueiro do Plano A
+      const restoredCode6 = updateQuickStrategySlot(removedCode6.state, 0, 6);
+      assert.equal(restoredCode6.ok, true);
+      if (restoredCode6.ok) {
+        assert.ok(restoredCode6.state.cbOverlapStarterIndex > 0);
+        assert.equal(updateCbOverlapStarter(restoredCode6.state, 2).ok, true);
+        assert.equal(updateCbOverlapStarter(restoredCode6.state, 9).ok, false);
+      }
+    }
+  });
+
+  it("SQD-OVR-01 / SQD-TAC-01 (A16-03, A16-12, D4, T01-07): evaluatePlayerAtRole nunca infla OVR < 40, aplica ponte WB, marca pé invertido sem penalizar e expande favouredSide B", () => {
+    const fixture = makeApiFixture();
+
+    // Atleta OVR 30 fora de posição nunca sobe para 35/40
+    const lowOvrPlayer = mapApiPlayerToSquadPlayer({
+      ...fixture.roster[1]!,
+      registeredPosition: "CB",
+      playablePositions: ["CB"],
+      basePlayablePositions: ["CB"],
+      overall: 30,
+      baseOverall: 30,
+    });
+    const evalOut = evaluatePlayerAtRole(lowOvrPlayer, "CF");
+    assert.equal(evalOut.effectiveOverall, 17);
+    assert.ok(evalOut.effectiveOverall < lowOvrPlayer.overall);
+    const evalGk = evaluatePlayerAtRole(lowOvrPlayer, "GK");
+    assert.equal(evalGk.effectiveOverall, 5);
+
+    // Ponte WB (D4.1): SB avaliado em LWB e WB avaliado em LMF recebem -6 (improvised), não -13
+    const sbPlayer = mapApiPlayerToSquadPlayer({
+      ...fixture.roster[3]!,
+      registeredPosition: "SB",
+      playablePositions: ["SB"],
+      basePlayablePositions: ["SB"],
+      preferredFoot: "L",
+      favouredSide: "S",
+      overall: 80,
+    });
+    const sbAtLwb = evaluatePlayerAtRole(sbPlayer, "LWB");
+    assert.equal(sbAtLwb.fit, "improvised");
+    assert.equal(sbAtLwb.effectiveOverall, 74);
+    assert.equal(sbAtLwb.isInvertedFoot, false);
+
+    // Pé invertido (D4.2): canhoto S jogando na direita (RB) tem delta=0 e isInvertedFoot=true
+    const sbAtRb = evaluatePlayerAtRole(sbPlayer, "RB");
+    assert.equal(sbAtRb.fit, "natural");
+    assert.equal(sbAtRb.effectiveOverall, 80);
+    assert.equal(sbAtRb.delta, 0);
+    assert.equal(sbAtRb.isInvertedFoot, true);
+
+    // favouredSide === "B" expande ambos os flancos na posição registrada e nunca marca pé invertido
+    const ambiWing = mapApiPlayerToSquadPlayer({
+      ...fixture.roster[14]!,
+      registeredPosition: "WF",
+      playablePositions: ["WF"],
+      basePlayablePositions: ["WF"],
+      preferredFoot: "R",
+      favouredSide: "B",
+      overall: 84,
+    });
+    assert.equal(ambiWing.position, "RWF");
+    assert.ok(ambiWing.secondaryPositions.includes("LWF"));
+    assert.equal(evaluatePlayerAtRole(ambiWing, "LWF").isInvertedFoot, false);
+
+    // T01-07 / A16-15: XI Titular é média natural (1 casa decimal) do Plano A, independente da aba em edição
+    const state = hydrateSquadStateFromApi(fixture)!;
+    const kpiPlanA = computeSquadKpiSummary(state);
+    const kpiPlanB = computeSquadKpiSummary({ ...state, activePlanId: "plan_b" });
+    assert.equal(kpiPlanA.startingOverall, 80);
+    assert.equal(kpiPlanB.startingOverall, 80);
+  });
+
+  it("D5 (A16-13) & PLT-TIM-01 (A16-14): hidrata elencos com 1..10 atletas sem gamePlan e formata auditoria no timezone da federação", () => {
+    const partialFixture = makeApiFixture();
+    partialFixture.roster = partialFixture.roster.slice(0, 5);
+    partialFixture.gamePlan = null;
+
+    assert.equal(hydrateSquadStateFromApi(partialFixture), null);
+    const roster = hydrateSquadRosterFromApi(partialFixture);
+    assert.equal(roster.length, 5);
+    const kpi = computeRosterOnlyKpiSummary(roster);
+    assert.equal(kpi.totalPlayersCount, 5);
+    assert.equal(kpi.filledStartersCount, 0);
+
+    // Timestamp UTC 2026-12-15T01:30:00.000Z = 14/12/2026 22:30 em America/Sao_Paulo (UTC-3)
+    const formattedSp = formatAuditTimestampInTimezone(
+      "2026-12-15T01:30:00.000Z",
+      "America/Sao_Paulo",
+    );
+    assert.match(formattedSp, /14\/12\/2026/);
+    assert.match(formattedSp, /22:30/);
+
+    // MKT-LOA-01 / SQD-AUT-01: visualizador somente leitura não exibe falso selo "Vitrine bloqueada"
+    const normalPlayer = { isRetired: false, isOnLoan: false };
+    assert.equal(
+      resolvePlayerListingLockReason({
+        player: normalPlayer,
+        canManage: false,
+        clubIsEconomyFrozen: false,
+        windowRegime: "always_open",
+        hasOpenEmergencyWindow: false,
+        canListForSale: false,
+        canListForLoan: false,
+      }),
+      null,
+    );
+    assert.equal(
+      resolvePlayerListingLockReason({
+        player: normalPlayer,
+        canManage: true,
+        clubIsEconomyFrozen: false,
+        windowRegime: "always_open",
+        hasOpenEmergencyWindow: false,
+        canListForSale: false,
+        canListForLoan: false,
+      }),
+      "Vitrine bloqueada",
+    );
+    assert.equal(
+      resolvePlayerListingLockReason({
+        player: { isRetired: false, isOnLoan: true },
+        canManage: false,
+        clubIsEconomyFrozen: false,
+        windowRegime: "always_open",
+        hasOpenEmergencyWindow: false,
+        canListForSale: false,
+        canListForLoan: false,
+      }),
+      "Emprestado",
+    );
+  });
+
+  it("SQD-TAC-01: orientação dos 8 bits de setas, Team Settings A/B/C, modo automático e melhor XI/formação", () => {
     const upDir = PES6_ATTACK_ARROW_DIRECTIONS.find((d) => d.bit === 4);
     assert.equal(upDir?.verticalDeg, 0);
     assert.equal(upDir?.allowedForGk, true);
-    // Bit 0 (0x01 = PES6 ← defesa) deve apontar para baixo (180°) na prancheta vertical
     const downDir = PES6_ATTACK_ARROW_DIRECTIONS.find((d) => d.bit === 0);
     assert.equal(downDir?.verticalDeg, 180);
     assert.equal(downDir?.allowedForGk, true);
@@ -351,16 +548,14 @@ describe("squad-engine (PES 6 364B)", () => {
     if (auto.ok) {
       assert.equal(auto.state.strategyAuto, true);
     }
-  });
 
-  it("SQD-TAC-01: troca titular/banco mantém cobradores válidos, otimiza melhor XI/formação e valida CB Overlap", () => {
-    const state = hydrateSquadStateFromApi(makeApiFixture())!;
     const swapped = assignOrSwapPlayerToSlot(state, "p-14", 8);
     assert.equal(swapped.ok, true);
     if (!swapped.ok) return;
-    // p-9 era cobrador de faltas e saiu do time titular -> deve ser corrigido para um titular
     assert.ok(
-      swapped.state.starterPlayerIds.includes(swapped.state.setPieces.shortFreeKick),
+      swapped.state.starterPlayerIds.includes(
+        swapped.state.setPieces.shortFreeKick,
+      ),
     );
 
     const bestXi = applyBestLineupForCurrentFormation(swapped.state);
@@ -379,15 +574,5 @@ describe("squad-engine (PES 6 364B)", () => {
     if (autoSp.ok) {
       assert.equal(autoSp.state.setPieces.captain, "p-2");
     }
-
-    // CB Overlap rejeita atacante (slot 9) e aceita zagueiro (slot 2)
-    assert.equal(updateCbOverlapStarter(state, 9).ok, false);
-    assert.equal(updateCbOverlapStarter(state, 2).ok, true);
-
-    // Quick strategy + formação
-    const qs = updateQuickStrategySlot(state, 0, 6);
-    assert.equal(qs.ok, true);
-    const f352 = changeActiveFormation(state, "3-5-2 A");
-    assert.equal(f352.ok, true);
   });
 });

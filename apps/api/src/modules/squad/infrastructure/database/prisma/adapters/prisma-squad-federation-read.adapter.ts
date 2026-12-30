@@ -22,6 +22,7 @@ import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.
 const SQUAD_AUDIT_ACTIONS = [
   'SQUAD_TACTICS_UPDATED',
   'SQUAD_ACTIVE_PLAN_SWITCHED',
+  'SQUAD_PRIMARY_PLAN_PROMOTED',
   'SQUAD_SHIRT_NUMBER_UPDATED',
   'SQUAD_TRANSFER_LISTING_UPDATED',
 ];
@@ -86,7 +87,13 @@ function formatSquadAuditSummary(action: string, after: JsonObject): string {
   }
   if (action === 'SQUAD_ACTIVE_PLAN_SWITCHED') {
     const plan = readStringField(after, 'activePlanId', 'plan_a').toUpperCase();
-    return `Plano tático ativo alterado para ${plan}.`;
+    return `Plano tático selecionado alterado para ${plan}.`;
+  }
+  if (action === 'SQUAD_PRIMARY_PLAN_PROMOTED') {
+    const sourcePlanId = readStringField(after, 'sourcePlanId', 'plan_b');
+    const sourceLabel = sourcePlanId === 'plan_c' ? 'Plano C' : 'Plano B';
+    const formation = readStringField(after, 'primaryFormationId', 'custom');
+    return `${sourceLabel} (${formation}) promovido para Plano A (Normal).`;
   }
   if (action === 'SQUAD_SHIRT_NUMBER_UPDATED') {
     const playerName = readStringField(after, 'playerName', 'Atleta');
@@ -101,6 +108,7 @@ function formatSquadAuditSummary(action: string, after: JsonObject): string {
       : `${playerName} assumiu a camisa #${shirt}.`;
   }
   if (action === 'SQUAD_TRANSFER_LISTING_UPDATED') {
+    const playerName = readStringField(after, 'playerName', 'Atleta');
     const listing = readStringField(after, 'transferListing', 'none');
     const label =
       listing === 'for_sale'
@@ -108,7 +116,7 @@ function formatSquadAuditSummary(action: string, after: JsonObject): string {
         : listing === 'for_loan'
           ? 'Disponível p/ Empréstimo'
           : 'Fora da Vitrine';
-    return `Status de mercado atualizado para "${label}".`;
+    return `${playerName} marcado como "${label}".`;
   }
   return action;
 }
@@ -129,6 +137,7 @@ export class PrismaSquadFederationReadAdapter
         name: true,
         slug: true,
         currencySymbol: true,
+        timezone: true,
         optSnapshotId: true,
         clubAssignmentMode: true,
         clubAssignmentPolicy: true,
@@ -142,6 +151,7 @@ export class PrismaSquadFederationReadAdapter
       name: raw.name,
       slug: raw.slug,
       currencySymbol: raw.currencySymbol,
+      timezone: raw.timezone || 'America/Sao_Paulo',
       optSnapshotId: raw.optSnapshotId,
       // Regra: FED-MEM-02 — lê a coluna canônica clubAssignmentMode (sem fallback silencioso para self_pick)
       assignmentMode: parseAssignmentMode(
@@ -164,6 +174,7 @@ export class PrismaSquadFederationReadAdapter
         status: true,
         draftConfig: true,
         financesConfig: true,
+        operationsConfig: true,
         setupConfig: true,
         updatedAt: true,
       },
@@ -176,6 +187,7 @@ export class PrismaSquadFederationReadAdapter
       status: parseSeasonStatus(row.status),
       draftConfig: toJsonObject(row.draftConfig),
       financesConfig: toJsonObject(row.financesConfig),
+      operationsConfig: toJsonObject(row.operationsConfig),
       setupConfig: toJsonObject(row.setupConfig),
       updatedAt: row.updatedAt,
     }));
@@ -184,22 +196,92 @@ export class PrismaSquadFederationReadAdapter
   async listSeasonClubs(
     federationId: string,
     seasonId: string,
+    options?: { isFinishedSeason?: boolean },
   ): Promise<SquadSeasonClubSummary[]> {
-    const [seasonClubs, members] = await Promise.all([
-      this.prismaService.seasonClub.findMany({
-        where: { federationId, seasonId },
+    const isFinishedSeason = options?.isFinishedSeason === true;
+
+    const seasonClubs = await this.prismaService.seasonClub.findMany({
+      where: { federationId, seasonId },
+      include: {
+        club: true,
+        season: {
+          select: {
+            number: true,
+          },
+        },
+        divisionCompetition: {
+          select: {
+            id: true,
+            name: true,
+            divisionLevel: true,
+          },
+        },
+      },
+    });
+
+    if (seasonClubs.length === 0) {
+      return [];
+    }
+
+    const managerByClubId = new Map<
+      string,
+      {
+        userId: string;
+        name: string;
+        username: string;
+        role: FederationMemberRole | null;
+      }
+    >();
+
+    if (isFinishedSeason) {
+      // Regra: CMP-TEM-01, FED-MEM-11 (A16-04) — resolve técnico histórico da temporada encerrada via club_manager_tenures
+      const targetSeasonNumber = seasonClubs[0]?.season?.number ?? null;
+      const clubIds = seasonClubs.map((sc) => sc.clubId);
+      const tenures = await this.prismaService.clubManagerTenure.findMany({
+        where: {
+          federationId,
+          clubId: { in: clubIds },
+        },
         include: {
-          club: true,
-          divisionCompetition: {
+          startedSeason: {
+            select: { number: true },
+          },
+          endedSeason: {
+            select: { number: true },
+          },
+          member: {
             select: {
-              id: true,
-              name: true,
-              divisionLevel: true,
+              role: true,
+              user: {
+                select: {
+                  id: true,
+                  name: true,
+                  username: true,
+                },
+              },
             },
           },
         },
-      }),
-      this.prismaService.federationMember.findMany({
+        orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+      });
+
+      for (const tenure of tenures) {
+        if (managerByClubId.has(tenure.clubId)) continue;
+        if (targetSeasonNumber !== null) {
+          const startedNum = tenure.startedSeason?.number ?? 0;
+          const endedNum = tenure.endedSeason?.number ?? null;
+          if (startedNum > targetSeasonNumber) continue;
+          if (endedNum !== null && endedNum < targetSeasonNumber) continue;
+        }
+        managerByClubId.set(tenure.clubId, {
+          userId: tenure.member.user.id,
+          name: tenure.member.user.name,
+          username: tenure.member.user.username,
+          role: parseRoleOrNull(tenure.member.role),
+        });
+      }
+    } else {
+      const members = await this.prismaService.federationMember.findMany({
         where: {
           federationId,
           clubId: { not: null },
@@ -213,14 +295,18 @@ export class PrismaSquadFederationReadAdapter
             },
           },
         },
-      }),
-    ]);
+      });
 
-    const managerByClubId = new Map(
-      members
-        .filter((m): m is typeof m & { clubId: string } => m.clubId !== null)
-        .map((m) => [m.clubId, m]),
-    );
+      for (const member of members) {
+        if (!member.clubId) continue;
+        managerByClubId.set(member.clubId, {
+          userId: member.user.id,
+          name: member.user.name,
+          username: member.user.username,
+          role: parseRoleOrNull(member.role),
+        });
+      }
+    }
 
     return seasonClubs
       .map((sc) => {
@@ -238,10 +324,10 @@ export class PrismaSquadFederationReadAdapter
           divisionLevel: sc.divisionCompetition?.divisionLevel ?? 1,
           initialBudget: sc.initialBudget,
           isEconomyFrozen: sc.club.isEconomyFrozen,
-          managerUserId: manager?.user.id ?? null,
-          managerName: manager?.user.name ?? null,
-          managerUsername: manager?.user.username ?? null,
-          managerRole: parseRoleOrNull(manager?.role),
+          managerUserId: manager?.userId ?? null,
+          managerName: manager?.name ?? null,
+          managerUsername: manager?.username ?? null,
+          managerRole: manager?.role ?? null,
         };
       })
       .sort((a, b) => {
@@ -250,6 +336,21 @@ export class PrismaSquadFederationReadAdapter
         }
         return a.name.localeCompare(b.name, 'pt-BR');
       });
+  }
+
+  async hasActiveDraftSession(params: {
+    federationId: string;
+    seasonId: string;
+  }): Promise<boolean> {
+    const existing = await this.prismaService.draftSession.findFirst({
+      where: {
+        federationId: params.federationId,
+        seasonId: params.seasonId,
+        status: { in: ['live', 'paused'] },
+      },
+      select: { id: true },
+    });
+    return existing !== null;
   }
 
   async findOptClubFormation(params: {
@@ -275,15 +376,21 @@ export class PrismaSquadFederationReadAdapter
   async listRecentSquadAuditLogs(params: {
     federationId: string;
     clubId: string;
+    seasonId: string;
     limit: number;
   }): Promise<SquadClubAuditEntry[]> {
+    // Regra: CMP-TEM-01, PLT-AUD-01 (A16-04) — filtra logs estritamente pela temporada selecionada no SQL
     const rows = await this.prismaService.auditLog.findMany({
       where: {
         federationId: params.federationId,
         entityId: params.clubId,
         action: { in: SQUAD_AUDIT_ACTIONS },
+        after: {
+          path: ['seasonId'],
+          equals: params.seasonId,
+        },
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
       take: params.limit,
       select: {
         id: true,

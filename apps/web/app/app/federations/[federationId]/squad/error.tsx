@@ -41,9 +41,9 @@ export default function FederationSquadError({
           variant="outline"
           className="h-10 border-border/80 bg-card font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:text-secondary"
         >
-          <Link href="/app/federations">
+          <Link href="/app/my-federations">
             <ArrowLeft className="size-4" aria-hidden="true" />
-            <span>Voltar para Federações</span>
+            <span>Voltar para Minhas Federações</span>
           </Link>
         </Button>
       </div>

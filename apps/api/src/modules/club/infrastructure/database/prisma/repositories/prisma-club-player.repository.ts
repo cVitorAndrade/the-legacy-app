@@ -7,6 +7,7 @@ import {
   ClubSquadPayrollPlayerRecord,
   ListSeasonPayrollPlayersOptions,
 } from 'src/modules/club/domain/repositories/club-player.repository';
+import { selectActiveOrDraftSeason } from 'src/shared/domain/federation/federation-visibility.policy';
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
 import { PrismaClubPlayerMapper } from '../mappers/prisma-club-player.mapper';
 
@@ -52,6 +53,13 @@ export class PrismaClubPlayerRepository implements ClubPlayerRepository {
         seasonId: { in: seasonIds },
       },
       include: {
+        season: {
+          select: {
+            id: true,
+            number: true,
+            status: true,
+          },
+        },
         player: {
           select: {
             id: true,
@@ -64,30 +72,60 @@ export class PrismaClubPlayerRepository implements ClubPlayerRepository {
       orderBy: [{ player: { overall: 'desc' } }, { player: { name: 'asc' } }],
     });
 
-    const grouped = new Map<
+    // Regra: SQD-ELE-03 (A16-06) — agrupa por (seasonId, clubId) para impedir colisão/duplicação
+    // quando seasonIds incluir mais de uma temporada do mesmo clube; escolhe apenas a temporada prioritária.
+    const groupedByClubAndSeason = new Map<
       string,
-      Array<{
-        playerId: string;
-        name: string;
-        position: string;
-        overall: number;
-        isPreAllocated: boolean;
-      }>
+      Map<
+        string,
+        {
+          seasonId: string;
+          seasonNumber: number;
+          status: string;
+          players: Array<{
+            playerId: string;
+            name: string;
+            position: string;
+            overall: number;
+            isPreAllocated: boolean;
+          }>;
+        }
+      >
     >();
 
     for (const row of rows) {
-      const list = grouped.get(row.clubId) ?? [];
-      list.push({
+      const seasonId = row.seasonId ?? row.season?.id ?? '__default__';
+      const seasonNumber = row.season?.number ?? 0;
+      const status = row.season?.status ?? 'active';
+
+      let bySeason = groupedByClubAndSeason.get(row.clubId);
+      if (!bySeason) {
+        bySeason = new Map();
+        groupedByClubAndSeason.set(row.clubId, bySeason);
+      }
+      let bucket = bySeason.get(seasonId);
+      if (!bucket) {
+        bucket = { seasonId, seasonNumber, status, players: [] };
+        bySeason.set(seasonId, bucket);
+      }
+      bucket.players.push({
         playerId: row.player.id,
         name: row.player.name,
         position: row.player.registeredPosition,
         overall: row.player.overall,
         isPreAllocated: row.isPreAllocated,
       });
-      grouped.set(row.clubId, list);
     }
 
-    for (const [clubId, players] of grouped.entries()) {
+    for (const [clubId, bySeason] of groupedByClubAndSeason.entries()) {
+      const orderedBuckets = Array.from(bySeason.values()).sort(
+        (a, b) => b.seasonNumber - a.seasonNumber,
+      );
+      const selectedBucket =
+        selectActiveOrDraftSeason(orderedBuckets) ?? orderedBuckets[0];
+      if (!selectedBucket) continue;
+
+      const players = selectedBucket.players;
       const squadCount = players.length;
       const ovrSum = players.reduce((acc, p) => acc + p.overall, 0);
       const averageOvr =

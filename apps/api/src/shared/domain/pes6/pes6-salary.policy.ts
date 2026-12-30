@@ -321,3 +321,112 @@ export function resolveSharedReferenceValueByOverall(
   }
   return null;
 }
+
+export type SharedLoanSalaryPayer = 'receiving_club' | 'origin_club';
+
+export interface SharedPlayerPayrollEvaluationInput {
+  overall: number;
+  currentContractSalary: bigint | null;
+  isOnLoan: boolean;
+  isLoanedOutByClub?: boolean;
+  salariesEnabled: boolean;
+  loanSalaryPayer: SharedLoanSalaryPayer;
+  tiers: readonly SharedOvrSalaryTier[];
+}
+
+export interface SharedPlayerPayrollEvaluation {
+  readonly contractSalaryPerRound: bigint;
+  readonly roundSalary: bigint;
+  readonly projectedNextSeasonSalary: bigint;
+  readonly contractTierLabel: string;
+  readonly projectedTierLabel: string;
+  readonly hasRenewalSalaryChange: boolean;
+  readonly isExcludedByLoanPayer: boolean;
+}
+
+/**
+ * Regra: FIN-SAL-01, MKT-LOA-01 (T03-01, T03-02) — fonte única compartilhada entre `/finances` e `/squad`
+ * para calcular o salário por rodada efetivo de um atleta respeitando `salariesEnabled`,
+ * `loanSalaryPayer` (`receiving_club | origin_club`), contrato vigente e projeção de renovação.
+ */
+export function resolveSharedPlayerPayrollEvaluation(
+  input: SharedPlayerPayrollEvaluationInput,
+): SharedPlayerPayrollEvaluation {
+  const isLoanedOut = input.isLoanedOutByClub === true;
+  const isBorrowedIn = input.isOnLoan && !isLoanedOut;
+  const isExcludedByLoanPayer = isLoanedOut
+    ? input.loanSalaryPayer !== 'origin_club'
+    : isBorrowedIn && input.loanSalaryPayer === 'origin_club';
+
+  const resolution = resolveContractSalaryAndRenewalProjection({
+    overall: input.overall,
+    currentContractSalary: input.currentContractSalary,
+    tiers: input.tiers,
+  });
+
+  if (!input.salariesEnabled) {
+    return {
+      contractSalaryPerRound: 0n,
+      roundSalary: 0n,
+      projectedNextSeasonSalary: 0n,
+      contractTierLabel: 'Sem salários',
+      projectedTierLabel: 'Sem salários',
+      hasRenewalSalaryChange: false,
+      isExcludedByLoanPayer,
+    };
+  }
+
+  return {
+    contractSalaryPerRound: resolution.contractSalaryPerRound,
+    roundSalary: isExcludedByLoanPayer ? 0n : resolution.contractSalaryPerRound,
+    projectedNextSeasonSalary: isExcludedByLoanPayer
+      ? 0n
+      : resolution.projectedNextSeasonSalary,
+    contractTierLabel: resolution.contractTierLabel,
+    projectedTierLabel: resolution.projectedTierLabel,
+    hasRenewalSalaryChange:
+      !isExcludedByLoanPayer && resolution.hasRenewalSalaryChange,
+    isExcludedByLoanPayer,
+  };
+}
+
+/**
+ * Regra: FIN-VAL-01 (A16-03, A15-05) — resolve o valor de mercado de um atleta sem hardcode:
+ * prioriza `acquiredPrice > 0n`, depois a tabela `ovrReferenceValueTiers` (se habilitada),
+ * ou `null` quando a tabela OVR está desativada e o atleta não teve custo de aquisição.
+ */
+export function resolveSharedPlayerMarketValue(params: {
+  overall: number;
+  acquiredPrice: bigint | null;
+  ovrReferenceValueEnabled: boolean;
+  ovrReferenceValueTiers: readonly SharedOvrReferenceValueTier[];
+}): bigint | null {
+  if (params.acquiredPrice !== null && params.acquiredPrice > 0n) {
+    return params.acquiredPrice;
+  }
+  return resolveSharedReferenceValueByOverall(
+    params.overall,
+    params.ovrReferenceValueEnabled,
+    params.ovrReferenceValueTiers,
+  );
+}
+
+/**
+ * Regra: FIN-SAL-01 (T03-01) — parseia `loanSalaryPayer` de `financesConfig` com default canônico `'receiving_club'`.
+ */
+export function parseSharedLoanSalaryPayer(
+  rawConfig: JsonObject | null | undefined,
+): SharedLoanSalaryPayer {
+  return rawConfig?.['loanSalaryPayer'] === 'origin_club'
+    ? 'origin_club'
+    : 'receiving_club';
+}
+
+/**
+ * Regra: FIN-VAL-01 (A16-03) — parseia `ovrReferenceValueEnabled` de `financesConfig` (default `false` — mercado livre).
+ */
+export function parseSharedOvrReferenceValueEnabled(
+  rawConfig: JsonObject | null | undefined,
+): boolean {
+  return rawConfig?.['ovrReferenceValueEnabled'] === true;
+}

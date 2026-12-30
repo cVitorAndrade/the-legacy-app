@@ -3,10 +3,14 @@ import { DomainError } from 'src/shared/domain/errors/domain.error';
 import {
   PES6_GAME_PLAN_IDS,
   Pes6GamePlanId,
-  isCenterBackRoleCode,
 } from 'src/shared/domain/pes6/pes6-tactics.constants';
 import { Replace } from 'src/utils/replace';
-import { validateSquadTactics364B } from '../services/pes6-tactics.service';
+import {
+  SquadSeedPlayerCandidate,
+  reconcileSquadGamePlanWithRoster,
+  swapPlanWithPrimary,
+  validateSquadTactics364B,
+} from '../services/pes6-tactics.service';
 import {
   SquadGamePlanPlansMap,
   SquadGamePlanSnapshotData,
@@ -205,8 +209,8 @@ export class SquadGamePlan {
   }
 
   /**
-   * Troca o plano tático ativo (plan_a / plan_b / plan_c).
-   * Se o cbOverlapStarterIndex atual não atuar como CB (1..7) no novo plano, zera com segurança.
+   * Regra: SQD-TAC-01 (A16-05, D2) — alterna o marcador `activePlanId` sem destruir `cbOverlapStarterIndex`,
+   * que permanece sempre vinculado ao Plano A (Normal / Slot 0 do bloco 364B).
    */
   switchActivePlan(targetPlanId: Pes6GamePlanId, updatedAt: Date): void {
     if (!VALID_PLAN_IDS.has(targetPlanId)) {
@@ -216,22 +220,82 @@ export class SquadGamePlan {
       );
     }
 
-    let nextCbOverlap = this.props.cbOverlapStarterIndex;
-    if (nextCbOverlap >= 1 && nextCbOverlap <= 10) {
-      const targetSlot = this.props.plans[targetPlanId].slots.find(
-        (s) => s.slotIndex === nextCbOverlap,
+    this.props = {
+      ...this.props,
+      activePlanId: targetPlanId,
+      version: this.props.version + 1,
+      updatedAt,
+    };
+  }
+
+  /**
+   * Regra: SQD-TAC-01, OPT-EXP-01 (A16-05, D1) — promove `plan_b` ou `plan_c` para `plan_a` (Normal / Slot 0),
+   * realizando o swap completo entre os dois planos e validando `cbOverlapStarterIndex` contra o novo `plan_a`.
+   */
+  promotePlanToPrimary(
+    sourcePlanId: 'plan_b' | 'plan_c',
+    updatedAt: Date,
+  ): void {
+    if (sourcePlanId !== 'plan_b' && sourcePlanId !== 'plan_c') {
+      throw new DomainError(
+        `Apenas plan_b ou plan_c podem ser promovidos para o Plano A (Normal).`,
+        { code: 'INVALID_SQUAD_TACTICS_364B' },
       );
-      if (!targetSlot || !isCenterBackRoleCode(targetSlot.roleCode)) {
-        nextCbOverlap = 0;
-      }
+    }
+
+    const swapped = swapPlanWithPrimary(this.toSnapshotData(), sourcePlanId);
+    const validation = validateSquadTactics364B(swapped);
+    if (!validation.valid) {
+      throw new DomainError(
+        validation.violations[0]?.message ??
+          'Configuração tática PES 6 (364B) inválida ao promover plano principal.',
+        {
+          code: 'INVALID_SQUAD_TACTICS_364B',
+          details: { violations: validation.violations },
+        },
+      );
     }
 
     this.props = {
       ...this.props,
-      activePlanId: targetPlanId,
-      cbOverlapStarterIndex: nextCbOverlap,
+      activePlanId: 'plan_a',
+      cbOverlapStarterIndex: swapped.cbOverlapStarterIndex,
+      plans: clonePlansMap(swapped.plans),
       version: this.props.version + 1,
       updatedAt,
+    };
+  }
+
+  /**
+   * Regra: SQD-TAC-01, SQD-ELE-03 (A16-06) — substitui automaticamente titulares removidos do elenco.
+   */
+  reconcileWithRoster(params: {
+    roster: readonly SquadSeedPlayerCandidate[];
+    updatedAt: Date;
+  }): { changed: boolean; replacedPlayerIds: string[] } {
+    const result = reconcileSquadGamePlanWithRoster({
+      existing: this.toSnapshotData(),
+      roster: params.roster,
+    });
+    if (!result) {
+      throw new DomainError(
+        `Elenco insuficiente (${params.roster.length}) para reconciliar os 11 titulares.`,
+        { code: 'SQUAD_INSUFFICIENT_PLAYERS' },
+      );
+    }
+    if (!result.changed) {
+      return { changed: false, replacedPlayerIds: [] };
+    }
+
+    const rosterIds = new Set(params.roster.map((p) => p.playerId));
+    this.updateTactics({
+      data: result.data,
+      rosterPlayerIds: rosterIds,
+      updatedAt: params.updatedAt,
+    });
+    return {
+      changed: true,
+      replacedPlayerIds: result.replacedPlayerIds,
     };
   }
 }

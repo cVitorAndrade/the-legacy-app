@@ -7758,4 +7758,350 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
       });
     }
   });
+
+  it('M9 (Bloco 7A — SQD-ELE-01, SQD-TAC-01, FED-MEM-11, A10-11, A16-08): valida constraints reais de squad_game_plans, club_players (<= 32 + optSlotIndex único + empréstimo + drop releaseClause), club_manager_tenures e clubs', async () => {
+    const m9Suffix = randomUUID().slice(0, 8);
+    const m9OwnerId = `test-m9-owner-${m9Suffix}`;
+    const m9FedId = `test-fed-m9-${m9Suffix}`;
+    const m9SeasonId = `test-m9-season-${m9Suffix}`;
+    const m9ClubId = `test-m9-club-${m9Suffix}`;
+    const m9OtherClubId = `test-m9-club2-${m9Suffix}`;
+    const m9MemberId = `test-m9-mem-${m9Suffix}`;
+    const m9Now = new Date('2026-12-30T04:00:00.000Z');
+
+    try {
+      // 1. Confirma remoção física da coluna club_players.releaseClause (A10-11)
+      const releaseClauseCols = await prisma.$queryRaw<
+        Array<{ column_name: string }>
+      >`
+        SELECT column_name
+        FROM information_schema.columns
+        WHERE table_schema = 'public'
+          AND table_name = 'club_players'
+          AND column_name = 'releaseClause'
+      `;
+      expect(releaseClauseCols).toHaveLength(0);
+
+      // Setup mínimo sintético para testar todas as constraints da M9
+      await prisma.user.create({
+        data: {
+          id: m9OwnerId,
+          name: 'M9 Owner',
+          email: `m9-${m9Suffix}@test.local`,
+          username: `m9owner_${m9Suffix}`,
+          role: 'USER',
+          status: 'ACTIVE',
+          createdAt: m9Now,
+          updatedAt: m9Now,
+        },
+      });
+      await prisma.federation.create({
+        data: {
+          id: m9FedId,
+          ownerId: m9OwnerId,
+          name: `Fed M9 ${m9Suffix}`,
+          slug: `fed-m9-${m9Suffix}`,
+          visibility: 'public',
+          isPublic: true,
+          status: 'open',
+          currencySymbol: '€',
+          timezone: 'America/Sao_Paulo',
+          clubAssignmentMode: 'self_pick',
+          clubAssignmentPolicy: {},
+          createdAt: m9Now,
+          updatedAt: m9Now,
+        },
+      });
+      await prisma.season.create({
+        data: {
+          id: m9SeasonId,
+          federationId: m9FedId,
+          number: 1,
+          name: 'Temporada M9',
+          status: 'active',
+          launchMode: 'active_season',
+          setupConfig: {},
+          financesConfig: {},
+          operationsConfig: {},
+          draftConfig: {},
+          createdAt: m9Now,
+          updatedAt: m9Now,
+        },
+      });
+      await prisma.club.createMany({
+        data: [
+          {
+            id: m9ClubId,
+            federationId: m9FedId,
+            optClubIndex: 1,
+            name: 'M9 United',
+            abbreviation: 'M9U',
+            primaryColor: '#112233',
+            secondaryColor: '#AABBCC',
+            isEconomyFrozen: false,
+            version: 1,
+            createdAt: m9Now,
+            updatedAt: m9Now,
+          },
+          {
+            id: m9OtherClubId,
+            federationId: m9FedId,
+            optClubIndex: 2,
+            name: 'M9 City',
+            abbreviation: 'M9C',
+            isEconomyFrozen: false,
+            version: 1,
+            createdAt: m9Now,
+            updatedAt: m9Now,
+          },
+        ],
+      });
+      await prisma.federationMember.create({
+        data: {
+          id: m9MemberId,
+          federationId: m9FedId,
+          userId: m9OwnerId,
+          role: 'owner',
+          status: 'bound',
+          clubId: m9ClubId,
+          joinedAt: m9Now,
+          updatedAt: m9Now,
+        },
+      });
+
+      // 2. clubs CHECKs: cor hex inválida, version < 1, name vazio
+      await expect(
+        prisma.club.create({
+          data: {
+            id: `test-m9-bad-color-${m9Suffix}`,
+            federationId: m9FedId,
+            name: 'Bad Color FC',
+            abbreviation: 'BCF',
+            primaryColor: 'not-hex',
+            createdAt: m9Now,
+            updatedAt: m9Now,
+          },
+        }),
+      ).rejects.toThrow(/clubs_colors_hex_check/);
+
+      await expect(
+        prisma.club.create({
+          data: {
+            id: `test-m9-bad-ver-${m9Suffix}`,
+            federationId: m9FedId,
+            name: 'Bad Version FC',
+            abbreviation: 'BVF',
+            version: 0,
+            createdAt: m9Now,
+            updatedAt: m9Now,
+          },
+        }),
+      ).rejects.toThrow(/clubs_version_positive_check/);
+
+      await expect(
+        prisma.club.create({
+          data: {
+            id: `test-m9-bad-name-${m9Suffix}`,
+            federationId: m9FedId,
+            name: '   ',
+            abbreviation: 'BNF',
+            createdAt: m9Now,
+            updatedAt: m9Now,
+          },
+        }),
+      ).rejects.toThrow(/clubs_name_not_empty_check/);
+
+      // 3. club_manager_tenures CHECKs: endedAt != null exige endReason != null + enums válidos
+      await expect(
+        prisma.clubManagerTenure.create({
+          data: {
+            id: `test-m9-ten-noreason-${m9Suffix}`,
+            federationId: m9FedId,
+            clubId: m9ClubId,
+            memberId: m9MemberId,
+            startedSeasonId: m9SeasonId,
+            bindingOrigin: 'self_pick',
+            startedAt: m9Now,
+            endedAt: m9Now,
+            endReason: null,
+          },
+        }),
+      ).rejects.toThrow(/club_manager_tenures_lifecycle_check/);
+
+      await expect(
+        prisma.clubManagerTenure.create({
+          data: {
+            id: `test-m9-ten-bad-origin-${m9Suffix}`,
+            federationId: m9FedId,
+            clubId: m9ClubId,
+            memberId: m9MemberId,
+            startedSeasonId: m9SeasonId,
+            bindingOrigin: 'invalid_origin',
+            startedAt: m9Now,
+          },
+        }),
+      ).rejects.toThrow(/club_manager_tenures_binding_origin_check/);
+
+      // 4. squad_game_plans CHECKs: starterPlayerIdsJson deve ter 11 itens e plansJson precisa conter plan_a/plan_b/plan_c
+      await expect(
+        prisma.squadGamePlan.create({
+          data: {
+            id: `test-m9-sgp-len-${m9Suffix}`,
+            federationId: m9FedId,
+            seasonId: m9SeasonId,
+            clubId: m9ClubId,
+            activePlanId: 'plan_a',
+            starterPlayerIdsJson: ['p1', 'p2'],
+            setPiecesJson: {},
+            quickStrategiesJson: [0, 0, 0, 0],
+            cbOverlapStarterIndex: 0,
+            strategyAuto: false,
+            plansJson: { plan_a: {}, plan_b: {}, plan_c: {} },
+            version: 1,
+            createdAt: m9Now,
+            updatedAt: m9Now,
+          },
+        }),
+      ).rejects.toThrow(/squad_game_plans_starters_array_check/);
+
+      await expect(
+        prisma.squadGamePlan.create({
+          data: {
+            id: `test-m9-sgp-keys-${m9Suffix}`,
+            federationId: m9FedId,
+            seasonId: m9SeasonId,
+            clubId: m9ClubId,
+            activePlanId: 'plan_a',
+            starterPlayerIdsJson: Array.from(
+              { length: 11 },
+              (_, i) => `p-${i}`,
+            ),
+            setPiecesJson: {},
+            quickStrategiesJson: [0, 0, 0, 0],
+            cbOverlapStarterIndex: 0,
+            strategyAuto: false,
+            plansJson: { plan_a: {}, plan_b: {} },
+            version: 1,
+            createdAt: m9Now,
+            updatedAt: m9Now,
+          },
+        }),
+      ).rejects.toThrow(/squad_game_plans_plans_object_check/);
+
+      // 5. club_players CHECKs, partial unique index optSlotIndex e trigger <= 32 (SQD-ELE-01)
+      const createdPlayers = Array.from({ length: 33 }, (_, idx) => ({
+        id: `test-m9-p-${idx + 1}-${m9Suffix}`,
+        federationId: m9FedId,
+        optPlayerId: 100 + idx,
+        name: `M9 Player ${idx + 1}`,
+        shirtName: `M9P${idx + 1}`,
+        originalClubName: 'M9 Base',
+        nationality: 'Brazil',
+        nationalityCode: 45,
+        age: 23,
+        preferredFoot: 'R',
+        favouredSide: 'S',
+        injuryTolerance: 'B',
+        registeredPosition: idx === 0 ? 'GK' : 'CB',
+        playablePositions: [idx === 0 ? 'GK' : 'CB'],
+        basePlayablePositions: [idx === 0 ? 'GK' : 'CB'],
+        attributes99: {},
+        baseAttributes99: {},
+        attributes8: {},
+        baseAttributes8: {},
+        specialSkills: [],
+        baseSpecialSkills: [],
+        overall: 75,
+        baseOverall: 75,
+        createdAt: m9Now,
+        updatedAt: m9Now,
+      }));
+      await prisma.player.createMany({ data: createdPlayers });
+
+      // 5a. isOnLoan=false com loanFromClubId preenchido -> violação club_players_loan_origin_required_check
+      await expect(
+        prisma.clubPlayer.create({
+          data: {
+            id: `test-m9-cp-loan-bad-${m9Suffix}`,
+            federationId: m9FedId,
+            seasonId: m9SeasonId,
+            clubId: m9ClubId,
+            playerId: createdPlayers[0].id,
+            shirtNumber: 1,
+            isOnLoan: false,
+            loanFromClubId: m9OtherClubId,
+            createdAt: m9Now,
+            updatedAt: m9Now,
+          },
+        }),
+      ).rejects.toThrow(/club_players_loan_origin_required_check/);
+
+      // 5b. Partial unique index club_players_season_club_opt_slot_key bloqueia optSlotIndex duplicado não nulo, mas permite múltiplos NULL
+      await prisma.clubPlayer.create({
+        data: {
+          id: `test-m9-cp-0-${m9Suffix}`,
+          federationId: m9FedId,
+          seasonId: m9SeasonId,
+          clubId: m9ClubId,
+          playerId: createdPlayers[0].id,
+          shirtNumber: 1,
+          optSlotIndex: 0,
+          createdAt: m9Now,
+          updatedAt: m9Now,
+        },
+      });
+      await expect(
+        prisma.clubPlayer.create({
+          data: {
+            id: `test-m9-cp-dup-slot-${m9Suffix}`,
+            federationId: m9FedId,
+            seasonId: m9SeasonId,
+            clubId: m9ClubId,
+            playerId: createdPlayers[1].id,
+            shirtNumber: 2,
+            optSlotIndex: 0,
+            createdAt: m9Now,
+            updatedAt: m9Now,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      // Insere jogadores 2..32 (alguns com optSlotIndex = NULL para provar que NULL não colide) -> total 32 atletas permitido
+      await prisma.clubPlayer.createMany({
+        data: createdPlayers.slice(1, 32).map((p, idx) => ({
+          id: `test-m9-cp-${idx + 1}-${m9Suffix}`,
+          federationId: m9FedId,
+          seasonId: m9SeasonId,
+          clubId: m9ClubId,
+          playerId: p.id,
+          shirtNumber: idx + 2,
+          optSlotIndex: idx < 28 ? idx + 1 : null,
+          createdAt: m9Now,
+          updatedAt: m9Now,
+        })),
+      });
+
+      // 5c. 33º atleta no mesmo (seasonId, clubId) -> bloqueado pelo trigger SQD-ELE-01!
+      await expect(
+        prisma.clubPlayer.create({
+          data: {
+            id: `test-m9-cp-33-${m9Suffix}`,
+            federationId: m9FedId,
+            seasonId: m9SeasonId,
+            clubId: m9ClubId,
+            playerId: createdPlayers[32].id,
+            shirtNumber: 33,
+            optSlotIndex: null,
+            createdAt: m9Now,
+            updatedAt: m9Now,
+          },
+        }),
+      ).rejects.toThrow(/SQD-ELE-01/);
+    } finally {
+      await cleanupSyntheticFederation(prisma, {
+        federationId: m9FedId,
+        userIds: [m9OwnerId],
+      });
+    }
+  });
 });

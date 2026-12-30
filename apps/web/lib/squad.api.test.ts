@@ -43,6 +43,42 @@ describe("squad.api extractSquadApiError", () => {
     );
     assert.equal(invalidShirt.code, "INVALID_SHIRT_NUMBER");
     assert.match(invalidShirt.message, /1 e 99/);
+
+    // Regra: MKT-LOA-01 / MKT-TRF-02 / FED-MEM-07 (A10-04, A16-01, D3)
+    const loansDisabled = extractSquadApiError(
+      makeAxiosError(422, { code: "LOANS_DISABLED" }),
+    );
+    assert.equal(loansDisabled.code, "LOANS_DISABLED");
+    assert.match(loansDisabled.message, /empréstimos/i);
+
+    const marketClosed = extractSquadApiError(
+      makeAxiosError(422, { code: "MARKET_CLOSED" }),
+    );
+    assert.equal(marketClosed.code, "MARKET_CLOSED");
+    assert.match(marketClosed.message, /fechado/i);
+
+    const loaned = extractSquadApiError(
+      makeAxiosError(422, { code: "LOANED_PLAYER_CANNOT_BE_LISTED" }),
+    );
+    assert.equal(loaned.code, "LOANED_PLAYER_CANNOT_BE_LISTED");
+    assert.match(loaned.message, /empréstimo/i);
+
+    const retired = extractSquadApiError(
+      makeAxiosError(422, { code: "RETIRED_PLAYER_CANNOT_BE_LISTED" }),
+    );
+    assert.equal(retired.code, "RETIRED_PLAYER_CANNOT_BE_LISTED");
+    assert.match(retired.message, /aposentados/i);
+
+    const frozen = extractSquadApiError(
+      makeAxiosError(422, { code: "CLUB_ECONOMY_FROZEN" }),
+    );
+    assert.equal(frozen.code, "CLUB_ECONOMY_FROZEN");
+    assert.match(frozen.message, /congelada/i);
+
+    const rateLimit = extractSquadApiError(makeAxiosError(429, {}));
+    assert.equal(rateLimit.code, "RATE_LIMIT_EXCEEDED");
+    assert.equal(rateLimit.status, 429);
+    assert.match(rateLimit.message, /Aguarde/i);
   });
 
   it("nunca vaza payload.message interno em erros 500 ou desconhecidos", () => {

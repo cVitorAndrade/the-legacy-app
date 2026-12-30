@@ -1,4 +1,26 @@
-import { formatCompactCurrency } from "@repo/contracts";
+import {
+  PES6_ATTACK_ARROW_GK_MASK,
+  PES6_ATTACK_ARROW_MAX_BITS,
+  PES6_CB_OVERLAP_STRATEGY_CODE,
+  PES6_FORMATION_PRESETS,
+  PES6_LEGACY_ASW_ROLE_CODE,
+  PES6_QUICK_STRATEGY_MAX,
+  PES6_QUICK_STRATEGY_MIN,
+  PES6_ROLE_CODE_TABLE,
+  PES6_SECTOR_COUNT_BOUNDS,
+  SHIRT_NUMBER_MAX,
+  SHIRT_NUMBER_MIN,
+  calculateAverageOverall,
+  calculateStartingElevenAverageOverall,
+  clampPes6CoordsForRole,
+  countSetBits8,
+  formatCompactCurrency,
+  formatOverallDecimal,
+  isCenterBackRoleCode,
+  type Pes6RoleCodeDescriptor,
+  type Pes6TacticalFlank,
+  type Pes6TacticalSector,
+} from "@repo/contracts";
 import { getPositionCategory } from "../../../../../../lib/utils";
 import type { PositionCategory } from "../../../../../../types/players";
 import type {
@@ -8,44 +30,49 @@ import type {
   Pes6DefenseMentality,
   Pes6FavouredSide,
   Pes6GamePlanId,
+  Pes6GrowthCurveId,
   Pes6InjuryTolerance,
   Pes6Position,
   Pes6SpecialSkill,
   Pes6TeamSettingLevel,
+  PlayerPreferredFoot,
   SquadClubAuditEntryApi,
   SquadGamePlanApi,
+  SquadMarketValueBasis,
   SquadPlayerApi,
   SquadSetPieces364BApi,
   SquadTacticalSlot364BApi,
   SquadTeamSettings364BApi,
   SquadTransferListing,
+  TacticalRoleCode,
+  TransferWindowRegime,
   UpdateClubTacticsPayload,
 } from "../../../../../../types/squad";
 
+export {
+  PES6_ATTACK_ARROW_GK_MASK,
+  PES6_ATTACK_ARROW_MAX_BITS,
+  PES6_CB_OVERLAP_STRATEGY_CODE,
+  PES6_LEGACY_ASW_ROLE_CODE,
+  PES6_ROLE_CODE_TABLE,
+  SHIRT_NUMBER_MAX,
+  SHIRT_NUMBER_MIN,
+  countSetBits8,
+  formatOverallDecimal,
+  isCenterBackRoleCode,
+};
+export type {
+  Pes6RoleCodeDescriptor,
+  Pes6TacticalFlank,
+  Pes6TacticalSector,
+  PlayerPreferredFoot,
+  TacticalRoleCode,
+};
+
+/** Alias de compatibilidade apontando para a fonte única em `@repo/contracts` (A16-14). */
+export const PES6_FORMATION_PRESETS_RAW = PES6_FORMATION_PRESETS;
+
 export type SquadViewTab = "tactics" | "roster" | "strategy";
-
-/** Exportado também para o módulo market/ (compatibilidade de tipos). */
-export type PlayerPreferredFoot = "right" | "left";
-
-/** Exportado também para o módulo market/ (compatibilidade de tipos). */
-export type TacticalRoleCode =
-  | "GK"
-  | "SW"
-  | "CB"
-  | "LB"
-  | "RB"
-  | "LWB"
-  | "RWB"
-  | "DMF"
-  | "CMF"
-  | "LMF"
-  | "RMF"
-  | "AMF"
-  | "LWF"
-  | "RWF"
-  | "SS"
-  | "CF";
-
 export type GamePlanId = Pes6GamePlanId;
 export type TransferListingStatus = SquadTransferListing;
 export type SetPieceRoleKey = keyof SquadSetPieces364BApi;
@@ -54,82 +81,6 @@ export type PositionFitLevel =
   | "adapted"
   | "improvised"
   | "out_of_position";
-export type Pes6TacticalSector = "GK" | "DEF" | "MID" | "ATT";
-export type Pes6TacticalFlank = "any" | "left" | "right";
-
-export interface Pes6RoleCodeDescriptor {
-  code: number;
-  pes6Name: string;
-  uiRole: TacticalRoleCode;
-  basePosition: Pes6Position;
-  sector: Pes6TacticalSector;
-  flank: Pes6TacticalFlank;
-}
-
-/**
- * TODO(fonte-unica): espelha PES6_ROLE_CODE_TABLE e PES6_FORMATION_PRESETS de
- * apps/api/src/shared/domain/pes6/pes6-tactics.constants.ts até extração para pacote compartilhado.
- */
-export const PES6_ROLE_CODE_TABLE: Readonly<
-  Record<number, Pes6RoleCodeDescriptor>
-> = {
-  0: { code: 0, pes6Name: "GK", uiRole: "GK", basePosition: "GK", sector: "GK", flank: "any" },
-  1: { code: 1, pes6Name: "CBT", uiRole: "CB", basePosition: "CB", sector: "DEF", flank: "any" },
-  2: { code: 2, pes6Name: "CBT", uiRole: "CB", basePosition: "CB", sector: "DEF", flank: "any" },
-  3: { code: 3, pes6Name: "CBT", uiRole: "CB", basePosition: "CB", sector: "DEF", flank: "any" },
-  4: { code: 4, pes6Name: "CWP", uiRole: "SW", basePosition: "SW", sector: "DEF", flank: "any" },
-  5: { code: 5, pes6Name: "ASW", uiRole: "SW", basePosition: "SW", sector: "DEF", flank: "any" },
-  6: { code: 6, pes6Name: "CBT", uiRole: "CB", basePosition: "CB", sector: "DEF", flank: "any" },
-  7: { code: 7, pes6Name: "CBT", uiRole: "CB", basePosition: "CB", sector: "DEF", flank: "any" },
-  8: { code: 8, pes6Name: "LB", uiRole: "LB", basePosition: "SB", sector: "DEF", flank: "left" },
-  9: { code: 9, pes6Name: "RB", uiRole: "RB", basePosition: "SB", sector: "DEF", flank: "right" },
-  10: { code: 10, pes6Name: "DM", uiRole: "DMF", basePosition: "DM", sector: "MID", flank: "any" },
-  11: { code: 11, pes6Name: "DM", uiRole: "DMF", basePosition: "DM", sector: "MID", flank: "any" },
-  12: { code: 12, pes6Name: "DM", uiRole: "DMF", basePosition: "DM", sector: "MID", flank: "any" },
-  13: { code: 13, pes6Name: "DM", uiRole: "DMF", basePosition: "DM", sector: "MID", flank: "any" },
-  14: { code: 14, pes6Name: "DM", uiRole: "DMF", basePosition: "DM", sector: "MID", flank: "any" },
-  15: { code: 15, pes6Name: "LWB", uiRole: "LWB", basePosition: "WB", sector: "MID", flank: "left" },
-  16: { code: 16, pes6Name: "RWB", uiRole: "RWB", basePosition: "WB", sector: "MID", flank: "right" },
-  17: { code: 17, pes6Name: "CM", uiRole: "CMF", basePosition: "CM", sector: "MID", flank: "any" },
-  18: { code: 18, pes6Name: "CM", uiRole: "CMF", basePosition: "CM", sector: "MID", flank: "any" },
-  19: { code: 19, pes6Name: "CM", uiRole: "CMF", basePosition: "CM", sector: "MID", flank: "any" },
-  20: { code: 20, pes6Name: "CM", uiRole: "CMF", basePosition: "CM", sector: "MID", flank: "any" },
-  21: { code: 21, pes6Name: "CM", uiRole: "CMF", basePosition: "CM", sector: "MID", flank: "any" },
-  22: { code: 22, pes6Name: "LM", uiRole: "LMF", basePosition: "SM", sector: "MID", flank: "left" },
-  23: { code: 23, pes6Name: "RM", uiRole: "RMF", basePosition: "SM", sector: "MID", flank: "right" },
-  24: { code: 24, pes6Name: "AM", uiRole: "AMF", basePosition: "AM", sector: "MID", flank: "any" },
-  25: { code: 25, pes6Name: "AM", uiRole: "AMF", basePosition: "AM", sector: "MID", flank: "any" },
-  26: { code: 26, pes6Name: "AM", uiRole: "AMF", basePosition: "AM", sector: "MID", flank: "any" },
-  27: { code: 27, pes6Name: "AM", uiRole: "AMF", basePosition: "AM", sector: "MID", flank: "any" },
-  28: { code: 28, pes6Name: "AM", uiRole: "AMF", basePosition: "AM", sector: "MID", flank: "any" },
-  29: { code: 29, pes6Name: "LW", uiRole: "LWF", basePosition: "WF", sector: "ATT", flank: "left" },
-  30: { code: 30, pes6Name: "RW", uiRole: "RWF", basePosition: "WF", sector: "ATT", flank: "right" },
-  31: { code: 31, pes6Name: "SS", uiRole: "SS", basePosition: "SS", sector: "ATT", flank: "any" },
-  32: { code: 32, pes6Name: "SS", uiRole: "SS", basePosition: "SS", sector: "ATT", flank: "any" },
-  33: { code: 33, pes6Name: "SS", uiRole: "SS", basePosition: "SS", sector: "ATT", flank: "any" },
-  34: { code: 34, pes6Name: "SS", uiRole: "SS", basePosition: "SS", sector: "ATT", flank: "any" },
-  35: { code: 35, pes6Name: "SS", uiRole: "SS", basePosition: "SS", sector: "ATT", flank: "any" },
-  36: { code: 36, pes6Name: "CF", uiRole: "CF", basePosition: "CF", sector: "ATT", flank: "any" },
-  37: { code: 37, pes6Name: "CF", uiRole: "CF", basePosition: "CF", sector: "ATT", flank: "any" },
-  38: { code: 38, pes6Name: "CF", uiRole: "CF", basePosition: "CF", sector: "ATT", flank: "any" },
-  39: { code: 39, pes6Name: "CF", uiRole: "CF", basePosition: "CF", sector: "ATT", flank: "any" },
-  40: { code: 40, pes6Name: "CF", uiRole: "CF", basePosition: "CF", sector: "ATT", flank: "any" },
-};
-
-const PES6_COORD_X_BOUNDS = {
-  DEF: { min: 2, max: 15 },
-  MID: { min: 16, max: 34 },
-  ATT: { min: 35, max: 47 },
-} as const;
-
-const PES6_SECTOR_COUNT_BOUNDS = {
-  DEF: { min: 2, max: 5 },
-  MID: { min: 2, max: 6 },
-  ATT: { min: 1, max: 5 },
-} as const;
-
-export const PES6_ATTACK_ARROW_GK_MASK = 0x11;
-export const PES6_ATTACK_ARROW_MAX_BITS = 2;
 
 /**
  * Mapeamento geométrico das 8 setas do PES 6 (campo horizontal →)
@@ -158,95 +109,6 @@ export const PES6_ATTACK_ARROW_DIRECTIONS: readonly Pes6AttackArrowDirectionMeta
     { bit: 0, mask: 0x01, label: "Recuar (Defesa)", shortLabel: "↓", verticalDeg: 180, gridCol: 1, gridRow: 2, allowedForGk: true },
     { bit: 7, mask: 0x80, label: "Recuar pela Direita", shortLabel: "↘", verticalDeg: 135, gridCol: 2, gridRow: 2, allowedForGk: false },
   ];
-
-export const PES6_FORMATION_PRESETS_RAW: Readonly<
-  Record<string, readonly number[]>
-> = {
-  "4-4-2 A": [
-    9, 63, 9, 41, 11, 85, 11, 19, 18, 52, 26, 75, 26, 29, 34, 52, 43, 66, 43,
-    38, 0, 7, 1, 9, 8, 12, 23, 22, 26, 40, 36,
-  ],
-  "4-4-2 B": [
-    9, 63, 9, 41, 11, 85, 11, 19, 18, 61, 18, 43, 30, 70, 30, 34, 43, 66, 43,
-    38, 0, 7, 1, 9, 8, 14, 10, 28, 24, 40, 36,
-  ],
-  "4-4-2 C": [
-    9, 63, 9, 41, 11, 85, 11, 19, 26, 77, 26, 61, 26, 43, 26, 27, 43, 66, 43,
-    38, 0, 7, 1, 9, 8, 20, 21, 17, 18, 40, 36,
-  ],
-  "4-3-3 A": [
-    9, 63, 9, 41, 11, 85, 11, 19, 18, 52, 30, 64, 30, 40, 43, 72, 43, 32, 43,
-    52, 0, 7, 1, 9, 8, 12, 28, 24, 30, 29, 38,
-  ],
-  "4-3-3 B": [
-    9, 63, 9, 41, 11, 85, 11, 19, 18, 61, 18, 43, 30, 52, 43, 72, 43, 32, 43,
-    52, 0, 7, 1, 9, 8, 14, 10, 26, 30, 29, 38,
-  ],
-  "4-3-3 C": [
-    9, 63, 9, 41, 11, 85, 11, 19, 26, 77, 26, 52, 26, 27, 43, 72, 43, 32, 43,
-    52, 0, 7, 1, 9, 8, 21, 19, 17, 30, 29, 38,
-  ],
-  "4-5-1 A": [
-    9, 63, 9, 41, 11, 85, 11, 19, 18, 52, 26, 75, 26, 29, 34, 64, 34, 40, 43,
-    52, 0, 7, 1, 9, 8, 12, 23, 22, 28, 24, 38,
-  ],
-  "4-5-1 B": [
-    9, 63, 9, 41, 11, 85, 11, 19, 18, 61, 18, 43, 26, 75, 26, 29, 34, 52, 43,
-    52, 0, 7, 1, 9, 8, 14, 10, 23, 22, 26, 38,
-  ],
-  "3-5-2 A": [
-    9, 72, 9, 52, 9, 32, 18, 52, 26, 77, 26, 27, 34, 64, 34, 40, 43, 66, 43,
-    38, 0, 7, 3, 1, 12, 23, 22, 28, 24, 40, 36,
-  ],
-  "3-5-2 B": [
-    9, 72, 9, 52, 9, 32, 18, 61, 18, 43, 26, 77, 26, 27, 34, 52, 43, 66, 43,
-    38, 0, 7, 3, 1, 14, 10, 23, 22, 26, 40, 36,
-  ],
-  "3-4-3 A": [
-    9, 72, 9, 52, 9, 32, 18, 52, 26, 77, 26, 27, 34, 52, 43, 72, 43, 32, 43,
-    52, 0, 7, 3, 1, 12, 23, 22, 26, 30, 29, 38,
-  ],
-  "3-4-3 B": [
-    9, 72, 9, 52, 9, 32, 18, 61, 18, 43, 30, 70, 30, 34, 43, 72, 43, 32, 43,
-    52, 0, 7, 3, 1, 14, 10, 28, 24, 30, 29, 38,
-  ],
-  "3-4-3 C": [
-    9, 72, 9, 52, 9, 32, 26, 77, 26, 61, 26, 43, 26, 27, 43, 72, 43, 32, 43,
-    52, 0, 7, 3, 1, 20, 21, 17, 18, 30, 29, 38,
-  ],
-  "3-6-1 A": [
-    9, 72, 9, 52, 9, 32, 18, 52, 26, 52, 26, 77, 26, 27, 34, 64, 34, 40, 43,
-    52, 0, 7, 3, 1, 12, 19, 23, 22, 28, 24, 38,
-  ],
-  "3-6-1 B": [
-    9, 72, 9, 52, 9, 32, 18, 61, 18, 43, 26, 77, 26, 27, 34, 64, 34, 40, 43,
-    52, 0, 7, 3, 1, 14, 10, 23, 22, 28, 24, 38,
-  ],
-  "5-4-1 A": [
-    9, 72, 9, 52, 9, 32, 12, 87, 12, 17, 18, 52, 26, 75, 26, 29, 34, 52, 43,
-    52, 0, 7, 3, 1, 9, 8, 12, 23, 22, 26, 38,
-  ],
-  "5-4-1 B": [
-    9, 72, 9, 52, 9, 32, 12, 87, 12, 17, 18, 61, 18, 43, 30, 70, 30, 34, 43,
-    52, 0, 7, 3, 1, 9, 8, 14, 10, 28, 24, 38,
-  ],
-  "5-4-1 C": [
-    9, 72, 9, 52, 9, 32, 12, 87, 12, 17, 26, 77, 26, 61, 26, 43, 26, 27, 43,
-    52, 0, 7, 3, 1, 9, 8, 20, 21, 17, 18, 38,
-  ],
-  "5-3-2 A": [
-    9, 72, 9, 52, 9, 32, 12, 87, 12, 17, 18, 52, 34, 64, 34, 40, 43, 66, 43,
-    38, 0, 7, 3, 1, 9, 8, 12, 28, 24, 40, 36,
-  ],
-  "5-3-2 B": [
-    9, 72, 9, 52, 9, 32, 12, 87, 12, 17, 18, 61, 18, 43, 34, 52, 43, 66, 43,
-    38, 0, 7, 3, 1, 9, 8, 14, 10, 26, 40, 36,
-  ],
-  "5-3-2 C": [
-    9, 72, 9, 52, 9, 32, 12, 87, 12, 17, 26, 77, 26, 52, 26, 27, 43, 66, 43,
-    38, 0, 7, 3, 1, 9, 8, 21, 19, 17, 40, 36,
-  ],
-};
 
 export type FormationId = string;
 
@@ -281,14 +143,39 @@ const PRESET_TAGLINES: Readonly<Record<string, string>> = {
   "5-3-2 C": "5 defensores e trio de meio-campo físico",
 };
 
-export const FORMATIONS_CATALOG: readonly FormationDefinition[] = Object.keys(
-  PES6_FORMATION_PRESETS_RAW,
-).map((id) => ({
-  id,
-  name: id,
-  shortName: id,
-  tagline: PRESET_TAGLINES[id] ?? "Formação oficial PES 6",
-}));
+const FORMATIONS_DISPLAY_ORDER = [
+  "4-4-2 A",
+  "4-4-2 B",
+  "4-4-2 C",
+  "4-3-3 A",
+  "4-3-3 B",
+  "4-3-3 C",
+  "4-5-1 A",
+  "4-5-1 B",
+  "3-5-2 A",
+  "3-5-2 B",
+  "3-4-3 A",
+  "3-4-3 B",
+  "3-4-3 C",
+  "3-6-1 A",
+  "3-6-1 B",
+  "5-4-1 A",
+  "5-4-1 B",
+  "5-4-1 C",
+  "5-3-2 A",
+  "5-3-2 B",
+  "5-3-2 C",
+] as const;
+
+export const FORMATIONS_CATALOG: readonly FormationDefinition[] =
+  FORMATIONS_DISPLAY_ORDER.filter((id) =>
+    Boolean(PES6_FORMATION_PRESETS[id]),
+  ).map((id) => ({
+    id,
+    name: id,
+    shortName: id,
+    tagline: PRESET_TAGLINES[id] ?? "Formação oficial PES 6",
+  }));
 
 export const FORMATION_MAP: Readonly<Record<string, FormationDefinition>> =
   FORMATIONS_CATALOG.reduce(
@@ -308,24 +195,27 @@ export const GAME_PLAN_META: ReadonlyArray<{
 }> = [
   {
     id: "plan_a",
-    name: "Plano A — Normal",
+    name: "Plano A — Normal (Principal)",
     shortLabel: "Plano A",
-    pes6Name: "Normal",
-    description: "Formação padrão inicial carregada na partida do PES 6.",
+    pes6Name: "Normal · Slot 0",
+    description:
+      "Formação principal carregada ao iniciar a partida no PES 6 (.opt Slot 0).",
   },
   {
     id: "plan_b",
     name: "Plano B — Estratégia A",
     shortLabel: "Plano B",
-    pes6Name: "Strategy Plan A",
-    description: "Variação tática acionável via botão rápido (código 10) no jogo.",
+    pes6Name: "Strategy Plan A · Slot 1",
+    description:
+      "Variação tática acionável via botão rápido (código 10) durante a partida.",
   },
   {
     id: "plan_c",
     name: "Plano C — Estratégia B",
     shortLabel: "Plano C",
-    pes6Name: "Strategy Plan B",
-    description: "Segunda variação tática acionável via botão rápido (código 11).",
+    pes6Name: "Strategy Plan B · Slot 2",
+    description:
+      "Segunda variação tática acionável via botão rápido (código 11) durante a partida.",
   },
 ];
 
@@ -351,7 +241,7 @@ export const PES6_QUICK_STRATEGY_OPTIONS: ReadonlyArray<{
   { code: 3, label: "Ataque pela Esquerda", description: "Sobrecarrega o flanco esquerdo no ataque." },
   { code: 4, label: "Ataque pelo Lado Oposto", description: "Inverte a bola para o lado mais livre." },
   { code: 5, label: "Troca de Pontas", description: "Pontas e meias abertos trocam de lado." },
-  { code: 6, label: "Zagueiro Surpresa (CB Overlap)", description: "Zagueiro designado sobe ao ataque como elemento surpresa." },
+  { code: 6, label: "Zagueiro Surpresa (CB Overlap)", description: "Zagueiro designado no Plano A sobe ao ataque como elemento surpresa." },
   { code: 7, label: "Pressão", description: "Aumenta marcação pressão na saída adversária." },
   { code: 8, label: "Contra-Ataque", description: "Lança atacantes em velocidade na retomada." },
   { code: 9, label: "Linha de Impedimento", description: "Linha defensiva avança em bloco para deixar rivais impedidos." },
@@ -360,7 +250,10 @@ export const PES6_QUICK_STRATEGY_OPTIONS: ReadonlyArray<{
 ];
 
 export const PES6_DEFENSE_MENTALITY_LABELS: Readonly<
-  Record<Pes6DefenseMentality, { label: string; badge: string; description: string }>
+  Record<
+    Pes6DefenseMentality,
+    { label: string; badge: string; description: string }
+  >
 > = {
   high: {
     label: "Alta",
@@ -466,7 +359,8 @@ export const SQUAD_VIEW_DESCRIPTORS: ReadonlyArray<{
     key: "strategy",
     label: "Tática & Bolas Paradas",
     shortLabel: "Tática 364B",
-    description: "Ajustes A/B/C, estratégias rápidas (○ × △ □), CB Overlap e cobradores",
+    description:
+      "Ajustes A/B/C, estratégias rápidas (○ × △ □), CB Overlap e cobradores",
   },
 ];
 
@@ -596,6 +490,8 @@ export interface SquadGamePlanUi {
   pes6Name: string;
   description: string;
   formationId: string;
+  /** Último preset oficial escolhido para este plano (preservado ao customizar posições — A16-11). */
+  baseFormationId: string;
   slots: PitchSlotAssignment[];
   teamSettings: SquadTeamSettings364BApi;
 }
@@ -618,6 +514,7 @@ export interface SquadPlayer {
   injuryTolerance: Pes6InjuryTolerance;
   registeredPosition: Pes6Position;
   playablePositions: Pes6Position[];
+  basePlayablePositions: Pes6Position[];
   position: TacticalRoleCode;
   secondaryPositions: TacticalRoleCode[];
   positionCategory: PositionCategory;
@@ -628,14 +525,20 @@ export interface SquadPlayer {
   attributes8: Pes6Attributes8;
   baseAttributes8: Pes6Attributes8;
   specialSkills: Pes6SpecialSkill[];
+  growthType: number | null;
+  growthCurveId: Pes6GrowthCurveId;
+  growthCurveLabel: string;
+  growthCurveShortLabel: string;
+  retiringAtSeasonEnd: boolean;
   salary: number;
-  marketValue: number;
+  effectivePayrollSalary: number;
+  isSalaryPaidByOriginClub: boolean;
+  marketValue: number | null;
   acquiredPrice: number;
   isPreAllocated: boolean;
   isOnLoan: boolean;
   loanFromClubName: string | null;
   transferListing: TransferListingStatus;
-  releaseClause: number | null;
   isRetired: boolean;
 }
 
@@ -644,6 +547,7 @@ export interface ClubSquadState {
   seasonId: string;
   clubId: string;
   clubName: string;
+  /** Plano atualmente aberto para visualização/edição na prancheta (A/B/C). */
   activePlanId: GamePlanId;
   starterPlayerIds: string[];
   setPieces: SquadSetPieces364BApi;
@@ -657,7 +561,10 @@ export interface ClubSquadState {
 }
 
 export interface SquadKpiSummary {
+  /** Média natural dos 11 titulares reais do Plano A (1 casa decimal — SQD-OVR-01, T01-07, A16-15). */
   startingOverall: number;
+  /** Média tática efetiva (com adaptação posicional) do plano atualmente em edição (1 casa decimal). */
+  startingEffectiveOverall: number;
   attackRating: number;
   midfieldRating: number;
   defenseRating: number;
@@ -669,7 +576,8 @@ export interface SquadKpiSummary {
   averageSquadOverall: number;
   averageAge: number;
   totalSalary: number;
-  totalMarketValue: number;
+  totalMarketValue: number | null;
+  marketValueBasis: SquadMarketValueBasis;
   listedForSaleCount: number;
   listedForLoanCount: number;
   listedForMarketCount: number;
@@ -691,6 +599,8 @@ export interface EffectiveRoleEvaluation {
   delta: number;
   fit: PositionFitLevel;
   fitLabel: string;
+  /** Regra: SQD-TAC-01 (A16-12, D4.2) — aviso visual discreto de flanco invertido sem penalizar OVR. */
+  isInvertedFoot: boolean;
 }
 
 export type SquadMutationResult =
@@ -703,18 +613,10 @@ export function isSquadViewTab(
   return value === "tactics" || value === "roster" || value === "strategy";
 }
 
-export function countSetBits8(mask: number): number {
-  let n = mask & 0xff;
-  let count = 0;
-  while (n > 0) {
-    count += n & 1;
-    n >>>= 1;
-  }
-  return count;
-}
-
-export function isCenterBackRoleCode(roleCode: number): boolean {
-  return roleCode >= 1 && roleCode <= 7;
+export function isCbOverlapQuickStrategyActive(
+  quickStrategies: readonly number[],
+): boolean {
+  return quickStrategies.includes(PES6_CB_OVERLAP_STRATEGY_CODE);
 }
 
 export function mapPes6BaseToUiRole(
@@ -786,6 +688,16 @@ export function mapUiRoleToBasePosition(role: TacticalRoleCode): Pes6Position {
   }
 }
 
+function getUiRoleFlank(role: TacticalRoleCode): Pes6TacticalFlank {
+  if (role === "LB" || role === "LWB" || role === "LMF" || role === "LWF") {
+    return "left";
+  }
+  if (role === "RB" || role === "RWB" || role === "RMF" || role === "RWF") {
+    return "right";
+  }
+  return "any";
+}
+
 const WEB_PITCH_X_MIN = 4;
 const WEB_PITCH_X_MAX = 96;
 const WEB_PITCH_Y_MIN = 8;
@@ -804,7 +716,8 @@ export function pesToWebCoords(
     Math.min(
       WEB_PITCH_X_MAX,
       Math.round(
-        WEB_PITCH_X_MIN + ((pesY - 6) / 93) * (WEB_PITCH_X_MAX - WEB_PITCH_X_MIN),
+        WEB_PITCH_X_MIN +
+          ((pesY - 6) / 93) * (WEB_PITCH_X_MAX - WEB_PITCH_X_MIN),
       ),
     ),
   );
@@ -841,15 +754,7 @@ export function webToPesCoordsForRole(
     (WEB_PITCH_X_MAX - WEB_PITCH_X_MIN);
   const rawX = Math.round(47 - normY * 45);
   const rawY = Math.round(6 + normX * 93);
-  const bounds = PES6_COORD_X_BOUNDS[desc.sector];
-  const pesX = Math.max(bounds.min, Math.min(bounds.max, rawX));
-  let pesY = Math.max(6, Math.min(99, rawY));
-  if (desc.flank === "left") {
-    pesY = Math.min(50, pesY);
-  } else if (desc.flank === "right") {
-    pesY = Math.max(54, pesY);
-  }
-  return { pesX, pesY };
+  return clampPes6CoordsForRole(roleCode, rawX, rawY);
 }
 
 export function detectFormationPresetIdFromSlots(
@@ -857,7 +762,7 @@ export function detectFormationPresetIdFromSlots(
 ): string {
   const ordered = [...slots].sort((a, b) => a.slotIndex - b.slotIndex);
   if (ordered.length !== 11) return "custom";
-  for (const [presetId, bytes] of Object.entries(PES6_FORMATION_PRESETS_RAW)) {
+  for (const [presetId, bytes] of Object.entries(PES6_FORMATION_PRESETS)) {
     let matches = true;
     for (let i = 0; i < 11; i++) {
       if (ordered[i]?.roleCode !== bytes[20 + i]) {
@@ -879,10 +784,8 @@ const DEFAULT_GK_DESC: Pes6RoleCodeDescriptor = {
   flank: "any",
 };
 
-const DEFAULT_FORMATION_BYTES: readonly number[] = [
-  9, 63, 9, 41, 11, 85, 11, 19, 18, 52, 26, 75, 26, 29, 34, 52, 43, 66, 43, 38,
-  0, 7, 1, 9, 8, 12, 23, 22, 26, 40, 36,
-];
+const DEFAULT_FORMATION_BYTES: readonly number[] =
+  PES6_FORMATION_PRESETS["4-4-2 A"] ?? [];
 
 function getRoleDescriptor(roleCode: number): Pes6RoleCodeDescriptor {
   return PES6_ROLE_CODE_TABLE[roleCode] ?? DEFAULT_GK_DESC;
@@ -892,8 +795,7 @@ function getPresetDefaultSlot(
   formationId: string,
   slotIndex: number,
 ): { roleCode: number; pesX: number | null; pesY: number | null } {
-  const bytes =
-    PES6_FORMATION_PRESETS_RAW[formationId] ?? DEFAULT_FORMATION_BYTES;
+  const bytes = PES6_FORMATION_PRESETS[formationId] ?? DEFAULT_FORMATION_BYTES;
   const roleCode = bytes[20 + slotIndex] ?? 0;
   if (slotIndex === 0) {
     return { roleCode: 0, pesX: null, pesY: null };
@@ -905,7 +807,9 @@ function getPresetDefaultSlot(
   };
 }
 
-function mapApiPlayerToSquadPlayer(apiPlayer: SquadPlayerApi): SquadPlayer {
+export function mapApiPlayerToSquadPlayer(
+  apiPlayer: SquadPlayerApi,
+): SquadPlayer {
   const preferredFoot: PlayerPreferredFoot =
     apiPlayer.preferredFoot === "L" ? "left" : "right";
   const primaryRole = mapPes6BaseToUiRole(
@@ -913,9 +817,14 @@ function mapApiPlayerToSquadPlayer(apiPlayer: SquadPlayerApi): SquadPlayer {
     preferredFoot,
     apiPlayer.favouredSide,
   );
+
+  // Regra: A16-12 — para `favouredSide === "B"`, expande ambos os flancos inclusive na posição registrada
   const secondarySet = new Set<TacticalRoleCode>();
-  for (const pos of apiPlayer.playablePositions) {
-    if (pos === apiPlayer.registeredPosition) continue;
+  const allPositions = new Set<Pes6Position>([
+    apiPlayer.registeredPosition,
+    ...apiPlayer.playablePositions,
+  ]);
+  for (const pos of allPositions) {
     if (pos === "SB" && apiPlayer.favouredSide === "B") {
       secondarySet.add("LB");
       secondarySet.add("RB");
@@ -928,7 +837,7 @@ function mapApiPlayerToSquadPlayer(apiPlayer: SquadPlayerApi): SquadPlayer {
     } else if (pos === "WF" && apiPlayer.favouredSide === "B") {
       secondarySet.add("LWF");
       secondarySet.add("RWF");
-    } else {
+    } else if (pos !== apiPlayer.registeredPosition) {
       secondarySet.add(
         mapPes6BaseToUiRole(pos, preferredFoot, apiPlayer.favouredSide),
       );
@@ -954,6 +863,11 @@ function mapApiPlayerToSquadPlayer(apiPlayer: SquadPlayerApi): SquadPlayer {
     injuryTolerance: apiPlayer.injuryTolerance,
     registeredPosition: apiPlayer.registeredPosition,
     playablePositions: [...apiPlayer.playablePositions],
+    basePlayablePositions:
+      apiPlayer.basePlayablePositions &&
+      apiPlayer.basePlayablePositions.length > 0
+        ? [...apiPlayer.basePlayablePositions]
+        : [...apiPlayer.playablePositions],
     position: primaryRole,
     secondaryPositions: Array.from(secondarySet),
     positionCategory: getPositionCategory(apiPlayer.registeredPosition),
@@ -964,34 +878,54 @@ function mapApiPlayerToSquadPlayer(apiPlayer: SquadPlayerApi): SquadPlayer {
     attributes8: { ...apiPlayer.attributes8 },
     baseAttributes8: { ...apiPlayer.baseAttributes8 },
     specialSkills: [...apiPlayer.specialSkills],
+    growthType: apiPlayer.growthType ?? null,
+    growthCurveId: apiPlayer.growthCurveId ?? "standard",
+    growthCurveLabel: apiPlayer.growthCurveLabel ?? "Padrão",
+    growthCurveShortLabel: apiPlayer.growthCurveShortLabel ?? "Padrão",
+    retiringAtSeasonEnd: apiPlayer.retiringAtSeasonEnd === true,
     salary: apiPlayer.salary,
-    marketValue: apiPlayer.marketValue,
+    effectivePayrollSalary:
+      apiPlayer.effectivePayrollSalary ?? apiPlayer.salary,
+    isSalaryPaidByOriginClub: apiPlayer.isSalaryPaidByOriginClub === true,
+    marketValue: apiPlayer.marketValue ?? null,
     acquiredPrice: apiPlayer.acquiredPrice,
     isPreAllocated: apiPlayer.isPreAllocated,
     isOnLoan: apiPlayer.isOnLoan,
     loanFromClubName: apiPlayer.loanFromClubName,
     transferListing: apiPlayer.transferListing,
-    releaseClause: apiPlayer.releaseClause,
     isRetired: apiPlayer.isRetired,
   };
+}
+
+/**
+ * Regra: SQD-ELE-01, D5 (A16-13) — hidrata atletas mesmo quando o clube tem 1..10 jogadores (`gamePlan === null`).
+ */
+export function hydrateSquadRosterFromApi(
+  response: GetClubSquadApiResponse,
+): SquadPlayer[] {
+  return response.roster.map(mapApiPlayerToSquadPlayer);
 }
 
 function hydratePlanFromApi(
   planId: GamePlanId,
   apiGamePlan: SquadGamePlanApi,
+  previousBaseFormationId?: string,
 ): SquadGamePlanUi {
-  const meta =
-    GAME_PLAN_META.find((m) => m.id === planId) ?? {
-      id: "plan_a" as GamePlanId,
-      name: "Plano A — Normal",
-      shortLabel: "Plano A",
-      pes6Name: "Normal",
-      description: "Formação padrão inicial carregada na partida do PES 6.",
-    };
+  const meta = GAME_PLAN_META.find((m) => m.id === planId) ?? {
+    id: "plan_a" as GamePlanId,
+    name: "Plano A — Normal (Principal)",
+    shortLabel: "Plano A",
+    pes6Name: "Normal · Slot 0",
+    description:
+      "Formação principal carregada ao iniciar a partida no PES 6 (.opt Slot 0).",
+  };
   const rawPlan = apiGamePlan.plans[planId];
-  const presetKey = PES6_FORMATION_PRESETS_RAW[rawPlan.formationId]
+  const isKnownPreset = Boolean(PES6_FORMATION_PRESETS[rawPlan.formationId]);
+  const baseFormationId = isKnownPreset
     ? rawPlan.formationId
-    : "4-4-2 A";
+    : previousBaseFormationId && PES6_FORMATION_PRESETS[previousBaseFormationId]
+      ? previousBaseFormationId
+      : "4-4-2 A";
 
   const orderedSlots = [...rawPlan.slots].sort(
     (a, b) => a.slotIndex - b.slotIndex,
@@ -999,7 +933,10 @@ function hydratePlanFromApi(
 
   const slots: PitchSlotAssignment[] = orderedSlots.map((rawSlot) => {
     const desc = getRoleDescriptor(rawSlot.roleCode);
-    const presetDefault = getPresetDefaultSlot(presetKey, rawSlot.slotIndex);
+    const presetDefault = getPresetDefaultSlot(
+      baseFormationId,
+      rawSlot.slotIndex,
+    );
     const defaultDesc = getRoleDescriptor(presetDefault.roleCode);
     const defaultWeb = pesToWebCoords(presetDefault.pesX, presetDefault.pesY);
     const currentWeb = pesToWebCoords(rawSlot.pesX, rawSlot.pesY);
@@ -1035,6 +972,7 @@ function hydratePlanFromApi(
     pes6Name: meta.pes6Name,
     description: meta.description,
     formationId: rawPlan.formationId,
+    baseFormationId,
     slots,
     teamSettings: { ...rawPlan.teamSettings },
   };
@@ -1042,9 +980,13 @@ function hydratePlanFromApi(
 
 export function hydrateSquadStateFromApi(
   response: GetClubSquadApiResponse,
+  options?: {
+    preserveEditingPlanId?: GamePlanId;
+    previousBaseFormations?: Partial<Record<GamePlanId, string>>;
+  },
 ): ClubSquadState | null {
   if (!response.gamePlan) return null;
-  const players = response.roster.map(mapApiPlayerToSquadPlayer);
+  const players = hydrateSquadRosterFromApi(response);
   const gp = response.gamePlan;
 
   return {
@@ -1052,7 +994,7 @@ export function hydrateSquadStateFromApi(
     seasonId: response.season.id,
     clubId: response.club.id,
     clubName: response.club.name,
-    activePlanId: gp.activePlanId,
+    activePlanId: options?.preserveEditingPlanId ?? gp.activePlanId,
     starterPlayerIds: [...gp.starterPlayerIds],
     setPieces: { ...gp.setPieces },
     quickStrategies: [...gp.quickStrategies] as [
@@ -1064,9 +1006,21 @@ export function hydrateSquadStateFromApi(
     cbOverlapStarterIndex: gp.cbOverlapStarterIndex,
     strategyAuto: gp.strategyAuto,
     plans: {
-      plan_a: hydratePlanFromApi("plan_a", gp),
-      plan_b: hydratePlanFromApi("plan_b", gp),
-      plan_c: hydratePlanFromApi("plan_c", gp),
+      plan_a: hydratePlanFromApi(
+        "plan_a",
+        gp,
+        options?.previousBaseFormations?.plan_a,
+      ),
+      plan_b: hydratePlanFromApi(
+        "plan_b",
+        gp,
+        options?.previousBaseFormations?.plan_b,
+      ),
+      plan_c: hydratePlanFromApi(
+        "plan_c",
+        gp,
+        options?.previousBaseFormations?.plan_c,
+      ),
     },
     players,
     auditLog: [...response.recentAuditLogs],
@@ -1077,8 +1031,9 @@ export function hydrateSquadStateFromApi(
 export function serializeSquadStateToTacticsPayload(
   state: ClubSquadState,
 ): UpdateClubTacticsPayload {
+  const sanitized = sanitizeCbOverlap(state);
   const serializePlan = (planId: GamePlanId) => {
-    const plan = state.plans[planId];
+    const plan = sanitized.plans[planId];
     return {
       planId,
       formationId: plan.formationId,
@@ -1100,18 +1055,18 @@ export function serializeSquadStateToTacticsPayload(
   };
 
   return {
-    expectedVersion: state.version,
-    activePlanId: state.activePlanId,
-    starterPlayerIds: [...state.starterPlayerIds],
-    setPieces: { ...state.setPieces },
-    quickStrategies: [...state.quickStrategies] as [
+    expectedVersion: sanitized.version,
+    activePlanId: sanitized.activePlanId,
+    starterPlayerIds: [...sanitized.starterPlayerIds],
+    setPieces: { ...sanitized.setPieces },
+    quickStrategies: [...sanitized.quickStrategies] as [
       number,
       number,
       number,
       number,
     ],
-    cbOverlapStarterIndex: state.cbOverlapStarterIndex,
-    strategyAuto: state.strategyAuto,
+    cbOverlapStarterIndex: sanitized.cbOverlapStarterIndex,
+    strategyAuto: sanitized.strategyAuto,
     plans: {
       plan_a: serializePlan("plan_a"),
       plan_b: serializePlan("plan_b"),
@@ -1136,58 +1091,84 @@ export function getStarterSlotByPlayerId(
   return map;
 }
 
+/**
+ * Regra: SQD-OVR-01, SQD-TAC-01 (A16-03, A16-12, D4):
+ * - Nunca aplica pisos 30/35/40 que elevem OVR de atletas < 40 (usa `Math.max(1, overall - penalty)`).
+ * - Trata `WB`/`LWB`/`RWB` como posição ponte (`DEF` + `MID`) avaliando `SB` e `SM` como Improvisado (-6).
+ * - Flanco invertido exibe tag visual `"Pé invertido"` sem penalizar OVR.
+ */
 export function evaluatePlayerAtRole(
   player: SquadPlayer,
   role: TacticalRoleCode,
 ): EffectiveRoleEvaluation {
   const targetBase = mapUiRoleToBasePosition(role);
+  const roleFlank = getUiRoleFlank(role);
+  const preferLeft =
+    (player.preferredFoot === "left" && player.favouredSide !== "O") ||
+    (player.preferredFoot === "right" && player.favouredSide === "O");
+  const naturalFlank: "left" | "right" = preferLeft ? "left" : "right";
+  const isInvertedFoot =
+    roleFlank !== "any" &&
+    player.favouredSide !== "B" &&
+    roleFlank !== naturalFlank;
+
   if (player.registeredPosition === targetBase) {
     return {
       effectiveOverall: player.overall,
       delta: 0,
       fit: "natural",
       fitLabel: "Natural",
+      isInvertedFoot,
     };
   }
   if (player.playablePositions.includes(targetBase)) {
-    const eff = Math.max(40, player.overall - 2);
+    const eff = Math.max(1, player.overall - 2);
     return {
       effectiveOverall: eff,
       delta: eff - player.overall,
       fit: "adapted",
       fitLabel: "Adaptado",
+      isInvertedFoot,
     };
   }
 
   if (targetBase === "GK" || player.registeredPosition === "GK") {
-    const eff = Math.max(30, player.overall - 25);
+    const eff = Math.max(1, player.overall - 25);
     return {
       effectiveOverall: eff,
       delta: eff - player.overall,
       fit: "out_of_position",
       fitLabel: "Fora de Posição",
+      isInvertedFoot: false,
     };
   }
 
-  const sameSector =
-    getPositionCategory(player.registeredPosition) ===
-    getPositionCategory(targetBase);
-  if (sameSector) {
-    const eff = Math.max(40, player.overall - 6);
+  const playerCat = getPositionCategory(player.registeredPosition);
+  const targetCat = getPositionCategory(targetBase);
+  const sameSector = playerCat === targetCat;
+  const isWingBackBridge =
+    (targetBase === "WB" && (playerCat === "DEF" || playerCat === "MID")) ||
+    (player.registeredPosition === "WB" &&
+      (targetCat === "DEF" || targetCat === "MID"));
+
+  if (sameSector || isWingBackBridge) {
+    const eff = Math.max(1, player.overall - 6);
     return {
       effectiveOverall: eff,
       delta: eff - player.overall,
       fit: "improvised",
       fitLabel: "Improvisado",
+      isInvertedFoot,
     };
   }
 
-  const eff = Math.max(35, player.overall - 13);
+  const eff = Math.max(1, player.overall - 13);
   return {
     effectiveOverall: eff,
     delta: eff - player.overall,
     fit: "out_of_position",
     fitLabel: "Fora de Posição",
+    isInvertedFoot,
   };
 }
 
@@ -1228,10 +1209,17 @@ function syncStarterIdsAcrossPlans(
   };
 }
 
+/**
+ * Regra: SQD-TAC-01 (A16-05, A16-11, D2) — valida `cbOverlapStarterIndex` exclusivamente contra
+ * o Plano A (Normal / Slot 0) e exige código `6` (CB Overlap) nos 4 botões rápidos.
+ */
 function sanitizeCbOverlap(state: ClubSquadState): ClubSquadState {
   if (state.cbOverlapStarterIndex === 0) return state;
-  const activePlan = state.plans[state.activePlanId];
-  const slot = activePlan.slots.find(
+  if (!isCbOverlapQuickStrategyActive(state.quickStrategies)) {
+    return { ...state, cbOverlapStarterIndex: 0 };
+  }
+  const primaryPlan = state.plans.plan_a;
+  const slot = primaryPlan.slots.find(
     (s) => s.slotIndex === state.cbOverlapStarterIndex,
   );
   if (!slot || !isCenterBackRoleCode(slot.roleCode)) {
@@ -1240,11 +1228,64 @@ function sanitizeCbOverlap(state: ClubSquadState): ClubSquadState {
   return state;
 }
 
+/**
+ * Regra: SQD-TAC-01, OPT-EXP-01 (A16-05, D1) — troca o plano `plan_b` ou `plan_c` com o `plan_a` (Normal / Slot 0).
+ */
+export function promoteEditingPlanToPrimary(
+  state: ClubSquadState,
+  sourcePlanId: "plan_b" | "plan_c",
+): SquadMutationResult {
+  const prevPrimary = state.plans.plan_a;
+  const prevSource = state.plans[sourcePlanId];
+
+  const primaryMeta = GAME_PLAN_META[0]!;
+  const sourceMeta =
+    GAME_PLAN_META.find((m) => m.id === sourcePlanId) ?? GAME_PLAN_META[1]!;
+
+  const nextPlanA: SquadGamePlanUi = {
+    ...prevSource,
+    id: "plan_a",
+    name: primaryMeta.name,
+    shortLabel: primaryMeta.shortLabel,
+    pes6Name: primaryMeta.pes6Name,
+    description: primaryMeta.description,
+    slots: prevSource.slots.map((s) => ({ ...s })),
+    teamSettings: { ...prevSource.teamSettings },
+  };
+  const nextSource: SquadGamePlanUi = {
+    ...prevPrimary,
+    id: sourcePlanId,
+    name: sourceMeta.name,
+    shortLabel: sourceMeta.shortLabel,
+    pes6Name: sourceMeta.pes6Name,
+    description: sourceMeta.description,
+    slots: prevPrimary.slots.map((s) => ({ ...s })),
+    teamSettings: { ...prevPrimary.teamSettings },
+  };
+
+  const nextState = sanitizeCbOverlap({
+    ...state,
+    activePlanId: "plan_a",
+    plans: {
+      ...state.plans,
+      plan_a: nextPlanA,
+      [sourcePlanId]: nextSource,
+    },
+  });
+
+  const label = sourcePlanId === "plan_b" ? "Plano B" : "Plano C";
+  return {
+    ok: true,
+    state: nextState,
+    message: `${label} (${prevSource.formationId}) promovido para Plano A (Principal no .opt).`,
+  };
+}
+
 export function changeActiveFormation(
   state: ClubSquadState,
   formationId: string,
 ): SquadMutationResult {
-  const bytes = PES6_FORMATION_PRESETS_RAW[formationId];
+  const bytes = PES6_FORMATION_PRESETS[formationId];
   if (!bytes) {
     return { ok: false, message: "Formação PES 6 não reconhecida." };
   }
@@ -1291,6 +1332,7 @@ export function changeActiveFormation(
       [state.activePlanId]: {
         ...currentPlan,
         formationId,
+        baseFormationId: formationId,
         slots: nextSlots,
       },
     },
@@ -1379,19 +1421,34 @@ export function swapTwoPlayers(
   };
 }
 
+export type ResolveDropRoleResult =
+  | { ok: true; roleCode: number; pesX: number; pesY: number }
+  | { ok: false; reason: string };
+
+const SECTOR_LABELS_PT: Readonly<Record<"DEF" | "MID" | "ATT", string>> = {
+  DEF: "Defesa (DEF)",
+  MID: "Meio-Campo (MEI)",
+  ATT: "Ataque (ATA)",
+};
+
 /**
- * Escolhe o roleCode PES 6 (1..40) mais fiel às coordenadas (webX, webY) garantindo:
+ * Escolhe o roleCode PES 6 (1..40) fiel às coordenadas (webX, webY) garantindo:
  * - unicidade entre os 10 titulares de linha
- * - limites DEF 2..5 / MID 2..6 / ATT 1..5
- * - exclusividade lateral LWB(15) vs LB(8)/LM(22) e RWB(16) vs RB(9)/RM(23).
+ * - nunca gera ASW (5) legado (A16-11)
+ * - sem teleporte silencioso para outro setor quando o setor alvo está cheio ou o de origem fica no mínimo (A16-11)
+ * - limites DEF 2..5 / MID 2..6 / ATT 1..5 e exclusividade lateral LWB(15) / RWB(16).
  */
-export function resolveValidPes6RoleForDrop(params: {
+export function resolveValidPes6RoleForDropDetailed(params: {
   slots: readonly PitchSlotAssignment[];
   movingSlotIndex: number;
   webX: number;
   webY: number;
-}): { roleCode: number; pesX: number; pesY: number } | null {
+}): ResolveDropRoleResult {
   const { slots, movingSlotIndex, webX, webY } = params;
+  const movingSlot = slots.find((s) => s.slotIndex === movingSlotIndex);
+  const previousSector = movingSlot
+    ? PES6_ROLE_CODE_TABLE[movingSlot.roleCode]?.sector
+    : null;
   const otherSlots = slots.filter(
     (s) => s.slotIndex !== 0 && s.slotIndex !== movingSlotIndex,
   );
@@ -1418,31 +1475,47 @@ export function resolveValidPes6RoleForDrop(params: {
   const desiredPesX = Math.round(47 - normY * 45);
   const desiredPesY = Math.round(6 + normX * 93);
 
-  const sectorAllowed = (sector: "DEF" | "MID" | "ATT"): boolean => {
-    const d = otherDef + (sector === "DEF" ? 1 : 0);
-    const m = otherMid + (sector === "MID" ? 1 : 0);
-    const a = otherAtt + (sector === "ATT" ? 1 : 0);
-    return (
-      d >= PES6_SECTOR_COUNT_BOUNDS.DEF.min &&
-      d <= PES6_SECTOR_COUNT_BOUNDS.DEF.max &&
-      m >= PES6_SECTOR_COUNT_BOUNDS.MID.min &&
-      m <= PES6_SECTOR_COUNT_BOUNDS.MID.max &&
-      a >= PES6_SECTOR_COUNT_BOUNDS.ATT.min &&
-      a <= PES6_SECTOR_COUNT_BOUNDS.ATT.max
-    );
+  const targetSector: "DEF" | "MID" | "ATT" =
+    desiredPesX <= 15 ? "DEF" : desiredPesX <= 34 ? "MID" : "ATT";
+
+  const nextCounts = {
+    DEF: otherDef + (targetSector === "DEF" ? 1 : 0),
+    MID: otherMid + (targetSector === "MID" ? 1 : 0),
+    ATT: otherAtt + (targetSector === "ATT" ? 1 : 0),
   };
 
-  const preferredOrderByZone = (): number[] => {
+  // Checa limite máximo do setor destino sem teleportar para outro setor
+  if (nextCounts[targetSector] > PES6_SECTOR_COUNT_BOUNDS[targetSector].max) {
+    return {
+      ok: false,
+      reason: `Setor ${SECTOR_LABELS_PT[targetSector]} já atingiu o limite máximo do PES 6 (${PES6_SECTOR_COUNT_BOUNDS[targetSector].max} atletas).`,
+    };
+  }
+
+  // Checa mínimo do setor de origem (ou qualquer outro setor)
+  for (const sec of ["DEF", "MID", "ATT"] as const) {
+    if (nextCounts[sec] < PES6_SECTOR_COUNT_BOUNDS[sec].min) {
+      return {
+        ok: false,
+        reason: `Movimento bloqueado: o PES 6 exige no mínimo ${PES6_SECTOR_COUNT_BOUNDS[sec].min} atleta(s) no setor ${SECTOR_LABELS_PT[sec]}${
+          previousSector === sec ? " (setor de origem no limite mínimo)" : ""
+        }.`,
+      };
+    }
+  }
+
+  // Regra: A16-11 — nunca inclui código 5 (ASW legado) em novos reposicionamentos
+  const preferredOrderForTargetSector = (): number[] => {
     const isLeft = desiredPesY <= 36;
     const isRight = desiredPesY >= 68;
 
-    if (desiredPesX <= 15) {
-      if (isLeft) return [8, 1, 2, 3, 6, 7, 4, 5];
-      if (isRight) return [9, 7, 6, 3, 2, 1, 4, 5];
-      if (desiredPesX <= 6) return [4, 5, 3, 1, 7, 2, 6];
-      return [3, 1, 7, 2, 6, 4, 5, 8, 9];
+    if (targetSector === "DEF") {
+      if (isLeft) return [8, 1, 2, 3, 6, 7, 4];
+      if (isRight) return [9, 7, 6, 3, 2, 1, 4];
+      if (desiredPesX <= 6) return [4, 3, 1, 7, 2, 6];
+      return [3, 1, 7, 2, 6, 4, 8, 9];
     }
-    if (desiredPesX <= 34) {
+    if (targetSector === "MID") {
       if (desiredPesX <= 22) {
         if (isLeft) return [15, 22, 10, 11, 12, 13, 14, 17, 18];
         if (isRight) return [16, 23, 14, 13, 12, 11, 10, 20, 21];
@@ -1463,11 +1536,19 @@ export function resolveValidPes6RoleForDrop(params: {
     return [38, 36, 40, 37, 39, 33, 31, 35, 29, 30];
   };
 
+  const allCodesInTargetSector = Object.values(PES6_ROLE_CODE_TABLE)
+    .filter(
+      (d) => d.sector === targetSector && d.code !== PES6_LEGACY_ASW_ROLE_CODE,
+    )
+    .map((d) => d.code);
+
   const canUseRole = (code: number): boolean => {
+    if (code === PES6_LEGACY_ASW_ROLE_CODE) return false;
     if (usedRoles.has(code)) return false;
     const desc = PES6_ROLE_CODE_TABLE[code];
-    if (!desc || desc.sector === "GK") return false;
-    if (!sectorAllowed(desc.sector)) return false;
+    if (!desc || desc.sector !== targetSector) return false;
+    // Se já existe um ASW (5) legado no plano, não cria CWP (4) duplicando líbero
+    if (code === 4 && usedRoles.has(PES6_LEGACY_ASW_ROLE_CODE)) return false;
     if (code === 15 && (usedRoles.has(8) || usedRoles.has(22))) return false;
     if ((code === 8 || code === 22) && usedRoles.has(15)) return false;
     if (code === 16 && (usedRoles.has(9) || usedRoles.has(23))) return false;
@@ -1476,18 +1557,36 @@ export function resolveValidPes6RoleForDrop(params: {
   };
 
   const candidates = [
-    ...preferredOrderByZone(),
-    ...Array.from({ length: 40 }, (_, i) => i + 1),
+    ...preferredOrderForTargetSector(),
+    ...allCodesInTargetSector,
   ];
 
   for (const code of candidates) {
     if (canUseRole(code)) {
       const clamped = webToPesCoordsForRole(code, webX, webY);
-      return { roleCode: code, ...clamped };
+      return { ok: true, roleCode: code, ...clamped };
     }
   }
 
-  return null;
+  return {
+    ok: false,
+    reason: `Não há função tática livre no setor ${SECTOR_LABELS_PT[targetSector]} compatível com a exclusividade lateral do PES 6 (LWB/RWB).`,
+  };
+}
+
+export function resolveValidPes6RoleForDrop(params: {
+  slots: readonly PitchSlotAssignment[];
+  movingSlotIndex: number;
+  webX: number;
+  webY: number;
+}): { roleCode: number; pesX: number; pesY: number } | null {
+  const result = resolveValidPes6RoleForDropDetailed(params);
+  if (!result.ok) return null;
+  return {
+    roleCode: result.roleCode,
+    pesX: result.pesX,
+    pesY: result.pesY,
+  };
 }
 
 export function derivePes6PreviewRole(
@@ -1496,13 +1595,13 @@ export function derivePes6PreviewRole(
   webX: number,
   webY: number,
 ): TacticalRoleCode {
-  const resolved = resolveValidPes6RoleForDrop({
+  const resolved = resolveValidPes6RoleForDropDetailed({
     slots,
     movingSlotIndex,
     webX,
     webY,
   });
-  if (!resolved) {
+  if (!resolved.ok) {
     return slots[movingSlotIndex]?.role ?? "CMF";
   }
   return PES6_ROLE_CODE_TABLE[resolved.roleCode]?.uiRole ?? "CMF";
@@ -1527,17 +1626,16 @@ export function repositionPitchSlot(
     return { ok: false, message: "Posição não encontrada no plano ativo." };
   }
 
-  const resolved = resolveValidPes6RoleForDrop({
+  const resolved = resolveValidPes6RoleForDropDetailed({
     slots: activePlan.slots,
     movingSlotIndex: slotIndex,
     webX,
     webY,
   });
-  if (!resolved) {
+  if (!resolved.ok) {
     return {
       ok: false,
-      message:
-        "Movimento bloqueado: manteria contagem inválida de setores do PES 6 (DEF 2–5, MEI 2–6, ATA 1–5).",
+      message: resolved.reason,
     };
   }
 
@@ -1567,6 +1665,9 @@ export function repositionPitchSlot(
       [state.activePlanId]: {
         ...activePlan,
         formationId: nextFormationId,
+        baseFormationId: PES6_FORMATION_PRESETS[nextFormationId]
+          ? nextFormationId
+          : activePlan.baseFormationId,
         slots: nextSlots,
       },
     },
@@ -1582,13 +1683,18 @@ export function repositionPitchSlot(
   };
 }
 
+/**
+ * Regra: A16-11 — restaura a última formação-base escolhida do plano (em vez de forçar 4-4-2 A).
+ */
 export function resetActiveFormationPositions(
   state: ClubSquadState,
 ): SquadMutationResult {
   const activePlan = state.plans[state.activePlanId];
-  const presetKey = PES6_FORMATION_PRESETS_RAW[activePlan.formationId]
+  const presetKey = PES6_FORMATION_PRESETS[activePlan.formationId]
     ? activePlan.formationId
-    : "4-4-2 A";
+    : PES6_FORMATION_PRESETS[activePlan.baseFormationId]
+      ? activePlan.baseFormationId
+      : "4-4-2 A";
   return changeActiveFormation(state, presetKey);
 }
 
@@ -1682,7 +1788,7 @@ export function applyBestFormationAndLineup(
     const candidateState = syncStarterIdsAcrossPlans(changed.state, starters);
     const kpi = computeSquadKpiSummary(candidateState);
     const score =
-      kpi.startingOverall * 100 +
+      kpi.startingEffectiveOverall * 100 +
       kpi.tacticalFitPercent -
       kpi.outOfPositionCount * 15;
     if (score > bestScore) {
@@ -1717,7 +1823,8 @@ export function toggleSlotAttackArrow(
   if (slotIndex === 0 && (bitMask & ~PES6_ATTACK_ARROW_GK_MASK) !== 0) {
     return {
       ok: false,
-      message: "No PES 6, o goleiro só aceita setas para frente (↑) ou recuo (↓).",
+      message:
+        "No PES 6, o goleiro só aceita setas para frente (↑) ou recuo (↓).",
     };
   }
 
@@ -1726,10 +1833,14 @@ export function toggleSlotAttackArrow(
     ? slot.attackArrows & ~bitMask
     : slot.attackArrows | bitMask;
 
-  if (!isCurrentlyActive && countSetBits8(nextArrows) > PES6_ATTACK_ARROW_MAX_BITS) {
+  if (
+    !isCurrentlyActive &&
+    countSetBits8(nextArrows) > PES6_ATTACK_ARROW_MAX_BITS
+  ) {
     return {
       ok: false,
-      message: "Limite do PES 6 atingido: cada jogador pode ter no máximo 2 setas de ataque.",
+      message:
+        "Limite do PES 6 atingido: cada jogador pode ter no máximo 2 setas de ataque.",
     };
   }
 
@@ -1901,7 +2012,8 @@ export function autoAssignAllSetPieces(
         ),
       },
     },
-    message: "Capitão e cobradores de bola parada otimizados pelos atributos PES 6.",
+    message:
+      "Capitão e cobradores de bola parada otimizados pelos atributos PES 6.",
   };
 }
 
@@ -1910,31 +2022,42 @@ export function updateQuickStrategySlot(
   buttonIndex: 0 | 1 | 2 | 3,
   code: number,
 ): SquadMutationResult {
-  if (!Number.isInteger(code) || code < 0 || code > 11) {
+  if (
+    !Number.isInteger(code) ||
+    code < PES6_QUICK_STRATEGY_MIN ||
+    code > PES6_QUICK_STRATEGY_MAX
+  ) {
     return { ok: false, message: "Código de estratégia rápida inválido." };
   }
   const next: [number, number, number, number] = [...state.quickStrategies];
   next[buttonIndex] = code;
 
-  // Se selecionou CB Overlap (código 6) e ainda está 0, auto-seleciona o 1º zagueiro CB do plano ativo
+  // Regra: SQD-TAC-01 (A16-05, A16-11, D2) — CB Overlap sempre vinculado ao código 6 e ao Plano A (Normal)
   let nextCbOverlap = state.cbOverlapStarterIndex;
-  if (code === 6 && nextCbOverlap === 0) {
-    const activePlan = state.plans[state.activePlanId];
-    const firstCb = activePlan.slots.find((s) => isCenterBackRoleCode(s.roleCode));
+  if (!next.includes(PES6_CB_OVERLAP_STRATEGY_CODE)) {
+    nextCbOverlap = 0;
+  } else if (
+    code === PES6_CB_OVERLAP_STRATEGY_CODE &&
+    nextCbOverlap === 0
+  ) {
+    const firstCb = state.plans.plan_a.slots.find((s) =>
+      isCenterBackRoleCode(s.roleCode),
+    );
     if (firstCb) {
       nextCbOverlap = firstCb.slotIndex;
     }
   }
 
   const btnLabel =
-    PES6_QUICK_STRATEGY_BUTTONS[buttonIndex]?.label ?? `Botão ${buttonIndex + 1}`;
+    PES6_QUICK_STRATEGY_BUTTONS[buttonIndex]?.label ??
+    `Botão ${buttonIndex + 1}`;
   return {
     ok: true,
-    state: {
+    state: sanitizeCbOverlap({
       ...state,
       quickStrategies: next,
       cbOverlapStarterIndex: nextCbOverlap,
-    },
+    }),
     message: `Estratégia rápida do ${btnLabel} atualizada.`,
   };
 }
@@ -1950,12 +2073,20 @@ export function updateCbOverlapStarter(
       message: "Zagueiro Surpresa (CB Overlap) desativado.",
     };
   }
-  const activePlan = state.plans[state.activePlanId];
-  const slot = activePlan.slots.find((s) => s.slotIndex === starterIndex);
+  if (!isCbOverlapQuickStrategyActive(state.quickStrategies)) {
+    return {
+      ok: false,
+      message:
+        "Atribua a estratégia código 6 (CB Overlap) a um dos 4 botões rápidos antes de selecionar o zagueiro.",
+    };
+  }
+  const primaryPlan = state.plans.plan_a;
+  const slot = primaryPlan.slots.find((s) => s.slotIndex === starterIndex);
   if (!slot || !isCenterBackRoleCode(slot.roleCode)) {
     return {
       ok: false,
-      message: "Apenas titulares posicionados como zagueiro/líbero (CB/SW) podem executar CB Overlap.",
+      message:
+        "Apenas titulares posicionados como zagueiro/líbero (CB/SW) no Plano A podem executar CB Overlap.",
     };
   }
   const player = state.players.find((p) => p.id === slot.playerId);
@@ -1979,9 +2110,43 @@ export function updateStrategyAuto(
   };
 }
 
-export function computeSquadKpiSummary(state: ClubSquadState): SquadKpiSummary {
+function resolveMarketValueSummaryFromPlayers(
+  players: readonly SquadPlayer[],
+  apiSummary?: GetClubSquadApiResponse["summary"] | null,
+): { totalMarketValue: number | null; marketValueBasis: SquadMarketValueBasis } {
+  if (apiSummary) {
+    return {
+      totalMarketValue: apiSummary.totalMarketValue,
+      marketValueBasis: apiSummary.marketValueBasis,
+    };
+  }
+  const owned = players.filter((p) => !p.isOnLoan);
+  const valued = owned.filter(
+    (p): p is SquadPlayer & { marketValue: number } => p.marketValue !== null,
+  );
+  if (valued.length === 0) {
+    return { totalMarketValue: null, marketValueBasis: "none" };
+  }
+  const hasAcquired = owned.some((p) => p.acquiredPrice > 0);
+  const sum = valued.reduce((acc, p) => acc + p.marketValue, 0);
+  return {
+    totalMarketValue: sum,
+    marketValueBasis:
+      valued.length > owned.filter((p) => p.acquiredPrice > 0).length
+        ? "ovr_table"
+        : hasAcquired
+          ? "acquired_cost"
+          : "ovr_table",
+  };
+}
+
+export function computeSquadKpiSummary(
+  state: ClubSquadState,
+  apiSummary?: GetClubSquadApiResponse["summary"] | null,
+): SquadKpiSummary {
   const playerMap = new Map(state.players.map((p) => [p.id, p]));
-  const activePlan = state.plans[state.activePlanId];
+  const editingPlan = state.plans[state.activePlanId];
+  const primaryPlan = state.plans.plan_a;
 
   const evals: Array<{
     sector: Pes6TacticalSector;
@@ -1989,7 +2154,7 @@ export function computeSquadKpiSummary(state: ClubSquadState): SquadKpiSummary {
     fit: PositionFitLevel;
   }> = [];
 
-  for (const slot of activePlan.slots) {
+  for (const slot of editingPlan.slots) {
     if (!slot.playerId) continue;
     const player = playerMap.get(slot.playerId);
     if (!player) continue;
@@ -2002,21 +2167,34 @@ export function computeSquadKpiSummary(state: ClubSquadState): SquadKpiSummary {
     });
   }
 
-  const avg = (values: number[]): number =>
+  // Regra: SQD-OVR-01, T01-07, A16-15 — "XI Titular" é a média natural (1 casa decimal) dos 11 titulares reais do Plano A
+  const primaryStarterNaturalOveralls: number[] = [];
+  for (const slot of primaryPlan.slots) {
+    if (!slot.playerId) continue;
+    const player = playerMap.get(slot.playerId);
+    if (player) {
+      primaryStarterNaturalOveralls.push(player.overall);
+    }
+  }
+
+  const avgRoundedInt = (values: number[]): number =>
     values.length === 0
       ? 0
       : Math.round(values.reduce((acc, v) => acc + v, 0) / values.length);
 
-  const startingOverall = avg(evals.map((e) => e.effective));
-  const defenseRating = avg(
+  const startingOverall =
+    calculateStartingElevenAverageOverall(primaryStarterNaturalOveralls) ?? 0;
+  const startingEffectiveOverall =
+    calculateAverageOverall(evals.map((e) => e.effective)) ?? 0;
+  const defenseRating = avgRoundedInt(
     evals
       .filter((e) => e.sector === "GK" || e.sector === "DEF")
       .map((e) => e.effective),
   );
-  const midfieldRating = avg(
+  const midfieldRating = avgRoundedInt(
     evals.filter((e) => e.sector === "MID").map((e) => e.effective),
   );
-  const attackRating = avg(
+  const attackRating = avgRoundedInt(
     evals.filter((e) => e.sector === "ATT").map((e) => e.effective),
   );
 
@@ -2036,8 +2214,18 @@ export function computeSquadKpiSummary(state: ClubSquadState): SquadKpiSummary {
     (p) => p.transferListing === "for_loan",
   ).length;
 
+  const marketValueInfo = resolveMarketValueSummaryFromPlayers(
+    state.players,
+    apiSummary,
+  );
+  const totalSalary =
+    apiSummary !== undefined && apiSummary !== null
+      ? apiSummary.totalPayrollPerRound
+      : state.players.reduce((s, p) => s + p.effectivePayrollSalary, 0);
+
   return {
     startingOverall,
+    startingEffectiveOverall,
     attackRating,
     midfieldRating,
     defenseRating,
@@ -2048,27 +2236,64 @@ export function computeSquadKpiSummary(state: ClubSquadState): SquadKpiSummary {
     totalPlayersCount,
     benchCount: Math.max(0, totalPlayersCount - filledStartersCount),
     averageSquadOverall:
-      totalPlayersCount > 0
-        ? Math.round(
-            (state.players.reduce((s, p) => s + p.overall, 0) /
-              totalPlayersCount) *
-              10,
-          ) / 10
-        : 0,
+      calculateAverageOverall(state.players.map((p) => p.overall)) ?? 0,
     averageAge:
-      totalPlayersCount > 0
-        ? Math.round(
-            (state.players.reduce((s, p) => s + p.age, 0) / totalPlayersCount) *
-              10,
-          ) / 10
-        : 0,
-    totalSalary: state.players.reduce((s, p) => s + p.salary, 0),
-    totalMarketValue: state.players.reduce((s, p) => s + p.marketValue, 0),
+      calculateAverageOverall(state.players.map((p) => p.age)) ?? 0,
+    totalSalary,
+    totalMarketValue: marketValueInfo.totalMarketValue,
+    marketValueBasis: marketValueInfo.marketValueBasis,
     listedForSaleCount,
     listedForLoanCount,
     listedForMarketCount: listedForSaleCount + listedForLoanCount,
     onLoanCount: state.players.filter((p) => p.isOnLoan).length,
-    hasCustomPositions: activePlan.slots.some((s) => s.isCustomPosition),
+    hasCustomPositions: editingPlan.slots.some((s) => s.isCustomPosition),
+  };
+}
+
+/**
+ * Regra: D5 (A16-13) — resumo contratual para clubes temporariamente com 1..10 atletas (`gamePlan === null`).
+ */
+export function computeRosterOnlyKpiSummary(
+  players: readonly SquadPlayer[],
+  apiSummary?: GetClubSquadApiResponse["summary"] | null,
+): SquadKpiSummary {
+  const listedForSaleCount = players.filter(
+    (p) => p.transferListing === "for_sale",
+  ).length;
+  const listedForLoanCount = players.filter(
+    (p) => p.transferListing === "for_loan",
+  ).length;
+  const marketValueInfo = resolveMarketValueSummaryFromPlayers(
+    players,
+    apiSummary,
+  );
+  const totalSalary =
+    apiSummary !== undefined && apiSummary !== null
+      ? apiSummary.totalPayrollPerRound
+      : players.reduce((s, p) => s + p.effectivePayrollSalary, 0);
+
+  return {
+    startingOverall: 0,
+    startingEffectiveOverall: 0,
+    attackRating: 0,
+    midfieldRating: 0,
+    defenseRating: 0,
+    tacticalFitPercent: 0,
+    outOfPositionCount: 0,
+    filledStartersCount: 0,
+    totalPlayersCount: players.length,
+    benchCount: players.length,
+    averageSquadOverall:
+      calculateAverageOverall(players.map((p) => p.overall)) ?? 0,
+    averageAge: calculateAverageOverall(players.map((p) => p.age)) ?? 0,
+    totalSalary,
+    totalMarketValue: marketValueInfo.totalMarketValue,
+    marketValueBasis: marketValueInfo.marketValueBasis,
+    listedForSaleCount,
+    listedForLoanCount,
+    listedForMarketCount: listedForSaleCount + listedForLoanCount,
+    onLoanCount: players.filter((p) => p.isOnLoan).length,
+    hasCustomPositions: false,
   };
 }
 
@@ -2089,11 +2314,7 @@ export function computeSectorDepth(
   return sectors.map((sector) => {
     const group = players.filter((p) => p.positionCategory === sector.category);
     const avg =
-      group.length > 0
-        ? Math.round(
-            group.reduce((acc, p) => acc + p.overall, 0) / group.length,
-          )
-        : 0;
+      calculateAverageOverall(group.map((p) => p.overall)) ?? 0;
     const status: SectorDepthEntry["status"] =
       group.length < sector.recommendedMin
         ? "shortage"
@@ -2118,10 +2339,15 @@ export function getPlayerSetPieceBadges(
   const badges: string[] = [];
   if (setPieces.captain === playerId) badges.push("C");
   if (setPieces.penalty === playerId) badges.push("PEN");
-  if (setPieces.shortFreeKick === playerId || setPieces.longFreeKick === playerId)
+  if (
+    setPieces.shortFreeKick === playerId ||
+    setPieces.longFreeKick === playerId
+  ) {
     badges.push("FK");
-  if (setPieces.leftCorner === playerId || setPieces.rightCorner === playerId)
+  }
+  if (setPieces.leftCorner === playerId || setPieces.rightCorner === playerId) {
     badges.push("CK");
+  }
   return badges;
 }
 
@@ -2150,6 +2376,66 @@ export function formatSquadCurrency(
   currencySymbol: string,
 ): string {
   return formatCompactCurrency(amount, currencySymbol);
+}
+
+/**
+ * Regra: MKT-LOA-01, MKT-TRF-02, FED-MEM-07, TRN-AGE-01 (A10-04, A16-01, D3) —
+ * fonte única para decidir se um atleta possui bloqueio de domínio na vitrine.
+ * Visualizadores somente leitura (`canManage === false`) mantêm o status real do jogador
+ * ("Inegociável") sem exibir falso selo de "Vitrine bloqueada".
+ */
+export function resolvePlayerListingLockReason(params: {
+  player: Pick<SquadPlayer, "isRetired" | "isOnLoan">;
+  canManage: boolean;
+  clubIsEconomyFrozen: boolean;
+  windowRegime: TransferWindowRegime;
+  hasOpenEmergencyWindow: boolean;
+  canListForSale: boolean;
+  canListForLoan: boolean;
+}): string | null {
+  if (params.player.isRetired) return "Aposentado";
+  if (params.player.isOnLoan) return "Emprestado";
+  if (params.clubIsEconomyFrozen) return "Economia congelada";
+  if (params.windowRegime === "closed" && !params.hasOpenEmergencyWindow) {
+    return "Janela fechada";
+  }
+  if (params.canManage && !params.canListForSale && !params.canListForLoan) {
+    return "Vitrine bloqueada";
+  }
+  return null;
+}
+
+/**
+ * Regra: PLT-TIM-01 (A16-14) — formata data/hora da auditoria no `Federation.timezone` (nunca slice UTC cru).
+ */
+export function formatAuditTimestampInTimezone(
+  iso: string,
+  timezone: string,
+): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) {
+    return iso;
+  }
+  const safeTz = timezone.trim() || "America/Sao_Paulo";
+  try {
+    return new Intl.DateTimeFormat("pt-BR", {
+      timeZone: safeTz,
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(date);
+  } catch {
+    return new Intl.DateTimeFormat("pt-BR", {
+      timeZone: "America/Sao_Paulo",
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+      hour: "2-digit",
+      minute: "2-digit",
+    }).format(date);
+  }
 }
 
 export function getPlayerAttr99GroupAverage(

@@ -33,7 +33,7 @@ import {
 } from "@repo/ui/components/ui/toggle-group";
 import { cn } from "@repo/ui/lib/utils";
 import { OptionalCurrencyAmountInput } from "../../../../federations/new/_shared/currency-amount-input";
-import type { TacticalRoleCode } from "../../../../federations/[federationId]/squad/_components/squad-engine";
+import type { TacticalRoleCode } from "../../../../../../types/squad";
 import {
   PES6_SPECIAL_SKILLS_CATALOG,
   type Pes6SpecialSkillId,

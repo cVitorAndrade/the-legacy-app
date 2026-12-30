@@ -28,16 +28,3 @@ export {
   toSafeMonetaryNumber,
 };
 export type { ClubPlayerTransferListing };
-
-/**
- * Regra: FIN-VAL-01 / fonte-unica-de-regras — valor de referência transitório por OVR
- * (será substituído por `ovrReferenceValueTiers` / toggle `FIN-VAL-01` na Onda 5A/7A).
- */
-export function estimatePlayerReferenceValue(overall: number): bigint {
-  const intOvr = Math.trunc(overall);
-  if (intOvr >= 90) return 25_000_000n;
-  if (intOvr >= 85) return 15_000_000n;
-  if (intOvr >= 80) return 8_000_000n;
-  if (intOvr >= 75) return 4_000_000n;
-  return 1_500_000n;
-}

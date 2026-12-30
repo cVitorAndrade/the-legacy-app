@@ -2,6 +2,7 @@ import axios from "axios";
 import { api } from "./api";
 import type {
   GetClubSquadApiResponse,
+  PromotePrimaryGamePlanPayload,
   SquadGamePlanApi,
   SquadTransferListing,
   SwitchActiveGamePlanPayload,
@@ -30,20 +31,32 @@ const SQUAD_ERROR_MESSAGES_BY_CODE = {
   SQUAD_SEASON_READ_ONLY:
     "Esta temporada já foi encerrada e está em modo somente leitura para consulta histórica.",
   SQUAD_DRAFT_PENDING:
-    "O elenco aguarda a conclusão do draft ao vivo para liberar a prancheta tática.",
+    "O elenco aguarda a conclusão do draft ao vivo para liberar edições no elenco e na prancheta.",
   SQUAD_INSUFFICIENT_PLAYERS:
     "O clube precisa de pelo menos 11 atletas registrados para salvar o plano tático PES 6.",
   INVALID_SQUAD_TACTICS_364B:
-    "Configuração tática fora das regras do PES 6 (verifique setor, exclusividade lateral, setas e cobradores).",
+    "Configuração tática fora das regras do PES 6 (verifique setor, exclusividade lateral, setas, CB Overlap e cobradores).",
   SQUAD_TACTICS_VERSION_CONFLICT:
     "A prancheta foi alterada em outra sessão. Recarregue os dados mais recentes antes de salvar novamente.",
   INVALID_SHIRT_NUMBER:
     "Número de camisa inválido. O PES 6 aceita apenas inteiros entre 1 e 99.",
   INVALID_TRANSFER_LISTING:
     "Status de vitrine inválido. Utilize Inegociável, Lista de Venda ou Empréstimo.",
+  LOANS_DISABLED:
+    "Empréstimos estão desativados nas regras desta temporada.",
+  MARKET_CLOSED:
+    "O mercado está fechado nesta temporada (sem janela de emergência aberta).",
+  LOANED_PLAYER_CANNOT_BE_LISTED:
+    "Jogadores recebidos por empréstimo não podem ser colocados na vitrine de venda ou sub-empréstimo.",
+  RETIRED_PLAYER_CANNOT_BE_LISTED:
+    "Jogadores aposentados não podem ser colocados na vitrine de mercado.",
+  CLUB_ECONOMY_FROZEN:
+    "Clube sem técnico (economia congelada): a vitrine fica bloqueada até um técnico assumir.",
   UNAUTHENTICATED:
     "Sua sessão expirou. Faça login novamente para gerenciar o elenco.",
   FORBIDDEN: "Você não tem permissão para acessar ou editar este elenco.",
+  RATE_LIMIT_EXCEEDED:
+    "Muitas solicitações em sequência. Aguarde alguns instantes antes de tentar novamente.",
 } as const;
 
 type KnownSquadErrorCode = keyof typeof SQUAD_ERROR_MESSAGES_BY_CODE;
@@ -111,6 +124,14 @@ export function extractSquadApiError(error: unknown): ExtractedSquadApiError {
         code: rawCode ?? "SQUAD_TACTICS_VERSION_CONFLICT",
         status,
         message: SQUAD_ERROR_MESSAGES_BY_CODE.SQUAD_TACTICS_VERSION_CONFLICT,
+      };
+    }
+
+    if (status === 429) {
+      return {
+        code: rawCode ?? "RATE_LIMIT_EXCEEDED",
+        status,
+        message: SQUAD_ERROR_MESSAGES_BY_CODE.RATE_LIMIT_EXCEEDED,
       };
     }
 
@@ -183,6 +204,18 @@ export async function switchActiveGamePlan(
 ): Promise<SquadGamePlanApi> {
   const response = await api.patch<SquadGamePlanApi>(
     `/federations/${encodeURIComponent(federationId)}/squad/clubs/${encodeURIComponent(clubId)}/tactics/active-plan`,
+    payload,
+  );
+  return response.data;
+}
+
+export async function promotePrimaryGamePlan(
+  federationId: string,
+  clubId: string,
+  payload: PromotePrimaryGamePlanPayload,
+): Promise<SquadGamePlanApi> {
+  const response = await api.patch<SquadGamePlanApi>(
+    `/federations/${encodeURIComponent(federationId)}/squad/clubs/${encodeURIComponent(clubId)}/tactics/promote-primary`,
     payload,
   );
   return response.data;

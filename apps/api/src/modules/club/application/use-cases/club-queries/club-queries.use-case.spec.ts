@@ -112,4 +112,42 @@ describe('Club Query Use Cases', () => {
       { includeLoanedOutByOriginClub: true },
     );
   });
+
+  it('A16-06: FindClubsByIdsUseCase preserva a temporada prioritária (primeiro SeasonClub) sem sobrescrever com draft secundário', async () => {
+    const seasonClubPriority = new SeasonClub(
+      {
+        federationId: 'fed-1',
+        seasonId: 'season-active',
+        clubId: 'club-1',
+        divisionCompetitionId: 'comp-1',
+        initialBudget: 80_000_000n,
+      },
+      'sc-active',
+    );
+    const seasonClubDraft = new SeasonClub(
+      {
+        federationId: 'fed-1',
+        seasonId: 'season-draft',
+        clubId: 'club-1',
+        divisionCompetitionId: 'comp-2',
+        initialBudget: 30_000_000n,
+      },
+      'sc-draft',
+    );
+
+    findSeasonClubsByClubIds.mockResolvedValueOnce([
+      seasonClubPriority,
+      seasonClubDraft,
+    ]);
+
+    const findByIdsUc = new FindClubsByIdsUseCase(clubRepo);
+    const result = await findByIdsUc.execute(
+      ['fed-1'],
+      ['club-1'],
+      ['season-active', 'season-draft'],
+    );
+    expect(result).toHaveLength(1);
+    expect(result[0].seasonId).toBe('season-active');
+    expect(result[0].initialBudget).toBe(80_000_000n);
+  });
 });

@@ -1,5 +1,5 @@
 import type { PositionCategory } from "../../../../../../types/players";
-import type { TacticalRoleCode } from "../../../../federations/[federationId]/squad/_components/squad-engine";
+import type { TacticalRoleCode } from "../../../../../../types/squad";
 
 export interface PositionVisualTokens {
   category: PositionCategory;

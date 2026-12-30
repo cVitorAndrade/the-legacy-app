@@ -738,7 +738,6 @@ model ClubPlayer {
   isOnLoan        Boolean  @default(false)
   loanFromClubId  String?
   transferListing String   @default("none")
-  releaseClause   BigInt?
   closingOverall Int?
   closingAge     Int?
   createdAt      DateTime @db.Timestamptz(3)
