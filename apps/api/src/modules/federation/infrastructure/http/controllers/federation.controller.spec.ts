@@ -44,10 +44,50 @@ describe('FederationController & MeFederationsController', () => {
   });
 
   it('delega listPublic, deploy, getDashboard e listMyFederations aos respectivos Use Cases', async () => {
-    listPublicExecute.mockResolvedValueOnce([{ id: 'fed-1' }]);
+    listPublicExecute.mockResolvedValueOnce({
+      items: [{ id: 'fed-1' }],
+      pagination: {
+        page: 1,
+        limit: 6,
+        totalItems: 1,
+        totalPages: 1,
+        startItem: 1,
+        endItem: 1,
+        hasPreviousPage: false,
+        hasNextPage: false,
+      },
+      totalCatalogCount: 1,
+      filterOptions: { formats: ['Master Liga'], patches: ['PES 6 Vanilla'] },
+    });
     const catalog = await fedController.listPublic({ search: 'MLB' });
-    expect(catalog).toEqual({ federations: [{ id: 'fed-1' }] });
+    expect(catalog).toEqual({
+      federations: [{ id: 'fed-1' }],
+      pagination: {
+        page: 1,
+        limit: 6,
+        totalItems: 1,
+        totalPages: 1,
+        startItem: 1,
+        endItem: 1,
+        hasPreviousPage: false,
+        hasNextPage: false,
+      },
+      totalCatalogCount: 1,
+      filterOptions: { formats: ['Master Liga'], patches: ['PES 6 Vanilla'] },
+    });
     expect(listPublicExecute).toHaveBeenCalledWith({ search: 'MLB' });
+
+    // A02-10: GET /federations protegido com @Throttle dedicado (60 req / 60s)
+    const listPublicHandler = Object.getOwnPropertyDescriptor(
+      FederationController.prototype,
+      'listPublic',
+    )?.value as (...args: unknown[]) => unknown;
+    expect(
+      Reflect.getMetadata('THROTTLER:LIMITdefault', listPublicHandler),
+    ).toBe(60);
+    expect(Reflect.getMetadata('THROTTLER:TTLdefault', listPublicHandler)).toBe(
+      60_000,
+    );
 
     deployExecute.mockResolvedValueOnce({ federationId: 'fed-1' });
     const deployBody = {
@@ -133,9 +173,15 @@ describe('FederationController & MeFederationsController', () => {
       Reflect.getMetadata('THROTTLER:TTLdefault', resolveBySlugHandler),
     ).toBe(60_000);
 
-    listUserExecute.mockResolvedValueOnce([{ federationId: 'fed-1' }]);
+    listUserExecute.mockResolvedValueOnce({
+      memberships: [{ federationId: 'fed-1' }],
+      pendingJoinRequests: [{ requestId: 'jr-1', federationId: 'fed-2' }],
+    });
     const mine = await meController.listMyFederations(user);
-    expect(mine).toEqual({ memberships: [{ federationId: 'fed-1' }] });
+    expect(mine).toEqual({
+      memberships: [{ federationId: 'fed-1' }],
+      pendingJoinRequests: [{ requestId: 'jr-1', federationId: 'fed-2' }],
+    });
     expect(listUserExecute).toHaveBeenCalledWith({
       userId: 'user-1',
       userName: 'Owner',

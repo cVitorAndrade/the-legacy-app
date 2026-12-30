@@ -30,24 +30,29 @@ export class PrismaAuditLogRepository implements AuditLogRepository {
     const hasActionPrefixes = Boolean(
       params.actionPrefixes && params.actionPrefixes.length > 0,
     );
+    const hasActionEntityPairs = Boolean(
+      params.actionEntityPairs && params.actionEntityPairs.length > 0,
+    );
 
-    if (hasActions && hasActionPrefixes) {
-      andClauses.push({
-        OR: [
-          { action: { in: [...params.actions!] } },
-          ...params.actionPrefixes!.map((prefix) => ({
-            action: { startsWith: prefix },
-          })),
-        ],
-      });
-    } else if (hasActions) {
+    const actionOr: Prisma.AuditLogWhereInput[] = [];
+    if (hasActions) {
+      actionOr.push({ action: { in: [...params.actions!] } });
+    }
+    if (hasActionPrefixes) {
+      for (const prefix of params.actionPrefixes!) {
+        actionOr.push({ action: { startsWith: prefix } });
+      }
+    }
+    if (hasActionEntityPairs) {
+      for (const pair of params.actionEntityPairs!) {
+        actionOr.push({ action: pair.action, entityType: pair.entityType });
+      }
+    }
+
+    if (actionOr.length === 1 && hasActions) {
       where.action = { in: [...params.actions!] };
-    } else if (hasActionPrefixes) {
-      andClauses.push({
-        OR: params.actionPrefixes!.map((prefix) => ({
-          action: { startsWith: prefix },
-        })),
-      });
+    } else if (actionOr.length > 0) {
+      andClauses.push({ OR: actionOr });
     }
 
     const normalizedEntityType = params.entityType?.trim();

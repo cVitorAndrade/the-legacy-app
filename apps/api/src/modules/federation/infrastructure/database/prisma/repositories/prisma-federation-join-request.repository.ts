@@ -4,8 +4,10 @@ import { FederationJoinRequest } from 'src/modules/federation/domain/entities/fe
 import {
   FederationJoinRequestRepository,
   FederationJoinRequestWithUser,
+  UserPendingJoinRequestRecord,
 } from 'src/modules/federation/domain/repositories/federation-join-request.repository';
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
+import { PrismaFederationMapper } from '../mappers/prisma-federation.mapper';
 import { PrismaFederationOnboardingMapper } from '../mappers/prisma-federation-onboarding.mapper';
 
 function isUniqueConstraintError(error: unknown): boolean {
@@ -105,6 +107,55 @@ export class PrismaFederationJoinRequestRepository
     });
     if (!raw) return null;
     return PrismaFederationOnboardingMapper.toJoinRequestDomain(raw);
+  }
+
+  // Regra: FED-MEM-12 (A02-07) — retorna pedidos pendentes do usuário em todas as federações
+  async findPendingByUserAcrossFederations(
+    userId: string,
+  ): Promise<UserPendingJoinRequestRecord[]> {
+    const rows = await this.prismaService.federationJoinRequest.findMany({
+      where: {
+        userId,
+        status: 'pending',
+      },
+      include: {
+        federation: {
+          include: {
+            owner: { select: { name: true } },
+          },
+        },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+    });
+
+    return rows.map((row) => ({
+      request: PrismaFederationOnboardingMapper.toJoinRequestDomain(row),
+      federation: PrismaFederationMapper.toFederationDomain(row.federation),
+      ownerName: row.federation.owner.name,
+    }));
+  }
+
+  // Regra: PLT-TEN-01, A02-07 — contagem de pedidos pendentes por federação para badge de gestão
+  async countPendingByFederationIds(
+    federationIds: string[],
+  ): Promise<Map<string, number>> {
+    const map = new Map<string, number>();
+    if (federationIds.length === 0) return map;
+
+    const groups = await this.prismaService.federationJoinRequest.groupBy({
+      by: ['federationId'],
+      where: {
+        federationId: { in: federationIds },
+        status: 'pending',
+      },
+      _count: { _all: true },
+    });
+
+    for (const group of groups) {
+      map.set(group.federationId, group._count._all);
+    }
+
+    return map;
   }
 
   async listByFederation(

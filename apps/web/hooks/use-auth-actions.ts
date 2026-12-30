@@ -1,6 +1,7 @@
 "use client";
 
 import { useRouter, useSearchParams } from "next/navigation";
+import { saveActiveFederationId } from "../app/app/federations/_shared/user-memberships-store";
 import { authApi } from "../lib/auth.api";
 import { buildAuthPageHref, sanitizeRedirectPath } from "../lib/auth-redirect";
 import { useAuthStore } from "../store/auth.store";
@@ -12,7 +13,8 @@ export function useLogout() {
   const clearAuth = useAuthStore((s) => s.clearAuth);
 
   async function logout() {
-    // Incrementa authEpoch imediatamente para descartar qualquer refresh em voo (A01-16)
+    // Regra: A01-16, A02-13 — limpa sessão e federação ativa sincronamente antes de desmontar AppLayout
+    saveActiveFederationId(null);
     clearAuth();
     try {
       await authApi.logout();

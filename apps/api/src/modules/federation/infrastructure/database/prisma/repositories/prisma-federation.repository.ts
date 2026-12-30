@@ -108,7 +108,7 @@ export class PrismaFederationRepository implements FederationRepository {
           select: { name: true },
         },
       },
-      orderBy: [{ verified: 'desc' }, { createdAt: 'desc' }],
+      orderBy: [{ verified: 'desc' }, { createdAt: 'desc' }, { id: 'asc' }],
     });
 
     return rows.map((row) => ({

@@ -15,8 +15,15 @@ import {
 } from 'src/modules/competition/domain/enums/competition.enum';
 import { JsonObject } from 'src/shared/domain/types/json.type';
 
+export interface CompetitionStageSummaryDto {
+  id: string;
+  order: number;
+  name: string;
+  type: string;
+}
+
 /**
- * Regra: CMP-SER-01, CMP-FMT-01, CMP-ZON-01, CMP-CAL-02, FIN-PRZ-01 (A05-16, A07-05, T02-01, T02-06)
+ * Regra: CMP-SER-01, CMP-FMT-01, CMP-ZON-01, CMP-CAL-02, FIN-PRZ-01 (A05-16, A07-05, A02-12, T02-01, T02-06)
  */
 export interface CompetitionSummaryDto {
   id: string;
@@ -36,6 +43,7 @@ export interface CompetitionSummaryDto {
   totalRounds: number | null;
   /** Quantidade efetiva de clubes na Stage KNOCKOUT (para hasCupSemifinals / T02-06). */
   knockoutSlots?: number | null;
+  stages?: CompetitionStageSummaryDto[];
   promotionSlots: number;
   relegationSlots: number;
   promotionDestinationId: string | null;
@@ -173,6 +181,15 @@ export function toCompetitionSummaryDto(
     matchFormat,
     totalRounds,
     knockoutSlots,
+    stages: (stages ?? [])
+      .slice()
+      .sort((a, b) => a.order - b.order)
+      .map((stage) => ({
+        id: stage.id,
+        order: stage.order,
+        name: stage.name,
+        type: stage.type,
+      })),
     promotionSlots: competition.promotionSlots,
     relegationSlots: competition.relegationSlots,
     promotionDestinationId: competition.promotionDestinationId,

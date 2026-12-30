@@ -12,12 +12,15 @@ export class MeFederationsController {
   @Get('federations')
   @HttpCode(HttpStatus.OK)
   async listMyFederations(@CurrentUser() user: AuthenticatedUser) {
-    const memberships = await this.listUserFederationsUseCase.execute({
+    const result = await this.listUserFederationsUseCase.execute({
       userId: user.id,
       userName: user.name,
       username: user.username,
     });
 
-    return { memberships };
+    return {
+      memberships: result.memberships,
+      pendingJoinRequests: result.pendingJoinRequests,
+    };
   }
 }

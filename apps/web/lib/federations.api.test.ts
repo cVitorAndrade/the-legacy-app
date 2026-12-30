@@ -7,6 +7,8 @@ import {
   deployFederationClient,
   extractDeployApiError,
   extractOnboardingApiError,
+  fetchPublicFederationsServer,
+  getMyFederationsClient,
   lockClubDrawClient,
   mapDashboardApiToScenarioAndMetadata,
   mapOnboardingApiErrorMessage,
@@ -27,13 +29,14 @@ import {
 } from "../app/app/federations/new/review/_components/review-types";
 
 describe("federations.api mappers", () => {
-  it("maps GET /federations/:federationId/dashboard into scenario, metadata and auditLog", () => {
+  it("FED-MEM-02 / T05-08 / A02-03 / A02-04: mapeia GET /federations/:federationId/dashboard usando memberId canônico, isPreDrawnRoster real e sem draftSeed", () => {
     const dashboard: FederationDashboardApiResponse = {
       federation: {
         id: "fed-uuid-1",
         name: "Master Liga Real",
         slug: "master-liga-real",
         description: "Descrição oficial.",
+        timezone: "America/Sao_Paulo",
         established: "2026",
         status: "open",
         verified: true,
@@ -58,9 +61,9 @@ describe("federations.api mappers", () => {
         status: "draft",
         patchLabel: "PES 6 Original (Vanilla)",
         currencySymbol: "€",
+        isPreDrawnRoster: true,
         isLiveDraftPending: true,
         marketStatus: "closed",
-        draftSeed: "SEED-2026",
       },
       membership: {
         memberId: "mem-1",
@@ -69,7 +72,9 @@ describe("federations.api mappers", () => {
         clubId: null,
         bindingOrigin: null,
         waitlistPosition: null,
+        adminPendingActionsCount: 3,
       },
+      viewerClubFinance: null,
       divisions: [
         {
           id: "div-1",
@@ -78,6 +83,13 @@ describe("federations.api mappers", () => {
           divisionLevel: 1,
           color: "#9cff93",
           clubsCount: 16,
+          format: "points",
+          matchFormat: "round_trip",
+          totalRounds: 30,
+          promotionSlots: 0,
+          relegationSlots: 2,
+          knockoutQualifiers: null,
+          stages: [],
         },
       ],
       cups: [
@@ -115,11 +127,118 @@ describe("federations.api mappers", () => {
     });
 
     assert.equal(mapped.scenario.federationId, "fed-uuid-1");
+    assert.equal(mapped.scenario.currentUser.id, "mem-1");
+    assert.equal(mapped.scenario.isPreDrawnRoster, true);
     assert.equal(mapped.scenario.isLiveDraftPending, true);
+    assert.equal(mapped.scenario.drawSeed, "");
     assert.equal(mapped.scenario.initialUserRole, "owner");
     assert.equal(mapped.metadata.competitions.length, 2);
     assert.equal(mapped.auditLog.length, 1);
     assert.equal(mapped.auditLog[0]?.actorName, "Comissão");
+  });
+
+  it("A02-08 / A02-10: fetchPublicFederationsServer envia filtros server-side e retorna erro explícito em falha HTTP/rede sem silenciar", async () => {
+    const originalFetch = globalThis.fetch;
+    const requestedUrls: string[] = [];
+
+    try {
+      globalThis.fetch = (async (input: string | URL | Request) => {
+        requestedUrls.push(String(input));
+        return new Response(
+          JSON.stringify({
+            federations: [],
+            pagination: {
+              page: 2,
+              limit: 12,
+              totalItems: 0,
+              totalPages: 1,
+              startItem: 0,
+              endItem: 0,
+              hasPreviousPage: true,
+              hasNextPage: false,
+            },
+            totalCatalogCount: 5,
+            filterOptions: { formats: ["Master Liga"], patches: ["MLB Patch"] },
+          }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }) as typeof fetch;
+
+      const okResult = await fetchPublicFederationsServer({
+        search: "Master",
+        status: "full",
+        onlyWithSlots: true,
+        onlyVerified: true,
+        sortBy: "most_slots",
+        page: 2,
+        limit: 12,
+      });
+      assert.equal(okResult.ok, true);
+      if (okResult.ok) {
+        assert.equal(okResult.data.totalCatalogCount, 5);
+        assert.deepEqual(okResult.data.filterOptions.patches, ["MLB Patch"]);
+      }
+      assert.match(requestedUrls[0] ?? "", /search=Master/);
+      assert.match(requestedUrls[0] ?? "", /status=full/);
+      assert.match(requestedUrls[0] ?? "", /onlyWithSlots=true/);
+      assert.match(requestedUrls[0] ?? "", /sortBy=most_slots/);
+      assert.match(requestedUrls[0] ?? "", /page=2/);
+      assert.match(requestedUrls[0] ?? "", /limit=12/);
+
+      // Falha HTTP 429 retorna ok: false com code TOO_MANY_REQUESTS
+      globalThis.fetch = (async () =>
+        new Response(JSON.stringify({ code: "TOO_MANY_REQUESTS" }), {
+          status: 429,
+          headers: { "Content-Type": "application/json" },
+        })) as typeof fetch;
+      const rateLimited = await fetchPublicFederationsServer();
+      assert.equal(rateLimited.ok, false);
+      if (!rateLimited.ok) {
+        assert.equal(rateLimited.errorCode, "TOO_MANY_REQUESTS");
+        assert.match(rateLimited.errorMessage, /Muitas consultas/i);
+      }
+
+      // Falha de rede retorna ok: false com NETWORK_ERROR
+      globalThis.fetch = (async () => {
+        throw new Error("ECONNREFUSED");
+      }) as typeof fetch;
+      const networkErr = await fetchPublicFederationsServer();
+      assert.equal(networkErr.ok, false);
+      if (!networkErr.ok) {
+        assert.equal(networkErr.errorCode, "NETWORK_ERROR");
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
+  });
+
+  it("A02-09 / A02-14: getMyFederationsClient retorna memberships e pendingJoinRequests juntos", async () => {
+    const getMock = mock.method(api, "get", async () => ({
+      data: {
+        memberships: [],
+        pendingJoinRequests: [
+          {
+            requestId: "jr-1",
+            federationId: "fed-req-1",
+            federationName: "Liga Fechada",
+            federationSlug: "liga-fechada",
+            patchLabel: "PES 6 Vanilla",
+            organizerName: "Admin",
+            message: "Quero jogar",
+            createdAtIso: "2026-12-20T12:00:00.000Z",
+          },
+        ],
+      },
+    }));
+
+    try {
+      const result = await getMyFederationsClient();
+      assert.equal(result.memberships.length, 0);
+      assert.equal(result.pendingJoinRequests.length, 1);
+      assert.equal(result.pendingJoinRequests[0]?.federationId, "fed-req-1");
+    } finally {
+      getMock.mock.restore();
+    }
   });
 
   it("builds full deploy API payload including optSnapshotId, full leagues/cups, finances and manifestFingerprint", () => {

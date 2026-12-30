@@ -40,4 +40,29 @@ export class ListFederationClubAccountsUseCase {
     }
     return map;
   }
+
+  // Regra: FIN-LED-05, PLT-TEN-01 (A02-01) — consulta read-only de contas vivas para múltiplos (federationId, clubId)
+  async executeForClubPairs(
+    pairs: ReadonlyArray<{ federationId: string; clubId: string }>,
+  ): Promise<Map<string, FederationClubAccountSnapshotDto>> {
+    const map = new Map<string, FederationClubAccountSnapshotDto>();
+    if (pairs.length === 0) {
+      return map;
+    }
+
+    const accounts =
+      await this.accountRepository.findManyByFederationClubPairs(pairs);
+    for (const account of accounts) {
+      map.set(`${account.federationId}:${account.clubId}`, {
+        clubId: account.clubId,
+        accountingBalance: account.accountingBalance,
+        availableBalance: account.availableBalance,
+        escrowReserved: account.escrowReserved,
+        lastSequence: account.lastSequence,
+        currentRoundNumber: account.currentRoundNumber,
+        version: account.version,
+      });
+    }
+    return map;
+  }
 }

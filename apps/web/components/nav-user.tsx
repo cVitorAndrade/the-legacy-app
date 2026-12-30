@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import {
   BadgeCheck,
   Bell,
@@ -69,7 +70,7 @@ function UserSummary({
 }) {
   return (
     <>
-      <Avatar className="h-8 w-8 rounded-lg">
+      <Avatar className="size-8 rounded-lg">
         {user.avatar ? (
           <AvatarImage src={user.avatar} alt={`Avatar de ${user.name}`} />
         ) : null}
@@ -89,7 +90,18 @@ function UserSummary({
 
 export function NavUser({ user, onLogout }: NavUserProps) {
   const { isMobile } = useSidebar();
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const initials = getUserInitials(user.name);
+
+  const handleLogout = async () => {
+    if (isLoggingOut) return;
+    setIsLoggingOut(true);
+    try {
+      await onLogout();
+    } finally {
+      setIsLoggingOut(false);
+    }
+  };
 
   return (
     <SidebarMenu>
@@ -141,12 +153,13 @@ export function NavUser({ user, onLogout }: NavUserProps) {
             </DropdownMenuGroup>
             <DropdownMenuSeparator />
             <DropdownMenuItem
+              disabled={isLoggingOut}
               onSelect={() => {
-                void onLogout();
+                void handleLogout();
               }}
             >
               <LogOut aria-hidden="true" />
-              Sair
+              {isLoggingOut ? "Saindo..." : "Sair"}
             </DropdownMenuItem>
           </DropdownMenuContent>
         </DropdownMenu>

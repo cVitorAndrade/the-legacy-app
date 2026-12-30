@@ -13,19 +13,24 @@ import {
 import { usePathname, useRouter } from "next/navigation";
 import { JoinByInviteDialog } from "../app/app/federations/_components/join-by-invite-dialog";
 import {
+  ACTIVE_FEDERATION_STORAGE_KEY,
   USER_MEMBERSHIPS_UPDATED_EVENT,
   extractFederationIdFromPathname,
   resolveActiveMembership,
   resolveTargetHrefForSwitch,
   type FederationSwitchNavigationMode,
   type UserFederationMembership,
+  type UserPendingJoinRequest,
 } from "../app/app/federations/_shared/user-memberships";
 import {
   loadActiveFederationId,
   saveActiveFederationId,
 } from "../app/app/federations/_shared/user-memberships-store";
 import { DRAFT_ROOM_UPDATED_EVENT } from "../lib/draft.api";
-import { getMyFederationsClient } from "../lib/federations.api";
+import {
+  extractOnboardingApiError,
+  getMyFederationsClient,
+} from "../lib/federations.api";
 import { useAuthStore } from "../store/auth.store";
 
 export type { FederationSwitchNavigationMode };
@@ -33,7 +38,9 @@ export type { FederationSwitchNavigationMode };
 interface ActiveFederationContextValue {
   isHydrated: boolean;
   memberships: UserFederationMembership[];
+  pendingJoinRequests: UserPendingJoinRequest[];
   membershipsError: string | null;
+  membershipsErrorCode: string | null;
   activeMembership: UserFederationMembership | null;
   selectFederation: (
     federationId: string,
@@ -60,7 +67,13 @@ export function ActiveFederationProvider({
   const [memberships, setMemberships] = useState<UserFederationMembership[]>(
     [],
   );
+  const [pendingJoinRequests, setPendingJoinRequests] = useState<
+    UserPendingJoinRequest[]
+  >([]);
   const [membershipsError, setMembershipsError] = useState<string | null>(null);
+  const [membershipsErrorCode, setMembershipsErrorCode] = useState<
+    string | null
+  >(null);
   const [selectedFederationId, setSelectedFederationId] = useState<
     string | null
   >(null);
@@ -72,8 +85,13 @@ export function ActiveFederationProvider({
     if (!isAuthHydrated) return;
 
     if (!accessToken) {
+      // Regra: A02-13 — limpa seleção persistida no sessionStorage ao sair da sessão
+      saveActiveFederationId(null);
+      lastSyncedPathnameRef.current = null;
       setMemberships([]);
+      setPendingJoinRequests([]);
       setMembershipsError(null);
+      setMembershipsErrorCode(null);
       setSelectedFederationId(null);
       setIsHydrated(true);
       return;
@@ -82,7 +100,10 @@ export function ActiveFederationProvider({
     const requestId = ++requestSeqRef.current;
 
     try {
-      const nextMemberships = await getMyFederationsClient();
+      const {
+        memberships: nextMemberships,
+        pendingJoinRequests: nextPendingJoinRequests,
+      } = await getMyFederationsClient();
       if (requestId !== requestSeqRef.current) return;
 
       const validIds = new Set(
@@ -95,7 +116,9 @@ export function ActiveFederationProvider({
       }
 
       setMemberships(nextMemberships);
+      setPendingJoinRequests(nextPendingJoinRequests);
       setMembershipsError(null);
+      setMembershipsErrorCode(null);
       setSelectedFederationId((prev) => {
         if (storedActiveId && validIds.has(storedActiveId)) {
           return storedActiveId;
@@ -105,11 +128,15 @@ export function ActiveFederationProvider({
         }
         return null;
       });
-    } catch {
+    } catch (error: unknown) {
       if (requestId !== requestSeqRef.current) return;
-      setMembershipsError(
+      // Regra: A02-08, estados-de-interface — mapeia erro por code sem descartar payload da API
+      const extracted = extractOnboardingApiError(
+        error,
         "Não foi possível carregar suas federações no servidor. Verifique sua conexão e tente novamente.",
       );
+      setMembershipsError(extracted.message);
+      setMembershipsErrorCode(extracted.code);
     } finally {
       if (requestId === requestSeqRef.current) {
         setIsHydrated(true);
@@ -126,36 +153,48 @@ export function ActiveFederationProvider({
       void refreshMemberships();
     };
 
+    // Regra: A02-13 — ignora escritas irrelevantes em localStorage de outras telas
+    const handleStorage = (event: StorageEvent) => {
+      if (event.key !== ACTIVE_FEDERATION_STORAGE_KEY) {
+        return;
+      }
+      void refreshMemberships();
+    };
+
     window.addEventListener(USER_MEMBERSHIPS_UPDATED_EVENT, handleRefresh);
     window.addEventListener(DRAFT_ROOM_UPDATED_EVENT, handleRefresh);
-    window.addEventListener("storage", handleRefresh);
+    window.addEventListener("storage", handleStorage);
 
     return () => {
       window.removeEventListener(USER_MEMBERSHIPS_UPDATED_EVENT, handleRefresh);
       window.removeEventListener(DRAFT_ROOM_UPDATED_EVENT, handleRefresh);
-      window.removeEventListener("storage", handleRefresh);
+      window.removeEventListener("storage", handleStorage);
     };
   }, [isAuthHydrated, refreshMemberships]);
 
-  // Quando o usuário navega para dentro de uma rota escopada de federação, sincroniza a seleção ativa apenas na mudança de pathname
+  // Regra: A02-13 — só memoriza lastSyncedPathnameRef após confirmar que o membership já foi carregado (evita race pós-deploy/resgate)
   useEffect(() => {
     if (!isHydrated) return;
     if (lastSyncedPathnameRef.current === pathname) return;
-    lastSyncedPathnameRef.current = pathname;
 
     const routeFederationId = extractFederationIdFromPathname(pathname);
-    if (!routeFederationId) return;
+    if (!routeFederationId) {
+      lastSyncedPathnameRef.current = pathname;
+      return;
+    }
 
     const matchesMembership = memberships.some(
       (item) => item.federationId === routeFederationId,
     );
-    if (!matchesMembership) return;
+    if (!matchesMembership) {
+      return;
+    }
 
-    setSelectedFederationId((prev) => {
-      if (prev === routeFederationId) return prev;
-      saveActiveFederationId(routeFederationId);
-      return routeFederationId;
-    });
+    lastSyncedPathnameRef.current = pathname;
+    saveActiveFederationId(routeFederationId);
+    setSelectedFederationId((prev) =>
+      prev === routeFederationId ? prev : routeFederationId,
+    );
   }, [isHydrated, pathname, memberships]);
 
   const activeMembership = useMemo(
@@ -201,7 +240,9 @@ export function ActiveFederationProvider({
     () => ({
       isHydrated,
       memberships,
+      pendingJoinRequests,
       membershipsError,
+      membershipsErrorCode,
       activeMembership,
       selectFederation,
       refreshMemberships,
@@ -210,7 +251,9 @@ export function ActiveFederationProvider({
     [
       isHydrated,
       memberships,
+      pendingJoinRequests,
       membershipsError,
+      membershipsErrorCode,
       activeMembership,
       selectFederation,
       refreshMemberships,

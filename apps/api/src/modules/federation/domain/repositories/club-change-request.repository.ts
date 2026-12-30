@@ -23,6 +23,9 @@ export abstract class ClubChangeRequestRepository {
     seasonId: string,
     memberId: string,
   ): Promise<ClubChangeRequest | null>;
+  abstract countPendingByFederationSeasons(
+    pairs: ReadonlyArray<{ federationId: string; seasonId: string }>,
+  ): Promise<Map<string, number>>;
   abstract listBySeason(
     federationId: string,
     seasonId: string,

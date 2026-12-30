@@ -2,8 +2,26 @@ import type {
   OnboardingClub,
   OnboardingDivision,
 } from "../../../_shared/club-assignment";
-import { deriveKickoffLabelForMatch } from "../../../_shared/user-memberships";
 import type { UserFederationRole } from "../../../_shared/user-memberships";
+
+const PROTOTYPE_KICKOFF_SLOTS = [
+  "Hoje • 21:00",
+  "Amanhã • 20:30",
+  "Sáb • 19:00",
+  "Dom • 21:30",
+] as const;
+
+function deriveKickoffLabelForMatch(
+  clubName: string,
+  opponentName: string,
+  roundOffset = 0,
+): string {
+  const seedNum = clubName.length + opponentName.length + roundOffset;
+  return (
+    PROTOTYPE_KICKOFF_SLOTS[seedNum % PROTOTYPE_KICKOFF_SLOTS.length] ??
+    "Hoje • 21:00"
+  );
+}
 import type {
   ConflictResolverRole,
   ResultApprovalMode,

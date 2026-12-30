@@ -11,8 +11,14 @@ import {
   CLUB_MARKET_VALUE_BASES,
   DEFAULT_AGING_POLICY_CONFIG,
   DEFAULT_CLUB_DRAW_SEED,
+  DEFAULT_PUBLIC_FEDERATIONS_PAGE_SIZE,
+  FEDERATION_CATALOG_SORT_OPTIONS,
+  FEDERATION_CATALOG_STATUS_FILTERS,
   FEDERATION_MEMBER_STATUSES,
   FEDERATION_STATUSES,
+  MAX_PUBLIC_FEDERATIONS_PAGE_SIZE,
+  extractMatchReportingPublicSummary,
+  normalizeCatalogSearchText,
   FINANCE_MAX_ROUND_NUMBER,
   LAUNCH_MODES,
   LEDGER_CATEGORIES,
@@ -1659,5 +1665,81 @@ describe("@repo/contracts — Motor Puro & Verificador Pós-Lock de club_draw (A
       }).reason,
       "INVALID_ADMIN_TAG",
     );
+  });
+});
+
+describe("@repo/contracts — Match Reporting Summary & Catálogo Público (MAT-RPT-01, A02-10)", () => {
+  it("MAT-RPT-01 (Adendo A02/A18): extractMatchReportingPublicSummary extrai e normaliza defaults e travas de operationsConfig", () => {
+    const defaults = extractMatchReportingPublicSummary(undefined);
+    assert.deepEqual(defaults, {
+      resultDetailLevel: "full_with_cards",
+      requireScoreScreenshot: true,
+      playerRatingsMode: "off",
+      technicalStatsEnabled: false,
+      registerMode: "any",
+      approvalMode: "auto_timed",
+      autoApprovalHours: 24,
+      autoConfirmMatchingScore: true,
+      expireAction: "notify_admin",
+      postRoundGraceHours: 6,
+    });
+
+    const fullWithRatings = extractMatchReportingPublicSummary({
+      resultDetailLevel: "full_with_cards",
+      requireScoreScreenshot: false,
+      playerRatingsMode: "required",
+      technicalStatsEnabled: true,
+      registerMode: "winner",
+      approvalMode: "auto_timed",
+      autoApprovalHours: 12,
+      autoConfirmMatchingScore: true,
+      expireAction: "auto_wo",
+      postRoundGraceHours: 4,
+    });
+    assert.equal(fullWithRatings.playerRatingsMode, "required");
+    assert.equal(fullWithRatings.technicalStatsEnabled, true);
+    assert.equal(fullWithRatings.requireScoreScreenshot, false);
+    assert.equal(fullWithRatings.autoConfirmMatchingScore, true);
+
+    // Fora de full_with_cards, playerRatingsMode é sempre 'off'; sob manual/admin, autoConfirmMatchingScore/requireScoreScreenshot=false e auto_wo normaliza para notify_admin; horas fora dos limites caem no default
+    const scoreOnlyManual = extractMatchReportingPublicSummary({
+      resultDetailLevel: "score_only",
+      playerRatingsMode: "required",
+      requireScoreScreenshot: true,
+      approvalMode: "manual",
+      autoConfirmMatchingScore: true,
+      registerMode: "admin",
+      expireAction: "auto_wo",
+      autoApprovalHours: 0,
+      postRoundGraceHours: 99,
+    });
+    assert.equal(scoreOnlyManual.resultDetailLevel, "score_only");
+    assert.equal(scoreOnlyManual.playerRatingsMode, "off");
+    assert.equal(scoreOnlyManual.requireScoreScreenshot, false);
+    assert.equal(scoreOnlyManual.autoConfirmMatchingScore, false);
+    assert.equal(scoreOnlyManual.expireAction, "notify_admin");
+    assert.equal(scoreOnlyManual.autoApprovalHours, 24);
+    assert.equal(scoreOnlyManual.postRoundGraceHours, 6);
+  });
+
+  it("A02-10: normalizeCatalogSearchText remove acentos e normaliza caixa/espaços; constantes de catálogo têm limites canônicos", () => {
+    assert.equal(normalizeCatalogSearchText("  Federação Brasileira  "), "federacao brasileira");
+    assert.equal(normalizeCatalogSearchText("Série Á / Taça"), "serie a / taca");
+    assert.equal(DEFAULT_PUBLIC_FEDERATIONS_PAGE_SIZE, 6);
+    assert.equal(MAX_PUBLIC_FEDERATIONS_PAGE_SIZE, 24);
+    assert.deepEqual(FEDERATION_CATALOG_STATUS_FILTERS, [
+      "all",
+      "open",
+      "request",
+      "full",
+      "closed",
+    ]);
+    assert.deepEqual(FEDERATION_CATALOG_SORT_OPTIONS, [
+      "featured",
+      "most_slots",
+      "most_participants",
+      "oldest",
+      "name_asc",
+    ]);
   });
 });

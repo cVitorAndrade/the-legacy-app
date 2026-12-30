@@ -1,7 +1,18 @@
 import axios from "axios";
-import { MAX_PATCH_LABEL_LENGTH } from "@repo/contracts";
+import {
+  DEFAULT_PUBLIC_FEDERATIONS_PAGE_SIZE,
+  MAX_PATCH_LABEL_LENGTH,
+  type FederationCatalogSortOption,
+  type FederationCatalogStatusFilter,
+} from "@repo/contracts";
 import { api } from "./api";
-import type { Federation } from "../app/app/federations/_components/federation-types";
+import type { PublicFederationsCatalogApiResponse } from "../types/federation-catalog";
+import type {
+  DashboardClubFinanceState,
+  DashboardCupSummary,
+  DashboardDivisionSummary,
+  FederationCatalogMetadata,
+} from "../types/federation-dashboard";
 import {
   normalizeClubAssignmentPolicyForContext,
   type ClubAssignmentPolicy,
@@ -27,8 +38,10 @@ import type {
 } from "../app/app/federations/_shared/federation-invites";
 import type {
   FederationMarketWindowStatus,
+  UserFederationClubSummary,
   UserFederationMembership,
   UserFederationRole,
+  UserPendingJoinRequest,
 } from "../app/app/federations/_shared/user-memberships";
 import type { FederationOnboardingScenario } from "../app/app/federations/[federationId]/onboarding/_components/onboarding-mock-data";
 import type {
@@ -58,7 +71,6 @@ import {
   type DraftConfig,
 } from "../app/app/federations/new/draft/_components/draft-types";
 import { resolveEffectiveOpeningBidMode } from "../app/app/federations/new/draft/_components/draft-validation";
-import type { FederationCatalogMetadata } from "../app/app/_components/active-federation-dashboard-utils";
 
 export interface FederationDashboardApiResponse {
   federation: {
@@ -68,6 +80,7 @@ export interface FederationDashboardApiResponse {
     description: string | null;
     logo?: string;
     coverImage?: string;
+    timezone: string;
     established: string;
     status: "open" | "request" | "closed";
     verified: boolean;
@@ -85,9 +98,9 @@ export interface FederationDashboardApiResponse {
     status: string;
     patchLabel: string;
     currencySymbol: string;
+    isPreDrawnRoster: boolean;
     isLiveDraftPending: boolean;
     marketStatus: FederationMarketWindowStatus;
-    draftSeed: string;
   } | null;
   membership: {
     memberId: string;
@@ -96,17 +109,12 @@ export interface FederationDashboardApiResponse {
     clubId: string | null;
     bindingOrigin: UserFederationMembership["bindingOrigin"];
     waitlistPosition: number | null;
+    adminPendingActionsCount: number;
   };
-  divisions: OnboardingDivision[];
-  cups: Array<{
-    id: string;
-    name: string;
-    acronym: string;
-    category: string;
-    format: string;
-    clubsCount: number;
-  }>;
-  clubs: OnboardingClub[];
+  viewerClubFinance: DashboardClubFinanceState | null;
+  divisions: DashboardDivisionSummary[];
+  cups: DashboardCupSummary[];
+  clubs: UserFederationClubSummary[];
   occupancy: {
     totalClubs: number;
     occupiedClubs: number;
@@ -121,6 +129,34 @@ export interface FederationDashboardApiResponse {
     timestampIso: string;
   }>;
 }
+
+export interface MyFederationsApiResponse {
+  memberships: UserFederationMembership[];
+  pendingJoinRequests: UserPendingJoinRequest[];
+}
+
+export interface PublicFederationsQueryParams {
+  search?: string;
+  status?: FederationCatalogStatusFilter;
+  patch?: string;
+  format?: string;
+  onlyWithSlots?: boolean;
+  onlyVerified?: boolean;
+  sortBy?: FederationCatalogSortOption;
+  page?: number;
+  limit?: number;
+}
+
+export type FetchPublicFederationsServerResult =
+  | {
+      ok: true;
+      data: PublicFederationsCatalogApiResponse;
+    }
+  | {
+      ok: false;
+      errorCode: string | null;
+      errorMessage: string;
+    };
 
 export interface DeployBaseScheduleConfigPayload {
   startTrigger: StartTrigger;
@@ -273,31 +309,180 @@ export interface FederationBySlugApiResponse {
 }
 
 function getServerApiBaseUrl(): string {
-  return process.env.NEXT_PUBLIC_API_URL || "http://localhost:3333";
+  return (process.env.NEXT_PUBLIC_API_URL || "http://localhost:3333").replace(
+    /\/+$/,
+    "",
+  );
 }
 
-export async function fetchPublicFederationsServer(): Promise<Federation[]> {
+function buildPublicFederationsQueryString(
+  params?: PublicFederationsQueryParams,
+): string {
+  if (!params) return "";
+  const searchParams = new URLSearchParams();
+  if (params.search?.trim()) {
+    searchParams.set("search", params.search.trim());
+  }
+  if (params.status && params.status !== "all") {
+    searchParams.set("status", params.status);
+  }
+  if (params.patch && params.patch !== "all") {
+    searchParams.set("patch", params.patch);
+  }
+  if (params.format && params.format !== "all") {
+    searchParams.set("format", params.format);
+  }
+  if (params.onlyWithSlots) {
+    searchParams.set("onlyWithSlots", "true");
+  }
+  if (params.onlyVerified) {
+    searchParams.set("onlyVerified", "true");
+  }
+  if (params.sortBy && params.sortBy !== "featured") {
+    searchParams.set("sortBy", params.sortBy);
+  }
+  if (params.page && params.page > 1) {
+    searchParams.set("page", String(params.page));
+  }
+  if (params.limit && params.limit > 0) {
+    searchParams.set("limit", String(params.limit));
+  }
+  const qs = searchParams.toString();
+  return qs ? `?${qs}` : "";
+}
+
+function normalizePublicCatalogResponse(
+  raw: Partial<PublicFederationsCatalogApiResponse> | null | undefined,
+  requestedLimit = DEFAULT_PUBLIC_FEDERATIONS_PAGE_SIZE,
+): PublicFederationsCatalogApiResponse {
+  const federations = Array.isArray(raw?.federations) ? raw.federations : [];
+  const totalItems =
+    typeof raw?.pagination?.totalItems === "number"
+      ? raw.pagination.totalItems
+      : federations.length;
+  const limit =
+    typeof raw?.pagination?.limit === "number"
+      ? raw.pagination.limit
+      : requestedLimit;
+  const page =
+    typeof raw?.pagination?.page === "number" ? raw.pagination.page : 1;
+  const totalPages =
+    typeof raw?.pagination?.totalPages === "number"
+      ? raw.pagination.totalPages
+      : Math.max(1, Math.ceil(totalItems / Math.max(1, limit)));
+
+  return {
+    federations,
+    pagination: {
+      page,
+      limit,
+      totalItems,
+      totalPages,
+      startItem:
+        typeof raw?.pagination?.startItem === "number"
+          ? raw.pagination.startItem
+          : totalItems === 0
+            ? 0
+            : (page - 1) * limit + 1,
+      endItem:
+        typeof raw?.pagination?.endItem === "number"
+          ? raw.pagination.endItem
+          : totalItems === 0
+            ? 0
+            : (page - 1) * limit + federations.length,
+      hasPreviousPage:
+        typeof raw?.pagination?.hasPreviousPage === "boolean"
+          ? raw.pagination.hasPreviousPage
+          : page > 1,
+      hasNextPage:
+        typeof raw?.pagination?.hasNextPage === "boolean"
+          ? raw.pagination.hasNextPage
+          : page < totalPages,
+    },
+    totalCatalogCount:
+      typeof raw?.totalCatalogCount === "number"
+        ? raw.totalCatalogCount
+        : totalItems,
+    filterOptions: {
+      formats: Array.isArray(raw?.filterOptions?.formats)
+        ? raw.filterOptions.formats
+        : [],
+      patches: Array.isArray(raw?.filterOptions?.patches)
+        ? raw.filterOptions.patches
+        : [],
+    },
+  };
+}
+
+// Regra: A02-08, A02-10, estados-de-interface — nunca silencia falhas HTTP/rede como estado vazio
+export async function fetchPublicFederationsServer(
+  params?: PublicFederationsQueryParams,
+): Promise<FetchPublicFederationsServerResult> {
+  const queryString = buildPublicFederationsQueryString(params);
   try {
-    const response = await fetch(`${getServerApiBaseUrl()}/federations`, {
-      cache: "no-store",
-    });
+    const response = await fetch(
+      `${getServerApiBaseUrl()}/federations${queryString}`,
+      {
+        cache: "no-store",
+        signal: AbortSignal.timeout(8_000),
+      },
+    );
     if (!response.ok) {
-      return [];
+      let errorCode: string | null = null;
+      try {
+        const body = (await response.json()) as { code?: unknown };
+        if (typeof body?.code === "string") {
+          errorCode = body.code;
+        }
+      } catch {
+        // corpo não JSON
+      }
+      return {
+        ok: false,
+        errorCode,
+        errorMessage:
+          errorCode === "TOO_MANY_REQUESTS"
+            ? "Muitas consultas em sequência ao catálogo. Aguarde alguns segundos e tente novamente."
+            : "Não foi possível carregar o catálogo de federações no servidor. Tente novamente.",
+      };
     }
-    const data = (await response.json()) as { federations?: Federation[] };
-    return Array.isArray(data.federations) ? data.federations : [];
+
+    const raw = (await response.json()) as Partial<PublicFederationsCatalogApiResponse>;
+    return {
+      ok: true,
+      data: normalizePublicCatalogResponse(raw, params?.limit),
+    };
   } catch {
-    return [];
+    return {
+      ok: false,
+      errorCode: "NETWORK_ERROR",
+      errorMessage:
+        "Não foi possível conectar ao servidor para carregar o catálogo de federações. Verifique sua conexão e tente novamente.",
+    };
   }
 }
 
-export async function getMyFederationsClient(): Promise<
-  UserFederationMembership[]
-> {
-  const { data } = await api.get<{ memberships: UserFederationMembership[] }>(
-    "/me/federations",
+export async function getPublicFederationsClient(
+  params?: PublicFederationsQueryParams,
+): Promise<PublicFederationsCatalogApiResponse> {
+  const queryString = buildPublicFederationsQueryString(params);
+  const { data } = await api.get<Partial<PublicFederationsCatalogApiResponse>>(
+    `/federations${queryString}`,
   );
-  return Array.isArray(data.memberships) ? data.memberships : [];
+  return normalizePublicCatalogResponse(data, params?.limit);
+}
+
+export async function getMyFederationsClient(): Promise<MyFederationsApiResponse> {
+  const { data } = await api.get<{
+    memberships?: UserFederationMembership[];
+    pendingJoinRequests?: UserPendingJoinRequest[];
+  }>("/me/federations");
+  return {
+    memberships: Array.isArray(data.memberships) ? data.memberships : [],
+    pendingJoinRequests: Array.isArray(data.pendingJoinRequests)
+      ? data.pendingJoinRequests
+      : [],
+  };
 }
 
 export async function getFederationDashboardClient(
@@ -872,6 +1057,13 @@ export function mapDashboardApiToScenarioAndMetadata(
   metadata: FederationCatalogMetadata;
   auditLog: ClubBindingAuditEntry[];
 } {
+  const normalizedClubs: OnboardingClub[] = dashboard.clubs.map((club) => ({
+    ...club,
+    divisionId: club.divisionId ?? "unassigned",
+    divisionName: club.divisionName ?? "Sem divisão",
+    divisionLevel: club.divisionLevel ?? 99,
+  }));
+
   const scenario: FederationOnboardingScenario = {
     federationId: dashboard.federation.id,
     federationName: dashboard.federation.name,
@@ -879,24 +1071,27 @@ export function mapDashboardApiToScenarioAndMetadata(
     logo: dashboard.federation.logo,
     coverImage: dashboard.federation.coverImage,
     formatLabel: dashboard.federation.formatLabel,
-    seasonLabel: dashboard.season?.name ?? "Temporada 01",
+    seasonLabel: dashboard.season?.name ?? "Entre temporadas",
     patchLabel: dashboard.season?.patchLabel ?? "PES 6 Vanilla",
     organizerName: dashboard.federation.organizerName,
     admissionStatus: dashboard.federation.status,
     isMidSeason: dashboard.season?.status === "active",
-    isPreDrawnRoster: !(dashboard.season?.isLiveDraftPending ?? false),
+    // Regra: FED-MEM-02 (A02-03) — usa isPreDrawnRoster real da API, nunca !(isLiveDraftPending)
+    isPreDrawnRoster: dashboard.season?.isPreDrawnRoster ?? false,
     isLiveDraftPending: dashboard.season?.isLiveDraftPending ?? false,
     currencySymbol: dashboard.season?.currencySymbol ?? "€",
     policy: dashboard.federation.policy,
     divisions: dashboard.divisions,
-    clubs: dashboard.clubs,
-    drawSeed: dashboard.season?.draftSeed ?? "LEGACY-2026",
+    clubs: normalizedClubs,
+    // Regra: A02-04 — Dashboard não expõe seed do draft
+    drawSeed: "",
     drawParticipants: [],
     preferenceRequests: [],
     waitlist: [],
     auditLog: [],
+    // Regra: A02-09, T05-08 — identifica o membro pelo memberId canônico (igual a club.managerId)
     currentUser: {
-      id: currentUser.id,
+      id: dashboard.membership.memberId || currentUser.id,
       name: currentUser.name,
       username: currentUser.username,
     },
@@ -918,11 +1113,13 @@ export function mapDashboardApiToScenarioAndMetadata(
     scheduleCadence: dashboard.federation.scheduleCadence,
     competitions: [
       ...dashboard.divisions.map((div) => ({
+        id: div.id,
         name: div.name,
         type: "league" as const,
         clubsCount: div.clubsCount,
       })),
       ...dashboard.cups.map((cup) => ({
+        id: cup.id,
         name: cup.name,
         type: "cup" as const,
         clubsCount: cup.clubsCount,

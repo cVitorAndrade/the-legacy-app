@@ -7,6 +7,11 @@ export interface ClubPreferenceRequestWithUser {
   resolvedByName: string | null;
 }
 
+export interface PendingMemberPreferenceSummary {
+  preferredClubIds: string[];
+  anyAvailableClub: boolean;
+}
+
 export abstract class ClubPreferenceRequestRepository {
   abstract create(request: ClubPreferenceRequest): Promise<void>;
   abstract update(request: ClubPreferenceRequest): Promise<boolean>;
@@ -23,6 +28,16 @@ export abstract class ClubPreferenceRequestRepository {
     seasonId: string,
     memberId: string,
   ): Promise<ClubPreferenceRequest | null>;
+  abstract findPendingByMemberSeasonPairs(
+    pairs: ReadonlyArray<{
+      federationId: string;
+      seasonId: string;
+      memberId: string;
+    }>,
+  ): Promise<Map<string, PendingMemberPreferenceSummary>>;
+  abstract countPendingByFederationSeasons(
+    pairs: ReadonlyArray<{ federationId: string; seasonId: string }>,
+  ): Promise<Map<string, number>>;
   abstract listBySeason(
     federationId: string,
     seasonId: string,

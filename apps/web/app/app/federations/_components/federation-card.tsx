@@ -1,6 +1,14 @@
 import type { ReactNode } from "react";
 import Link from "next/link";
-import { BadgeCheck, Gamepad2, Info, Shield, Users } from "lucide-react";
+import {
+  BadgeCheck,
+  Clock,
+  Dices,
+  Gamepad2,
+  Info,
+  Shield,
+  Users,
+} from "lucide-react";
 import {
   Avatar,
   AvatarFallback,
@@ -8,6 +16,7 @@ import {
 } from "@repo/ui/components/ui/avatar";
 import { Button } from "@repo/ui/components/ui/button";
 import { cn } from "@repo/ui/lib/utils";
+import { getMatchReportingCardBadges } from "./federation-catalog-utils";
 import {
   FEDERATION_STATUS_CONFIG,
   getWaitlistActionVisual,
@@ -203,6 +212,7 @@ export interface FederationCardProps {
   primaryHref?: string;
   primaryLabelOverride?: string;
   memberBadgeLabel?: string;
+  personalStatusBadgeLabel?: string;
   detailsHref?: string;
   onPrimaryAction?: (federation: Federation) => void;
   onViewDetails?: (federation: Federation) => void;
@@ -210,11 +220,20 @@ export interface FederationCardProps {
   className?: string;
 }
 
+const MATCH_REPORTING_BADGE_CLASSES = {
+  primary: "border-primary/35 bg-primary/10 text-primary",
+  secondary: "border-secondary/35 bg-secondary/10 text-secondary",
+  quaternary: "border-quaternary/35 bg-quaternary/10 text-quaternary",
+  neutral: "border-border/70 bg-card text-muted-foreground",
+} as const;
+
+// Regra: A02-02, A02-19, MAT-RPT-01 (Adendo A02/A18)
 export function FederationCard({
   federation,
   primaryHref,
   primaryLabelOverride,
   memberBadgeLabel,
+  personalStatusBadgeLabel,
   detailsHref,
   onPrimaryAction,
   onViewDetails,
@@ -222,21 +241,32 @@ export function FederationCard({
   className,
 }: FederationCardProps) {
   const effectiveStatus = getEffectiveFederationStatus(federation);
+  const occupancy = getFederationOccupancy(federation.participants);
   const config = FEDERATION_STATUS_CONFIG[effectiveStatus];
   const safeCoverUrl = getSafeImageUrl(federation.coverImage);
   const titleId = `federation-card-title-${federation.id}`;
+  const matchReportingBadges = getMatchReportingCardBadges(
+    federation.matchReporting,
+  );
 
   const hasPrimaryTrigger = Boolean(primaryHref || onPrimaryAction);
   const hasDetailsTrigger = Boolean(detailsHref || onViewDetails);
   const isAlreadyMember = Boolean(memberBadgeLabel);
+  const hasPersonalRequest = Boolean(personalStatusBadgeLabel);
+  const isZeroCapacity = occupancy.max === 0;
   const canJoinWaitlist =
     effectiveStatus === "full" &&
     federation.clubAssignment?.allowWaitlistWhenFull === true &&
     hasPrimaryTrigger;
   const waitlistVisual =
-    !isAlreadyMember && canJoinWaitlist ? getWaitlistActionVisual() : null;
+    !isAlreadyMember && !hasPersonalRequest && canJoinWaitlist
+      ? getWaitlistActionVisual()
+      : null;
   const isPrimaryDisabled =
-    (!isAlreadyMember && config.isUnavailable && !canJoinWaitlist) ||
+    (!isAlreadyMember &&
+      !hasPersonalRequest &&
+      (config.isUnavailable || isZeroCapacity) &&
+      !canJoinWaitlist) ||
     !hasPrimaryTrigger;
 
   const primaryButtonClassName = cn(
@@ -244,9 +274,11 @@ export function FederationCard({
     !isPrimaryDisabled && "cursor-pointer",
     isAlreadyMember
       ? "bg-primary text-primary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_25%,transparent)] hover:bg-primary/90 hover:text-primary-foreground"
-      : waitlistVisual
-        ? waitlistVisual.ctaClass
-        : config.ctaClass,
+      : hasPersonalRequest
+        ? "border border-secondary/45 bg-secondary/15 text-secondary hover:bg-secondary/25 hover:text-secondary"
+        : waitlistVisual
+          ? waitlistVisual.ctaClass
+          : config.ctaClass,
   );
 
   const detailsButtonClassName = cn(
@@ -254,16 +286,24 @@ export function FederationCard({
     hasDetailsTrigger && "cursor-pointer",
   );
 
+  const defaultActionLabel = isZeroCapacity
+    ? "Capacidade Indisponível"
+    : config.actionLabel;
+
   const primaryContent = (
     <>
-      {waitlistVisual
-        ? waitlistVisual.icon
-        : renderFederationActionIcon(
-            isAlreadyMember ? "open" : effectiveStatus,
-          )}
+      {hasPersonalRequest ? (
+        <Clock className="size-4 shrink-0" aria-hidden="true" />
+      ) : waitlistVisual ? (
+        waitlistVisual.icon
+      ) : (
+        renderFederationActionIcon(
+          isAlreadyMember ? "open" : effectiveStatus,
+        )
+      )}
       <span className="truncate">
         {primaryLabelOverride ??
-          (waitlistVisual ? waitlistVisual.label : config.actionLabel)}
+          (waitlistVisual ? waitlistVisual.label : defaultActionLabel)}
       </span>
       <span className="sr-only"> — {federation.name}</span>
     </>
@@ -334,6 +374,12 @@ export function FederationCard({
                 {memberBadgeLabel}
               </span>
             )}
+            {!memberBadgeLabel && personalStatusBadgeLabel && (
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-sm border border-secondary/50 bg-secondary/15 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-secondary backdrop-blur-sm">
+                <Clock className="size-2.5" aria-hidden="true" />
+                <span>{personalStatusBadgeLabel}</span>
+              </span>
+            )}
           </div>
 
           <FederationStatusBadge status={effectiveStatus} />
@@ -365,7 +411,7 @@ export function FederationCard({
         </div>
       </div>
 
-      {/* Identity + description + capacity telemetry */}
+      {/* Identity + description + automatic rule badges + capacity telemetry */}
       <div className="relative z-10 flex flex-1 flex-col px-5 pb-4 pt-3.5">
         <div className="flex items-start gap-1.5">
           <h3
@@ -392,6 +438,32 @@ export function FederationCard({
         <p className="mt-1.5 font-sans text-xs leading-relaxed text-muted-foreground line-clamp-3">
           {federation.description}
         </p>
+
+        {/* Badges secundários automáticos: Pré-Temporada/Draft (A02-02) + Súmula & Prints (Adendo A02/A18) */}
+        {(federation.isLiveDraftPending || matchReportingBadges.length > 0) && (
+          <div
+            aria-label="Regras de súmula e fase da federação"
+            className="mt-3 flex flex-wrap items-center gap-1.5"
+          >
+            {federation.isLiveDraftPending && (
+              <span className="inline-flex items-center gap-1 rounded-sm border border-secondary/45 bg-secondary/12 px-1.5 py-0.5 font-heading text-[9px] font-bold uppercase tracking-wider text-secondary">
+                <Dices className="size-2.5 shrink-0" aria-hidden="true" />
+                <span>Pré-Temporada / Draft</span>
+              </span>
+            )}
+            {matchReportingBadges.map((badge) => (
+              <span
+                key={badge.id}
+                className={cn(
+                  "inline-flex items-center rounded-sm border px-1.5 py-0.5 font-heading text-[9px] font-bold uppercase tracking-wider",
+                  MATCH_REPORTING_BADGE_CLASSES[badge.tone],
+                )}
+              >
+                {badge.label}
+              </span>
+            ))}
+          </div>
+        )}
 
         <div className="mt-auto pt-4">
           <FederationCapacityMeter

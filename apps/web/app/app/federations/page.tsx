@@ -1,10 +1,37 @@
 import { fetchPublicFederationsServer } from "../../../lib/federations.api";
-import { FederationsGrid } from "./_components/federation-grid";
+import { parseCatalogSearchParams } from "./_components/federation-catalog-utils";
+import { FederationsCatalog } from "./_components/federations-catalog";
 
 export const dynamic = "force-dynamic";
 
-export default async function FederationsPage() {
-  const federations = await fetchPublicFederationsServer();
+interface FederationsPageProps {
+  searchParams: Promise<Record<string, string | string[] | undefined>>;
+}
+
+// Regra: A02-08, A02-10, A02-15, A02-19 — busca server-side com searchParams na URL e erro explícito
+export default async function FederationsPage({
+  searchParams,
+}: FederationsPageProps) {
+  const resolvedSearchParams = await searchParams;
+  const parsedUrlState = parseCatalogSearchParams(resolvedSearchParams);
+
+  const result = await fetchPublicFederationsServer({
+    search: parsedUrlState.filters.search || undefined,
+    status: parsedUrlState.filters.status,
+    format:
+      parsedUrlState.filters.format !== "all"
+        ? parsedUrlState.filters.format
+        : undefined,
+    patch:
+      parsedUrlState.filters.patch !== "all"
+        ? parsedUrlState.filters.patch
+        : undefined,
+    onlyWithSlots: parsedUrlState.filters.onlyWithSlots || undefined,
+    onlyVerified: parsedUrlState.filters.onlyVerified || undefined,
+    sortBy: parsedUrlState.filters.sortBy,
+    page: parsedUrlState.page,
+    limit: parsedUrlState.pageSize,
+  });
 
   return (
     <div className="flex flex-col gap-6 pb-6 pt-4">
@@ -15,7 +42,7 @@ export default async function FederationsPage() {
             className="size-1.5 rounded-full bg-primary motion-safe:animate-pulse shadow-[0_0_10px_var(--primary)]"
           />
           <span className="font-heading text-[10px] font-bold uppercase tracking-widest text-primary">
-            Comunidades Ativas de PES 6
+            Federações Ativas de PES 6
           </span>
         </div>
 
@@ -27,13 +54,20 @@ export default async function FederationsPage() {
         </h1>
 
         <p className="max-w-2xl font-sans text-sm font-medium leading-relaxed text-muted-foreground">
-          Encontre ligas de Master Liga, circuitos competitivos X1 e comunidades
-          clássicas de PES 6. Compare patches, vagas disponíveis e solicite sua
-          filiação.
+          Encontre ligas de Master Liga, circuitos competitivos X1 e federações
+          clássicas de PES 6. Compare patches, regras de súmula, vagas
+          disponíveis e solicite sua filiação.
         </p>
       </header>
 
-      <FederationsGrid federations={federations} banners={[]} />
+      <FederationsCatalog
+        initialCatalog={result.ok ? result.data : null}
+        initialError={result.ok ? null : result.errorMessage}
+        initialFilters={parsedUrlState.filters}
+        initialPage={parsedUrlState.page}
+        initialPageSize={parsedUrlState.pageSize}
+        banners={[]}
+      />
     </div>
   );
 }

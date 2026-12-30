@@ -7,6 +7,7 @@ import {
   Clock,
   Coins,
   Crown,
+  Dices,
   Gamepad2,
   Gavel,
   LayoutDashboard,
@@ -16,6 +17,7 @@ import {
   Trophy,
   UserCheck,
 } from "lucide-react";
+import { formatCompactCurrency } from "@repo/contracts";
 import {
   Avatar,
   AvatarFallback,
@@ -34,7 +36,6 @@ import {
   canManageFederationInvites,
   type UserFederationMembership,
 } from "../../federations/_shared/user-memberships";
-import { formatCompactCurrencyAmount } from "../../federations/new/finances/_components/finances-types";
 
 interface MembershipClubCardProps {
   membership: UserFederationMembership;
@@ -43,6 +44,7 @@ interface MembershipClubCardProps {
   onActivateContextOnly: (federationId: string) => void;
 }
 
+// Regra: A02-01, A02-07, A02-14, A02-19, T05-04 — card sem mocks, heading correto, saldo negativo e CTA Draft prioritário
 export function MembershipClubCard({
   membership,
   isActiveContext,
@@ -54,7 +56,11 @@ export function MembershipClubCard({
   const safeFedLogo = getSafeImageUrl(membership.federationLogo);
   const isStaffOrOrganizer = membership.role !== "member";
   const canManageInvites = canManageFederationInvites(membership.role);
+  const adminPendingCount = canManageInvites
+    ? (membership.adminPendingActionsCount ?? 0)
+    : 0;
 
+  const draftHref = `/app/federations/${membership.federationId}/draft`;
   const marketHref = `/app/federations/${membership.federationId}/market`;
   const onboardingHref = `/app/federations/${membership.federationId}/onboarding`;
   const invitesHref = `/app/federations/${membership.federationId}/invites`;
@@ -79,6 +85,14 @@ export function MembershipClubCard({
       : membership.marketStatus === "closing_soon"
         ? "text-quaternary"
         : "text-tertiary";
+
+  const standingLabel = club?.standing
+    ? `${club.standing.position}º (${club.standing.points} pts)`
+    : membership.seasonStatus === "draft"
+      ? "Pré-temporada"
+      : "—";
+
+  const isNegativeBalance = (club?.budget ?? 0) < 0;
 
   return (
     <article
@@ -115,11 +129,17 @@ export function MembershipClubCard({
             </Avatar>
 
             <div className="min-w-0">
-              <p className="truncate font-heading text-xs font-extrabold uppercase tracking-wide text-foreground">
-                {membership.federationName}
-              </p>
+              {club ? (
+                <p className="truncate font-heading text-xs font-extrabold uppercase tracking-wide text-foreground">
+                  {membership.federationName}
+                </p>
+              ) : (
+                <h2 className="truncate font-heading text-xs font-extrabold uppercase tracking-wide text-foreground">
+                  {membership.federationName}
+                </h2>
+              )}
               <p className="flex items-center gap-1.5 truncate font-sans text-[11px] text-muted-foreground">
-                <span>{membership.seasonLabel}</span>
+                <span>{membership.seasonLabel ?? "Entre temporadas"}</span>
                 <span aria-hidden="true">•</span>
                 <span className="inline-flex items-center gap-1 truncate">
                   <Gamepad2
@@ -149,6 +169,14 @@ export function MembershipClubCard({
             >
               {MEMBERSHIP_ROLE_LABELS[membership.role]}
             </span>
+            {adminPendingCount > 0 && (
+              <span
+                title={`${adminPendingCount} pendências administrativas abertas`}
+                className="rounded-sm border border-quaternary/50 bg-quaternary/20 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-quaternary tabular-nums"
+              >
+                {adminPendingCount} pend.
+              </span>
+            )}
           </div>
         </div>
 
@@ -178,9 +206,11 @@ export function MembershipClubCard({
                 >
                   {MEMBERSHIP_STATUS_LABELS[membership.status]}
                 </span>
-                <span className="truncate font-heading text-[10px] font-bold uppercase tracking-wider text-secondary">
-                  {club.divisionName}
-                </span>
+                {club.divisionName && (
+                  <span className="truncate font-heading text-[10px] font-bold uppercase tracking-wider text-secondary">
+                    {club.divisionName}
+                  </span>
+                )}
               </div>
               <h2 className="truncate font-heading text-xl font-black uppercase tracking-tight text-foreground">
                 {club.name}
@@ -195,7 +225,7 @@ export function MembershipClubCard({
                   className="size-5 text-quaternary"
                   aria-hidden="true"
                 />
-              ) : membership.status === "pending_request" ||
+              ) : membership.hasPendingClubPreference ||
                 membership.status === "waitlist" ? (
                 <Clock className="size-5 text-secondary" aria-hidden="true" />
               ) : (
@@ -203,21 +233,23 @@ export function MembershipClubCard({
               )}
             </div>
             <div className="min-w-0 space-y-1">
-              <h2
+              <span
                 className={cn(
                   "inline-block rounded-sm border px-1.5 py-0.5 font-heading text-[9px] font-bold uppercase tracking-widest",
                   statusPillClass,
                 )}
               >
-                {MEMBERSHIP_STATUS_LABELS[membership.status]}
-              </h2>
+                {membership.hasPendingClubPreference
+                  ? "Preferência Enviada"
+                  : MEMBERSHIP_STATUS_LABELS[membership.status]}
+              </span>
               <p className="font-sans text-xs leading-relaxed text-muted-foreground">
                 {membership.status === "staff"
                   ? "Atuação administrativa/arbitragem sem ocupar vaga de clube."
                   : membership.status === "spectator"
                     ? "Membro em modo espectador/leitura. Você pode assumir um clube vago quando desejar."
-                    : membership.status === "pending_request"
-                      ? "Solicitação de clube enviada — aguardando definição da comissão."
+                    : membership.hasPendingClubPreference
+                      ? "Lista de preferências enviada — aguardando definição da comissão."
                       : membership.status === "waitlist"
                         ? `Na fila de espera na posição #${membership.waitlistPosition ?? 1}.`
                         : "Membro sem clube vinculado. Você pode assumir um clube vago quando desejar."}
@@ -238,22 +270,28 @@ export function MembershipClubCard({
                 <span>Posição</span>
               </dt>
               <dd className="mt-0.5 font-heading font-bold text-foreground">
-                {club.standing
-                  ? `${club.standing.position}º (${club.standing.points} pts)`
-                  : "Pré-temporada"}
+                {standingLabel}
               </dd>
             </div>
 
             <div className="min-w-0">
               <dt className="flex items-center gap-1 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
                 <Coins
-                  className="size-3 shrink-0 text-primary"
+                  className={cn(
+                    "size-3 shrink-0",
+                    isNegativeBalance ? "text-tertiary" : "text-primary",
+                  )}
                   aria-hidden="true"
                 />
                 <span>Caixa</span>
               </dt>
-              <dd className="mt-0.5 font-heading font-bold text-primary">
-                {formatCompactCurrencyAmount(club.budget, club.currencySymbol)}
+              <dd
+                className={cn(
+                  "mt-0.5 font-heading font-bold",
+                  isNegativeBalance ? "text-tertiary" : "text-primary",
+                )}
+              >
+                {formatCompactCurrency(club.budget, club.currencySymbol)}
               </dd>
             </div>
 
@@ -274,7 +312,7 @@ export function MembershipClubCard({
                   className="size-3 shrink-0 text-secondary"
                   aria-hidden="true"
                 />
-                <span>Próximo / Janela</span>
+                <span>Janela</span>
               </dt>
               <dd className="mt-0.5 truncate font-sans text-[11px]">
                 <span className={cn("font-semibold", marketPillClass)}>
@@ -294,21 +332,52 @@ export function MembershipClubCard({
         {/* Rodapé de ações */}
         <div className="mt-auto flex flex-col gap-2 border-t border-border/60 pt-3">
           <div className="flex flex-wrap items-center gap-2">
-            <Button
-              type="button"
-              variant="default"
-              size="sm"
-              onClick={() => onFocusInDashboard(membership.federationId)}
-              className="h-9 flex-1 cursor-pointer gap-1.5 bg-primary font-heading text-[11px] font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_14px_color-mix(in_srgb,var(--primary)_25%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
-            >
-              <LayoutDashboard className="size-3.5" aria-hidden="true" />
-              <span>Abrir Painel</span>
-              <ArrowRight className="size-3.5" aria-hidden="true" />
-            </Button>
+            {membership.isLiveDraftPending ? (
+              <Button
+                asChild
+                variant="default"
+                size="sm"
+                className="h-9 flex-1 cursor-pointer gap-1.5 bg-primary font-heading text-[11px] font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_14px_color-mix(in_srgb,var(--primary)_25%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
+              >
+                <Link
+                  href={draftHref}
+                  onClick={() => onActivateContextOnly(membership.federationId)}
+                >
+                  <Dices className="size-3.5" aria-hidden="true" />
+                  <span>Sala de Draft</span>
+                  <ArrowRight className="size-3.5" aria-hidden="true" />
+                </Link>
+              </Button>
+            ) : (
+              <Button
+                type="button"
+                variant="default"
+                size="sm"
+                onClick={() => onFocusInDashboard(membership.federationId)}
+                className="h-9 flex-1 cursor-pointer gap-1.5 bg-primary font-heading text-[11px] font-bold uppercase tracking-widest text-primary-foreground shadow-[0_0_14px_color-mix(in_srgb,var(--primary)_25%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
+              >
+                <LayoutDashboard className="size-3.5" aria-hidden="true" />
+                <span>Abrir Painel</span>
+                <ArrowRight className="size-3.5" aria-hidden="true" />
+              </Button>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            {club && (
+            {membership.isLiveDraftPending && (
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => onFocusInDashboard(membership.federationId)}
+                className="h-8 cursor-pointer gap-1 border-border/70 bg-card/60 px-2.5 font-heading text-[10px] font-bold uppercase tracking-wider text-muted-foreground hover:border-primary/40 hover:text-primary"
+              >
+                <LayoutDashboard className="size-3" aria-hidden="true" />
+                <span>Painel</span>
+              </Button>
+            )}
+
+            {club && !membership.isLiveDraftPending && (
               <Button
                 asChild
                 variant="outline"
@@ -336,7 +405,13 @@ export function MembershipClubCard({
                 onClick={() => onActivateContextOnly(membership.federationId)}
               >
                 <UserCheck className="size-3" aria-hidden="true" />
-                <span>{club ? "Meu Vínculo" : "Escolher Clube"}</span>
+                <span>
+                  {club
+                    ? "Meu Vínculo"
+                    : adminPendingCount > 0
+                      ? `Vínculos (${adminPendingCount})`
+                      : "Escolher Clube"}
+                </span>
               </Link>
             </Button>
 

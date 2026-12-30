@@ -137,7 +137,7 @@ describe("getFederationInitials", () => {
 });
 
 describe("getSafeImageUrl", () => {
-  it("returns trimmed https and root-relative paths", () => {
+  it("returns trimmed https, root-relative, and local http dev paths while rejecting external http", () => {
     assert.equal(
       getSafeImageUrl("  https://example.com/banner.jpg  "),
       "https://example.com/banner.jpg",
@@ -145,6 +145,14 @@ describe("getSafeImageUrl", () => {
     assert.equal(
       getSafeImageUrl("/images/federation-banner.png"),
       "/images/federation-banner.png",
+    );
+    assert.equal(
+      getSafeImageUrl("http://localhost:9000/legacy/logo.png"),
+      "http://localhost:9000/legacy/logo.png",
+    );
+    assert.equal(
+      getSafeImageUrl("http://127.0.0.1:9000/legacy/logo.png"),
+      "http://127.0.0.1:9000/legacy/logo.png",
     );
   });
 

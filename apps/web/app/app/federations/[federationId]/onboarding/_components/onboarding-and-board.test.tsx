@@ -552,13 +552,15 @@ describe("Onboarding, AdminAssignmentBoard, SelfPickClubGrid & RBAC UI (A12-06..
       marketStatus: "open",
       nextMatch: null,
       isLiveDraftPending: false,
-      isDeployedFromWizard: false,
     };
 
     const { rerender } = render(
       <>
         <FederationHeroBanner
           membership={commissionerMembership}
+          club={null}
+          seasonStatus="active"
+          adminPendingActionsCount={0}
           scenario={{
             federationId: "fed-1",
             federationName: "Liga Comissão",

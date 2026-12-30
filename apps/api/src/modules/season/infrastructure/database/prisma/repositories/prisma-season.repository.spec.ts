@@ -9,8 +9,10 @@ describe('PrismaSeasonRepository', () => {
   const createMock = jest.fn();
   const updateManyMock = jest.fn();
   const findManyMock = jest.fn();
+  const queryRawMock = jest.fn();
 
   const prismaService = {
+    $queryRaw: queryRawMock,
     season: {
       create: createMock,
       updateMany: updateManyMock,
@@ -91,13 +93,15 @@ describe('PrismaSeasonRepository', () => {
     expect(singleSelected?.id).toBe('season-1');
     expect(singleSelected?.status).toBe('active');
 
-    // Batch: mesma prioridade por federação ([T2 draft, T1 active] -> T1 active)
-    findManyMock.mockResolvedValueOnce([t2Draft, t1Active]);
+    // Batch otimizado (A02-10): DISTINCT ON via $queryRaw retorna apenas a temporada prioritária por federação
+    queryRawMock.mockResolvedValueOnce([t1Active]);
     const map = await repository.findLatestByFederationIds(['fed-1']);
+    expect(queryRawMock).toHaveBeenCalledTimes(1);
     expect(map.get('fed-1')?.id).toBe('season-1');
     expect(map.get('fed-1')?.status).toBe('active');
 
     expect((await repository.findLatestByFederationIds([])).size).toBe(0);
+    expect(queryRawMock).toHaveBeenCalledTimes(1);
 
     // CMP-TEM-01: traduz P2002 (temporada ativa duplicada ou número repetido) para SeasonConflictError
     createMock.mockRejectedValueOnce({ code: 'P2002' });

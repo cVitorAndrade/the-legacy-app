@@ -19,7 +19,7 @@ import { Button } from "@repo/ui/components/ui/button";
 import { Input } from "@repo/ui/components/ui/input";
 import { Label } from "@repo/ui/components/ui/label";
 import { cn } from "@repo/ui/lib/utils";
-import { formatAuditTimestampBr } from "../../../../_components/active-federation-dashboard-utils";
+import { formatAuditTimestamp } from "../../../../_components/active-federation-dashboard-utils";
 import { getSafeImageUrl } from "../../../_components/federation-types";
 import {
   MATCH_OUTCOME_LABELS,
@@ -107,7 +107,7 @@ function ConflictSideReportColumn({
       <div className="flex flex-wrap items-center gap-2 text-[10px] font-mono text-muted-foreground">
         <span>{REGISTRATION_METHOD_LABELS[report.method]}</span>
         <span aria-hidden="true">•</span>
-        <span>{formatAuditTimestampBr(report.reportedAtIso)}</span>
+        <span>{formatAuditTimestamp(report.reportedAtIso)}</span>
       </div>
 
       {report.evidence.screenshotName && (
@@ -362,7 +362,7 @@ function ConflictResolutionCard({
               </p>
               <span className="font-mono text-[10px] text-muted-foreground">
                 Por {conflict.resolution.resolvedBy} •{" "}
-                {formatAuditTimestampBr(conflict.resolution.resolvedAtIso)}
+                {formatAuditTimestamp(conflict.resolution.resolvedAtIso)}
               </span>
             </div>
             <p className="mt-1.5 font-sans text-xs text-foreground/90">

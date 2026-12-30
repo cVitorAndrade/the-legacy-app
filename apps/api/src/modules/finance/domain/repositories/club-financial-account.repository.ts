@@ -17,6 +17,10 @@ export abstract class ClubFinancialAccountRepository {
     clubIds: string[],
   ): Promise<ClubFinancialAccount[]>;
 
+  abstract findManyByFederationClubPairs(
+    pairs: ReadonlyArray<{ federationId: string; clubId: string }>,
+  ): Promise<ClubFinancialAccount[]>;
+
   /**
    * Adquire lock pessimista (`SELECT ... FOR UPDATE`) nas contas financeiras em ordem
    * lexicográfica estrita de `clubId` para prevenir deadlocks em operações multi-clube.

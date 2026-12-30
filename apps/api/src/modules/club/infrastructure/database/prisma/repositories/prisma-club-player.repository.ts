@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { roundOverallDecimal } from '@repo/contracts';
 import { ClubPlayer } from 'src/modules/club/domain/entities/club-player.entity';
 import {
   ClubPlayerRepository,
@@ -32,6 +33,8 @@ export class PrismaClubPlayerRepository implements ClubPlayerRepository {
     }
   }
 
+  // Regra: SQD-ELE-03, SQD-OVR-01 (A16-06, A02-10) — agregação SQL + ROW_NUMBER() retorna apenas
+  // contagem, média OVR e top 3 destaques por (seasonId, clubId), sem carregar todo o elenco em RAM.
   async getRosterStatsByClubIds(
     federationIds: string[],
     clubIds: string[],
@@ -46,34 +49,75 @@ export class PrismaClubPlayerRepository implements ClubPlayerRepository {
       return statsMap;
     }
 
-    const rows = await this.prismaService.clubPlayer.findMany({
-      where: {
-        federationId: { in: federationIds },
-        clubId: { in: clubIds },
-        seasonId: { in: seasonIds },
-      },
-      include: {
-        season: {
-          select: {
-            id: true,
-            number: true,
-            status: true,
-          },
-        },
-        player: {
-          select: {
-            id: true,
-            name: true,
-            registeredPosition: true,
-            overall: true,
-          },
-        },
-      },
-      orderBy: [{ player: { overall: 'desc' } }, { player: { name: 'asc' } }],
-    });
+    const uniqueFederationIds = Array.from(new Set(federationIds));
+    const uniqueClubIds = Array.from(new Set(clubIds));
+    const uniqueSeasonIds = Array.from(new Set(seasonIds));
 
-    // Regra: SQD-ELE-03 (A16-06) — agrupa por (seasonId, clubId) para impedir colisão/duplicação
-    // quando seasonIds incluir mais de uma temporada do mesmo clube; escolhe apenas a temporada prioritária.
+    interface RankedRosterStatRow {
+      clubId: string;
+      seasonId: string;
+      seasonNumber: number;
+      seasonStatus: string;
+      squadCount: number;
+      averageOvr: number | null;
+      playerId: string;
+      name: string;
+      registeredPosition: string;
+      overall: number;
+      isPreAllocated: boolean;
+    }
+
+    const rows = await this.prismaService.$queryRaw<RankedRosterStatRow[]>`
+      WITH ranked AS (
+        SELECT
+          cp."clubId" AS "clubId",
+          cp."seasonId" AS "seasonId",
+          s."number" AS "seasonNumber",
+          s."status" AS "seasonStatus",
+          COUNT(*) OVER (PARTITION BY cp."seasonId", cp."clubId")::int AS "squadCount",
+          AVG(p."overall") OVER (PARTITION BY cp."seasonId", cp."clubId")::double precision AS "averageOvr",
+          p."id" AS "playerId",
+          p."name" AS "name",
+          p."registeredPosition" AS "registeredPosition",
+          p."overall" AS "overall",
+          cp."isPreAllocated" AS "isPreAllocated",
+          ROW_NUMBER() OVER (
+            PARTITION BY cp."seasonId", cp."clubId"
+            ORDER BY p."overall" DESC, p."name" ASC, p."id" ASC
+          ) AS "rn"
+        FROM "club_players" cp
+        INNER JOIN "players" p
+          ON p."id" = cp."playerId"
+         AND p."federationId" = cp."federationId"
+        INNER JOIN "seasons" s
+          ON s."id" = cp."seasonId"
+         AND s."federationId" = cp."federationId"
+        WHERE cp."federationId" = ANY(${uniqueFederationIds}::text[])
+          AND cp."clubId" = ANY(${uniqueClubIds}::text[])
+          AND cp."seasonId" = ANY(${uniqueSeasonIds}::text[])
+      )
+      SELECT
+        "clubId",
+        "seasonId",
+        "seasonNumber",
+        "seasonStatus",
+        "squadCount",
+        "averageOvr",
+        "playerId",
+        "name",
+        "registeredPosition",
+        "overall",
+        "isPreAllocated"
+      FROM ranked
+      WHERE "rn" <= ${HIGHLIGHT_PLAYERS_LIMIT}
+      ORDER BY
+        "clubId" ASC,
+        CASE "seasonStatus" WHEN 'active' THEN 0 WHEN 'draft' THEN 1 ELSE 2 END ASC,
+        "seasonNumber" DESC,
+        "rn" ASC
+    `;
+
+    // Agrupa por (clubId, seasonId) e seleciona estritamente a temporada prioritária via selectActiveOrDraftSeason
     const groupedByClubAndSeason = new Map<
       string,
       Map<
@@ -82,39 +126,44 @@ export class PrismaClubPlayerRepository implements ClubPlayerRepository {
           seasonId: string;
           seasonNumber: number;
           status: string;
-          players: Array<{
-            playerId: string;
-            name: string;
-            position: string;
-            overall: number;
-            isPreAllocated: boolean;
-          }>;
+          squadCount: number;
+          averageOvr: number | null;
+          highlights: ClubRosterHighlight[];
         }
       >
     >();
 
     for (const row of rows) {
-      const seasonId = row.seasonId ?? row.season?.id ?? '__default__';
-      const seasonNumber = row.season?.number ?? 0;
-      const status = row.season?.status ?? 'active';
-
       let bySeason = groupedByClubAndSeason.get(row.clubId);
       if (!bySeason) {
         bySeason = new Map();
         groupedByClubAndSeason.set(row.clubId, bySeason);
       }
-      let bucket = bySeason.get(seasonId);
+      let bucket = bySeason.get(row.seasonId);
       if (!bucket) {
-        bucket = { seasonId, seasonNumber, status, players: [] };
-        bySeason.set(seasonId, bucket);
+        const numericAvg =
+          row.averageOvr !== null && Number.isFinite(Number(row.averageOvr))
+            ? roundOverallDecimal(Number(row.averageOvr))
+            : null;
+        bucket = {
+          seasonId: row.seasonId,
+          seasonNumber: Number(row.seasonNumber),
+          status: row.seasonStatus,
+          squadCount: Number(row.squadCount),
+          averageOvr: numericAvg,
+          highlights: [],
+        };
+        bySeason.set(row.seasonId, bucket);
       }
-      bucket.players.push({
-        playerId: row.player.id,
-        name: row.player.name,
-        position: row.player.registeredPosition,
-        overall: row.player.overall,
-        isPreAllocated: row.isPreAllocated,
-      });
+      if (bucket.highlights.length < HIGHLIGHT_PLAYERS_LIMIT) {
+        bucket.highlights.push({
+          playerId: row.playerId,
+          name: row.name,
+          position: row.registeredPosition,
+          overall: Number(row.overall),
+          isPreAllocated: Boolean(row.isPreAllocated),
+        });
+      }
     }
 
     for (const [clubId, bySeason] of groupedByClubAndSeason.entries()) {
@@ -125,21 +174,11 @@ export class PrismaClubPlayerRepository implements ClubPlayerRepository {
         selectActiveOrDraftSeason(orderedBuckets) ?? orderedBuckets[0];
       if (!selectedBucket) continue;
 
-      const players = selectedBucket.players;
-      const squadCount = players.length;
-      const ovrSum = players.reduce((acc, p) => acc + p.overall, 0);
-      const averageOvr =
-        squadCount > 0 ? Number((ovrSum / squadCount).toFixed(1)) : null;
-      const highlightPlayers: ClubRosterHighlight[] = players.slice(
-        0,
-        HIGHLIGHT_PLAYERS_LIMIT,
-      );
-
       statsMap.set(clubId, {
         clubId,
-        squadCount,
-        averageOvr,
-        highlightPlayers,
+        squadCount: selectedBucket.squadCount,
+        averageOvr: selectedBucket.averageOvr,
+        highlightPlayers: selectedBucket.highlights,
       });
     }
 

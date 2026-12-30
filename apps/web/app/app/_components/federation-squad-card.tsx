@@ -7,11 +7,11 @@ import {
   getRatingStyle,
   getRatingTextColor,
 } from "../../../lib/utils";
-import type { OnboardingClub } from "../federations/_shared/club-assignment";
+import type { UserFederationClubSummary } from "../federations/_shared/user-memberships";
 
 interface FederationSquadCardProps {
   federationId: string;
-  club: OnboardingClub;
+  club: UserFederationClubSummary;
   patchLabel: string;
   isLiveDraftPending: boolean;
 }
@@ -87,9 +87,10 @@ export function FederationSquadCard({
             {club.highlightPlayers.map((player) => {
               const posStyle = getPlayerPositionStyle(player.position);
               const ratingStyle = getRatingStyle(player.overall);
+              // Regra: SQD-OVR-01 — escala completa 1..99 sem assumir piso fixo 50
               const barScale = Math.max(
-                0.1,
-                Math.min(1, (player.overall - 50) / 49),
+                0.04,
+                Math.min(1, player.overall / 99),
               );
 
               return (

@@ -1,116 +1,78 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createDefaultClubAssignmentPolicy } from "./club-assignment";
-import type { FederationOnboardingScenario } from "../[federationId]/onboarding/_components/onboarding-mock-data";
 import {
-  buildMembershipFromScenarioAndPatch,
   canManageFederationInvites,
   computePortfolioSummary,
   extractFederationIdFromPathname,
   filterUserMemberships,
   hasEqualOrHigherStaffRole,
+  hasPendingClubAction,
   isFederationStaffRole,
   resolveActiveMembership,
   resolveTargetHrefForSwitch,
   type UserFederationMembership,
 } from "./user-memberships";
 
-function createSampleScenario(
-  overrides?: Partial<FederationOnboardingScenario>,
-): FederationOnboardingScenario {
+function makeMembership(
+  overrides?: Partial<UserFederationMembership>,
+): UserFederationMembership {
   return {
+    memberId: "mem-1",
     federationId: "fed-1",
     federationName: "Master Liga Brasil",
-    slug: "master-liga-brasil",
+    federationSlug: "master-liga-brasil",
+    timezone: "America/Sao_Paulo",
     formatLabel: "Master Liga",
     seasonLabel: "Temporada 14",
+    seasonStatus: "active",
     patchLabel: "MLB Patch",
     organizerName: "Comissão MLB",
-    admissionStatus: "open",
-    isMidSeason: true,
-    isPreDrawnRoster: false,
-    isLiveDraftPending: false,
-    currencySymbol: "€",
-    policy: createDefaultClubAssignmentPolicy(),
-    divisions: [
-      {
-        id: "div-1",
-        name: "Série A Elite",
-        acronym: "SAE",
-        divisionLevel: 1,
-        color: "#9cff93",
-        clubsCount: 2,
+    policyMode: "self_pick",
+    status: "bound",
+    role: "member",
+    club: {
+      id: "mil",
+      name: "AC Milan",
+      abbreviation: "MIL",
+      logoUrl: "",
+      divisionId: "div-1",
+      divisionName: "Série A Elite",
+      divisionLevel: 1,
+      budget: 120_000_000,
+      availableBalance: 110_000_000,
+      escrowReserved: 10_000_000,
+      currencySymbol: "€",
+      averageOvr: 84.2,
+      squadCount: 20,
+      highlightPlayers: [],
+      standing: {
+        position: 3,
+        played: 10,
+        points: 22,
+        wins: 7,
+        draws: 1,
+        losses: 2,
       },
-    ],
-    clubs: [
-      {
-        id: "mil",
-        name: "AC Milan",
-        abbreviation: "MIL",
-        logoUrl: "",
-        divisionId: "div-1",
-        divisionName: "Série A Elite",
-        divisionLevel: 1,
-        budget: 120_000_000,
-        currencySymbol: "€",
-        averageOvr: 84.2,
-        squadCount: 20,
-        highlightPlayers: [],
-        standing: {
-          position: 3,
-          played: 10,
-          points: 22,
-          wins: 7,
-          draws: 1,
-          losses: 2,
-        },
-        isEconomyFrozen: false,
-        managerId: "user-current",
-        managerName: "Você (Técnico)",
-        managerUsername: "voce_pes6",
-        version: 2,
-      },
-      {
-        id: "rma",
-        name: "Real Madrid",
-        abbreviation: "RMA",
-        logoUrl: "",
-        divisionId: "div-1",
-        divisionName: "Série A Elite",
-        divisionLevel: 1,
-        budget: 140_000_000,
-        currencySymbol: "€",
-        averageOvr: 85.0,
-        squadCount: 20,
-        highlightPlayers: [],
-        standing: null,
-        isEconomyFrozen: false,
-        managerId: "mgr-1",
-        managerName: "Carlos",
-        managerUsername: "carlos",
-        version: 2,
-      },
-    ],
-    drawSeed: "CLUBS-2026-01",
-    drawParticipants: [],
-    preferenceRequests: [],
-    waitlist: [],
-    auditLog: [],
-    currentUser: {
-      id: "user-current",
-      name: "Você (Técnico)",
-      username: "voce_pes6",
+      isEconomyFrozen: false,
+      managerId: "mem-1",
+      managerName: "Você (Técnico)",
+      managerUsername: "voce_pes6",
+      version: 2,
     },
-    initialMemberClubId: "mil",
-    initialBindingOrigin: "self_pick",
-    initialUserRole: "member",
-    initialEnteredWithoutClub: false,
+    bindingOrigin: "self_pick",
+    waitlistPosition: null,
+    hasPendingClubPreference: false,
+    pendingPreferencesCount: 0,
+    adminPendingActionsCount: 0,
+    marketStatus: "open",
+    nextMatch: null,
+    isLiveDraftPending: false,
     ...overrides,
   };
 }
 
 describe("extractFederationIdFromPathname", () => {
-  it("extracts federation IDs from federation and league routes while ignoring reserved segments", () => {
+  it("extracts federation IDs from federation routes while ignoring reserved segments", () => {
     assert.equal(extractFederationIdFromPathname("/app/federations/3"), "3");
     assert.equal(
       extractFederationIdFromPathname("/app/federations/fed-mlb-1a2b/onboarding"),
@@ -140,7 +102,10 @@ describe("extractFederationIdFromPathname", () => {
 
 describe("resolveTargetHrefForSwitch", () => {
   it("keeps /app in-place, routes portfolio/explore to /app, and preserves standalone federation pages", () => {
-    assert.equal(resolveTargetHrefForSwitch("5", "/app", "preserve_subroute"), null);
+    assert.equal(
+      resolveTargetHrefForSwitch("5", "/app", "preserve_subroute"),
+      null,
+    );
     assert.equal(
       resolveTargetHrefForSwitch("5", "/app/my-federations", "preserve_subroute"),
       "/app",
@@ -273,7 +238,10 @@ describe("resolveTargetHrefForSwitch", () => {
       ),
       "/app/federations/5/market",
     );
-    assert.equal(resolveTargetHrefForSwitch("5", "/app/my-federations", "dashboard"), "/app");
+    assert.equal(
+      resolveTargetHrefForSwitch("5", "/app/my-federations", "dashboard"),
+      "/app",
+    );
     assert.equal(resolveTargetHrefForSwitch("5", "/app", "none"), null);
   });
 
@@ -298,76 +266,26 @@ describe("resolveTargetHrefForSwitch", () => {
   });
 });
 
-describe("buildMembershipFromScenarioAndPatch & portfolio summary", () => {
-  it("builds a bound membership, supports club release override, and detects staff role", () => {
-    const scenario = createSampleScenario();
-    const initial = buildMembershipFromScenarioAndPatch({
-      scenario,
-      patch: null,
+describe("resolveActiveMembership, hasPendingClubAction & portfolio summary", () => {
+  it("resolves active membership prioritizing route over selected id over bound fallback", () => {
+    const mWaitlist = makeMembership({
+      federationId: "1",
+      status: "waitlist",
+      club: null,
+    });
+    const mBound = makeMembership({
+      federationId: "3",
+      status: "bound",
+    });
+    const mOwner = makeMembership({
+      federationId: "5",
+      federationName: "Liga Firebird",
+      role: "owner",
+      status: "staff",
+      club: null,
     });
 
-    assert.ok(initial);
-    assert.equal(initial.status, "bound");
-    assert.equal(initial.club?.id, "mil");
-    assert.equal(initial.nextMatch?.opponentAbbreviation, "RMA");
-
-    // Se o usuário liberou o clube em sessionStorage, patch sobrescreve o starter seed
-    const afterRelease = buildMembershipFromScenarioAndPatch({
-      scenario,
-      patch: {
-        currentMemberClubId: null,
-        bindingOrigin: null,
-        enteredWithoutClub: false,
-        grantedStaffRole: null,
-        isDrawLocked: false,
-        drawSeed: "CLUBS-2026-01",
-        clubs: scenario.clubs,
-        preferenceRequests: [],
-        drawParticipants: [],
-        waitlist: [],
-        auditLog: [],
-      },
-    });
-    assert.equal(afterRelease, null);
-
-    // Se o usuário entrou via convite de Staff sem clube
-    const staffMembership = buildMembershipFromScenarioAndPatch({
-      scenario: createSampleScenario({ initialMemberClubId: null }),
-      patch: {
-        currentMemberClubId: null,
-        bindingOrigin: null,
-        enteredWithoutClub: true,
-        grantedStaffRole: "commissioner",
-        isDrawLocked: false,
-        drawSeed: "CLUBS-2026-01",
-        clubs: scenario.clubs,
-        preferenceRequests: [],
-        drawParticipants: [],
-        waitlist: [],
-        auditLog: [],
-      },
-    });
-    assert.ok(staffMembership);
-    assert.equal(staffMembership.status, "staff");
-    assert.equal(staffMembership.role, "commissioner");
-    assert.equal(staffMembership.club, null);
-  });
-
-  it("resolves active membership prioritizing route over selected id over fallback", () => {
-    const m1 = buildMembershipFromScenarioAndPatch({
-      scenario: createSampleScenario({ federationId: "3" }),
-      patch: null,
-    })!;
-    const m2 = buildMembershipFromScenarioAndPatch({
-      scenario: createSampleScenario({
-        federationId: "5",
-        federationName: "Liga Firebird",
-        initialUserRole: "owner",
-      }),
-      patch: null,
-    })!;
-
-    const memberships: UserFederationMembership[] = [m1, m2];
+    const memberships = [mWaitlist, mBound, mOwner];
 
     assert.equal(
       resolveActiveMembership({
@@ -395,97 +313,130 @@ describe("buildMembershipFromScenarioAndPatch & portfolio summary", () => {
       })?.federationId,
       "3",
     );
+
+    assert.equal(
+      resolveActiveMembership({
+        memberships: [],
+        selectedFederationId: "3",
+        pathname: "/app",
+      }),
+      null,
+    );
   });
 
-  it("filters memberships and calculates multi-club portfolio summary accurately", () => {
-    const mBound = buildMembershipFromScenarioAndPatch({
-      scenario: createSampleScenario({ federationId: "3" }),
-      patch: null,
-    })!;
-    const mOwner = buildMembershipFromScenarioAndPatch({
-      scenario: createSampleScenario({
-        federationId: "5",
-        federationName: "Liga Firebird",
-        initialUserRole: "owner",
-        clubs: [
-          {
-            ...createSampleScenario().clubs[0]!,
-            id: "juv",
-            name: "Juventus",
-            abbreviation: "JUV",
-            budget: 80_000_000,
-            averageOvr: 82.0,
-          },
-        ],
-        initialMemberClubId: "juv",
-      }),
-      patch: null,
-    })!;
-    const mPending = buildMembershipFromScenarioAndPatch({
-      scenario: createSampleScenario({
-        federationId: "6",
-        federationName: "FSAP",
-        initialMemberClubId: null,
-        preferenceRequests: [
-          {
-            id: "req-1",
-            memberId: "user-current",
-            memberName: "Você",
-            memberUsername: "voce_pes6",
-            preferredClubIds: ["mil"],
-            anyAvailableClub: false,
-            note: "",
-            status: "pending",
-            assignedClubId: null,
-            submittedAtIso: "2026-12-01T10:00:00.000Z",
-            resolvedAtIso: null,
-            resolvedBy: null,
-          },
-        ],
-      }),
-      patch: null,
-    })!;
+  it("A02-09 / A02-14: identifica pendências reais (waitlist, unassigned, hasPendingClubPreference) e filtra sem acento", () => {
+    const mBound = makeMembership({
+      federationId: "3",
+      federationName: "Federação Clássica",
+    });
+    const mPrefPending = makeMembership({
+      federationId: "6",
+      federationName: "FSAP",
+      status: "bound",
+      hasPendingClubPreference: true,
+      pendingPreferencesCount: 1,
+    });
+    const mUnassigned = makeMembership({
+      federationId: "7",
+      federationName: "Liga Nova",
+      status: "unassigned",
+      club: null,
+    });
+    const mCommissioner = makeMembership({
+      federationId: "8",
+      federationName: "Copa Árbitros",
+      role: "commissioner",
+      status: "staff",
+      club: null,
+      adminPendingActionsCount: 5,
+    });
 
-    const all = [mBound, mOwner, mPending];
-    const summary = computePortfolioSummary(all);
+    assert.equal(hasPendingClubAction(mBound), false);
+    assert.equal(hasPendingClubAction(mPrefPending), true);
+    assert.equal(hasPendingClubAction(mUnassigned), true);
+    assert.equal(hasPendingClubAction(mCommissioner), false);
 
-    assert.equal(summary.totalFederations, 3);
-    assert.equal(summary.boundClubsCount, 2);
-    assert.equal(summary.staffOrOrganizerCount, 1);
-    assert.equal(summary.pendingCount, 1);
-    assert.equal(summary.combinedBudget, 200_000_000);
-    assert.equal(summary.budgetsByCurrency.length, 1);
-    assert.equal(summary.budgetsByCurrency[0]?.currencySymbol, "€");
-    assert.equal(summary.budgetsByCurrency[0]?.totalBudget, 200_000_000);
+    const all = [mBound, mPrefPending, mUnassigned, mCommissioner];
+    assert.deepEqual(
+      filterUserMemberships(all, "pending", "").map((m) => m.federationId),
+      ["6", "7"],
+    );
+    assert.deepEqual(
+      filterUserMemberships(all, "all", "federacao classica").map(
+        (m) => m.federationId,
+      ),
+      ["3"],
+    );
+    assert.deepEqual(
+      filterUserMemberships(all, "staff_or_admin", "").map(
+        (m) => m.federationId,
+      ),
+      ["8"],
+    );
+  });
+
+  it("FIN-LED-05 / A02-14: calcula portfólio multi-moeda incluindo saldos negativos, pendingJoinRequests e pendências apenas de owner/admin", () => {
+    const mBoundPositive = makeMembership({
+      federationId: "3",
+      club: {
+        ...makeMembership().club!,
+        id: "mil",
+        budget: 120_000_000,
+        currencySymbol: "€",
+        averageOvr: 84.2,
+      },
+    });
+    const mOwnerNegative = makeMembership({
+      federationId: "5",
+      role: "owner",
+      adminPendingActionsCount: 3,
+      club: {
+        ...makeMembership().club!,
+        id: "juv",
+        name: "Juventus",
+        abbreviation: "JUV",
+        budget: -20_000_000,
+        currencySymbol: "€",
+        averageOvr: 82.0,
+      },
+    });
+    const mCommissioner = makeMembership({
+      federationId: "6",
+      role: "commissioner",
+      status: "staff",
+      club: null,
+      adminPendingActionsCount: 9, // commissioner não deve somar no adminPendingActionsTotal
+    });
+    const mBrl = makeMembership({
+      federationId: "7",
+      role: "admin",
+      adminPendingActionsCount: 2,
+      club: {
+        ...makeMembership().club!,
+        id: "fla",
+        name: "Flamengo",
+        abbreviation: "FLA",
+        budget: 50_000_000,
+        currencySymbol: "R$",
+        averageOvr: null,
+      },
+    });
+
+    const summary = computePortfolioSummary(
+      [mBoundPositive, mOwnerNegative, mCommissioner, mBrl],
+      2,
+    );
+
+    assert.equal(summary.totalFederations, 4);
+    assert.equal(summary.boundClubsCount, 3);
+    assert.equal(summary.staffOrOrganizerCount, 3);
+    assert.equal(summary.pendingCount, 2);
+    assert.equal(summary.adminPendingActionsTotal, 5);
+    assert.equal(summary.combinedBudget, 150_000_000);
+    assert.deepEqual(summary.budgetsByCurrency, [
+      { currencySymbol: "€", totalBudget: 100_000_000 },
+      { currencySymbol: "R$", totalBudget: 50_000_000 },
+    ]);
     assert.equal(summary.averageOverall, 83.1);
-
-    // Multi-moeda: mantém totais separados por moeda
-    const mBrl = buildMembershipFromScenarioAndPatch({
-      scenario: createSampleScenario({
-        federationId: "99",
-        federationName: "Liga BRL",
-        clubs: [
-          {
-            ...createSampleScenario().clubs[0]!,
-            id: "fla",
-            name: "Flamengo",
-            abbreviation: "FLA",
-            budget: 50_000_000,
-            currencySymbol: "R$",
-          },
-        ],
-        initialMemberClubId: "fla",
-      }),
-      patch: null,
-    })!;
-    const multiCurrencySummary = computePortfolioSummary([...all, mBrl]);
-    assert.equal(multiCurrencySummary.budgetsByCurrency.length, 2);
-    assert.equal(multiCurrencySummary.budgetsByCurrency[1]?.currencySymbol, "R$");
-    assert.equal(multiCurrencySummary.budgetsByCurrency[1]?.totalBudget, 50_000_000);
-
-    assert.equal(filterUserMemberships(all, "bound", "").length, 2);
-    assert.equal(filterUserMemberships(all, "staff_or_admin", "").length, 1);
-    assert.equal(filterUserMemberships(all, "pending", "").length, 1);
-    assert.equal(filterUserMemberships(all, "all", "juventus").length, 1);
   });
 });

@@ -34,11 +34,17 @@ export class FederationController {
   ) {}
 
   @Public()
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @Get()
   @HttpCode(HttpStatus.OK)
   async listPublic(@Query() query: ListPublicFederationsQueryDto) {
-    const federations = await this.listPublicFederationsUseCase.execute(query);
-    return { federations };
+    const result = await this.listPublicFederationsUseCase.execute(query);
+    return {
+      federations: result.items,
+      pagination: result.pagination,
+      totalCatalogCount: result.totalCatalogCount,
+      filterOptions: result.filterOptions,
+    };
   }
 
   // Regra: A11-06, seguranca-de-aplicacao — rate limit dedicado + suporte a Idempotency-Key

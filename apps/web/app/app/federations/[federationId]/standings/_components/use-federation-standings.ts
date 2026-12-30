@@ -11,10 +11,8 @@ import {
   loadStoredOnboardingPatch,
   resolveFederationScenarioClient,
 } from "../../../_shared/federation-invites-store";
-import {
-  getFederationCatalogMetadata,
-  type FederationCatalogMetadata,
-} from "../../../../_components/active-federation-dashboard-utils";
+import type { FederationCatalogMetadata } from "../../../../../../types/federation-dashboard";
+import { getPrototypeStandingsCatalogMetadata } from "./standings-prototype-metadata";
 import type {
   FederationOnboardingScenario,
   OnboardingCup,
@@ -235,7 +233,7 @@ export function useFederationStandings(params: {
     activeCompetition?.kind === "league" ? activeCompetition.division : null;
 
   const metadata = useMemo(
-    () => getFederationCatalogMetadata(federationId),
+    () => getPrototypeStandingsCatalogMetadata(federationId),
     [federationId],
   );
 

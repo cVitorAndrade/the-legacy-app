@@ -11,6 +11,10 @@ export interface ListFederationAuditLogsRequest {
   limit?: number;
   actions?: readonly string[];
   actionPrefixes?: readonly string[];
+  actionEntityPairs?: ReadonlyArray<{
+    action: string;
+    entityType: string;
+  }>;
   entityType?: string;
   clubScope?: AuditLogClubScope;
   cursor?: AuditLogCursor;
@@ -32,6 +36,9 @@ export class ListFederationAuditLogsUseCase {
         : {}),
       ...(request.actionPrefixes && request.actionPrefixes.length > 0
         ? { actionPrefixes: request.actionPrefixes }
+        : {}),
+      ...(request.actionEntityPairs && request.actionEntityPairs.length > 0
+        ? { actionEntityPairs: request.actionEntityPairs }
         : {}),
       ...(request.entityType?.trim()
         ? { entityType: request.entityType.trim() }

@@ -7,11 +7,14 @@ function createMembership(
   overrides?: Partial<UserFederationMembership>,
 ): UserFederationMembership {
   return {
+    memberId: "mem-1",
     federationId: "5",
     federationName: "Liga Firebird Europeia",
     federationSlug: "liga-firebird-europeia",
+    timezone: "America/Sao_Paulo",
     formatLabel: "Pontos Corridos",
     seasonLabel: "Temporada 05",
+    seasonStatus: "active",
     patchLabel: "Firebird Patch",
     organizerName: "Liga Firebird",
     policyMode: "self_pick",
@@ -20,11 +23,12 @@ function createMembership(
     club: null,
     bindingOrigin: "self_pick",
     waitlistPosition: null,
+    hasPendingClubPreference: false,
     pendingPreferencesCount: 0,
+    adminPendingActionsCount: 0,
     marketStatus: "open",
     nextMatch: null,
     isLiveDraftPending: false,
-    isDeployedFromWizard: false,
     ...overrides,
   };
 }
@@ -82,8 +86,11 @@ describe("getMenuList", () => {
     assert.equal(trainingActive.isActive, true);
   });
 
-  it("FED-INV-03 / T05-04: exibe Convites apenas para owner e admin, ocultando de commissioner e member", () => {
-    const owner = createMembership({ role: "owner" });
+  it("FED-INV-03 / T05-04 / A02-09: exibe Convites e badge de pendências administrativas apenas para owner e admin (com teto 99+)", () => {
+    const owner = createMembership({
+      role: "owner",
+      adminPendingActionsCount: 4,
+    });
     const withOwner = getMenuList("/app/federations/5/invites", owner, 1);
     const ownerInvitesItem = withOwner.navClub.find(
       (item) => item.url === "/app/federations/5/invites",
@@ -91,15 +98,32 @@ describe("getMenuList", () => {
     assert.ok(ownerInvitesItem);
     assert.equal(ownerInvitesItem.isActive, true);
 
-    const admin = createMembership({ role: "admin" });
-    const withAdmin = getMenuList("/app/federations/5/invites", admin, 1);
+    const ownerOnboardingItem = withOwner.navClub.find(
+      (item) => item.url === "/app/federations/5/onboarding",
+    );
+    assert.equal(ownerOnboardingItem?.badge, "4");
+
+    const adminOverflow = createMembership({
+      role: "admin",
+      adminPendingActionsCount: 150,
+    });
+    const withAdmin = getMenuList("/app/federations/5/invites", adminOverflow, 1);
     assert.ok(
       withAdmin.navClub.some(
         (item) => item.url === "/app/federations/5/invites",
       ),
     );
+    assert.equal(
+      withAdmin.navClub.find(
+        (item) => item.url === "/app/federations/5/onboarding",
+      )?.badge,
+      "99+",
+    );
 
-    const commissioner = createMembership({ role: "commissioner" });
+    const commissioner = createMembership({
+      role: "commissioner",
+      adminPendingActionsCount: 12,
+    });
     const withCommissioner = getMenuList(
       "/app/federations/5/onboarding",
       commissioner,
@@ -111,14 +135,29 @@ describe("getMenuList", () => {
       ),
       false,
     );
+    assert.equal(
+      withCommissioner.navClub.find(
+        (item) => item.url === "/app/federations/5/onboarding",
+      )?.badge,
+      undefined,
+    );
 
-    const member = createMembership({ role: "member" });
+    const member = createMembership({
+      role: "member",
+      adminPendingActionsCount: 5,
+    });
     const withMember = getMenuList("/app/federations/5/onboarding", member, 1);
     assert.equal(
       withMember.navClub.some(
         (item) => item.url === "/app/federations/5/invites",
       ),
       false,
+    );
+    assert.equal(
+      withMember.navClub.find(
+        (item) => item.url === "/app/federations/5/onboarding",
+      )?.badge,
+      undefined,
     );
 
     const withoutMembership = getMenuList("/app/federations", null, 0);

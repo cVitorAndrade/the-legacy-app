@@ -23,6 +23,7 @@ import { useActiveFederationDashboard } from "./use-active-federation-dashboard"
 function DashboardLoadingSkeleton() {
   return (
     <div
+      role="status"
       aria-busy="true"
       aria-label="Carregando painel da federação ativa"
       className="flex flex-col gap-5 pb-10 pt-5"
@@ -174,12 +175,17 @@ export function ActiveFederationDashboard() {
     retryDashboard,
     memberships,
     activeMembership,
+    activeClub,
     scenario,
+    divisions,
+    cups,
     liveClubs,
     auditLog,
     metadata,
+    federationTimezone,
+    seasonStatus,
+    adminPendingActionsCount,
     occupancy,
-    upcomingFixtures,
     finance,
     winRate,
     selectedDivisionId,
@@ -271,11 +277,14 @@ export function ActiveFederationDashboard() {
       {/* Hero Imersivo Full-Width da Federação Ativa */}
       <FederationHeroBanner
         membership={activeMembership}
+        club={activeClub}
         scenario={scenario}
         metadata={metadata}
         occupancy={occupancy}
         finance={finance}
         winRate={winRate}
+        seasonStatus={seasonStatus}
+        adminPendingActionsCount={adminPendingActionsCount}
       />
 
       {/* Grade Bento Principal (2 colunas assimétricas responsivas à Sidebar) */}
@@ -285,25 +294,25 @@ export function ActiveFederationDashboard() {
           <FederationMatchdayCard
             federationId={scenario.federationId}
             membership={activeMembership}
-            fixtures={upcomingFixtures}
+            club={activeClub}
             isLiveDraftPending={scenario.isLiveDraftPending}
           />
 
           <FederationStandingsCard
             federationId={scenario.federationId}
             seasonLabel={scenario.seasonLabel}
-            divisions={scenario.divisions}
+            divisions={divisions}
             selectedDivisionId={selectedDivisionId}
             onSelectDivision={setSelectedDivisionId}
             standings={divisionStandings}
-            userClubId={activeMembership.club?.id ?? null}
+            userClubId={activeClub?.id ?? null}
             isLiveDraftPending={scenario.isLiveDraftPending}
           />
 
-          {activeMembership.club && (
+          {activeClub && (
             <FederationSquadCard
               federationId={scenario.federationId}
-              club={activeMembership.club}
+              club={activeClub}
               patchLabel={scenario.patchLabel}
               isLiveDraftPending={scenario.isLiveDraftPending}
             />
@@ -313,11 +322,15 @@ export function ActiveFederationDashboard() {
         {/* Coluna Lateral */}
         <FederationSidebarPanels
           membership={activeMembership}
+          club={activeClub}
           scenario={scenario}
+          divisions={divisions}
+          cups={cups}
           liveClubs={liveClubs}
           auditLog={auditLog}
           metadata={metadata}
           finance={finance}
+          federationTimezone={federationTimezone}
         />
       </div>
     </div>

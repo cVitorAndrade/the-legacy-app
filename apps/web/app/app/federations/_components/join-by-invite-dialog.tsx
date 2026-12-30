@@ -1,8 +1,10 @@
 "use client";
 
-import { useState, type FormEvent } from "react";
 import { useRouter } from "next/navigation";
+import { zodResolver } from "@hookform/resolvers/zod";
 import { ArrowRight, KeyRound, Ticket } from "lucide-react";
+import { Controller, useForm } from "react-hook-form";
+import { z } from "zod";
 import { Button } from "@repo/ui/components/ui/button";
 import {
   Dialog,
@@ -21,37 +23,50 @@ import {
   normalizeInviteCode,
 } from "../_shared/federation-invites";
 
+const joinByInviteSchema = z.object({
+  inviteInput: z
+    .string()
+    .refine(
+      (value) => normalizeInviteCode(value).length >= MIN_INVITE_CODE_LENGTH,
+      {
+        message:
+          "Informe um código de convite válido (mín. 6 caracteres, ex.: LGCY-MLB1-G202) ou cole o link completo recebido.",
+      },
+    ),
+});
+
+type JoinByInviteFormValues = z.infer<typeof joinByInviteSchema>;
+
 interface JoinByInviteDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
 
+// Regra: A02-19, frontend-nextjs-ui §4 — formulário validado via react-hook-form + zod
 export function JoinByInviteDialog({
   open,
   onOpenChange,
 }: JoinByInviteDialogProps) {
   const router = useRouter();
-  const [rawInput, setRawInput] = useState("");
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const {
+    control,
+    handleSubmit,
+    reset,
+    formState: { errors, isSubmitting },
+  } = useForm<JoinByInviteFormValues>({
+    resolver: zodResolver(joinByInviteSchema),
+    defaultValues: {
+      inviteInput: "",
+    },
+  });
 
-  const handleNavigateWithCode = (inputValue: string) => {
-    const normalized = normalizeInviteCode(inputValue);
-    if (normalized.length < MIN_INVITE_CODE_LENGTH) {
-      setErrorMessage(
-        "Informe um código de convite válido (mín. 6 caracteres, ex.: LGCY-MLB1-G202) ou cole o link completo recebido.",
-      );
-      return;
-    }
+  const errorMessage = errors.inviteInput?.message ?? null;
 
-    setErrorMessage(null);
+  const onSubmit = (values: JoinByInviteFormValues) => {
+    const normalized = normalizeInviteCode(values.inviteInput);
     onOpenChange(false);
-    setRawInput("");
+    reset({ inviteInput: "" });
     router.push(buildInviteSharePath(normalized));
-  };
-
-  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault();
-    handleNavigateWithCode(rawInput);
   };
 
   return (
@@ -59,7 +74,7 @@ export function JoinByInviteDialog({
       open={open}
       onOpenChange={(nextOpen) => {
         if (!nextOpen) {
-          setErrorMessage(null);
+          reset({ inviteInput: "" });
         }
         onOpenChange(nextOpen);
       }}
@@ -71,7 +86,7 @@ export function JoinByInviteDialog({
         />
 
         <form
-          onSubmit={handleSubmit}
+          onSubmit={handleSubmit(onSubmit)}
           className="flex-1 space-y-5 overflow-y-auto p-6"
           noValidate
         >
@@ -98,23 +113,27 @@ export function JoinByInviteDialog({
             >
               Código ou Link de Convite
             </Label>
-            <Input
-              id="join-invite-code-input"
-              type="text"
-              value={rawInput}
-              onChange={(event) => {
-                setRawInput(event.target.value);
-                if (errorMessage) setErrorMessage(null);
-              }}
-              placeholder="Ex.: LGCY-MLB1-G202 ou https://.../join/LGCY-MLB1-CVAG"
-              autoComplete="off"
-              spellCheck={false}
-              aria-required="true"
-              aria-invalid={Boolean(errorMessage)}
-              aria-describedby={
-                errorMessage ? "join-invite-code-error" : "join-invite-hint"
-              }
-              className="h-11 border-border/80 bg-background/80 font-mono text-base text-foreground placeholder:font-sans placeholder:text-muted-foreground/70 md:text-sm"
+            <Controller
+              name="inviteInput"
+              control={control}
+              render={({ field }) => (
+                <Input
+                  {...field}
+                  id="join-invite-code-input"
+                  type="text"
+                  placeholder="Ex.: LGCY-MLB1-G202 ou https://.../join/LGCY-MLB1-CVAG"
+                  autoComplete="off"
+                  spellCheck={false}
+                  aria-required="true"
+                  aria-invalid={Boolean(errorMessage)}
+                  aria-describedby={
+                    errorMessage
+                      ? "join-invite-code-error"
+                      : "join-invite-hint"
+                  }
+                  className="h-11 border-border/80 bg-background/80 font-mono text-base text-foreground placeholder:font-sans placeholder:text-muted-foreground/70 md:text-sm"
+                />
+              )}
             />
             {errorMessage ? (
               <p
@@ -148,10 +167,11 @@ export function JoinByInviteDialog({
             <Button
               type="submit"
               variant="default"
+              disabled={isSubmitting}
               className="h-10 cursor-pointer gap-2 bg-secondary px-5 font-heading text-xs font-bold uppercase tracking-widest text-secondary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--secondary)_30%,transparent)] hover:bg-secondary/90 hover:text-secondary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
             >
               <KeyRound className="size-4" aria-hidden="true" />
-              <span>Validar Convite</span>
+              <span>{isSubmitting ? "Validando..." : "Validar Convite"}</span>
               <ArrowRight className="size-3.5" aria-hidden="true" />
             </Button>
           </DialogFooter>

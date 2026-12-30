@@ -235,7 +235,7 @@ export class PrismaFederationMemberRepository
           },
         },
       },
-      orderBy: { joinedAt: 'desc' },
+      orderBy: [{ joinedAt: 'desc' }, { id: 'asc' }],
     });
 
     return rows.map((row) => ({

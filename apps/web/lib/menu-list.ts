@@ -64,6 +64,12 @@ export function getMenuList(
   const fedId = activeMembership.federationId;
   const fedBasePath = `/app/federations/${fedId}`;
 
+  const adminPendingCount =
+    canManageFederationInvites(activeMembership.role) &&
+    (activeMembership.adminPendingActionsCount ?? 0) > 0
+      ? activeMembership.adminPendingActionsCount!
+      : 0;
+
   const navClub: SidebarNavItem[] = [
     {
       title: "Painel da Federação",
@@ -133,6 +139,13 @@ export function getMenuList(
       url: `${fedBasePath}/onboarding`,
       icon: UserCheck,
       isActive: pathname === `${fedBasePath}/onboarding`,
+      // Regra: A02-07 — badge numérico de pendências administrativas abertas exclusivo para owner/admin
+      badge:
+        adminPendingCount > 0
+          ? adminPendingCount > 99
+            ? "99+"
+            : String(adminPendingCount)
+          : undefined,
     },
   ];
 
