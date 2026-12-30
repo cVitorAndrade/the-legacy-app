@@ -1,86 +1,45 @@
-export type Pes6Position =
-  | "GK"
-  | "SW"
-  | "CB"
-  | "SB"
-  | "DM"
-  | "WB"
-  | "CM"
-  | "SM"
-  | "AM"
-  | "WF"
-  | "SS"
-  | "CF";
+import type {
+  ClubPlayerTransferListing,
+  FederationMemberRoleCode,
+  LoanSalaryPayer,
+  Pes6Attributes8,
+  Pes6Attributes99,
+  Pes6DefenseMentality,
+  Pes6FavouredSide,
+  Pes6GamePlanId,
+  Pes6GrowthCurveId,
+  Pes6InjuryTolerance,
+  Pes6Position,
+  Pes6PreferredFoot,
+  Pes6SpecialSkill,
+  Pes6TacticalRoleLabel,
+  Pes6TeamSettingLevel,
+  TransferWindowRegime,
+} from "@repo/contracts";
 
-export type Pes6PreferredFoot = "R" | "L";
-export type Pes6FavouredSide = "S" | "O" | "B";
-export type Pes6InjuryTolerance = "A" | "B" | "C";
-export type Pes6DefenseMentality = "high" | "normal" | "low";
-export type Pes6TeamSettingLevel = "A" | "B" | "C";
-export type Pes6GamePlanId = "plan_a" | "plan_b" | "plan_c";
-export type SquadTransferListing = "none" | "for_sale" | "for_loan";
-export type SquadViewerRole = "owner" | "admin" | "commissioner" | "member";
+export type {
+  LoanSalaryPayer,
+  Pes6Attributes8,
+  Pes6Attributes99,
+  Pes6DefenseMentality,
+  Pes6FavouredSide,
+  Pes6GamePlanId,
+  Pes6GrowthCurveId,
+  Pes6InjuryTolerance,
+  Pes6Position,
+  Pes6PreferredFoot,
+  Pes6SpecialSkill,
+  Pes6TeamSettingLevel,
+  TransferWindowRegime,
+};
 
-export interface Pes6Attributes99 {
-  attack: number;
-  defense: number;
-  balance: number;
-  stamina: number;
-  topSpeed: number;
-  acceleration: number;
-  response: number;
-  agility: number;
-  dribbleAccuracy: number;
-  dribbleSpeed: number;
-  shortPassAccuracy: number;
-  shortPassSpeed: number;
-  longPassAccuracy: number;
-  longPassSpeed: number;
-  shotAccuracy: number;
-  shotPower: number;
-  shotTechnique: number;
-  freeKickAccuracy: number;
-  curling: number;
-  header: number;
-  jump: number;
-  technique: number;
-  aggressiveness: number;
-  mentality: number;
-  goalkeepingSkills: number;
-  teamwork: number;
-}
-
-export interface Pes6Attributes8 {
-  condition: number;
-  consistency: number;
-  weakFootFrequency: number;
-  weakFootAccuracy: number;
-}
-
-export type Pes6SpecialSkill =
-  | "drible"
-  | "drible_tatico"
-  | "posicionamento"
-  | "reacao"
-  | "criador_jogadas"
-  | "passador"
-  | "artilheiro"
-  | "matador_1x1"
-  | "pivo"
-  | "posicionamento_linha"
-  | "chute_media_distancia"
-  | "lado_campo"
-  | "centro"
-  | "penaltis"
-  | "passe_de_primeira"
-  | "chute_de_tres_dedos"
-  | "marcacao"
-  | "carrinho"
-  | "cobertura"
-  | "linha_de_impedimento"
-  | "goleiro_pegador_penalti"
-  | "goleiro_1x1"
-  | "arremesso_longo";
+/** Regra: A16-14 / fonte-unica-de-regras — tipos compartilhados fora de _components privados. */
+export type TacticalRoleCode = Pes6TacticalRoleLabel;
+export type PlayerPreferredFoot = "right" | "left";
+export type SquadTransferListing = ClubPlayerTransferListing;
+export type SquadViewerRole = FederationMemberRoleCode;
+export type SquadLoanSalaryPayer = LoanSalaryPayer;
+export type SquadMarketValueBasis = "ovr_table" | "acquired_cost" | "none";
 
 export interface SquadTacticalSlot364BApi {
   slotIndex: number;
@@ -114,6 +73,14 @@ export interface SquadSetPieces364BApi {
   captain: string;
 }
 
+export interface SquadClubAuditEntryApi {
+  id: string;
+  action: string;
+  actorName: string;
+  summary: string;
+  timestampIso: string;
+}
+
 export interface SquadGamePlanApi {
   id: string;
   clubId: string;
@@ -127,6 +94,7 @@ export interface SquadGamePlanApi {
   plans: Record<Pes6GamePlanId, SquadTacticalPlan364BApi>;
   version: number;
   updatedAtIso: string;
+  auditEntry?: SquadClubAuditEntryApi | null;
 }
 
 export interface SquadPlayerApi {
@@ -148,23 +116,30 @@ export interface SquadPlayerApi {
   injuryTolerance: Pes6InjuryTolerance;
   registeredPosition: Pes6Position;
   playablePositions: Pes6Position[];
+  basePlayablePositions: Pes6Position[];
   attributes99: Pes6Attributes99;
   baseAttributes99: Pes6Attributes99;
   attributes8: Pes6Attributes8;
   baseAttributes8: Pes6Attributes8;
   specialSkills: Pes6SpecialSkill[];
   baseSpecialSkills: Pes6SpecialSkill[];
+  growthType: number | null;
+  growthCurveId: Pes6GrowthCurveId;
+  growthCurveLabel: string;
+  growthCurveShortLabel: string;
+  retiringAtSeasonEnd: boolean;
   overall: number;
   baseOverall: number;
-  marketValue: number;
+  marketValue: number | null;
   acquiredPrice: number;
   salary: number;
+  effectivePayrollSalary: number;
+  isSalaryPaidByOriginClub: boolean;
   isPreAllocated: boolean;
   isOnLoan: boolean;
   loanFromClubId: string | null;
   loanFromClubName: string | null;
   transferListing: SquadTransferListing;
-  releaseClause: number | null;
   closingOverall: number | null;
   closingAge: number | null;
   isRetired: boolean;
@@ -185,20 +160,13 @@ export interface SquadClubSelectorItemApi {
   isMine: boolean;
 }
 
-export interface SquadClubAuditEntryApi {
-  id: string;
-  action: string;
-  actorName: string;
-  summary: string;
-  timestampIso: string;
-}
-
 export interface GetClubSquadApiResponse {
   federation: {
     id: string;
     name: string;
     slug: string;
     currencySymbol: string;
+    timezone: string;
   };
   season: {
     id: string;
@@ -208,6 +176,15 @@ export interface GetClubSquadApiResponse {
     isReadOnly: boolean;
     isLiveDraftPending: boolean;
     salariesEnabled: boolean;
+    loanSalaryPayer: SquadLoanSalaryPayer;
+    ovrReferenceValueEnabled: boolean;
+    loansEnabled: boolean;
+    windowRegime: TransferWindowRegime;
+    hasOpenEmergencyWindow: boolean;
+    canListForSale: boolean;
+    canListForLoan: boolean;
+    trainingEnabled: boolean;
+    trainingAllowPositions: boolean;
   };
   seasons: Array<{
     id: string;
@@ -244,7 +221,8 @@ export interface GetClubSquadApiResponse {
     rosterCount: number;
     maxRosterSize: number;
     totalPayrollPerRound: number;
-    totalMarketValue: number;
+    totalMarketValue: number | null;
+    marketValueBasis: SquadMarketValueBasis;
     averageOverall: number;
     averageAge: number;
     startersAverageOverall: number;
@@ -256,7 +234,7 @@ export interface GetClubSquadApiResponse {
 }
 
 export interface UpdateClubTacticsPayload {
-  expectedVersion?: number;
+  expectedVersion: number;
   activePlanId: Pes6GamePlanId;
   starterPlayerIds: string[];
   setPieces: SquadSetPieces364BApi;
@@ -268,7 +246,12 @@ export interface UpdateClubTacticsPayload {
 
 export interface SwitchActiveGamePlanPayload {
   activePlanId: Pes6GamePlanId;
-  expectedVersion?: number;
+  expectedVersion: number;
+}
+
+export interface PromotePrimaryGamePlanPayload {
+  sourcePlanId: "plan_b" | "plan_c";
+  expectedVersion: number;
 }
 
 export interface UpdatePlayerShirtNumberResponse {
@@ -277,10 +260,12 @@ export interface UpdatePlayerShirtNumberResponse {
   shirtNumber: number;
   swappedWithPlayerId: string | null;
   swappedWithPlayerName: string | null;
+  auditEntry?: SquadClubAuditEntryApi | null;
 }
 
 export interface UpdatePlayerTransferListingResponse {
   playerId: string;
   previousTransferListing: SquadTransferListing;
   transferListing: SquadTransferListing;
+  auditEntry?: SquadClubAuditEntryApi | null;
 }

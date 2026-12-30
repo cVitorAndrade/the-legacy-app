@@ -121,9 +121,34 @@ export class PrismaClubRepository implements ClubRepository {
         seasonId: { in: seasonIds },
         clubId: { in: clubIds },
       },
+      include: {
+        season: {
+          select: {
+            number: true,
+            status: true,
+          },
+        },
+      },
+      orderBy: [{ season: { number: 'desc' } }, { id: 'asc' }],
     });
 
-    return rows.map((row) => PrismaClubMapper.toSeasonClubDomain(row));
+    // Regra: CMP-TEM-01 (A16-06) — ordenação determinística priorizando temporada active -> draft -> maior number
+    const statusPriority = (status: string | undefined): number => {
+      if (status === 'active') return 0;
+      if (status === 'draft') return 1;
+      return 2;
+    };
+
+    const sorted = [...rows].sort((a, b) => {
+      const statusDiff =
+        statusPriority(a.season?.status) - statusPriority(b.season?.status);
+      if (statusDiff !== 0) return statusDiff;
+      const numDiff = (b.season?.number ?? 0) - (a.season?.number ?? 0);
+      if (numDiff !== 0) return numDiff;
+      return a.id.localeCompare(b.id);
+    });
+
+    return sorted.map((row) => PrismaClubMapper.toSeasonClubDomain(row));
   }
 
   async countBySeasonIds(

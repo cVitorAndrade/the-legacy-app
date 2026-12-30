@@ -147,3 +147,65 @@ export class InvalidTransferListingError extends ApplicationError {
     );
   }
 }
+
+/** Regra: MKT-LOA-01 (A10-04, A16-01) — empréstimos desativados na federação. */
+export class SquadLoansDisabledError extends ApplicationError {
+  constructor() {
+    super(
+      'Empréstimos estão desativados nas regras desta temporada; não é possível listar atleta para empréstimo.',
+      {
+        code: 'LOANS_DISABLED',
+        kind: 'DOMAIN_RULE',
+      },
+    );
+  }
+}
+
+/** Regra: MKT-TRF-02, MKT-LOA-01 (A10-04, A16-01) — mercado permanentemente fechado sem janela de emergência. */
+export class SquadMarketClosedError extends ApplicationError {
+  constructor() {
+    super(
+      'O mercado está fechado nas regras desta temporada e não há janela de emergência aberta.',
+      {
+        code: 'MARKET_CLOSED',
+        kind: 'DOMAIN_RULE',
+      },
+    );
+  }
+}
+
+/** Regra: MKT-LOA-01 (A10-04, A16-01) — clube tomador não pode colocar atleta emprestado na vitrine. */
+export class SquadLoanedPlayerCannotBeListedError extends ApplicationError {
+  constructor() {
+    super(
+      'Atletas recebidos por empréstimo não podem ser colocados à venda ou sub-emprestados.',
+      {
+        code: 'LOANED_PLAYER_CANNOT_BE_LISTED',
+        kind: 'DOMAIN_RULE',
+      },
+    );
+  }
+}
+
+/** Regra: TRN-AGE-01 (A16-01) — atleta aposentado não pode entrar na vitrine de mercado. */
+export class SquadRetiredPlayerCannotBeListedError extends ApplicationError {
+  constructor() {
+    super('Atletas aposentados não podem ser disponibilizados na vitrine.', {
+      code: 'RETIRED_PLAYER_CANNOT_BE_LISTED',
+      kind: 'DOMAIN_RULE',
+    });
+  }
+}
+
+/** Regra: FED-MEM-07, SQD-AUT-01 (A16-01, D3) — clube vago com economia congelada não opera vitrine. */
+export class SquadClubEconomyFrozenError extends ApplicationError {
+  constructor() {
+    super(
+      'Clube sem técnico (economia congelada): a vitrine de mercado fica bloqueada até um técnico assumir o clube.',
+      {
+        code: 'CLUB_ECONOMY_FROZEN',
+        kind: 'DOMAIN_RULE',
+      },
+    );
+  }
+}

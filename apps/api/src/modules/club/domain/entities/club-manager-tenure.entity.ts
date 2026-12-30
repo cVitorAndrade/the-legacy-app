@@ -94,6 +94,14 @@ export class ClubManagerTenure {
       );
     }
 
+    // Regra: FED-MEM-11 (A16-10) — mandato encerrado exige endReason preenchido
+    if (endedAt !== null && endReason === null) {
+      throw new DomainError(
+        'Mandato encerrado (endedAt preenchido) exige endReason informado.',
+        { code: 'INVALID_CLUB_MANAGER_TENURE' },
+      );
+    }
+
     if (endedAt !== null && endedAt.getTime() < startedAt.getTime()) {
       throw new DomainError(
         'Data de encerramento do mandato não pode ser anterior ao início.',

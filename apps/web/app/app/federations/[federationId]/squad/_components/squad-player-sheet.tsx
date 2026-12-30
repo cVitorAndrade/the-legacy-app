@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
@@ -10,9 +10,11 @@ import {
   Crown,
   Dumbbell,
   Hash,
+  Lock,
   RefreshCw,
   Star,
   Tag,
+  TrendingUp,
   Wallet,
   X,
 } from "lucide-react";
@@ -38,14 +40,21 @@ import {
   getRatingStyle,
   getRatingTextColor,
 } from "../../../../../../lib/utils";
-import type { Pes6DefenseMentality } from "../../../../../../types/squad";
+import type {
+  Pes6DefenseMentality,
+  TransferWindowRegime,
+} from "../../../../../../types/squad";
 import {
   evaluatePlayerAtRole,
   formatSquadCurrency,
   getPlayerAttr99GroupAverage,
+  mapUiRoleToBasePosition,
   PES6_ATTR8_META,
   PES6_ATTR99_GROUPS,
   PES6_SPECIAL_SKILL_LABELS,
+  resolvePlayerListingLockReason,
+  SHIRT_NUMBER_MAX,
+  SHIRT_NUMBER_MIN,
   type ClubSquadState,
   type PitchSlotAssignment,
   type SetPieceRoleKey,
@@ -61,6 +70,15 @@ interface SquadPlayerSheetProps {
   federationId: string;
   currencySymbol: string;
   salariesEnabled: boolean;
+  ovrReferenceValueEnabled: boolean;
+  loansEnabled: boolean;
+  windowRegime: TransferWindowRegime;
+  hasOpenEmergencyWindow: boolean;
+  canListForSale: boolean;
+  canListForLoan: boolean;
+  clubIsEconomyFrozen: boolean;
+  trainingEnabled: boolean;
+  trainingAllowPositions: boolean;
   player: SquadPlayer | null;
   squadState: ClubSquadState | null;
   activePlan: SquadGamePlanUi | null;
@@ -84,19 +102,39 @@ interface SquadPlayerSheetProps {
   ) => void;
 }
 
-// TODO(fonte-unica): espelha PES6_SHIRT_NUMBER_MIN=1..PES6_SHIRT_NUMBER_MAX=99 do backend (SQD-ELE-02)
-const VALID_SHIRT_REGEX = /^(?:[1-9]|[1-9][0-9])$/;
-
 const FAVOURED_SIDE_LABELS: Readonly<Record<string, string>> = {
   S: "Mesmo lado",
   O: "Lado oposto",
   B: "Ambos lados",
 };
 
+function isValidShirtNumberInput(raw: string): {
+  valid: boolean;
+  value: number;
+} {
+  if (!/^\d+$/.test(raw)) {
+    return { valid: false, value: NaN };
+  }
+  const value = Number.parseInt(raw, 10);
+  return {
+    valid: value >= SHIRT_NUMBER_MIN && value <= SHIRT_NUMBER_MAX,
+    value,
+  };
+}
+
 export function SquadPlayerSheet({
   federationId,
   currencySymbol,
   salariesEnabled,
+  ovrReferenceValueEnabled,
+  loansEnabled,
+  windowRegime,
+  hasOpenEmergencyWindow,
+  canListForSale,
+  canListForLoan,
+  clubIsEconomyFrozen,
+  trainingEnabled,
+  trainingAllowPositions,
   player,
   squadState,
   activePlan,
@@ -113,25 +151,30 @@ export function SquadPlayerSheet({
   onToggleAttackArrow,
   onUpdateDefenseMentality,
 }: SquadPlayerSheetProps) {
-  const isOpen = Boolean(player && squadState && activePlan);
+  // Regra: D5 (A16-13) — Sheet abre sempre que houver atleta selecionado (inclusive em elencos com 1..10 atletas)
+  const isOpen = Boolean(player);
 
+  // Mantém o último snapshot exibido durante a animação de fechamento sem usar useEffect
   const [cachedSnapshot, setCachedSnapshot] = useState<{
     player: SquadPlayer;
-    squadState: ClubSquadState;
-    activePlan: SquadGamePlanUi;
+    squadState: ClubSquadState | null;
+    activePlan: SquadGamePlanUi | null;
     starterSlot: PitchSlotAssignment | null;
   } | null>(null);
 
-  useEffect(() => {
-    if (player && squadState && activePlan) {
-      setCachedSnapshot({ player, squadState, activePlan, starterSlot });
-    }
-  }, [player, squadState, activePlan, starterSlot]);
+  if (
+    player &&
+    (cachedSnapshot?.player !== player ||
+      cachedSnapshot?.squadState !== squadState ||
+      cachedSnapshot?.activePlan !== activePlan ||
+      cachedSnapshot?.starterSlot !== starterSlot)
+  ) {
+    setCachedSnapshot({ player, squadState, activePlan, starterSlot });
+  }
 
-  const displayed =
-    player && squadState && activePlan
-      ? { player, squadState, activePlan, starterSlot }
-      : cachedSnapshot;
+  const displayed = player
+    ? { player, squadState, activePlan, starterSlot }
+    : cachedSnapshot;
 
   return (
     <Sheet
@@ -146,10 +189,19 @@ export function SquadPlayerSheet({
           className="w-full overflow-y-auto border-border/85 bg-bento-card p-0 text-foreground scrollbar-thin sm:max-w-lg"
         >
           <SquadPlayerSheetBody
-            key={displayed.player.id}
+            key={`${displayed.player.id}:${displayed.player.shirtNumber}`}
             federationId={federationId}
             currencySymbol={currencySymbol}
             salariesEnabled={salariesEnabled}
+            ovrReferenceValueEnabled={ovrReferenceValueEnabled}
+            loansEnabled={loansEnabled}
+            windowRegime={windowRegime}
+            hasOpenEmergencyWindow={hasOpenEmergencyWindow}
+            canListForSale={canListForSale}
+            canListForLoan={canListForLoan}
+            clubIsEconomyFrozen={clubIsEconomyFrozen}
+            trainingEnabled={trainingEnabled}
+            trainingAllowPositions={trainingAllowPositions}
             player={displayed.player}
             squadState={displayed.squadState}
             activePlan={displayed.activePlan}
@@ -175,9 +227,18 @@ interface SquadPlayerSheetBodyProps {
   federationId: string;
   currencySymbol: string;
   salariesEnabled: boolean;
+  ovrReferenceValueEnabled: boolean;
+  loansEnabled: boolean;
+  windowRegime: TransferWindowRegime;
+  hasOpenEmergencyWindow: boolean;
+  canListForSale: boolean;
+  canListForLoan: boolean;
+  clubIsEconomyFrozen: boolean;
+  trainingEnabled: boolean;
+  trainingAllowPositions: boolean;
   player: SquadPlayer;
-  squadState: ClubSquadState;
-  activePlan: SquadGamePlanUi;
+  squadState: ClubSquadState | null;
+  activePlan: SquadGamePlanUi | null;
   starterSlot: PitchSlotAssignment | null;
   canManage: boolean;
   isSaving: boolean;
@@ -201,6 +262,15 @@ function SquadPlayerSheetBody({
   federationId,
   currencySymbol,
   salariesEnabled,
+  ovrReferenceValueEnabled,
+  loansEnabled,
+  windowRegime,
+  hasOpenEmergencyWindow,
+  canListForSale,
+  canListForLoan,
+  clubIsEconomyFrozen,
+  trainingEnabled,
+  trainingAllowPositions,
   player,
   squadState,
   activePlan,
@@ -220,45 +290,53 @@ function SquadPlayerSheetBody({
   const [shirtError, setShirtError] = useState<string | null>(null);
   const shirtInputRef = useRef<HTMLInputElement | null>(null);
 
-  useEffect(() => {
-    setShirtInput(String(player.shirtNumber));
-    setShirtError(null);
-  }, [player.shirtNumber]);
-
   const posStyle = getPlayerPositionStyle(player.position);
-  const isCaptain = squadState.setPieces.captain === player.id;
-  const isPenaltyTaker = squadState.setPieces.penalty === player.id;
-  const isFreeKickTaker = squadState.setPieces.shortFreeKick === player.id;
+  const ovrDelta = player.overall - player.baseOverall;
+  const isCaptain = squadState?.setPieces.captain === player.id;
+  const isPenaltyTaker = squadState?.setPieces.penalty === player.id;
+  const isFreeKickTaker = squadState?.setPieces.shortFreeKick === player.id;
 
   const trimmedShirt = shirtInput.trim();
-  const isShirtFormatValid = VALID_SHIRT_REGEX.test(trimmedShirt);
-  const parsedShirt = isShirtFormatValid
-    ? Number.parseInt(trimmedShirt, 10)
-    : NaN;
+  const shirtValidation = isValidShirtNumberInput(trimmedShirt);
+  // Mantém o submit acessível ao clique para validar entradas inválidas (0, 100, etc.) com role="alert" e foco
   const canSubmitShirt =
-    canManage &&
-    !isSaving &&
-    isShirtFormatValid &&
-    parsedShirt !== player.shirtNumber;
+    canManage && !isSaving && trimmedShirt !== String(player.shirtNumber);
 
   const affinityRoles: TacticalRoleCode[] = [
     player.position,
     ...player.secondaryPositions,
   ];
+  const basePositionSet = new Set(player.basePlayablePositions);
+
+  const lockReason = resolvePlayerListingLockReason({
+    player,
+    canManage,
+    clubIsEconomyFrozen,
+    windowRegime,
+    hasOpenEmergencyWindow,
+    canListForSale,
+    canListForLoan,
+  });
+  const allowForSale = canListForSale && lockReason === null;
+  const allowForLoan = loansEnabled && canListForLoan && lockReason === null;
+  const showLockedListing =
+    lockReason !== null && player.transferListing === "none";
 
   const handleSaveShirt = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (!isShirtFormatValid) {
-      setShirtError("Digite um número inteiro entre 1 e 99.");
+    if (!shirtValidation.valid) {
+      setShirtError(
+        `Digite um número inteiro entre ${SHIRT_NUMBER_MIN} e ${SHIRT_NUMBER_MAX}.`,
+      );
       shirtInputRef.current?.focus();
       return;
     }
-    if (parsedShirt === player.shirtNumber || isSaving) {
+    if (shirtValidation.value === player.shirtNumber || isSaving) {
       setShirtError(null);
       return;
     }
     setShirtError(null);
-    onUpdateShirtNumber(player.id, parsedShirt);
+    onUpdateShirtNumber(player.id, shirtValidation.value);
   };
 
   return (
@@ -281,7 +359,7 @@ function SquadPlayerSheetBody({
             >
               {player.position}
             </span>
-            {starterSlot ? (
+            {starterSlot && activePlan ? (
               <span className="rounded-sm border border-primary/45 bg-primary/14 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider text-primary">
                 Titular • {starterSlot.role} ({activePlan.shortLabel})
               </span>
@@ -296,14 +374,31 @@ function SquadPlayerSheetBody({
                 <span>Capitão</span>
               </span>
             )}
+            {player.isRetired ? (
+              <span className="rounded-sm border border-tertiary/45 bg-tertiary/12 px-1.5 py-0.5 font-heading text-[10px] font-bold uppercase text-tertiary">
+                Aposentado
+              </span>
+            ) : player.retiringAtSeasonEnd ? (
+              <span className="rounded-sm border border-quaternary/45 bg-quaternary/12 px-1.5 py-0.5 font-heading text-[10px] font-bold uppercase text-quaternary">
+                Aposenta ao fim da temporada
+              </span>
+            ) : null}
           </div>
 
           <div className="flex items-end justify-between gap-3">
-            <div>
+            <div className="min-w-0">
               <SheetTitle className="font-heading text-2xl font-black uppercase tracking-tight text-foreground">
                 #{player.shirtNumber} {player.name}
               </SheetTitle>
               <SheetDescription className="mt-0.5 font-sans text-xs text-muted-foreground">
+                {player.shirtName && (
+                  <>
+                    <span className="font-mono font-bold uppercase text-foreground/85">
+                      {player.shirtName}
+                    </span>
+                    {" • "}
+                  </>
+                )}
                 {player.nationality} • {player.age} anos
                 {player.heightCm ? ` • ${player.heightCm}cm` : ""}
                 {player.weightKg ? ` / ${player.weightKg}kg` : ""} • Pé{" "}
@@ -326,17 +421,23 @@ function SquadPlayerSheetBody({
               >
                 {player.overall}
               </span>
+              {ovrDelta !== 0 && (
+                <span
+                  className={cn(
+                    "mt-0.5 font-mono text-[10px] font-bold leading-none",
+                    ovrDelta > 0 ? "text-primary" : "text-tertiary",
+                  )}
+                >
+                  {ovrDelta > 0 ? `+${ovrDelta}` : ovrDelta}
+                </span>
+              )}
             </div>
           </div>
         </SheetHeader>
 
-        {/* Feedback acessível único enquanto o Sheet está aberto */}
-        <div
-          role={feedback?.tone === "tertiary" ? "alert" : "status"}
-          aria-live={feedback?.tone === "tertiary" ? "assertive" : "polite"}
-          aria-atomic="true"
-        >
-          {feedback && (
+        {/* Regiões live estáveis (status/polite e alert/assertive) enquanto o Sheet está aberto */}
+        <div role="status" aria-live="polite" aria-atomic="true">
+          {feedback && feedback.tone !== "tertiary" && (
             <div
               key={feedback.id}
               className={cn(
@@ -345,23 +446,40 @@ function SquadPlayerSheetBody({
                   ? "border-primary/45 bg-primary/12 text-foreground"
                   : feedback.tone === "secondary"
                     ? "border-secondary/45 bg-secondary/12 text-foreground"
-                    : feedback.tone === "quaternary"
-                      ? "border-quaternary/45 bg-quaternary/12 text-foreground"
-                      : "border-tertiary/50 bg-tertiary/12 text-foreground",
+                    : "border-quaternary/45 bg-quaternary/12 text-foreground",
               )}
             >
               <div className="flex items-center gap-2">
-                {feedback.tone === "tertiary" ? (
-                  <AlertTriangle
-                    className="size-3.5 shrink-0 text-tertiary"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <CheckCircle2
-                    className="size-3.5 shrink-0 text-primary"
-                    aria-hidden="true"
-                  />
-                )}
+                <CheckCircle2
+                  className="size-3.5 shrink-0 text-primary"
+                  aria-hidden="true"
+                />
+                <p className="font-sans text-[11px] font-medium leading-snug">
+                  {feedback.message}
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Fechar aviso"
+                onClick={onDismissFeedback}
+                className="flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <X className="size-3" aria-hidden="true" />
+              </button>
+            </div>
+          )}
+        </div>
+        <div role="alert" aria-live="assertive" aria-atomic="true">
+          {feedback && feedback.tone === "tertiary" && (
+            <div
+              key={feedback.id}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-tertiary/50 bg-tertiary/12 px-3 py-2 text-xs text-foreground"
+            >
+              <div className="flex items-center gap-2">
+                <AlertTriangle
+                  className="size-3.5 shrink-0 text-tertiary"
+                  aria-hidden="true"
+                />
                 <p className="font-sans text-[11px] font-medium leading-snug">
                   {feedback.message}
                 </p>
@@ -405,7 +523,9 @@ function SquadPlayerSheetBody({
                 className="inline-flex items-center gap-1 font-heading text-[10px] font-bold uppercase tracking-wider text-muted-foreground"
               >
                 <Hash className="size-3" aria-hidden="true" />
-                <span>Camisa (1–99)</span>
+                <span>
+                  Camisa ({SHIRT_NUMBER_MIN}–{SHIRT_NUMBER_MAX})
+                </span>
               </label>
               <div className="flex items-center gap-1.5">
                 <Input
@@ -413,8 +533,8 @@ function SquadPlayerSheetBody({
                   id="sheet-shirt-number"
                   type="number"
                   inputMode="numeric"
-                  min={1}
-                  max={99}
+                  min={SHIRT_NUMBER_MIN}
+                  max={SHIRT_NUMBER_MAX}
                   step={1}
                   disabled={!canManage || isSaving}
                   aria-invalid={Boolean(shirtError)}
@@ -458,32 +578,52 @@ function SquadPlayerSheetBody({
                 <Tag className="size-3" aria-hidden="true" />
                 <span>Status de Vitrine</span>
               </span>
-              <Select
-                value={player.transferListing}
-                disabled={!canManage || isSaving}
-                onValueChange={(val) =>
-                  onUpdateTransferListing(
-                    player.id,
-                    val as TransferListingStatus,
-                  )
-                }
-              >
-                <SelectTrigger
-                  aria-labelledby="sheet-market-status-label"
-                  className="h-8 border-border/80 bg-card text-xs font-semibold"
+              {showLockedListing ? (
+                <div className="flex h-8 items-center gap-1.5 rounded-md border border-border/80 bg-card/70 px-2.5 font-sans text-xs text-muted-foreground">
+                  <Lock
+                    className="size-3 shrink-0 opacity-75"
+                    aria-hidden="true"
+                  />
+                  <span>{lockReason}</span>
+                </div>
+              ) : (
+                <Select
+                  value={player.transferListing}
+                  disabled={!canManage || isSaving}
+                  onValueChange={(val) =>
+                    onUpdateTransferListing(
+                      player.id,
+                      val as TransferListingStatus,
+                    )
+                  }
                 >
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="border-border/85 bg-popover text-popover-foreground">
-                  <SelectItem value="none">Inegociável</SelectItem>
-                  <SelectItem value="for_sale">Lista de Venda</SelectItem>
-                  <SelectItem value="for_loan">Empréstimo</SelectItem>
-                </SelectContent>
-              </Select>
+                  <SelectTrigger
+                    aria-labelledby="sheet-market-status-label"
+                    className="h-8 border-border/80 bg-card text-xs font-semibold"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent className="border-border/85 bg-popover text-popover-foreground">
+                    <SelectItem value="none">Inegociável</SelectItem>
+                    {(allowForSale ||
+                      player.transferListing === "for_sale") && (
+                      <SelectItem value="for_sale" disabled={!allowForSale}>
+                        Lista de Venda
+                      </SelectItem>
+                    )}
+                    {(allowForLoan ||
+                      player.transferListing === "for_loan") && (
+                      <SelectItem value="for_loan" disabled={!allowForLoan}>
+                        Empréstimo
+                      </SelectItem>
+                    )}
+                  </SelectContent>
+                </Select>
+              )}
             </div>
           </div>
 
-          {canManage && starterSlot && (
+          {canManage && starterSlot && squadState && (
             <div className="flex flex-wrap items-center gap-1.5 border-t border-border/60 pt-3">
               <button
                 type="button"
@@ -528,7 +668,7 @@ function SquadPlayerSheetBody({
           )}
 
           {/* Instrução Individual 364B quando for Titular (reutiliza componente DRY) */}
-          {starterSlot && (
+          {starterSlot && activePlan && (
             <div className="space-y-2.5 border-t border-border/60 pt-3">
               <div className="flex items-center gap-1 font-heading text-[10px] font-bold uppercase tracking-widest text-secondary">
                 <Compass className="size-3" aria-hidden="true" />
@@ -546,26 +686,40 @@ function SquadPlayerSheetBody({
             </div>
           )}
 
+          {/* CTA condicional do Centro de Treinamento (A16-07, A16-16) */}
           <div className="flex items-center justify-between gap-2 border-t border-border/60 pt-3">
-            <span className="font-sans text-[11px] text-muted-foreground">
-              Evolua atributos e posições no Centro de Treinamento
-            </span>
-            <Button
-              asChild
-              variant="outline"
-              size="sm"
-              className="h-8 gap-1.5 border-primary/45 bg-primary/10 px-2.5 font-heading text-[10px] font-black uppercase tracking-wider text-primary hover:bg-primary/20 hover:text-primary"
-            >
-              <Link href={`/app/federations/${federationId}/training`}>
-                <Dumbbell className="size-3" aria-hidden="true" />
-                <span>Ir ao CT</span>
-              </Link>
-            </Button>
+            {trainingEnabled ? (
+              <>
+                <span className="font-sans text-[11px] text-muted-foreground">
+                  {trainingAllowPositions
+                    ? "Evolua atributos e aprenda novas posições no Centro de Treinamento"
+                    : "Evolua atributos técnicos no Centro de Treinamento"}
+                </span>
+                <Button
+                  asChild
+                  variant="outline"
+                  size="sm"
+                  className="h-8 shrink-0 gap-1.5 border-primary/45 bg-primary/10 px-2.5 font-heading text-[10px] font-black uppercase tracking-wider text-primary hover:bg-primary/20 hover:text-primary"
+                >
+                  <Link
+                    href={`/app/federations/${federationId}/training?player=${encodeURIComponent(player.id)}`}
+                  >
+                    <Dumbbell className="size-3" aria-hidden="true" />
+                    <span>Ir ao CT</span>
+                  </Link>
+                </Button>
+              </>
+            ) : (
+              <span className="font-sans text-[11px] text-muted-foreground">
+                Centro de Treinamento desativado nas configurações desta
+                temporada.
+              </span>
+            )}
           </div>
         </div>
 
-        {/* Resumo Contratual */}
-        <div className="grid grid-cols-3 gap-2.5">
+        {/* Resumo Contratual & Curva PES 6 */}
+        <div className="grid grid-cols-2 gap-2.5">
           <div className="rounded-xl border border-border/75 bg-card/65 p-3">
             <span className="inline-flex items-center gap-1 font-heading text-[9px] font-bold uppercase tracking-widest text-muted-foreground">
               <Wallet className="size-2.5 text-quaternary" aria-hidden="true" />
@@ -576,21 +730,50 @@ function SquadPlayerSheetBody({
                 ? formatSquadCurrency(player.salary, currencySymbol)
                 : "Isento"}
             </p>
+            {salariesEnabled && player.isSalaryPaidByOriginClub && (
+              <p className="mt-0.5 font-sans text-[10px] text-secondary">
+                Pago pelo clube de origem
+              </p>
+            )}
           </div>
+
+          <div className="rounded-xl border border-border/75 bg-card/65 p-3">
+            <span className="font-heading text-[9px] font-bold uppercase tracking-widest text-muted-foreground">
+              Aquisição
+            </span>
+            <p className="mt-1 font-mono text-xs font-bold text-foreground tabular-nums">
+              {player.acquiredPrice > 0
+                ? formatSquadCurrency(player.acquiredPrice, currencySymbol)
+                : "Livre"}
+            </p>
+          </div>
+
           <div className="rounded-xl border border-border/75 bg-card/65 p-3">
             <span className="font-heading text-[9px] font-bold uppercase tracking-widest text-muted-foreground">
               Valor Ref.
             </span>
             <p className="mt-1 font-mono text-xs font-bold text-secondary tabular-nums">
-              {formatSquadCurrency(player.marketValue, currencySymbol)}
+              {player.marketValue !== null
+                ? formatSquadCurrency(player.marketValue, currencySymbol)
+                : "—"}
             </p>
+            {!ovrReferenceValueEnabled && player.marketValue === null && (
+              <p className="mt-0.5 font-sans text-[10px] text-muted-foreground">
+                Tabela OVR desativada
+              </p>
+            )}
           </div>
+
           <div className="rounded-xl border border-border/75 bg-card/65 p-3">
-            <span className="font-heading text-[9px] font-bold uppercase tracking-widest text-muted-foreground">
-              Toler. Lesão
+            <span className="inline-flex items-center gap-1 font-heading text-[9px] font-bold uppercase tracking-widest text-muted-foreground">
+              <TrendingUp className="size-2.5 text-primary" aria-hidden="true" />
+              <span>Curva / Lesão</span>
             </span>
-            <p className="mt-1 font-heading text-sm font-black text-foreground">
-              Grau {player.injuryTolerance}
+            <p className="mt-1 font-heading text-xs font-black text-foreground">
+              {player.growthCurveLabel}
+            </p>
+            <p className="mt-0.5 font-mono text-[10px] text-muted-foreground">
+              Lesão: Grau {player.injuryTolerance}
             </p>
           </div>
         </div>
@@ -631,7 +814,7 @@ function SquadPlayerSheetBody({
           </div>
         </div>
 
-        {/* Posições Compatíveis */}
+        {/* Posições Compatíveis (nativas vs aprendidas no CT + Pé invertido) */}
         <div className="space-y-2 rounded-xl border border-border/80 bg-card/65 p-4">
           <h3 className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
             Posições Compatíveis (PES 6)
@@ -640,6 +823,11 @@ function SquadPlayerSheetBody({
             {affinityRoles.map((role) => {
               const style = getPlayerPositionStyle(role);
               const evalRole = evaluatePlayerAtRole(player, role);
+              const basePos = mapUiRoleToBasePosition(role);
+              const isLearnedAtCt =
+                basePos !== player.registeredPosition &&
+                !basePositionSet.has(basePos);
+
               return (
                 <span
                   key={role}
@@ -654,6 +842,22 @@ function SquadPlayerSheetBody({
                   <span className="font-mono text-foreground tabular-nums">
                     {evalRole.effectiveOverall}
                   </span>
+                  {isLearnedAtCt && (
+                    <span
+                      title="Posição aprendida no Centro de Treinamento"
+                      className="rounded-sm bg-primary/20 px-1 py-0 font-mono text-[8px] font-black text-primary"
+                    >
+                      CT
+                    </span>
+                  )}
+                  {evalRole.isInvertedFoot && (
+                    <span
+                      title="Atua de pé invertido neste flanco"
+                      className="rounded-sm bg-secondary/20 px-1 py-0 font-mono text-[8px] font-bold text-secondary"
+                    >
+                      Pé inv.
+                    </span>
+                  )}
                 </span>
               );
             })}

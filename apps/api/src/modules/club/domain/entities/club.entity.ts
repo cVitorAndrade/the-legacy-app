@@ -81,6 +81,23 @@ export class Club {
       });
     }
 
+    const primaryColor = props.primaryColor?.trim() || null;
+    const secondaryColor = props.secondaryColor?.trim() || null;
+    const hexColorPattern = /^#[0-9A-Fa-f]{6}$/;
+    // Regra: FED-CLB-01 (A16-10) — cores do clube devem seguir formato hexadecimal #RRGGBB
+    if (primaryColor !== null && !hexColorPattern.test(primaryColor)) {
+      throw new DomainError(
+        'A cor primária do clube deve estar no formato hexadecimal #RRGGBB.',
+        { code: 'INVALID_CLUB' },
+      );
+    }
+    if (secondaryColor !== null && !hexColorPattern.test(secondaryColor)) {
+      throw new DomainError(
+        'A cor secundária do clube deve estar no formato hexadecimal #RRGGBB.',
+        { code: 'INVALID_CLUB' },
+      );
+    }
+
     const now = props.createdAt ?? new Date();
     this._id = id ?? randomUUID();
     this.props = {
@@ -89,8 +106,8 @@ export class Club {
       name,
       abbreviation,
       logoUrl: props.logoUrl?.trim() || null,
-      primaryColor: props.primaryColor?.trim() || null,
-      secondaryColor: props.secondaryColor?.trim() || null,
+      primaryColor,
+      secondaryColor,
       isEconomyFrozen: props.isEconomyFrozen ?? true,
       version,
       createdAt: now,

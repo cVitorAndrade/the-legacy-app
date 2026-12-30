@@ -1,7 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import {
-  ClubSummaryDto,
-  toClubSummaryDto,
+  ClubEconomyStateDto,
+  toClubEconomyStateDto,
 } from 'src/modules/club/application/dtos/club-summary.dto';
 import { ClubNotFoundError } from 'src/modules/club/application/errors/club-not-found.error';
 import { ClubVersionConflictError } from 'src/modules/club/application/errors/club-version-conflict.error';
@@ -22,7 +22,9 @@ export class UpdateClubEconomyUseCase {
     private readonly clock: Clock,
   ) {}
 
-  async execute(request: UpdateClubEconomyRequest): Promise<ClubSummaryDto> {
+  async execute(
+    request: UpdateClubEconomyRequest,
+  ): Promise<ClubEconomyStateDto> {
     const existing = await this.clubRepository.findById(
       request.federationId,
       request.clubId,
@@ -51,6 +53,7 @@ export class UpdateClubEconomyUseCase {
       throw new ClubVersionConflictError(existing.name);
     }
 
-    return toClubSummaryDto(updated);
+    // Regra: A16-14 — retorna DTO específico sem `seasonId: null` / `initialBudget: 0n` enganosos
+    return toClubEconomyStateDto(updated);
   }
 }

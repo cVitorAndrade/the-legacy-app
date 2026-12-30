@@ -7,6 +7,7 @@ import {
   Search,
   Sparkles,
   Tag,
+  TrendingDown,
   TrendingUp,
   Users,
   X,
@@ -403,7 +404,7 @@ export function SquadRosterSidebar({
                           />
                         )}
                       </div>
-                      <div className="flex items-center gap-1.5 font-mono text-[10px] text-muted-foreground tabular-nums">
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono text-[10px] text-muted-foreground tabular-nums">
                         <span>{player.age}a</span>
                         {starterSlot ? (
                           <span className="inline-flex items-center gap-0.5 font-heading text-[9px] font-bold uppercase text-primary">
@@ -418,6 +419,18 @@ export function SquadRosterSidebar({
                         ) : (
                           <span>Banco</span>
                         )}
+                        {player.isRetired ? (
+                          <span className="rounded-sm border border-tertiary/45 bg-tertiary/12 px-1 py-0 font-heading text-[8px] font-bold uppercase text-tertiary">
+                            Aposentado
+                          </span>
+                        ) : player.retiringAtSeasonEnd ? (
+                          <span
+                            title="Aposenta ao fim da temporada"
+                            className="rounded-sm border border-quaternary/45 bg-quaternary/12 px-1 py-0 font-heading text-[8px] font-bold uppercase text-quaternary"
+                          >
+                            Aposenta
+                          </span>
+                        ) : null}
                       </div>
                     </div>
                   </div>
@@ -434,6 +447,15 @@ export function SquadRosterSidebar({
                     {ovrDelta > 0 && (
                       <span className="inline-flex items-center gap-0.5 font-mono text-[9px] font-bold text-primary">
                         <TrendingUp className="size-2.5" aria-hidden="true" />+
+                        {ovrDelta}
+                      </span>
+                    )}
+                    {ovrDelta < 0 && (
+                      <span className="inline-flex items-center gap-0.5 font-mono text-[9px] font-bold text-tertiary">
+                        <TrendingDown
+                          className="size-2.5"
+                          aria-hidden="true"
+                        />
                         {ovrDelta}
                       </span>
                     )}

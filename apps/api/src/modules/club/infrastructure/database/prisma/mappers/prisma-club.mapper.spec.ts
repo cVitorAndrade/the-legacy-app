@@ -6,6 +6,7 @@ import {
 import { ClubPlayer } from 'src/modules/club/domain/entities/club-player.entity';
 import { Club } from 'src/modules/club/domain/entities/club.entity';
 import { SeasonClub } from 'src/modules/club/domain/entities/season-club.entity';
+import { DomainError } from 'src/shared/domain/errors/domain.error';
 import { PrismaClubPlayerMapper } from './prisma-club-player.mapper';
 import { PrismaClubMapper } from './prisma-club.mapper';
 
@@ -64,7 +65,6 @@ describe('PrismaClubMapper & PrismaClubPlayerMapper', () => {
         salary: 250_000n,
         isPreAllocated: true,
         transferListing: 'for_loan',
-        releaseClause: null,
         closingOverall: 89,
         closingAge: 25,
         createdAt: now,
@@ -72,14 +72,22 @@ describe('PrismaClubMapper & PrismaClubPlayerMapper', () => {
       },
       'cp-1',
     );
-    const cpDomain = PrismaClubPlayerMapper.toDomain(
-      PrismaClubPlayerMapper.toPersistence(cp) as unknown as PrismaClubPlayer,
-    );
+    const persistedCp = PrismaClubPlayerMapper.toPersistence(
+      cp,
+    ) as unknown as PrismaClubPlayer;
+    const cpDomain = PrismaClubPlayerMapper.toDomain(persistedCp);
     expect(cpDomain.id).toBe('cp-1');
     expect(cpDomain.acquiredPrice).toBe(10_000_000n);
     expect(cpDomain.transferListing).toBe('for_loan');
-    expect(cpDomain.releaseClause).toBeNull();
     expect(cpDomain.closingOverall).toBe(89);
     expect(cpDomain.closingAge).toBe(25);
+
+    // Regra: A16-14 — rejeita transferListing corrompido no banco com DomainError
+    expect(() =>
+      PrismaClubPlayerMapper.toDomain({
+        ...persistedCp,
+        transferListing: 'invalid_db_status',
+      }),
+    ).toThrow(DomainError);
   });
 });

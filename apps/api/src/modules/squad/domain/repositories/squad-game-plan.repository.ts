@@ -23,7 +23,6 @@ export interface SquadRosterPlayerRecord {
   loanFromClubId: string | null;
   loanFromClubName: string | null;
   transferListing: SquadTransferListing;
-  releaseClause: bigint | null;
   closingOverall: number | null;
   closingAge: number | null;
   name: string;
@@ -39,15 +38,34 @@ export interface SquadRosterPlayerRecord {
   injuryTolerance: Pes6InjuryTolerance;
   registeredPosition: Pes6Position;
   playablePositions: Pes6Position[];
+  basePlayablePositions: Pes6Position[];
   attributes99: Pes6Attributes99;
   baseAttributes99: Pes6Attributes99;
   attributes8: Pes6Attributes8;
   baseAttributes8: Pes6Attributes8;
   specialSkills: Pes6SpecialSkill[];
   baseSpecialSkills: Pes6SpecialSkill[];
+  growthType: number | null;
+  retiringAtSeasonEnd: boolean;
   overall: number;
   baseOverall: number;
   isRetired: boolean;
+}
+
+export interface SquadLoanedOutPayrollRecord {
+  playerId: string;
+  overall: number;
+  closingOverall: number | null;
+  salary: bigint;
+}
+
+export interface LockedClubPlayerListingRecord {
+  clubPlayerId: string;
+  playerId: string;
+  playerName: string;
+  isOnLoan: boolean;
+  isRetired: boolean;
+  transferListing: SquadTransferListing;
 }
 
 export interface ShirtNumberSwapResult {
@@ -61,7 +79,11 @@ export interface ShirtNumberSwapResult {
 
 export abstract class SquadGamePlanRepository {
   abstract create(gamePlan: SquadGamePlan): Promise<void>;
-  abstract createMany(gamePlans: SquadGamePlan[]): Promise<void>;
+  /**
+   * Cria planos em lote sem sobrescrever clubes já inicializados e retorna os `clubId`
+   * efetivamente criados nesta chamada (A16-06).
+   */
+  abstract createMany(gamePlans: SquadGamePlan[]): Promise<string[]>;
   abstract findBySeasonAndClub(params: {
     federationId: string;
     seasonId: string;
@@ -77,11 +99,31 @@ export abstract class SquadGamePlanRepository {
     expectedVersion: number;
   }): Promise<boolean>;
 
+  /**
+   * Regra: consistencia-e-concorrencia (A16-06) — adquire lock pessimista ordenado (`FOR UPDATE`)
+   * sobre os vínculos `club_players` do clube na temporada.
+   */
+  abstract lockClubRosterForUpdate(params: {
+    federationId: string;
+    seasonId: string;
+    clubId: string;
+  }): Promise<void>;
+
   abstract findClubRosterWithPlayers(params: {
     federationId: string;
     seasonId: string;
     clubId: string;
   }): Promise<SquadRosterPlayerRecord[]>;
+
+  /**
+   * Regra: FIN-SAL-01 (T03-01) — retorna atletas cedidos por empréstimo pelo clube de origem
+   * para alinhar o cálculo de folha salarial de `/squad` com `/finances` sob `loanSalaryPayer = 'origin_club'`.
+   */
+  abstract findLoanedOutPlayersForPayroll(params: {
+    federationId: string;
+    seasonId: string;
+    originClubId: string;
+  }): Promise<SquadLoanedOutPayrollRecord[]>;
 
   /**
    * Regra: SQD-ELE-02 — altera camisa com troca atômica via número temporário livre em 1..99.
@@ -96,18 +138,27 @@ export abstract class SquadGamePlanRepository {
     updatedAt: Date;
   }): Promise<ShirtNumberSwapResult | null>;
 
-  abstract updatePlayerTransferListing(params: {
+  /**
+   * Regra: MKT-LOA-01 (A16-01) — trava a linha de `club_players` com `FOR UPDATE` para validação
+   * de regras de vitrine (`isOnLoan`, `isRetired`) no caso de uso antes da escrita.
+   */
+  abstract lockAndFindClubPlayerForListing(params: {
     federationId: string;
     seasonId: string;
     clubId: string;
     playerId: string;
+  }): Promise<LockedClubPlayerListingRecord | null>;
+
+  abstract savePlayerTransferListing(params: {
+    federationId: string;
+    clubPlayerId: string;
     transferListing: SquadTransferListing;
     updatedAt: Date;
-  }): Promise<{ previousListing: SquadTransferListing } | null>;
+  }): Promise<void>;
 
   /**
-   * Sincroniza `club_players.opt_slot_index` após salvar escalação:
-   * titulares em `0..10` e reservas em `11..N-1` (preparado para exportação 1:1 para `.opt`).
+   * Sincroniza `club_players.opt_slot_index` em lote sob lock pessimista:
+   * titulares em `0..10`, reservas em `11..31` e `NULL` para excedentes.
    */
   abstract syncClubPlayerOptSlots(params: {
     federationId: string;

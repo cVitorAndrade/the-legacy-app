@@ -134,6 +134,20 @@ describe('ClubManagerTenure Entity', () => {
         }),
     ).toThrow(DomainError);
 
+    expect(
+      () =>
+        new ClubManagerTenure({
+          federationId: 'fed-1',
+          clubId: 'club-1',
+          memberId: 'mem-1',
+          startedSeasonId: 'season-1',
+          bindingOrigin: 'admin_assign',
+          startedAt,
+          endedAt,
+          endReason: null,
+        }),
+    ).toThrow(DomainError);
+
     // Aceita todas as 4 origens canônicas compartilhadas (self_pick, admin_assign, club_draw, club_invite)
     for (const origin of [
       'self_pick',

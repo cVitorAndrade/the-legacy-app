@@ -55,6 +55,36 @@ describe('Club, SeasonClub & ClubPlayer Entities', () => {
 
     expect(
       () =>
+        new Club({
+          federationId: 'fed-1',
+          name: 'Bad Color',
+          abbreviation: 'BDC',
+          primaryColor: 'red',
+        }),
+    ).toThrow(DomainError);
+
+    expect(
+      () =>
+        new Club({
+          federationId: 'fed-1',
+          name: 'Bad Secondary',
+          abbreviation: 'BDS',
+          secondaryColor: '#123',
+        }),
+    ).toThrow(DomainError);
+
+    const coloredClub = new Club({
+      federationId: 'fed-1',
+      name: 'Valid Hex',
+      abbreviation: 'VHX',
+      primaryColor: '#a1b2c3',
+      secondaryColor: '#FFFFFF',
+    });
+    expect(coloredClub.primaryColor).toBe('#a1b2c3');
+    expect(coloredClub.secondaryColor).toBe('#FFFFFF');
+
+    expect(
+      () =>
         new SeasonClub({
           federationId: 'fed-1',
           seasonId: 'season-1',
@@ -109,6 +139,19 @@ describe('Club, SeasonClub & ClubPlayer Entities', () => {
           shirtNumber: 10,
           isOnLoan: true,
           loanFromClubId: null,
+        }),
+    ).toThrow(DomainError);
+
+    expect(
+      () =>
+        new ClubPlayer({
+          federationId: 'fed-1',
+          seasonId: 'season-1',
+          clubId: 'club-1',
+          playerId: 'player-1',
+          shirtNumber: 10,
+          isOnLoan: false,
+          loanFromClubId: 'club-origin',
         }),
     ).toThrow(DomainError);
 

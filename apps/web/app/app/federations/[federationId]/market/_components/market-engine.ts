@@ -7,7 +7,7 @@ import {
 import type {
   PlayerPreferredFoot,
   TacticalRoleCode,
-} from "../../../../federations/[federationId]/squad/_components/squad-engine";
+} from "../../../../../../types/squad";
 import {
   PES6_ATTRIBUTE_MAP,
   type Pes6AttributeKey,

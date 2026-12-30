@@ -7,8 +7,10 @@ import {
   SquadTransferListing,
 } from 'src/modules/squad/domain/enums/squad.enum';
 import {
+  LockedClubPlayerListingRecord,
   ShirtNumberSwapResult,
   SquadGamePlanRepository,
+  SquadLoanedOutPayrollRecord,
   SquadRosterPlayerRecord,
 } from 'src/modules/squad/domain/repositories/squad-game-plan.repository';
 import { findFirstUnusedShirtNumber } from 'src/modules/squad/domain/services/pes6-tactics.service';
@@ -93,6 +95,15 @@ function assertEnum<T extends string>(
   return value as T;
 }
 
+interface RawLockedListingRow {
+  clubPlayerId: string;
+  playerId: string;
+  playerName: string;
+  isOnLoan: boolean;
+  isRetired: boolean;
+  transferListing: string;
+}
+
 @Injectable()
 export class PrismaSquadGamePlanRepository implements SquadGamePlanRepository {
   constructor(private readonly prismaService: PrismaService) {}
@@ -113,15 +124,36 @@ export class PrismaSquadGamePlanRepository implements SquadGamePlanRepository {
     }
   }
 
-  async createMany(gamePlans: SquadGamePlan[]): Promise<void> {
-    if (gamePlans.length === 0) return;
+  async createMany(gamePlans: SquadGamePlan[]): Promise<string[]> {
+    if (gamePlans.length === 0) return [];
+
+    // Regra: A16-06 — identifica clubes que já possuem plano para não sobrescrever `optSlotIndex` existente
+    const first = gamePlans[0];
+    const targetClubIds = gamePlans.map((plan) => plan.clubId);
+    const existingRows = await this.prismaService.squadGamePlan.findMany({
+      where: {
+        federationId: first.federationId,
+        seasonId: first.seasonId,
+        clubId: { in: targetClubIds },
+      },
+      select: { clubId: true },
+    });
+    const existingClubIds = new Set(existingRows.map((row) => row.clubId));
+    const toInsert = gamePlans.filter(
+      (plan) => !existingClubIds.has(plan.clubId),
+    );
+    if (toInsert.length === 0) {
+      return [];
+    }
 
     await this.prismaService.squadGamePlan.createMany({
-      data: gamePlans.map((plan) =>
+      data: toInsert.map((plan) =>
         PrismaSquadGamePlanMapper.toPersistence(plan),
       ),
       skipDuplicates: true,
     });
+
+    return toInsert.map((plan) => plan.clubId);
   }
 
   async findBySeasonAndClub(params: {
@@ -167,6 +199,22 @@ export class PrismaSquadGamePlanRepository implements SquadGamePlanRepository {
     return result.count === 1;
   }
 
+  async lockClubRosterForUpdate(params: {
+    federationId: string;
+    seasonId: string;
+    clubId: string;
+  }): Promise<void> {
+    await this.prismaService.$queryRaw`
+      SELECT id
+      FROM club_players
+      WHERE "federationId" = ${params.federationId}
+        AND "seasonId" = ${params.seasonId}
+        AND "clubId" = ${params.clubId}
+      ORDER BY id ASC
+      FOR UPDATE
+    `;
+  }
+
   async findClubRosterWithPlayers(params: {
     federationId: string;
     seasonId: string;
@@ -192,6 +240,22 @@ export class PrismaSquadGamePlanRepository implements SquadGamePlanRepository {
 
     return rows.map((row) => {
       const p = row.player;
+      const playablePositions = p.playablePositions.map((pos) =>
+        assertEnum<Pes6Position>(pos, VALID_POSITIONS, 'playablePositions'),
+      );
+      const rawBasePlayable = Array.isArray(p.basePlayablePositions)
+        ? p.basePlayablePositions
+        : [];
+      const basePlayablePositions =
+        rawBasePlayable.length > 0
+          ? rawBasePlayable.map((pos) =>
+              assertEnum<Pes6Position>(
+                pos,
+                VALID_POSITIONS,
+                'basePlayablePositions',
+              ),
+            )
+          : [...playablePositions];
 
       return {
         clubPlayerId: row.id,
@@ -210,7 +274,6 @@ export class PrismaSquadGamePlanRepository implements SquadGamePlanRepository {
           VALID_LISTINGS,
           'transferListing',
         ),
-        releaseClause: row.releaseClause,
         closingOverall: row.closingOverall,
         closingAge: row.closingAge,
         name: p.name,
@@ -241,9 +304,8 @@ export class PrismaSquadGamePlanRepository implements SquadGamePlanRepository {
           VALID_POSITIONS,
           'registeredPosition',
         ),
-        playablePositions: p.playablePositions.map((pos) =>
-          assertEnum<Pes6Position>(pos, VALID_POSITIONS, 'playablePositions'),
-        ),
+        playablePositions,
+        basePlayablePositions,
         attributes99: parseAttributes99(p.attributes99),
         baseAttributes99: parseAttributes99(p.baseAttributes99),
         attributes8: parseAttributes8(p.attributes8),
@@ -258,11 +320,46 @@ export class PrismaSquadGamePlanRepository implements SquadGamePlanRepository {
             'baseSpecialSkills',
           ),
         ),
+        growthType: p.growthType ?? null,
+        retiringAtSeasonEnd: p.retiringAtSeasonEnd === true,
         overall: p.overall,
         baseOverall: p.baseOverall,
         isRetired: p.isRetired,
       };
     });
+  }
+
+  async findLoanedOutPlayersForPayroll(params: {
+    federationId: string;
+    seasonId: string;
+    originClubId: string;
+  }): Promise<SquadLoanedOutPayrollRecord[]> {
+    const rows = await this.prismaService.clubPlayer.findMany({
+      where: {
+        federationId: params.federationId,
+        seasonId: params.seasonId,
+        isOnLoan: true,
+        loanFromClubId: params.originClubId,
+        clubId: { not: params.originClubId },
+      },
+      select: {
+        playerId: true,
+        salary: true,
+        closingOverall: true,
+        player: {
+          select: {
+            overall: true,
+          },
+        },
+      },
+    });
+
+    return rows.map((row) => ({
+      playerId: row.playerId,
+      overall: row.player.overall,
+      closingOverall: row.closingOverall,
+      salary: row.salary,
+    }));
   }
 
   /**
@@ -279,15 +376,11 @@ export class PrismaSquadGamePlanRepository implements SquadGamePlanRepository {
     tempFreeShirtNumber: number | null;
     updatedAt: Date;
   }): Promise<ShirtNumberSwapResult | null> {
-    await this.prismaService.$queryRaw`
-      SELECT id
-      FROM club_players
-      WHERE "federationId" = ${params.federationId}
-        AND "seasonId" = ${params.seasonId}
-        AND "clubId" = ${params.clubId}
-      ORDER BY id ASC
-      FOR UPDATE
-    `;
+    await this.lockClubRosterForUpdate({
+      federationId: params.federationId,
+      seasonId: params.seasonId,
+      clubId: params.clubId,
+    });
 
     const clubRows = await this.prismaService.clubPlayer.findMany({
       where: {
@@ -389,49 +482,70 @@ export class PrismaSquadGamePlanRepository implements SquadGamePlanRepository {
     };
   }
 
-  async updatePlayerTransferListing(params: {
+  async lockAndFindClubPlayerForListing(params: {
     federationId: string;
     seasonId: string;
     clubId: string;
     playerId: string;
-    transferListing: SquadTransferListing;
-    updatedAt: Date;
-  }): Promise<{ previousListing: SquadTransferListing } | null> {
-    const existing = await this.prismaService.clubPlayer.findFirst({
-      where: {
-        federationId: params.federationId,
-        seasonId: params.seasonId,
-        clubId: params.clubId,
-        playerId: params.playerId,
-      },
-      select: {
-        id: true,
-        transferListing: true,
-      },
-    });
-    if (!existing) {
+  }): Promise<LockedClubPlayerListingRecord | null> {
+    const rows = await this.prismaService.$queryRaw<RawLockedListingRow[]>`
+      SELECT
+        cp."id" AS "clubPlayerId",
+        cp."playerId" AS "playerId",
+        p."name" AS "playerName",
+        cp."isOnLoan" AS "isOnLoan",
+        p."isRetired" AS "isRetired",
+        cp."transferListing" AS "transferListing"
+      FROM "club_players" cp
+      INNER JOIN "players" p ON p."id" = cp."playerId"
+      WHERE cp."federationId" = ${params.federationId}
+        AND cp."seasonId" = ${params.seasonId}
+        AND cp."clubId" = ${params.clubId}
+        AND cp."playerId" = ${params.playerId}
+      FOR UPDATE OF cp
+    `;
+
+    const row = rows[0];
+    if (!row) {
       return null;
     }
 
-    const previousListing = assertEnum<SquadTransferListing>(
-      existing.transferListing,
-      VALID_LISTINGS,
-      'transferListing',
-    );
-
-    if (previousListing !== params.transferListing) {
-      await this.prismaService.clubPlayer.update({
-        where: { id: existing.id, federationId: params.federationId },
-        data: {
-          transferListing: params.transferListing,
-          updatedAt: params.updatedAt,
-        },
-      });
-    }
-
-    return { previousListing };
+    return {
+      clubPlayerId: row.clubPlayerId,
+      playerId: row.playerId,
+      playerName: row.playerName,
+      isOnLoan: row.isOnLoan === true,
+      isRetired: row.isRetired === true,
+      transferListing: assertEnum<SquadTransferListing>(
+        row.transferListing,
+        VALID_LISTINGS,
+        'transferListing',
+      ),
+    };
   }
 
+  async savePlayerTransferListing(params: {
+    federationId: string;
+    clubPlayerId: string;
+    transferListing: SquadTransferListing;
+    updatedAt: Date;
+  }): Promise<void> {
+    await this.prismaService.clubPlayer.update({
+      where: {
+        id: params.clubPlayerId,
+        federationId: params.federationId,
+      },
+      data: {
+        transferListing: params.transferListing,
+        updatedAt: params.updatedAt,
+      },
+    });
+  }
+
+  /**
+   * Regra: SQD-TAC-01, OPT-EXP-01 (A16-06) — sincronização em lote (2 queries atômicas sob FOR UPDATE),
+   * eliminando N+1 de 32 UPDATEs, limpando sobras para NULL e prevenindo colisão no índice único parcial.
+   */
   async syncClubPlayerOptSlots(params: {
     federationId: string;
     seasonId: string;
@@ -439,25 +553,52 @@ export class PrismaSquadGamePlanRepository implements SquadGamePlanRepository {
     orderedPlayerIds: string[];
     updatedAt: Date;
   }): Promise<void> {
-    for (
-      let slotIndex = 0;
-      slotIndex < params.orderedPlayerIds.length &&
-      slotIndex <= PES6_OPT_SLOT_MAX;
-      slotIndex++
-    ) {
-      const playerId = params.orderedPlayerIds[slotIndex];
-      await this.prismaService.clubPlayer.updateMany({
-        where: {
-          federationId: params.federationId,
-          seasonId: params.seasonId,
-          clubId: params.clubId,
-          playerId,
-        },
-        data: {
-          optSlotIndex: slotIndex,
-          updatedAt: params.updatedAt,
-        },
-      });
+    await this.lockClubRosterForUpdate({
+      federationId: params.federationId,
+      seasonId: params.seasonId,
+      clubId: params.clubId,
+    });
+
+    // 1. Limpa todos os slots do clube primeiro (garante zero colisão com UNIQUE parcial durante swaps e limpa sobras)
+    await this.prismaService.$executeRaw`
+      UPDATE "club_players"
+      SET "optSlotIndex" = NULL,
+          "updatedAt" = ${params.updatedAt}
+      WHERE "federationId" = ${params.federationId}
+        AND "seasonId" = ${params.seasonId}
+        AND "clubId" = ${params.clubId}
+        AND "optSlotIndex" IS NOT NULL
+    `;
+
+    const cappedPlayerIds: string[] = [];
+    const seen = new Set<string>();
+    for (const playerId of params.orderedPlayerIds) {
+      if (cappedPlayerIds.length > PES6_OPT_SLOT_MAX) break;
+      if (seen.has(playerId)) continue;
+      seen.add(playerId);
+      cappedPlayerIds.push(playerId);
     }
+
+    if (cappedPlayerIds.length === 0) {
+      return;
+    }
+
+    const slotIndices = cappedPlayerIds.map((_, idx) => idx);
+
+    // 2. Atribui os novos slots 0..N-1 em um único batch UPDATE ... FROM UNNEST
+    await this.prismaService.$executeRaw`
+      UPDATE "club_players" AS cp
+      SET "optSlotIndex" = v.slot_idx,
+          "updatedAt" = ${params.updatedAt}
+      FROM (
+        SELECT
+          UNNEST(${cappedPlayerIds}::text[]) AS player_id,
+          UNNEST(${slotIndices}::int[]) AS slot_idx
+      ) AS v
+      WHERE cp."federationId" = ${params.federationId}
+        AND cp."seasonId" = ${params.seasonId}
+        AND cp."clubId" = ${params.clubId}
+        AND cp."playerId" = v.player_id
+    `;
   }
 }

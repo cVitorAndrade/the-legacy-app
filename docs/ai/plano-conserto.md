@@ -101,7 +101,7 @@ _\* `7D` é um checkpoint puramente operacional (zero código novo — apenas pr
 | #21  | **`6A`**   |  O6  | Migração M8 (`idempotencyKey` por tenant, `serverNonce`), `FED-MEM-02`, `DraftStateAssembler` & WS      |    M8    | **`SIM`**  | `concluido` |
 | #22  | **`6B`**   |  O6  | Backend `DraftRoomOrchestrator`: `DRF-FIN-01` Lobby, anti-cherry-picking, BullMQ sweeper & deltas       |    —     | **`SIM`**  | `concluido` |
 | #23  | **`6C`**   |  O6  | Frontend Sala de Draft (`/draft`: ajustes Lobby, `openingBidOverride`, Livre/Escrow, `"Top 11"`)        |    —     | **`SIM`**  | `concluido` |
-| #24  | **`7A`**   |  O7  | Migração M9 (`<= 32` SQL, drop `releaseClause`) + Backend & Frontend `/squad`, `club` e `season`        |    M9    |   `NÃO`    | `pendente`  |
+| #24  | **`7A`**   |  O7  | Migração M9 (`<= 32` SQL, drop `releaseClause`) + Backend & Frontend `/squad`, `club` e `season`        |    M9    |   `NÃO`    | `concluido` |
 | #25  | **`7B`**   |  O7  | Backend & Frontend Shell Global, Dashboard (`/app`), `/my-federations` & Catálogo (`/federations`)      |    —     |   `NÃO`    | `pendente`  |
 | #26  | **`7C`**   |  O7  | Desacoplamento & Ponte Segura das Rotas Protótipo + Limpeza Stores Mortos                               |    —     |   `NÃO`    | `pendente`  |
 | #27  | **`7C-2`** |  O7  | Hardening Wizard Passo 02/06 & Deploy: Contingência Explícita `CMP-QLF-02` e Calendário de Jogo Único   |    —     |   `NÃO`    | `pendente`  |

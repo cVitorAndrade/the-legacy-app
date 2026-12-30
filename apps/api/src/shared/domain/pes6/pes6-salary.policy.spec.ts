@@ -1,8 +1,12 @@
 import {
   DEFAULT_SHARED_OVR_SALARY_TIERS,
+  parseSharedLoanSalaryPayer,
+  parseSharedOvrReferenceValueEnabled,
   parseSharedOvrReferenceValueTiers,
   parseSharedOvrSalaryTiers,
   resolveContractSalaryAndRenewalProjection,
+  resolveSharedPlayerMarketValue,
+  resolveSharedPlayerPayrollEvaluation,
   resolveSharedReferenceValueByOverall,
   resolveSharedSalaryPerRoundByOverall,
 } from './pes6-salary.policy';
@@ -248,5 +252,140 @@ describe('pes6-salary.policy (FIN-SAL-01, FIN-VAL-01, SQD-OVR-01)', () => {
     expect(resolveSharedReferenceValueByOverall(1, true, tiers)).toBe(
       3_000_000n,
     );
+  });
+
+  it('FIN-SAL-01 (T03-01): unifica folha por jogador entre /squad e /finances para receiving_club e origin_club', () => {
+    expect(parseSharedLoanSalaryPayer(null)).toBe('receiving_club');
+    expect(parseSharedLoanSalaryPayer({ loanSalaryPayer: 'origin_club' })).toBe(
+      'origin_club',
+    );
+    expect(parseSharedLoanSalaryPayer({ loanSalaryPayer: 'invalid' })).toBe(
+      'receiving_club',
+    );
+
+    // Salários desativados -> tudo zerado
+    expect(
+      resolveSharedPlayerPayrollEvaluation({
+        overall: 86,
+        currentContractSalary: 150_000n,
+        isOnLoan: false,
+        isLoanedOutByClub: false,
+        salariesEnabled: false,
+        loanSalaryPayer: 'receiving_club',
+        tiers: DEFAULT_SHARED_OVR_SALARY_TIERS,
+      }),
+    ).toMatchObject({
+      contractSalaryPerRound: 0n,
+      roundSalary: 0n,
+      isExcludedByLoanPayer: false,
+    });
+
+    // Atleta próprio -> paga salário contratual integral
+    expect(
+      resolveSharedPlayerPayrollEvaluation({
+        overall: 86,
+        currentContractSalary: 150_000n,
+        isOnLoan: false,
+        isLoanedOutByClub: false,
+        salariesEnabled: true,
+        loanSalaryPayer: 'origin_club',
+        tiers: DEFAULT_SHARED_OVR_SALARY_TIERS,
+      }),
+    ).toMatchObject({
+      contractSalaryPerRound: 150_000n,
+      roundSalary: 150_000n,
+      isExcludedByLoanPayer: false,
+    });
+
+    // Atleta recebido por empréstimo com origin_club -> 0n na folha do receptor, mantendo contractSalaryPerRound
+    expect(
+      resolveSharedPlayerPayrollEvaluation({
+        overall: 86,
+        currentContractSalary: 150_000n,
+        isOnLoan: true,
+        isLoanedOutByClub: false,
+        salariesEnabled: true,
+        loanSalaryPayer: 'origin_club',
+        tiers: DEFAULT_SHARED_OVR_SALARY_TIERS,
+      }),
+    ).toMatchObject({
+      contractSalaryPerRound: 150_000n,
+      roundSalary: 0n,
+      isExcludedByLoanPayer: true,
+    });
+
+    // Atleta cedido por empréstimo (origin_club) -> entra integralmente na folha do clube de origem
+    expect(
+      resolveSharedPlayerPayrollEvaluation({
+        overall: 86,
+        currentContractSalary: 150_000n,
+        isOnLoan: true,
+        isLoanedOutByClub: true,
+        salariesEnabled: true,
+        loanSalaryPayer: 'origin_club',
+        tiers: DEFAULT_SHARED_OVR_SALARY_TIERS,
+      }),
+    ).toMatchObject({
+      contractSalaryPerRound: 150_000n,
+      roundSalary: 150_000n,
+      isExcludedByLoanPayer: false,
+    });
+
+    // Atleta cedido quando receiving_club paga -> 0n na origem
+    expect(
+      resolveSharedPlayerPayrollEvaluation({
+        overall: 86,
+        currentContractSalary: 150_000n,
+        isOnLoan: true,
+        isLoanedOutByClub: true,
+        salariesEnabled: true,
+        loanSalaryPayer: 'receiving_club',
+        tiers: DEFAULT_SHARED_OVR_SALARY_TIERS,
+      }),
+    ).toMatchObject({
+      roundSalary: 0n,
+      isExcludedByLoanPayer: true,
+    });
+  });
+
+  it('FIN-VAL-01 (A16-03): resolveSharedPlayerMarketValue segue precedência estrita acquiredPrice > ovr_table > null', () => {
+    expect(parseSharedOvrReferenceValueEnabled(null)).toBe(false);
+    expect(
+      parseSharedOvrReferenceValueEnabled({ ovrReferenceValueEnabled: true }),
+    ).toBe(true);
+
+    const tiers = [
+      { id: 't1', minOverall: 80, maxOverall: 99, referenceValue: 12_000_000n },
+    ];
+
+    // 1. Custo de aquisição positivo prevalece
+    expect(
+      resolveSharedPlayerMarketValue({
+        overall: 85,
+        acquiredPrice: 5_000_000n,
+        ovrReferenceValueEnabled: true,
+        ovrReferenceValueTiers: tiers,
+      }),
+    ).toBe(5_000_000n);
+
+    // 2. Sem acquiredPrice + tabela OVR ativa -> usa tabela OVR
+    expect(
+      resolveSharedPlayerMarketValue({
+        overall: 85,
+        acquiredPrice: 0n,
+        ovrReferenceValueEnabled: true,
+        ovrReferenceValueTiers: tiers,
+      }),
+    ).toBe(12_000_000n);
+
+    // 3. Tabela OVR desativada + acquiredPrice = 0 -> null (sem tabela hardcoded)
+    expect(
+      resolveSharedPlayerMarketValue({
+        overall: 85,
+        acquiredPrice: 0n,
+        ovrReferenceValueEnabled: false,
+        ovrReferenceValueTiers: tiers,
+      }),
+    ).toBeNull();
   });
 });

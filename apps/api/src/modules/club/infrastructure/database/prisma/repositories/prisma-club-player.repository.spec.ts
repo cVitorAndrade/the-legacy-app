@@ -113,4 +113,42 @@ describe('PrismaClubPlayerRepository (FIN-SAL-01 / A15-04)', () => {
       }),
     );
   });
+
+  it('SQD-OVR-01 (A16-06): getRosterStatsByClubIds não mistura jogadores de temporadas diferentes quando seasonIds é omitido', async () => {
+    const findMany = jest.fn().mockResolvedValue([
+      {
+        clubId: 'club-1',
+        seasonId: 'season-1',
+        season: { id: 'season-1', number: 1, status: 'active' },
+        player: { overall: 84 },
+      },
+      {
+        clubId: 'club-1',
+        seasonId: 'season-1',
+        season: { id: 'season-1', number: 1, status: 'active' },
+        player: { overall: 86 },
+      },
+      {
+        clubId: 'club-1',
+        seasonId: 'season-2',
+        season: { id: 'season-2', number: 2, status: 'draft' },
+        player: { overall: 70 },
+      },
+    ]);
+
+    const repo = new PrismaClubPlayerRepository({
+      clubPlayer: { findMany },
+    } as unknown as PrismaService);
+
+    const stats = await repo.getRosterStatsByClubIds(
+      ['fed-1'],
+      ['club-1'],
+      ['season-1', 'season-2'],
+    );
+    expect(stats.get('club-1')).toMatchObject({
+      clubId: 'club-1',
+      squadCount: 2,
+      averageOvr: 85,
+    });
+  });
 });

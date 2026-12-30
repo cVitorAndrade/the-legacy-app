@@ -1,6 +1,5 @@
 import { Injectable } from '@nestjs/common';
 import { RecordAuditLogUseCase } from 'src/modules/audit/application/use-cases/record-audit-log/record-audit-log.use-case';
-import { EnqueueOutboxEventUseCase } from 'src/modules/outbox/application/use-cases/enqueue-outbox-event/enqueue-outbox-event.use-case';
 import { SquadGamePlan } from 'src/modules/squad/domain/entities/squad-game-plan.entity';
 import { SQUAD_MIN_PLAYABLE_PLAYERS } from 'src/modules/squad/domain/enums/squad.enum';
 import { SquadGamePlanRepository } from 'src/modules/squad/domain/repositories/squad-game-plan.repository';
@@ -32,12 +31,16 @@ import {
   SquadTacticsValidationError,
   SquadTacticsVersionConflictError,
 } from '../../errors/squad.errors';
-import { SquadFederationReadPort } from '../../ports/squad-federation-read.port';
+import {
+  SquadClubAuditEntry,
+  SquadFederationReadPort,
+} from '../../ports/squad-federation-read.port';
 
 export interface UpdateClubTacticsInput {
   federationId: string;
   clubId: string;
   actorUserId: string;
+  actorName?: string;
   actorRole: FederationMemberRole;
   actorClubId: string | null;
   ipAddress?: string | null;
@@ -47,9 +50,9 @@ export interface UpdateClubTacticsInput {
 
 /**
  * Persiste o bloco tático completo PES 6 (364B) com validação rigorosa, trava otimista obrigatória (`version`),
- * leitura do elenco e sincronização de `club_players.opt_slot_index` dentro da mesma transação ACID,
- * mais `audit_log` e `outbox_events`.
- * Regras: SQD-TAC-01, SQD-AUT-01, SQD-ELE-01.
+ * lock pessimista sobre `club_players` contra transferências concorrentes, sincronização em lote de `opt_slot_index`
+ * e `audit_log` (sem enfileirar eventos órfãos de outbox — A16-09).
+ * Regras: SQD-TAC-01, SQD-AUT-01, SQD-ELE-01, PLT-AUD-01.
  */
 @Injectable()
 export class UpdateClubTacticsUseCase {
@@ -57,7 +60,6 @@ export class UpdateClubTacticsUseCase {
     private readonly federationReadPort: SquadFederationReadPort,
     private readonly squadGamePlanRepository: SquadGamePlanRepository,
     private readonly recordAuditLogUseCase: RecordAuditLogUseCase,
-    private readonly enqueueOutboxEventUseCase: EnqueueOutboxEventUseCase,
     private readonly transactionManagerService: TransactionManagerService,
     private readonly clock: Clock,
     private readonly random: Random,
@@ -91,7 +93,13 @@ export class UpdateClubTacticsUseCase {
     if (activeSeason.status === 'finished') {
       throw new SquadSeasonReadOnlyError();
     }
-    if (deriveIsLiveDraftPending(activeSeason)) {
+    if (
+      deriveIsLiveDraftPending(activeSeason) ||
+      (await this.federationReadPort.hasActiveDraftSession({
+        federationId: federation.id,
+        seasonId: activeSeason.id,
+      }))
+    ) {
       throw new SquadDraftPendingError();
     }
 
@@ -106,140 +114,147 @@ export class UpdateClubTacticsUseCase {
 
     const now = this.clock.now();
 
-    const savedPlan = await this.transactionManagerService.execute(async () => {
-      const roster =
-        await this.squadGamePlanRepository.findClubRosterWithPlayers({
+    const { savedPlan, auditEntry } =
+      await this.transactionManagerService.execute(async () => {
+        // Regra: consistencia-e-concorrencia (A16-06) — trava club_players antes de validar/salvar tática
+        await this.squadGamePlanRepository.lockClubRosterForUpdate({
           federationId: federation.id,
           seasonId: activeSeason.id,
           clubId: targetClub.clubId,
         });
 
-      if (roster.length < SQUAD_MIN_PLAYABLE_PLAYERS) {
-        throw new SquadInsufficientPlayersError(roster.length);
-      }
+        const roster =
+          await this.squadGamePlanRepository.findClubRosterWithPlayers({
+            federationId: federation.id,
+            seasonId: activeSeason.id,
+            clubId: targetClub.clubId,
+          });
 
-      const rosterPlayerIds = new Set(roster.map((p) => p.playerId));
-      const validation = validateSquadTactics364B(input.data, rosterPlayerIds);
-      if (!validation.valid) {
-        throw new SquadTacticsValidationError(validation.violations);
-      }
-
-      const existing = await this.squadGamePlanRepository.findBySeasonAndClub({
-        federationId: federation.id,
-        seasonId: activeSeason.id,
-        clubId: targetClub.clubId,
-      });
-
-      const beforeAudit = existing
-        ? {
-            activePlanId: existing.activePlanId,
-            formationId: existing.plans[existing.activePlanId].formationId,
-            starterPlayerIds: [...existing.starterPlayerIds],
-            version: existing.version,
-          }
-        : null;
-
-      let resultPlan: SquadGamePlan;
-
-      if (existing) {
-        if (input.expectedVersion !== existing.version) {
-          throw new SquadTacticsVersionConflictError(existing.version);
+        if (roster.length < SQUAD_MIN_PLAYABLE_PLAYERS) {
+          throw new SquadInsufficientPlayersError(roster.length);
         }
 
-        const expectedVersion = existing.version;
-        existing.updateTactics({
-          data: input.data,
+        const rosterPlayerIds = new Set(roster.map((p) => p.playerId));
+        const validation = validateSquadTactics364B(
+          input.data,
           rosterPlayerIds,
-          updatedAt: now,
-        });
+        );
+        if (!validation.valid) {
+          throw new SquadTacticsValidationError(validation.violations);
+        }
 
-        const updated = await this.squadGamePlanRepository.saveWithVersion({
-          gamePlan: existing,
-          expectedVersion,
-        });
-        if (!updated) {
-          throw new SquadTacticsVersionConflictError(expectedVersion);
-        }
-        resultPlan = existing;
-      } else {
-        if (input.expectedVersion !== 0) {
-          throw new SquadTacticsVersionConflictError(0);
-        }
-        resultPlan = new SquadGamePlan(
+        const existing = await this.squadGamePlanRepository.findBySeasonAndClub(
           {
             federationId: federation.id,
             seasonId: activeSeason.id,
             clubId: targetClub.clubId,
-            ...input.data,
-            version: 1,
-            createdAt: now,
-            updatedAt: now,
           },
-          this.random.uuid(),
         );
-        await this.squadGamePlanRepository.create(resultPlan);
-      }
 
-      const starterSet = new Set(resultPlan.starterPlayerIds);
-      const benchIds = [...roster]
-        .filter((p) => !starterSet.has(p.playerId))
-        .sort((a, b) => {
-          const aSlot = a.optSlotIndex ?? 999;
-          const bSlot = b.optSlotIndex ?? 999;
-          if (aSlot !== bSlot) return aSlot - bSlot;
-          return b.overall - a.overall;
-        })
-        .map((p) => p.playerId);
+        const beforeAudit = existing
+          ? {
+              seasonId: activeSeason.id,
+              activePlanId: existing.activePlanId,
+              formationId: existing.plans[existing.activePlanId].formationId,
+              starterPlayerIds: [...existing.starterPlayerIds],
+              version: existing.version,
+            }
+          : null;
 
-      await this.squadGamePlanRepository.syncClubPlayerOptSlots({
-        federationId: federation.id,
-        seasonId: activeSeason.id,
-        clubId: targetClub.clubId,
-        orderedPlayerIds: [...resultPlan.starterPlayerIds, ...benchIds],
-        updatedAt: now,
-      });
+        let resultPlan: SquadGamePlan;
 
-      const activePlan = resultPlan.plans[resultPlan.activePlanId];
+        if (existing) {
+          if (input.expectedVersion !== existing.version) {
+            throw new SquadTacticsVersionConflictError(existing.version);
+          }
 
-      await this.recordAuditLogUseCase.execute({
-        federationId: federation.id,
-        actorUserId: input.actorUserId,
-        actorRole: input.actorRole,
-        action: 'SQUAD_TACTICS_UPDATED',
-        entityType: 'SquadGamePlan',
-        entityId: targetClub.clubId,
-        before: beforeAudit,
-        after: {
-          gamePlanId: resultPlan.id,
-          clubId: targetClub.clubId,
-          clubName: targetClub.name,
-          seasonId: activeSeason.id,
-          activePlanId: resultPlan.activePlanId,
-          formationId: activePlan.formationId,
-          starterPlayerIds: [...resultPlan.starterPlayerIds],
-          version: resultPlan.version,
-        },
-        ipAddress: input.ipAddress ?? null,
-      });
+          const expectedVersion = existing.version;
+          existing.updateTactics({
+            data: input.data,
+            rosterPlayerIds,
+            updatedAt: now,
+          });
 
-      await this.enqueueOutboxEventUseCase.execute({
-        federationId: federation.id,
-        aggregateType: 'SquadGamePlan',
-        aggregateId: resultPlan.id,
-        eventType: 'SquadTacticsUpdated',
-        payload: {
+          const updated = await this.squadGamePlanRepository.saveWithVersion({
+            gamePlan: existing,
+            expectedVersion,
+          });
+          if (!updated) {
+            throw new SquadTacticsVersionConflictError(expectedVersion);
+          }
+          resultPlan = existing;
+        } else {
+          if (input.expectedVersion !== 0) {
+            throw new SquadTacticsVersionConflictError(0);
+          }
+          resultPlan = new SquadGamePlan(
+            {
+              federationId: federation.id,
+              seasonId: activeSeason.id,
+              clubId: targetClub.clubId,
+              ...input.data,
+              version: 1,
+              createdAt: now,
+              updatedAt: now,
+            },
+            this.random.uuid(),
+          );
+          await this.squadGamePlanRepository.create(resultPlan);
+        }
+
+        const starterSet = new Set(resultPlan.starterPlayerIds);
+        const benchIds = [...roster]
+          .filter((p) => !starterSet.has(p.playerId))
+          .sort((a, b) => {
+            const aSlot = a.optSlotIndex ?? 999;
+            const bSlot = b.optSlotIndex ?? 999;
+            if (aSlot !== bSlot) return aSlot - bSlot;
+            return b.overall - a.overall;
+          })
+          .map((p) => p.playerId);
+
+        await this.squadGamePlanRepository.syncClubPlayerOptSlots({
           federationId: federation.id,
           seasonId: activeSeason.id,
           clubId: targetClub.clubId,
-          activePlanId: resultPlan.activePlanId,
-          formationId: activePlan.formationId,
-          version: resultPlan.version,
-        },
+          orderedPlayerIds: [...resultPlan.starterPlayerIds, ...benchIds],
+          updatedAt: now,
+        });
+
+        const editedPlan = resultPlan.plans[resultPlan.activePlanId];
+
+        const recordedAudit = await this.recordAuditLogUseCase.execute({
+          federationId: federation.id,
+          actorUserId: input.actorUserId,
+          actorRole: input.actorRole,
+          action: 'SQUAD_TACTICS_UPDATED',
+          entityType: 'SquadGamePlan',
+          entityId: targetClub.clubId,
+          before: beforeAudit,
+          after: {
+            gamePlanId: resultPlan.id,
+            clubId: targetClub.clubId,
+            clubName: targetClub.name,
+            seasonId: activeSeason.id,
+            activePlanId: resultPlan.activePlanId,
+            formationId: editedPlan.formationId,
+            starterPlayerIds: [...resultPlan.starterPlayerIds],
+            version: resultPlan.version,
+          },
+          ipAddress: input.ipAddress ?? null,
+        });
+
+        const entry: SquadClubAuditEntry = {
+          id: recordedAudit.id,
+          action: 'SQUAD_TACTICS_UPDATED',
+          actorName: input.actorName?.trim() || 'Gestor',
+          summary: `Tática atualizada (${resultPlan.activePlanId.toUpperCase()} · ${editedPlan.formationId}).`,
+          timestampIso: recordedAudit.createdAt.toISOString(),
+        };
+
+        return { savedPlan: resultPlan, auditEntry: entry };
       });
 
-      return resultPlan;
-    });
-
-    return serializeSquadGamePlan(savedPlan);
+    return serializeSquadGamePlan(savedPlan, auditEntry);
   }
 }

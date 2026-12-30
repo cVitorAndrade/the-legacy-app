@@ -11,6 +11,7 @@ import {
   IsObject,
   IsOptional,
   IsString,
+  IsUUID,
   Max,
   MaxLength,
   Min,
@@ -46,45 +47,31 @@ import type {
 
 export class GetClubSquadQueryDto {
   @IsOptional()
-  @IsString()
-  @MaxLength(64)
+  @IsUUID()
   clubId?: string;
 
   @IsOptional()
-  @IsString()
-  @MaxLength(64)
+  @IsUUID()
   seasonId?: string;
 }
 
 export class SquadSetPiecesDto {
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(64)
+  @IsUUID()
   longFreeKick!: string;
 
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(64)
+  @IsUUID()
   shortFreeKick!: string;
 
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(64)
+  @IsUUID()
   leftCorner!: string;
 
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(64)
+  @IsUUID()
   rightCorner!: string;
 
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(64)
+  @IsUUID()
   penalty!: string;
 
-  @IsString()
-  @IsNotEmpty()
-  @MaxLength(64)
+  @IsUUID()
   captain!: string;
 }
 
@@ -191,9 +178,7 @@ export class UpdateClubTacticsRequestDto {
   @IsArray()
   @ArrayMinSize(SQUAD_STARTERS_COUNT)
   @ArrayMaxSize(SQUAD_STARTERS_COUNT)
-  @IsString({ each: true })
-  @IsNotEmpty({ each: true })
-  @MaxLength(64, { each: true })
+  @IsUUID(undefined, { each: true })
   starterPlayerIds!: string[];
 
   @IsDefined()
@@ -229,6 +214,15 @@ export class UpdateClubTacticsRequestDto {
 export class SwitchActiveGamePlanRequestDto {
   @IsIn(PES6_GAME_PLAN_IDS)
   activePlanId!: Pes6GamePlanId;
+
+  @IsInt()
+  @Min(1)
+  expectedVersion!: number;
+}
+
+export class PromotePrimaryGamePlanRequestDto {
+  @IsIn(['plan_b', 'plan_c'])
+  sourcePlanId!: 'plan_b' | 'plan_c';
 
   @IsInt()
   @Min(1)

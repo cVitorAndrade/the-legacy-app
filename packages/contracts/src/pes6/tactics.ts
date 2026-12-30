@@ -435,6 +435,11 @@ export const PES6_ROLE_CODE_TABLE: Readonly<
 
 export const PES6_ROLE_CODE_MIN = 0;
 export const PES6_ROLE_CODE_MAX = 40;
+/** Role legado PES 5 (ASW) suportado apenas para leitura de .opt antigos — nunca gerado em edições (A16-11). */
+export const PES6_LEGACY_ASW_ROLE_CODE = 5;
+export const PES6_LIBERO_CWP_ROLE_CODE = 4;
+/** Código da estratégia rápida Zagueiro Surpresa (CB Overlap) nos 4 botões rápidos PES 6 (A16-05, A16-11). */
+export const PES6_CB_OVERLAP_STRATEGY_CODE = 6;
 
 /** Limites rígidos de contagem de jogadores de linha por setor no PES 6 (SQD-TAC-01). */
 export const PES6_SECTOR_COUNT_BOUNDS = {
