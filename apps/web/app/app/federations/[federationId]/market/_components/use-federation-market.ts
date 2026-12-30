@@ -11,10 +11,6 @@ import {
 } from "../../../../federations/_shared/federation-invites-store";
 import type { FederationOnboardingScenario } from "../../../../federations/[federationId]/onboarding/_components/onboarding-mock-data";
 import {
-  CLUB_FINANCES_UPDATED_EVENT,
-  loadLiveClubFinanceSnapshot,
-} from "../../../../federations/[federationId]/finances/_components/finance-store";
-import {
   buildDefaultMarketPolicy,
   buildInitialMarketLots,
   computeMarketKpiSummary,
@@ -285,19 +281,9 @@ export function useFederationMarket(params: {
     setActiveClub(resolvedClub);
 
     const refreshBalance = () => {
-      if (resolvedClub) {
-        const liveFinance = loadLiveClubFinanceSnapshot(
-          federationId,
-          resolvedClub.id,
-        );
-        if (liveFinance) {
-          setAccountingBalance(liveFinance.accountingBalance);
-          return;
-        }
-        if (resolvedClub.budget > 0) {
-          setAccountingBalance(resolvedClub.budget);
-          return;
-        }
+      if (resolvedClub && resolvedClub.budget > 0) {
+        setAccountingBalance(resolvedClub.budget);
+        return;
       }
       setAccountingBalance(DEFAULT_FALLBACK_BUDGET);
     };
@@ -337,17 +323,6 @@ export function useFederationMarket(params: {
       setNowTick(bootNowMs);
       setIsHydrated(true);
     }
-
-    const handleFinancesEvent = () => {
-      refreshBalance();
-    };
-    window.addEventListener(CLUB_FINANCES_UPDATED_EVENT, handleFinancesEvent);
-    return () => {
-      window.removeEventListener(
-        CLUB_FINANCES_UPDATED_EVENT,
-        handleFinancesEvent,
-      );
-    };
   }, [isFederationHydrated, federationId, initialScenario, matchingMembership]);
 
   // 2. Sincroniza aba inclusive ao voltar no histórico para `/market` sem `?tab=`

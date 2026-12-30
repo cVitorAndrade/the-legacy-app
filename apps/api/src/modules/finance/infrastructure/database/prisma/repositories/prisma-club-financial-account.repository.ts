@@ -60,6 +60,28 @@ export class PrismaClubFinancialAccountRepository
     return rows.map((row) => PrismaFinanceMapper.accountToDomain(row));
   }
 
+  // Regra: PLT-TEN-01, A02-01 — consulta em lote de contas vivas sempre escopada por (federationId, clubId)
+  async findManyByFederationClubPairs(
+    pairs: ReadonlyArray<{ federationId: string; clubId: string }>,
+  ): Promise<ClubFinancialAccount[]> {
+    if (pairs.length === 0) return [];
+    const deduped = Array.from(
+      new Map(
+        pairs.map((pair) => [`${pair.federationId}:${pair.clubId}`, pair]),
+      ).values(),
+    );
+    const rows = await this.prismaService.clubFinancialAccount.findMany({
+      where: {
+        OR: deduped.map((pair) => ({
+          federationId: pair.federationId,
+          clubId: pair.clubId,
+        })),
+      },
+      orderBy: [{ federationId: 'asc' }, { clubId: 'asc' }],
+    });
+    return rows.map((row) => PrismaFinanceMapper.accountToDomain(row));
+  }
+
   async lockAccountsForUpdate(
     federationId: string,
     clubIds: string[],

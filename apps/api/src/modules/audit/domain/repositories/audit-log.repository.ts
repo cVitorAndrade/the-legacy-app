@@ -19,6 +19,10 @@ export interface FindAuditLogsByFederationParams {
   limit: number;
   actions?: readonly string[];
   actionPrefixes?: readonly string[];
+  actionEntityPairs?: ReadonlyArray<{
+    action: string;
+    entityType: string;
+  }>;
   entityType?: string;
   clubScope?: AuditLogClubScope;
   cursor?: AuditLogCursor;

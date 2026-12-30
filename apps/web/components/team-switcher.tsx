@@ -95,8 +95,7 @@ function renderMembershipAvatar(
   const Icon =
     membership.status === "staff"
       ? Crown
-      : membership.status === "pending_request" ||
-          membership.status === "waitlist"
+      : membership.hasPendingClubPreference || membership.status === "waitlist"
         ? Clock
         : Shield;
 
@@ -264,8 +263,8 @@ export function TeamSwitcher() {
                         </div>
                         <p className="truncate font-sans text-[11px] text-muted-foreground">
                           {membership.club
-                            ? `${membership.federationName} • ${membership.club.divisionName}`
-                            : `${MEMBERSHIP_ROLE_LABELS[membership.role]} • ${MEMBERSHIP_STATUS_LABELS[membership.status]}`}
+                            ? `${membership.federationName}${membership.club.divisionName ? ` • ${membership.club.divisionName}` : ""}`
+                            : `${MEMBERSHIP_ROLE_LABELS[membership.role]} • ${membership.hasPendingClubPreference ? "Preferência Enviada" : MEMBERSHIP_STATUS_LABELS[membership.status]}`}
                         </p>
                       </div>
 

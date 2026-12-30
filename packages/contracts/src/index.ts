@@ -17,3 +17,4 @@ export * from "./domain/overall";
 export * from "./domain/competitions";
 export * from "./domain/club-assignment";
 export * from "./domain/club-draw";
+export * from "./domain/match-reporting";

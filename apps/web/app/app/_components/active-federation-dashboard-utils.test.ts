@@ -1,20 +1,18 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { OnboardingClub } from "../federations/_shared/club-assignment";
-import { deriveKickoffLabelForMatch } from "../federations/_shared/user-memberships";
-import { getCatalogOnboardingScenarioById } from "../federations/[federationId]/onboarding/_components/onboarding-mock-data";
+import type { UserFederationClubSummary } from "../federations/_shared/user-memberships";
 import {
   buildDivisionStandings,
-  buildUpcomingFixtures,
-  computeClubFinanceBreakdown,
   computeClubWinRate,
   computeDivisionOccupancy,
   computeFederationOccupancy,
-  formatAuditTimestampBr,
-  getFederationCatalogMetadata,
+  formatAuditTimestamp,
+  resolveDashboardStandingRowZone,
 } from "./active-federation-dashboard-utils";
 
-function makeClub(overrides: Partial<OnboardingClub> & { id: string; name: string }): OnboardingClub {
+function makeClub(
+  overrides: Partial<UserFederationClubSummary> & { id: string; name: string },
+): UserFederationClubSummary {
   return {
     abbreviation: overrides.id.toUpperCase().slice(0, 3),
     logoUrl: "",
@@ -28,7 +26,7 @@ function makeClub(overrides: Partial<OnboardingClub> & { id: string; name: strin
     highlightPlayers: [],
     standing: null,
     isEconomyFrozen: false,
-    managerId: "mgr-1",
+    managerId: "mem-1",
     managerName: "Técnico",
     managerUsername: "tecnico",
     version: 1,
@@ -41,13 +39,27 @@ describe("active-federation-dashboard-utils", () => {
     const c1 = makeClub({
       id: "mil",
       name: "AC Milan",
-      standing: { position: 2, played: 10, points: 22, wins: 7, draws: 1, losses: 2 },
+      standing: {
+        position: 2,
+        played: 10,
+        points: 22,
+        wins: 7,
+        draws: 1,
+        losses: 2,
+      },
       averageOvr: 84.0,
     });
     const c2 = makeClub({
       id: "rma",
       name: "Real Madrid",
-      standing: { position: 1, played: 10, points: 26, wins: 8, draws: 2, losses: 0 },
+      standing: {
+        position: 1,
+        played: 10,
+        points: 26,
+        wins: 8,
+        draws: 2,
+        losses: 0,
+      },
       averageOvr: 85.2,
     });
     const c3 = makeClub({
@@ -55,7 +67,14 @@ describe("active-federation-dashboard-utils", () => {
       name: "Barcelona",
       divisionId: "div-2",
       divisionName: "Série B",
-      standing: { position: 1, played: 10, points: 28, wins: 9, draws: 1, losses: 0 },
+      standing: {
+        position: 1,
+        played: 10,
+        points: 28,
+        wins: 9,
+        draws: 1,
+        losses: 0,
+      },
     });
     const c4 = makeClub({
       id: "int",
@@ -71,80 +90,105 @@ describe("active-federation-dashboard-utils", () => {
       standings.map((club) => club.id),
       ["rma", "mil", "int"],
     );
-    // Input array order must remain unchanged
     assert.deepEqual(
       input.map((club) => club.id),
       ["mil", "rma", "bar", "int"],
     );
   });
 
-  it("builds upcoming fixtures prioritizing rivals from the same division", () => {
-    const myClub = makeClub({
-      id: "juv",
-      name: "Juventus",
-      standing: { position: 2, played: 10, points: 24, wins: 7, draws: 3, losses: 0 },
-    });
-    const rival1 = makeClub({ id: "mil", name: "AC Milan", divisionId: "div-1" });
-    const rival2 = makeClub({ id: "int", name: "Inter", divisionId: "div-1" });
-    const otherDiv = makeClub({ id: "val", name: "Valencia", divisionId: "div-2" });
-
-    const fixtures = buildUpcomingFixtures(myClub, [myClub, rival1, rival2, otherDiv], 3);
-    assert.equal(fixtures.length, 2);
-    assert.equal(fixtures[0]?.opponent.id, "mil");
-    assert.equal(fixtures[0]?.roundLabel, "Rodada 11");
-    assert.equal(fixtures[0]?.isNext, true);
+  it("CMP-FMT-01 / CMP-ZON-01 / A02-12: resolve zonas reais da classificação sem hardcode de top 4 / Z-4", () => {
+    const serieA = {
+      format: "points" as const,
+      promotionSlots: 0,
+      relegationSlots: 2,
+      knockoutQualifiers: null,
+    };
     assert.equal(
-      fixtures[0]?.kickoffLabel,
-      deriveKickoffLabelForMatch(myClub.name, rival1.name, 0),
+      resolveDashboardStandingRowZone({
+        rankNumber: 1,
+        totalClubs: 8,
+        division: serieA,
+      }),
+      "neutral",
     );
-    assert.equal(fixtures[1]?.opponent.id, "int");
-    assert.equal(fixtures[1]?.roundLabel, "Rodada 12");
-    assert.equal(fixtures[1]?.isNext, false);
+    assert.equal(
+      resolveDashboardStandingRowZone({
+        rankNumber: 6,
+        totalClubs: 8,
+        division: serieA,
+      }),
+      "neutral",
+    );
+    assert.equal(
+      resolveDashboardStandingRowZone({
+        rankNumber: 7,
+        totalClubs: 8,
+        division: serieA,
+      }),
+      "relegation",
+    );
+
+    const serieB = {
+      format: "points" as const,
+      promotionSlots: 2,
+      relegationSlots: 0,
+      knockoutQualifiers: null,
+    };
+    assert.equal(
+      resolveDashboardStandingRowZone({
+        rankNumber: 2,
+        totalClubs: 8,
+        division: serieB,
+      }),
+      "promotion",
+    );
+    assert.equal(
+      resolveDashboardStandingRowZone({
+        rankNumber: 3,
+        totalClubs: 8,
+        division: serieB,
+      }),
+      "neutral",
+    );
+
+    const playoffsLeague = {
+      format: "points_knockout" as const,
+      promotionSlots: 0,
+      relegationSlots: 1,
+      knockoutQualifiers: 4,
+    };
+    assert.equal(
+      resolveDashboardStandingRowZone({
+        rankNumber: 4,
+        totalClubs: 10,
+        division: playoffsLeague,
+      }),
+      "knockout",
+    );
+    assert.equal(
+      resolveDashboardStandingRowZone({
+        rankNumber: 10,
+        totalClubs: 10,
+        division: playoffsLeague,
+      }),
+      "relegation",
+    );
+    assert.equal(
+      resolveDashboardStandingRowZone({
+        rankNumber: 1,
+        totalClubs: 10,
+        division: null,
+      }),
+      "neutral",
+    );
   });
 
-  it("generates unique 1..N standing positions per division in catalog scenarios", () => {
-    for (const federationId of ["1", "3", "5"]) {
-      const scenario = getCatalogOnboardingScenarioById(federationId);
-      assert.ok(scenario);
-      for (const division of scenario.divisions) {
-        const divClubs = buildDivisionStandings(scenario.clubs, division.id);
-        const positions = divClubs
-          .map((club) => club.standing?.position)
-          .filter((pos): pos is number => pos !== undefined);
-        const uniquePositions = new Set(positions);
-        assert.equal(uniquePositions.size, positions.length);
-        assert.deepEqual(
-          positions,
-          Array.from({ length: positions.length }, (_, i) => i + 1),
-        );
-      }
-    }
-  });
-
-  it("computes club finance breakdown safely for positive and zero/negative budgets", () => {
-    const positive = computeClubFinanceBreakdown(100_000_000);
-    assert.equal(positive.totalBudget, 100_000_000);
-    assert.equal(positive.estimatedPayroll, 18_000_000);
-    assert.equal(positive.transferMargin, 82_000_000);
-    assert.equal(positive.payrollPercent, 18);
-    assert.equal(positive.marginPercent, 82);
-
-    const zero = computeClubFinanceBreakdown(0);
-    assert.equal(zero.totalBudget, 0);
-    assert.equal(zero.payrollPercent, 0);
-    assert.equal(zero.marginPercent, 0);
-
-    const negative = computeClubFinanceBreakdown(-500);
-    assert.equal(negative.totalBudget, 0);
-    assert.equal(negative.transferMargin, 0);
-  });
-
-  it("computes federation/division occupancy, win rate, audit timestamps, and catalog metadata", () => {
+  it("PLT-TIM-01 / A02-19: calcula ocupação, aproveitamento e formata timestamp no fuso da federação com fallback seguro", () => {
     const clubs = [
-      makeClub({ id: "a", name: "A", divisionId: "d1", managerId: "u1" }),
+      makeClub({ id: "a", name: "A", divisionId: "d1", managerId: "m1" }),
       makeClub({ id: "b", name: "B", divisionId: "d1", managerId: null }),
-      makeClub({ id: "c", name: "C", divisionId: "d2", managerId: "u2" }),
-      makeClub({ id: "d", name: "D", divisionId: "d2", managerId: "u3" }),
+      makeClub({ id: "c", name: "C", divisionId: "d2", managerId: "m2" }),
+      makeClub({ id: "d", name: "D", divisionId: null, managerId: "m3" }),
     ];
 
     const totalOcc = computeFederationOccupancy(clubs);
@@ -159,25 +203,43 @@ describe("active-federation-dashboard-utils", () => {
     assert.equal(d1Occ.occupancyPercent, 50);
 
     assert.equal(
-      computeClubWinRate({ position: 1, played: 10, points: 24, wins: 7, draws: 3, losses: 0 }),
+      computeClubWinRate({
+        position: 1,
+        played: 10,
+        points: 24,
+        wins: 7,
+        draws: 3,
+        losses: 0,
+      }),
       80,
     );
     assert.equal(
-      computeClubWinRate({ position: 1, played: 0, points: 0, wins: 0, draws: 0, losses: 0 }),
+      computeClubWinRate({
+        position: 1,
+        played: 0,
+        points: 0,
+        wins: 0,
+        draws: 0,
+        losses: 0,
+      }),
       null,
     );
     assert.equal(computeClubWinRate(null), null);
 
-    assert.equal(formatAuditTimestampBr("2026-12-01T15:30:00.000Z"), "01/12 12:30");
-    assert.equal(formatAuditTimestampBr("invalid-date"), "—");
-
-    const fed1Meta = getFederationCatalogMetadata("1");
-    assert.equal(fed1Meta.verified, true);
-    assert.equal(fed1Meta.connectionType, "PES6J Server");
-    assert.ok(fed1Meta.description && fed1Meta.description.length > 10);
-
-    const unknownMeta = getFederationCatalogMetadata("unknown-id");
-    assert.equal(unknownMeta.description, null);
-    assert.equal(unknownMeta.verified, false);
+    // 15:30 UTC em America/Sao_Paulo = 12:30; em Europe/Lisbon (dezembro, UTC+0) = 15:30
+    assert.equal(
+      formatAuditTimestamp("2026-12-01T15:30:00.000Z", "America/Sao_Paulo"),
+      "01/12 12:30",
+    );
+    assert.equal(
+      formatAuditTimestamp("2026-12-01T15:30:00.000Z", "Europe/Lisbon"),
+      "01/12 15:30",
+    );
+    // Fuso inválido cai em fallback seguro sem lançar exceção
+    assert.match(
+      formatAuditTimestamp("2026-12-01T15:30:00.000Z", "Invalid/Zone"),
+      /^\d{2}\/\d{2} \d{2}:\d{2}$/,
+    );
+    assert.equal(formatAuditTimestamp("invalid-date", "America/Sao_Paulo"), "—");
   });
 });

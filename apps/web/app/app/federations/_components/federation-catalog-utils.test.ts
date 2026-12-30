@@ -2,13 +2,17 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   DEFAULT_FEDERATION_FILTERS,
+  buildCatalogUrlSearchParams,
   countActiveFederationFilters,
   extractFederationFilterOptions,
   filterAndSortFederations,
+  getMatchReportingCardBadges,
+  getMatchReportingModalSummary,
   getNextCarouselIndex,
   getPaginationRange,
   normalizeSearchText,
   paginateItems,
+  parseCatalogSearchParams,
 } from "./federation-catalog-utils";
 import type { Federation } from "./federation-types";
 
@@ -353,5 +357,103 @@ describe("getNextCarouselIndex", () => {
     assert.equal(getNextCarouselIndex(0, 4, -1), 3);
     assert.equal(getNextCarouselIndex(0, 1, 1), 0);
     assert.equal(getNextCarouselIndex(0, 0, 1), 0);
+  });
+});
+
+describe("parseCatalogSearchParams & buildCatalogUrlSearchParams (A02-10, A02-15)", () => {
+  it("normalizes query params, ignores invalid status/sort/limit and round-trips clean URLs", () => {
+    const parsed = parseCatalogSearchParams({
+      search: "  Master Liga  ",
+      status: "full",
+      patch: "MLB Patch",
+      format: "Master Liga",
+      onlyWithSlots: "true",
+      onlyVerified: "true",
+      sortBy: "most_slots",
+      page: "3",
+      limit: "12",
+    });
+
+    assert.equal(parsed.filters.status, "full");
+    assert.equal(parsed.filters.sortBy, "most_slots");
+    assert.equal(parsed.filters.onlyWithSlots, true);
+    assert.equal(parsed.filters.onlyVerified, true);
+    assert.equal(parsed.page, 3);
+    assert.equal(parsed.pageSize, 12);
+
+    const qs = buildCatalogUrlSearchParams(parsed);
+    assert.equal(qs.get("search"), "Master Liga");
+    assert.equal(qs.get("status"), "full");
+    assert.equal(qs.get("limit"), "12");
+    assert.equal(qs.get("page"), "3");
+
+    const invalid = parseCatalogSearchParams({
+      status: "pending",
+      sortBy: "drop_table",
+      page: "-5",
+      limit: "999",
+    });
+    assert.equal(invalid.filters.status, "all");
+    assert.equal(invalid.filters.sortBy, "featured");
+    assert.equal(invalid.page, 1);
+    assert.equal(invalid.pageSize, 6);
+  });
+});
+
+describe("Match Reporting Catalog Badges & Modal Summary (MAT-RPT-01 / Adendo A02/A18)", () => {
+  it("deriva badges compactos no card e resumo completo de telas PES 6 no modal a partir de MatchReportingPublicSummary", () => {
+    const fullRequired = {
+      resultDetailLevel: "full_with_cards" as const,
+      playerRatingsMode: "required" as const,
+      technicalStatsEnabled: true,
+      requireScoreScreenshot: true,
+      registerMode: "any" as const,
+      approvalMode: "auto_timed" as const,
+      autoApprovalHours: 24,
+      autoConfirmMatchingScore: true,
+      postRoundGraceHours: 48,
+      expireAction: "auto_wo" as const,
+    };
+
+    const fullBadges = getMatchReportingCardBadges(fullRequired);
+    assert.deepEqual(
+      fullBadges.map((b) => b.label),
+      ["Súmula Completa", "Prints Obrigatórios", "Notas PES 6"],
+    );
+
+    const modalFull = getMatchReportingModalSummary(fullRequired);
+    assert.match(modalFull.detailLevelLabel, /Súmula Completa/i);
+    assert.match(modalFull.ratingsLabel, /Obrigatório/i);
+    assert.match(modalFull.technicalStatsLabel, /Ativo/i);
+    assert.match(modalFull.screenshotPolicyLabel, /Prints obrigatórios/i);
+    assert.equal(modalFull.screensUsed.length, 4);
+
+    const scoreOnlyOptional = {
+      ...fullRequired,
+      resultDetailLevel: "score_only" as const,
+      playerRatingsMode: "optional" as const,
+      technicalStatsEnabled: false,
+      requireScoreScreenshot: false,
+      registerMode: "admin" as const,
+      approvalMode: "manual" as const,
+      expireAction: "notify_admin" as const,
+      postRoundGraceHours: 0,
+    };
+
+    const scoreOnlyBadges = getMatchReportingCardBadges(scoreOnlyOptional);
+    assert.deepEqual(
+      scoreOnlyBadges.map((b) => b.label),
+      ["Só Placar"],
+    );
+
+    const modalScoreOnly = getMatchReportingModalSummary(scoreOnlyOptional);
+    assert.equal(modalScoreOnly.ratingsLabel, "Desligado");
+    assert.equal(modalScoreOnly.technicalStatsLabel, "Desativado");
+    assert.match(modalScoreOnly.registerModeLabel, /Somente Organização/i);
+    assert.match(modalScoreOnly.approvalModeLabel, /Revisão manual/i);
+    assert.match(modalScoreOnly.expireActionLabel, /sem carência pós-rodada/i);
+    assert.equal(modalScoreOnly.screensUsed.length, 1);
+
+    assert.deepEqual(getMatchReportingCardBadges(null), []);
   });
 });

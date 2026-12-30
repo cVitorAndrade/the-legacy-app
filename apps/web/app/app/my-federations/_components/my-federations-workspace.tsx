@@ -1,23 +1,29 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
+  Clock,
   Coins,
   Crown,
+  Dices,
   Gavel,
   Globe,
   LayoutDashboard,
   LayoutGrid,
   List,
   Plus,
+  RefreshCw,
   Search,
   Shield,
   Ticket,
   Trophy,
 } from "lucide-react";
+import { formatCompactCurrency } from "@repo/contracts";
 import {
   Avatar,
   AvatarFallback,
@@ -27,16 +33,19 @@ import { Button } from "@repo/ui/components/ui/button";
 import { Input } from "@repo/ui/components/ui/input";
 import { cn } from "@repo/ui/lib/utils";
 import { useActiveFederation } from "../../../../components/active-federation-provider";
-import { getSafeImageUrl } from "../../federations/_components/federation-types";
+import {
+  getFederationInitials,
+  getSafeImageUrl,
+} from "../../federations/_components/federation-types";
 import {
   MARKET_STATUS_SHORT_LABELS,
   MEMBERSHIP_ROLE_LABELS,
   MEMBERSHIP_STATUS_LABELS,
+  canManageFederationInvites,
   computePortfolioSummary,
   filterUserMemberships,
   type MembershipFilterKey,
 } from "../../federations/_shared/user-memberships";
-import { formatCompactCurrencyAmount } from "../../federations/new/finances/_components/finances-types";
 import { MembershipClubCard } from "./membership-club-card";
 
 const FILTER_OPTIONS: ReadonlyArray<{
@@ -49,27 +58,137 @@ const FILTER_OPTIONS: ReadonlyArray<{
   { key: "pending", label: "Pendentes / Fila" },
 ];
 
+const VALID_FILTERS = new Set<string>(FILTER_OPTIONS.map((opt) => opt.key));
+
+function MyFederationsSkeleton() {
+  return (
+    <div
+      role="status"
+      aria-busy="true"
+      aria-label="Carregando suas federações e clubes"
+      className="flex flex-col gap-6 pb-10 pt-5"
+    >
+      <div className="h-36 rounded-xl border border-border/60 bg-bento-card/80 motion-safe:animate-pulse" />
+      <div className="grid grid-cols-2 gap-3 xl:grid-cols-4">
+        {Array.from({ length: 4 }).map((_, idx) => (
+          <div
+            key={idx}
+            className="h-24 rounded-xl border border-border/60 bg-bento-card/80 motion-safe:animate-pulse"
+          />
+        ))}
+      </div>
+      <div className="h-14 rounded-xl border border-border/60 bg-bento-card/80 motion-safe:animate-pulse" />
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-3">
+        {Array.from({ length: 3 }).map((_, idx) => (
+          <div
+            key={idx}
+            className="h-80 rounded-xl border border-border/60 bg-bento-card/80 motion-safe:animate-pulse"
+          />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// Regra: A02-01, A02-07, A02-08, A02-14, A02-15, A02-19 — estado na URL, erro explícito, pedidos pendentes e badges admin
 export function MyFederationsWorkspace() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
   const {
     isHydrated,
     memberships,
+    pendingJoinRequests,
+    membershipsError,
     activeMembership,
     selectFederation,
+    refreshMemberships,
     openJoinInviteModal,
   } = useActiveFederation();
 
-  const [filter, setFilter] = useState<MembershipFilterKey>("all");
-  const [searchQuery, setSearchQuery] = useState("");
-  const [viewMode, setViewMode] = useState<"grid" | "table">("grid");
+  const rawFilter = searchParams.get("filter");
+  const filter: MembershipFilterKey =
+    rawFilter && VALID_FILTERS.has(rawFilter)
+      ? (rawFilter as MembershipFilterKey)
+      : "all";
+  const urlSearchQuery = searchParams.get("q") ?? "";
+  const viewMode: "grid" | "table" =
+    searchParams.get("view") === "table" ? "table" : "grid";
+
+  const [searchDraft, setSearchDraft] = useState(urlSearchQuery);
+  const searchDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const lastPushedQueryRef = useRef(urlSearchQuery.trim());
+
+  useEffect(() => {
+    const normalizedUrl = urlSearchQuery.trim();
+    if (normalizedUrl !== lastPushedQueryRef.current) {
+      lastPushedQueryRef.current = normalizedUrl;
+      setSearchDraft(urlSearchQuery);
+    }
+  }, [urlSearchQuery]);
+
+  useEffect(() => {
+    return () => {
+      if (searchDebounceRef.current) {
+        clearTimeout(searchDebounceRef.current);
+      }
+    };
+  }, []);
+
+  const updateUrlParam = useCallback(
+    (key: string, value: string | null) => {
+      const nextParams = new URLSearchParams(searchParams.toString());
+      if (!value || value.trim().length === 0) {
+        nextParams.delete(key);
+      } else {
+        nextParams.set(key, value.trim());
+      }
+      const query = nextParams.toString();
+      router.replace(query ? `${pathname}?${query}` : pathname, {
+        scroll: false,
+      });
+    },
+    [pathname, router, searchParams],
+  );
+
+  const handleSearchChange = useCallback(
+    (nextValue: string) => {
+      setSearchDraft(nextValue);
+      if (searchDebounceRef.current) {
+        clearTimeout(searchDebounceRef.current);
+      }
+      searchDebounceRef.current = setTimeout(() => {
+        lastPushedQueryRef.current = nextValue.trim();
+        updateUrlParam("q", nextValue);
+      }, 250);
+    },
+    [updateUrlParam],
+  );
+
+  const handleResetFilters = useCallback(() => {
+    if (searchDebounceRef.current) {
+      clearTimeout(searchDebounceRef.current);
+      searchDebounceRef.current = null;
+    }
+    setSearchDraft("");
+    lastPushedQueryRef.current = "";
+    const nextParams = new URLSearchParams(searchParams.toString());
+    nextParams.delete("filter");
+    nextParams.delete("q");
+    const query = nextParams.toString();
+    router.replace(query ? `${pathname}?${query}` : pathname, {
+      scroll: false,
+    });
+  }, [pathname, router, searchParams]);
 
   const summary = useMemo(
-    () => computePortfolioSummary(memberships),
-    [memberships],
+    () => computePortfolioSummary(memberships, pendingJoinRequests.length),
+    [memberships, pendingJoinRequests.length],
   );
 
   const filteredMemberships = useMemo(
-    () => filterUserMemberships(memberships, filter, searchQuery),
-    [memberships, filter, searchQuery],
+    () => filterUserMemberships(memberships, filter, searchDraft),
+    [memberships, filter, searchDraft],
   );
 
   const handleFocusInDashboard = (federationId: string) => {
@@ -81,19 +200,7 @@ export function MyFederationsWorkspace() {
   };
 
   if (!isHydrated) {
-    return (
-      <div
-        role="status"
-        aria-busy="true"
-        className="flex flex-col gap-5 py-6"
-      >
-        <div className="flex flex-col items-center justify-center rounded-xl border border-border/70 bg-bento-card px-6 py-16 text-center">
-          <p className="font-heading text-xs font-bold uppercase tracking-widest text-muted-foreground">
-            Carregando suas federações e clubes...
-          </p>
-        </div>
-      </div>
-    );
+    return <MyFederationsSkeleton />;
   }
 
   return (
@@ -188,6 +295,48 @@ export function MyFederationsWorkspace() {
         </div>
       </header>
 
+      {/* Banner explícito de erro de API (A02-08) */}
+      {membershipsError && (
+        <section
+          role="alert"
+          aria-label="Erro ao carregar suas federações"
+          className="relative overflow-hidden rounded-xl border border-destructive/45 bg-bento-card p-5 shadow-lg"
+        >
+          <div
+            aria-hidden="true"
+            className="absolute inset-x-0 top-0 h-1 bg-destructive"
+          />
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-3">
+              <div className="flex size-9 shrink-0 items-center justify-center rounded-lg border border-destructive/35 bg-destructive/10 text-destructive">
+                <AlertTriangle className="size-4" aria-hidden="true" />
+              </div>
+              <div className="space-y-0.5">
+                <h2 className="font-heading text-sm font-black uppercase tracking-tight text-foreground">
+                  Não foi possível carregar suas federações
+                </h2>
+                <p className="font-sans text-xs leading-relaxed text-muted-foreground">
+                  {membershipsError}
+                </p>
+              </div>
+            </div>
+
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                void refreshMemberships();
+              }}
+              className="h-9 shrink-0 cursor-pointer gap-1.5 border-destructive/40 bg-card px-3.5 font-heading text-xs font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:text-primary"
+            >
+              <RefreshCw className="size-3.5" aria-hidden="true" />
+              <span>Tentar novamente</span>
+            </Button>
+          </div>
+        </section>
+      )}
+
       {/* KPIs do portfólio multi-clube */}
       <dl className="grid grid-cols-2 gap-3 xl:grid-cols-4 tabular-nums">
         <div className="rounded-xl border border-border/70 bg-bento-card p-4">
@@ -223,11 +372,13 @@ export function MyFederationsWorkspace() {
           <dd className="mt-1 flex flex-wrap items-baseline gap-x-2.5 gap-y-0.5 font-heading text-2xl font-black text-foreground">
             {summary.budgetsByCurrency.length > 0 ? (
               summary.budgetsByCurrency.map((item) => (
-                <span key={item.currencySymbol}>
-                  {formatCompactCurrencyAmount(
-                    item.totalBudget,
-                    item.currencySymbol,
+                <span
+                  key={item.currencySymbol}
+                  className={cn(
+                    item.totalBudget < 0 ? "text-tertiary" : "text-foreground",
                   )}
+                >
+                  {formatCompactCurrency(item.totalBudget, item.currencySymbol)}
                 </span>
               ))
             ) : (
@@ -245,13 +396,83 @@ export function MyFederationsWorkspace() {
             <span>{summary.staffOrOrganizerCount}</span>
             <span className="font-sans text-xs font-medium text-muted-foreground">
               staff • {summary.pendingCount} pend.
+              {summary.adminPendingActionsTotal > 0
+                ? ` • ${summary.adminPendingActionsTotal} admin`
+                : ""}
             </span>
           </dd>
         </div>
       </dl>
 
-      {/* Estado vazio total */}
-      {memberships.length === 0 ? (
+      {/* Pedidos de entrada enviados aguardando aprovação (A02-07) */}
+      {pendingJoinRequests.length > 0 && (
+        <section
+          aria-label="Pedidos de entrada aguardando aprovação"
+          className="rounded-xl border border-secondary/40 bg-bento-card p-4 sm:p-5"
+        >
+          <div className="mb-3 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Clock className="size-4 text-secondary" aria-hidden="true" />
+              <h2 className="font-heading text-sm font-black uppercase tracking-widest text-foreground">
+                Pedidos de Entrada Enviados ({pendingJoinRequests.length})
+              </h2>
+            </div>
+            <span className="rounded-sm border border-secondary/40 bg-secondary/10 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-secondary">
+              Aguardando Comissão
+            </span>
+          </div>
+
+          <ul className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            {pendingJoinRequests.map((req) => {
+              const safeLogo = getSafeImageUrl(req.federationLogo);
+              return (
+                <li
+                  key={req.requestId}
+                  className="flex items-center justify-between gap-3 rounded-lg border border-border/70 bg-background/65 p-3.5"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <Avatar className="size-9 shrink-0 rounded-md border border-secondary/40 bg-card">
+                      {safeLogo && (
+                        <AvatarImage
+                          src={safeLogo}
+                          alt={`Escudo de ${req.federationName}`}
+                          className="object-cover"
+                        />
+                      )}
+                      <AvatarFallback className="rounded-md bg-secondary/12 font-heading text-[10px] font-black uppercase text-secondary">
+                        {getFederationInitials(req.federationName)}
+                      </AvatarFallback>
+                    </Avatar>
+                    <div className="min-w-0">
+                      <p className="truncate font-heading text-xs font-black uppercase tracking-wide text-foreground">
+                        {req.federationName}
+                      </p>
+                      <p className="truncate font-sans text-[11px] text-muted-foreground">
+                        Org.: {req.organizerName} • {req.patchLabel}
+                      </p>
+                    </div>
+                  </div>
+
+                  <Button
+                    asChild
+                    variant="outline"
+                    size="sm"
+                    className="h-8 shrink-0 gap-1 border-secondary/45 bg-secondary/10 px-2.5 font-heading text-[10px] font-bold uppercase tracking-wider text-secondary hover:bg-secondary/20 hover:text-secondary"
+                  >
+                    <Link href={`/app/federations/${req.federationId}/onboarding`}>
+                      <span>Acompanhar</span>
+                      <ArrowRight className="size-3" aria-hidden="true" />
+                    </Link>
+                  </Button>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+
+      {/* Estado vazio total (somente quando não há erro nem filiações) */}
+      {memberships.length === 0 && !membershipsError ? (
         <section className="flex flex-col items-center justify-center rounded-xl border border-dashed border-border bg-bento-card px-6 py-16 text-center">
           <Shield
             className="mb-3 size-11 text-muted-foreground/60"
@@ -287,9 +508,9 @@ export function MyFederationsWorkspace() {
             </Button>
           </div>
         </section>
-      ) : (
+      ) : memberships.length > 0 ? (
         <>
-          {/* Barra de filtros, busca e alternância Grade / Tabela */}
+          {/* Barra de filtros, busca e alternância Grade / Tabela (sincronizados na URL — A02-15) */}
           <div className="flex flex-col gap-3 rounded-xl border border-border/70 bg-bento-card p-3.5 lg:flex-row lg:items-center lg:justify-between">
             <div
               role="group"
@@ -303,7 +524,12 @@ export function MyFederationsWorkspace() {
                     key={option.key}
                     type="button"
                     aria-pressed={active}
-                    onClick={() => setFilter(option.key)}
+                    onClick={() =>
+                      updateUrlParam(
+                        "filter",
+                        option.key === "all" ? null : option.key,
+                      )
+                    }
                     className={cn(
                       "cursor-pointer rounded-md border px-2.5 py-1.5 font-heading text-[11px] font-bold uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                       active
@@ -325,8 +551,8 @@ export function MyFederationsWorkspace() {
                 />
                 <Input
                   type="search"
-                  value={searchQuery}
-                  onChange={(event) => setSearchQuery(event.target.value)}
+                  value={searchDraft}
+                  onChange={(event) => handleSearchChange(event.target.value)}
                   placeholder="Buscar clube, federação ou patch..."
                   aria-label="Buscar clube, federação ou patch"
                   className="h-9 border-border/80 bg-background/80 pl-8 text-base text-foreground placeholder:text-muted-foreground/85 md:text-sm"
@@ -341,7 +567,7 @@ export function MyFederationsWorkspace() {
                 <button
                   type="button"
                   aria-pressed={viewMode === "grid"}
-                  onClick={() => setViewMode("grid")}
+                  onClick={() => updateUrlParam("view", null)}
                   className={cn(
                     "inline-flex cursor-pointer items-center gap-1.5 rounded-sm px-2.5 py-1.5 font-heading text-[10px] font-bold uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     viewMode === "grid"
@@ -355,7 +581,7 @@ export function MyFederationsWorkspace() {
                 <button
                   type="button"
                   aria-pressed={viewMode === "table"}
-                  onClick={() => setViewMode("table")}
+                  onClick={() => updateUrlParam("view", "table")}
                   className={cn(
                     "inline-flex cursor-pointer items-center gap-1.5 rounded-sm px-2.5 py-1.5 font-heading text-[10px] font-bold uppercase tracking-wider transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
                     viewMode === "table"
@@ -378,6 +604,15 @@ export function MyFederationsWorkspace() {
               <p className="mt-1 font-sans text-xs text-muted-foreground">
                 Limpe a busca ou altere o filtro para ver todos os seus clubes.
               </p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={handleResetFilters}
+                className="mt-4 h-8 cursor-pointer border-border/80 bg-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:text-primary"
+              >
+                Limpar filtros
+              </Button>
             </div>
           ) : viewMode === "grid" ? (
             <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 2xl:grid-cols-3 lg:group-data-[state=expanded]/sidebar-wrapper:grid-cols-1 xl:group-data-[state=expanded]/sidebar-wrapper:grid-cols-2 2xl:group-data-[state=expanded]/sidebar-wrapper:grid-cols-3">
@@ -439,6 +674,11 @@ export function MyFederationsWorkspace() {
                       const isActive =
                         activeMembership?.federationId ===
                         membership.federationId;
+                      const adminPendingCount = canManageFederationInvites(
+                        membership.role,
+                      )
+                        ? (membership.adminPendingActionsCount ?? 0)
+                        : 0;
 
                       return (
                         <tr
@@ -468,7 +708,7 @@ export function MyFederationsWorkspace() {
                                     {club.name}
                                   </p>
                                   <p className="font-sans text-[11px] text-secondary">
-                                    {club.divisionName}
+                                    {club.divisionName ?? "Sem divisão"}
                                   </p>
                                 </div>
                               </div>
@@ -484,28 +724,47 @@ export function MyFederationsWorkspace() {
                               {membership.federationName}
                             </p>
                             <p className="font-sans text-[11px] text-muted-foreground">
-                              {membership.seasonLabel} • {membership.patchLabel}
+                              {membership.seasonLabel ?? "Entre temporadas"} •{" "}
+                              {membership.patchLabel}
                             </p>
                           </td>
 
                           <td className="px-4 py-3">
-                            <span className="inline-block rounded-sm border border-border/80 bg-card px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider text-foreground">
-                              {MEMBERSHIP_ROLE_LABELS[membership.role]}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1">
+                              <span className="inline-block rounded-sm border border-border/80 bg-card px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-wider text-foreground">
+                                {MEMBERSHIP_ROLE_LABELS[membership.role]}
+                              </span>
+                              {adminPendingCount > 0 && (
+                                <span className="inline-block rounded-sm border border-quaternary/45 bg-quaternary/15 px-1.5 py-0.5 font-mono text-[10px] font-bold text-quaternary">
+                                  {adminPendingCount} pend.
+                                </span>
+                              )}
+                            </div>
                             <p className="mt-1 font-sans text-[11px] text-muted-foreground">
-                              {MEMBERSHIP_STATUS_LABELS[membership.status]}
+                              {membership.hasPendingClubPreference
+                                ? "Preferência Enviada"
+                                : MEMBERSHIP_STATUS_LABELS[membership.status]}
                             </p>
                           </td>
 
                           <td className="px-4 py-3 font-heading font-bold text-foreground">
                             {club?.standing
                               ? `${club.standing.position}º (${club.standing.points} pts)`
-                              : "—"}
+                              : membership.seasonStatus === "draft"
+                                ? "Pré-temporada"
+                                : "—"}
                           </td>
 
-                          <td className="px-4 py-3 font-heading font-bold text-primary">
+                          <td
+                            className={cn(
+                              "px-4 py-3 font-heading font-bold",
+                              (club?.budget ?? 0) < 0
+                                ? "text-tertiary"
+                                : "text-primary",
+                            )}
+                          >
                             {club
-                              ? formatCompactCurrencyAmount(
+                              ? formatCompactCurrency(
                                   club.budget,
                                   club.currencySymbol,
                                 )
@@ -534,7 +793,29 @@ export function MyFederationsWorkspace() {
 
                           <td className="px-4 py-3 text-right">
                             <div className="inline-flex items-center gap-1.5">
-                              {club && (
+                              {membership.isLiveDraftPending ? (
+                                <Button
+                                  asChild
+                                  variant="outline"
+                                  size="sm"
+                                  className="h-8 gap-1 border-primary/45 bg-primary/10 px-2.5 font-heading text-[10px] font-bold uppercase tracking-wider text-primary hover:bg-primary/20 hover:text-primary"
+                                >
+                                  <Link
+                                    href={`/app/federations/${membership.federationId}/draft`}
+                                    onClick={() =>
+                                      handleActivateContextOnly(
+                                        membership.federationId,
+                                      )
+                                    }
+                                  >
+                                    <Dices
+                                      className="size-3"
+                                      aria-hidden="true"
+                                    />
+                                    <span>Draft</span>
+                                  </Link>
+                                </Button>
+                              ) : club ? (
                                 <Button
                                   asChild
                                   variant="outline"
@@ -556,7 +837,7 @@ export function MyFederationsWorkspace() {
                                     <span>Mercado</span>
                                   </Link>
                                 </Button>
-                              )}
+                              ) : null}
                               <Button
                                 type="button"
                                 variant="default"
@@ -589,7 +870,7 @@ export function MyFederationsWorkspace() {
             </div>
           )}
         </>
-      )}
+      ) : null}
     </div>
   );
 }

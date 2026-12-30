@@ -27,7 +27,7 @@ apps/web/
 │               └── market/
 │                   ├── page.tsx
 │                   └── _components/
-├── components/                      # Componentes globais de layout (app-sidebar, nav-*, team-switcher, user-notifications)
+├── components/                      # Componentes globais de layout (app-sidebar, nav-*, team-switcher, app-header-hud)
 ├── hooks/                           # Hooks customizados (ex.: use-auth-actions.ts)
 ├── lib/                             # Clientes HTTP e utilitários (api.ts, auth.api.ts, menu-list.ts, utils.ts)
 ├── providers/                       # Context/Store Providers client-side (auth-provider.tsx)

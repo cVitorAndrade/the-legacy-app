@@ -228,13 +228,19 @@ export function useFederationTraining(params: {
     "member";
   const isMemberOfFederation = Boolean(membershipForFederation);
 
-  const activeClub = useMemo(() => {
+  const activeClub = useMemo<OnboardingClub | null>(() => {
     if (userClubId) {
-      return (
-        activeClubs.find((club) => club.id === userClubId) ??
-        membershipForFederation?.club ??
-        null
-      );
+      const fromScenario = activeClubs.find((club) => club.id === userClubId);
+      if (fromScenario) return fromScenario;
+      const fromMembership = membershipForFederation?.club;
+      if (fromMembership) {
+        return {
+          ...fromMembership,
+          divisionId: fromMembership.divisionId ?? "",
+          divisionName: fromMembership.divisionName ?? "Sem divisão",
+          divisionLevel: fromMembership.divisionLevel ?? 0,
+        };
+      }
     }
     return null;
   }, [activeClubs, userClubId, membershipForFederation?.club]);

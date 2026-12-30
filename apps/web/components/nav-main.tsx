@@ -56,7 +56,7 @@ export function NavMain({
                     href={item.url}
                     aria-current={item.isActive ? "page" : undefined}
                   >
-                    {item.icon && <item.icon />}
+                    {item.icon && <item.icon aria-hidden="true" />}
                     <span>{item.title}</span>
                   </Link>
                 </SidebarMenuButton>
@@ -82,9 +82,12 @@ export function NavMain({
                     tooltip={item.title}
                     isActive={item.isActive}
                   >
-                    {item.icon && <item.icon />}
+                    {item.icon && <item.icon aria-hidden="true" />}
                     <span>{item.title}</span>
-                    <ChevronRight className="ml-auto transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
+                    <ChevronRight
+                      aria-hidden="true"
+                      className="ml-auto transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90"
+                    />
                   </SidebarMenuButton>
                 </CollapsibleTrigger>
                 <CollapsibleContent>

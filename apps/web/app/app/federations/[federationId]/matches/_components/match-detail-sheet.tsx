@@ -28,7 +28,7 @@ import {
   SheetTitle,
 } from "@repo/ui/components/ui/sheet";
 import { cn } from "@repo/ui/lib/utils";
-import { formatAuditTimestampBr } from "../../../../_components/active-federation-dashboard-utils";
+import { formatAuditTimestamp } from "../../../../_components/active-federation-dashboard-utils";
 import { getSafeImageUrl } from "../../../_components/federation-types";
 import {
   MATCH_OUTCOME_LABELS,
@@ -488,7 +488,7 @@ function MatchDetailSheetBody({
                   </p>
                   <p className="font-mono text-[10px] text-muted-foreground">
                     {entry.actorName} •{" "}
-                    {formatAuditTimestampBr(entry.timestampIso)}
+                    {formatAuditTimestamp(entry.timestampIso)}
                   </p>
                 </li>
               ))}

@@ -15,8 +15,10 @@ describe('PrismaClubRepository & PrismaClubPlayerRepository', () => {
   const seasonClubGroupBy = jest.fn();
   const cpCreateMany = jest.fn();
   const cpFindMany = jest.fn();
+  const queryRaw = jest.fn();
 
   const prismaService = {
+    $queryRaw: queryRaw,
     club: {
       createMany: clubCreateMany,
       findFirst: clubFindFirst,
@@ -161,46 +163,45 @@ describe('PrismaClubRepository & PrismaClubPlayerRepository', () => {
     await cpRepo.createMany([cp]);
     expect(cpCreateMany).toHaveBeenCalledTimes(1);
 
-    cpFindMany.mockResolvedValueOnce([
+    queryRaw.mockResolvedValueOnce([
       {
         clubId: 'club-1',
+        seasonId: 'season-1',
+        seasonNumber: 1,
+        seasonStatus: 'active',
+        squadCount: 4,
+        averageOvr: 89,
+        playerId: 'p-1',
+        name: 'Zidane',
+        registeredPosition: 'AM',
+        overall: 95,
         isPreAllocated: true,
-        player: {
-          id: 'p-1',
-          name: 'Zidane',
-          registeredPosition: 'AM',
-          overall: 95,
-        },
       },
       {
         clubId: 'club-1',
+        seasonId: 'season-1',
+        seasonNumber: 1,
+        seasonStatus: 'active',
+        squadCount: 4,
+        averageOvr: 89,
+        playerId: 'p-2',
+        name: 'Casillas',
+        registeredPosition: 'GK',
+        overall: 91,
         isPreAllocated: false,
-        player: {
-          id: 'p-2',
-          name: 'Casillas',
-          registeredPosition: 'GK',
-          overall: 91,
-        },
       },
       {
         clubId: 'club-1',
+        seasonId: 'season-1',
+        seasonNumber: 1,
+        seasonStatus: 'active',
+        squadCount: 4,
+        averageOvr: 89,
+        playerId: 'p-3',
+        name: 'Ramos',
+        registeredPosition: 'SB',
+        overall: 86,
         isPreAllocated: false,
-        player: {
-          id: 'p-3',
-          name: 'Ramos',
-          registeredPosition: 'SB',
-          overall: 86,
-        },
-      },
-      {
-        clubId: 'club-1',
-        isPreAllocated: false,
-        player: {
-          id: 'p-4',
-          name: 'Guti',
-          registeredPosition: 'CM',
-          overall: 84,
-        },
       },
     ]);
 
@@ -209,15 +210,7 @@ describe('PrismaClubRepository & PrismaClubPlayerRepository', () => {
       ['club-1'],
       ['season-1'],
     );
-    expect(cpFindMany).toHaveBeenCalledWith(
-      expect.objectContaining({
-        where: {
-          federationId: { in: ['fed-1'] },
-          clubId: { in: ['club-1'] },
-          seasonId: { in: ['season-1'] },
-        },
-      }),
-    );
+    expect(queryRaw).toHaveBeenCalledTimes(1);
     const c1 = stats.get('club-1');
     expect(c1?.squadCount).toBe(4);
     expect(c1?.averageOvr).toBe(89);
@@ -225,13 +218,13 @@ describe('PrismaClubRepository & PrismaClubPlayerRepository', () => {
     expect(c1?.highlightPlayers[0].name).toBe('Zidane');
 
     // SQD-ELE-03: sem seasonIds retorna mapa vazio sem consultar banco (nunca agrega múltiplas temporadas)
-    cpFindMany.mockClear();
+    queryRaw.mockClear();
     const emptyStats = await cpRepo.getRosterStatsByClubIds(
       ['fed-1'],
       ['club-1'],
       [],
     );
     expect(emptyStats.size).toBe(0);
-    expect(cpFindMany).not.toHaveBeenCalled();
+    expect(queryRaw).not.toHaveBeenCalled();
   });
 });

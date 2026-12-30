@@ -114,30 +114,51 @@ describe('PrismaClubPlayerRepository (FIN-SAL-01 / A15-04)', () => {
     );
   });
 
-  it('SQD-OVR-01 (A16-06): getRosterStatsByClubIds não mistura jogadores de temporadas diferentes quando seasonIds é omitido', async () => {
-    const findMany = jest.fn().mockResolvedValue([
+  it('SQD-OVR-01 (A16-06, A02-10): getRosterStatsByClubIds usa agregação SQL + ROW_NUMBER sem misturar temporadas diferentes', async () => {
+    const queryRaw = jest.fn().mockResolvedValue([
       {
         clubId: 'club-1',
         seasonId: 'season-1',
-        season: { id: 'season-1', number: 1, status: 'active' },
-        player: { overall: 84 },
+        seasonNumber: 1,
+        seasonStatus: 'active',
+        squadCount: 2,
+        averageOvr: 85,
+        playerId: 'p-1',
+        name: 'Ronaldo',
+        registeredPosition: 'CF',
+        overall: 86,
+        isPreAllocated: false,
       },
       {
         clubId: 'club-1',
         seasonId: 'season-1',
-        season: { id: 'season-1', number: 1, status: 'active' },
-        player: { overall: 86 },
+        seasonNumber: 1,
+        seasonStatus: 'active',
+        squadCount: 2,
+        averageOvr: 85,
+        playerId: 'p-2',
+        name: 'Kaka',
+        registeredPosition: 'AM',
+        overall: 84,
+        isPreAllocated: true,
       },
       {
         clubId: 'club-1',
         seasonId: 'season-2',
-        season: { id: 'season-2', number: 2, status: 'draft' },
-        player: { overall: 70 },
+        seasonNumber: 2,
+        seasonStatus: 'draft',
+        squadCount: 1,
+        averageOvr: 70,
+        playerId: 'p-3',
+        name: 'Reserva',
+        registeredPosition: 'GK',
+        overall: 70,
+        isPreAllocated: false,
       },
     ]);
 
     const repo = new PrismaClubPlayerRepository({
-      clubPlayer: { findMany },
+      $queryRaw: queryRaw,
     } as unknown as PrismaService);
 
     const stats = await repo.getRosterStatsByClubIds(
@@ -145,10 +166,27 @@ describe('PrismaClubPlayerRepository (FIN-SAL-01 / A15-04)', () => {
       ['club-1'],
       ['season-1', 'season-2'],
     );
-    expect(stats.get('club-1')).toMatchObject({
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(stats.get('club-1')).toEqual({
       clubId: 'club-1',
       squadCount: 2,
       averageOvr: 85,
+      highlightPlayers: [
+        {
+          playerId: 'p-1',
+          name: 'Ronaldo',
+          position: 'CF',
+          overall: 86,
+          isPreAllocated: false,
+        },
+        {
+          playerId: 'p-2',
+          name: 'Kaka',
+          position: 'AM',
+          overall: 84,
+          isPreAllocated: true,
+        },
+      ],
     });
   });
 });

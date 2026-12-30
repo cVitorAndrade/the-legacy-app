@@ -9,12 +9,17 @@ import {
   ClubBindingOrigin,
   FederationMemberStatus,
 } from 'src/modules/federation/domain/enums/federation.enum';
+import { ClubChangeRequestRepository } from 'src/modules/federation/domain/repositories/club-change-request.repository';
+import { ClubPreferenceRequestRepository } from 'src/modules/federation/domain/repositories/club-preference-request.repository';
+import { FederationJoinRequestRepository } from 'src/modules/federation/domain/repositories/federation-join-request.repository';
 import { FederationMemberRepository } from 'src/modules/federation/domain/repositories/federation-member.repository';
+import { isFederationAdminRole } from 'src/modules/federation/domain/services/federation-rbac.policy';
+import { ListFederationClubAccountsUseCase } from 'src/modules/finance/application/use-cases/list-federation-club-accounts/list-federation-club-accounts.use-case';
 import { SeasonSummaryDto } from 'src/modules/season/application/dtos/season-summary.dto';
 import { FindActiveSeasonsByFederationsUseCase } from 'src/modules/season/application/use-cases/find-active-seasons-by-federations/find-active-seasons-by-federations.use-case';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
 import { deriveIsLiveDraftPending } from 'src/shared/domain/federation/federation-visibility.policy';
-import { toSafeMonetaryNumber } from 'src/shared/domain/money/to-safe-monetary-number';
+import { bigIntToSafeMonetaryNumber } from 'src/shared/domain/money/to-safe-monetary-number';
 
 export { deriveIsLiveDraftPending };
 
@@ -25,10 +30,12 @@ export interface UserFederationClubSummary {
   name: string;
   abbreviation: string;
   logoUrl: string;
-  divisionId: string;
-  divisionName: string;
-  divisionLevel: number;
+  divisionId: string | null;
+  divisionName: string | null;
+  divisionLevel: number | null;
   budget: number;
+  availableBalance: number;
+  escrowReserved: number;
   currencySymbol: string;
   averageOvr: number | null;
   squadCount: number;
@@ -48,13 +55,16 @@ export interface UserFederationClubSummary {
 }
 
 export interface UserFederationMembershipItem {
+  memberId: string;
   federationId: string;
   federationName: string;
   federationSlug: string;
   federationLogo?: string;
   federationCoverImage?: string;
+  timezone: string;
   formatLabel: string;
-  seasonLabel: string;
+  seasonLabel: string | null;
+  seasonStatus: string | null;
   patchLabel: string;
   organizerName: string;
   policyMode: ClubAssignmentMode;
@@ -63,11 +73,29 @@ export interface UserFederationMembershipItem {
   club: UserFederationClubSummary | null;
   bindingOrigin: ClubBindingOrigin | null;
   waitlistPosition: number | null;
+  hasPendingClubPreference: boolean;
   pendingPreferencesCount: number;
+  adminPendingActionsCount: number;
   marketStatus: MarketWindowStatus;
   nextMatch: null;
   isLiveDraftPending: boolean;
-  isDeployedFromWizard: boolean;
+}
+
+export interface UserPendingJoinRequestItem {
+  requestId: string;
+  federationId: string;
+  federationName: string;
+  federationSlug: string;
+  federationLogo?: string;
+  patchLabel: string;
+  organizerName: string;
+  message: string | null;
+  createdAtIso: string;
+}
+
+export interface ListUserFederationsResponse {
+  memberships: UserFederationMembershipItem[];
+  pendingJoinRequests: UserPendingJoinRequestItem[];
 }
 
 const STATUS_PRIORITY: Record<FederationMemberStatus, number> = {
@@ -99,30 +127,64 @@ export interface ListUserFederationsRequest {
   username: string;
 }
 
+// Regra: FIN-LED-05, FED-MEM-04, FED-MEM-12, PLT-TEN-01 (A02-01, A02-07, A02-09, A02-10, A02-16, T05-08)
 @Injectable()
 export class ListUserFederationsUseCase {
   constructor(
     private readonly federationMemberRepository: FederationMemberRepository,
+    private readonly federationJoinRequestRepository: FederationJoinRequestRepository,
+    private readonly clubPreferenceRequestRepository: ClubPreferenceRequestRepository,
+    private readonly clubChangeRequestRepository: ClubChangeRequestRepository,
     private readonly findActiveSeasonsByFederationsUseCase: FindActiveSeasonsByFederationsUseCase,
     private readonly listSeasonsCompetitionsUseCase: ListSeasonsCompetitionsUseCase,
     private readonly findClubsByIdsUseCase: FindClubsByIdsUseCase,
     private readonly getClubsRosterStatsUseCase: GetClubsRosterStatsUseCase,
+    private readonly listFederationClubAccountsUseCase: ListFederationClubAccountsUseCase,
   ) {}
 
   async execute(
     request: ListUserFederationsRequest,
-  ): Promise<UserFederationMembershipItem[]> {
-    const records = await this.federationMemberRepository.findManyByUser(
-      request.userId,
-    );
+  ): Promise<ListUserFederationsResponse> {
+    const [records, pendingJoinRecords] = await Promise.all([
+      this.federationMemberRepository.findManyByUser(request.userId),
+      this.federationJoinRequestRepository.findPendingByUserAcrossFederations(
+        request.userId,
+      ),
+    ]);
+
+    const memberFederationIds = new Set(records.map((r) => r.federation.id));
+    const pendingJoinRequests: UserPendingJoinRequestItem[] = pendingJoinRecords
+      .filter((entry) => !memberFederationIds.has(entry.federation.id))
+      .map((entry) => ({
+        requestId: entry.request.id,
+        federationId: entry.federation.id,
+        federationName: entry.federation.name,
+        federationSlug: entry.federation.slug,
+        federationLogo: entry.federation.logoUrl ?? undefined,
+        patchLabel: entry.federation.patchUsed,
+        organizerName: entry.ownerName,
+        message: entry.request.message,
+        createdAtIso: entry.request.createdAt.toISOString(),
+      }));
+
     if (records.length === 0) {
-      return [];
+      return {
+        memberships: [],
+        pendingJoinRequests,
+      };
     }
 
     const federationIds = records.map((r) => r.federation.id);
-    const boundClubIds = records
-      .map((r) => r.member.clubId)
-      .filter((id): id is string => id !== null);
+    const boundClubPairs = records
+      .filter(
+        (r): r is typeof r & { member: { clubId: string } } =>
+          r.member.clubId !== null,
+      )
+      .map((r) => ({
+        federationId: r.federation.id,
+        clubId: r.member.clubId,
+      }));
+    const boundClubIds = boundClubPairs.map((pair) => pair.clubId);
 
     const seasonsByFederation =
       await this.findActiveSeasonsByFederationsUseCase.execute(federationIds, {
@@ -130,24 +192,88 @@ export class ListUserFederationsUseCase {
       });
     const seasonIds = Array.from(seasonsByFederation.values()).map((s) => s.id);
 
-    const [boundClubs, rosterStatsByClub, competitionsBySeason] =
-      await Promise.all([
-        this.findClubsByIdsUseCase.execute(
-          federationIds,
-          boundClubIds,
-          seasonIds,
-        ),
-        this.getClubsRosterStatsUseCase.execute(
-          federationIds,
-          boundClubIds,
-          seasonIds,
-        ),
-        this.listSeasonsCompetitionsUseCase.execute(federationIds, seasonIds),
-      ]);
+    const memberSeasonPairs = records
+      .map((r) => {
+        const season = seasonsByFederation.get(r.federation.id);
+        if (!season || season.status === 'finished') return null;
+        return {
+          federationId: r.federation.id,
+          seasonId: season.id,
+          memberId: r.member.id,
+        };
+      })
+      .filter(
+        (
+          item,
+        ): item is {
+          federationId: string;
+          seasonId: string;
+          memberId: string;
+        } => item !== null,
+      );
 
-    const clubById = new Map(boundClubs.map((club) => [club.id, club]));
+    // Regra: A02-07 / FED-INV-03 — contagem de pendências administrativas exclusiva para OWNER e ADMIN (temporadas não encerradas para prefs/trocas)
+    const adminFederationIds = records
+      .filter((r) => isFederationAdminRole(r.member.role))
+      .map((r) => r.federation.id);
+    const adminFederationSeasonPairs = records
+      .filter((r) => isFederationAdminRole(r.member.role))
+      .map((r) => {
+        const season = seasonsByFederation.get(r.federation.id);
+        if (!season || season.status === 'finished') return null;
+        return {
+          federationId: r.federation.id,
+          seasonId: season.id,
+        };
+      })
+      .filter(
+        (item): item is { federationId: string; seasonId: string } =>
+          item !== null,
+      );
 
-    const items: UserFederationMembershipItem[] = records.map(
+    const [
+      boundClubs,
+      rosterStatsByClub,
+      competitionsBySeason,
+      clubAccountsByPairKey,
+      pendingPreferencesByMember,
+      pendingJoinCountsByFed,
+      pendingPrefCountsByFed,
+      pendingChangeCountsByFed,
+    ] = await Promise.all([
+      this.findClubsByIdsUseCase.execute(
+        federationIds,
+        boundClubIds,
+        seasonIds,
+      ),
+      this.getClubsRosterStatsUseCase.execute(
+        federationIds,
+        boundClubIds,
+        seasonIds,
+      ),
+      this.listSeasonsCompetitionsUseCase.execute(federationIds, seasonIds),
+      this.listFederationClubAccountsUseCase.executeForClubPairs(
+        boundClubPairs,
+      ),
+      this.clubPreferenceRequestRepository.findPendingByMemberSeasonPairs(
+        memberSeasonPairs,
+      ),
+      this.federationJoinRequestRepository.countPendingByFederationIds(
+        adminFederationIds,
+      ),
+      this.clubPreferenceRequestRepository.countPendingByFederationSeasons(
+        adminFederationSeasonPairs,
+      ),
+      this.clubChangeRequestRepository.countPendingByFederationSeasons(
+        adminFederationSeasonPairs,
+      ),
+    ]);
+
+    const clubByPairKey = new Map(
+      boundClubs.map((club) => [`${club.federationId}:${club.id}`, club]),
+    );
+
+    const memberships: UserFederationMembershipItem[] = records.map(
       ({ member, federation, ownerName }) => {
         const season = seasonsByFederation.get(federation.id) ?? null;
         const competitions = season
@@ -157,7 +283,7 @@ export class ListUserFederationsUseCase {
 
         const isLiveDraftPending = deriveIsLiveDraftPending(season);
         const boundClub = member.clubId
-          ? (clubById.get(member.clubId) ?? null)
+          ? (clubByPairKey.get(`${federation.id}:${member.clubId}`) ?? null)
           : null;
 
         let clubSummary: UserFederationClubSummary | null = null;
@@ -166,16 +292,29 @@ export class ListUserFederationsUseCase {
             ? (compById.get(boundClub.divisionCompetitionId) ?? null)
             : null;
           const rosterStats = rosterStatsByClub.get(boundClub.id);
+          const financialAccount =
+            clubAccountsByPairKey.get(`${federation.id}:${boundClub.id}`) ??
+            null;
+
+          // Regra: FIN-LED-05 (A02-01) — saldo vivo de ClubFinancialAccount (nunca initialBudget congelado)
+          const liveAccountingBalance =
+            financialAccount?.accountingBalance ?? boundClub.initialBudget;
+          const liveAvailableBalance =
+            financialAccount?.availableBalance ?? boundClub.initialBudget;
+          const liveEscrowReserved = financialAccount?.escrowReserved ?? 0n;
 
           clubSummary = {
             id: boundClub.id,
             name: boundClub.name,
             abbreviation: boundClub.abbreviation,
             logoUrl: boundClub.logoUrl ?? '',
-            divisionId: division?.id ?? 'unassigned',
-            divisionName: division?.name ?? 'Divisão Principal',
-            divisionLevel: division?.divisionLevel ?? 1,
-            budget: toSafeMonetaryNumber(boundClub.initialBudget),
+            // Regra: A02-16 — mantém null para clubes sem divisão vinculada
+            divisionId: division?.id ?? null,
+            divisionName: division?.name ?? null,
+            divisionLevel: division?.divisionLevel ?? null,
+            budget: bigIntToSafeMonetaryNumber(liveAccountingBalance),
+            availableBalance: bigIntToSafeMonetaryNumber(liveAvailableBalance),
+            escrowReserved: bigIntToSafeMonetaryNumber(liveEscrowReserved),
             currencySymbol: federation.currencySymbol,
             averageOvr: rosterStats?.averageOvr ?? null,
             squadCount: rosterStats?.squadCount ?? 0,
@@ -190,7 +329,8 @@ export class ListUserFederationsUseCase {
             ),
             standing: null,
             isEconomyFrozen: boundClub.isEconomyFrozen,
-            managerId: request.userId,
+            // Regra: A02-09, T05-08 — managerId padronizado como memberId em todos os endpoints
+            managerId: member.id,
             managerName: request.userName,
             managerUsername: request.username,
             version: boundClub.version,
@@ -203,14 +343,31 @@ export class ListUserFederationsUseCase {
           boundClub?.isEconomyFrozen ?? false,
         );
 
+        const pendingPreference = pendingPreferencesByMember.get(member.id);
+        const hasPendingClubPreference = Boolean(pendingPreference);
+        const pendingPreferencesCount = pendingPreference
+          ? pendingPreference.anyAvailableClub
+            ? Math.max(1, pendingPreference.preferredClubIds.length)
+            : pendingPreference.preferredClubIds.length
+          : 0;
+
+        const adminPendingActionsCount = isFederationAdminRole(member.role)
+          ? (pendingJoinCountsByFed.get(federation.id) ?? 0) +
+            (pendingPrefCountsByFed.get(federation.id) ?? 0) +
+            (pendingChangeCountsByFed.get(federation.id) ?? 0)
+          : 0;
+
         return {
+          memberId: member.id,
           federationId: federation.id,
           federationName: federation.name,
           federationSlug: federation.slug,
           federationLogo: federation.logoUrl ?? undefined,
           federationCoverImage: federation.coverImageUrl ?? undefined,
+          timezone: federation.timezone,
           formatLabel: federation.formatLabel ?? 'Master Liga',
-          seasonLabel: season?.name ?? 'Temporada 01',
+          seasonLabel: season?.name ?? null,
+          seasonStatus: season?.status ?? null,
           patchLabel: federation.patchUsed,
           organizerName: ownerName,
           policyMode: federation.clubAssignmentMode,
@@ -219,19 +376,30 @@ export class ListUserFederationsUseCase {
           club: clubSummary,
           bindingOrigin: member.bindingOrigin,
           waitlistPosition: member.waitlistPosition,
-          pendingPreferencesCount: 0,
+          hasPendingClubPreference,
+          pendingPreferencesCount,
+          adminPendingActionsCount,
           marketStatus,
           nextMatch: null,
           isLiveDraftPending,
-          isDeployedFromWizard: member.role === FederationMemberRole.OWNER,
         };
       },
     );
 
-    return items.sort((a, b) => {
+    memberships.sort((a, b) => {
       const statusDiff = STATUS_PRIORITY[a.status] - STATUS_PRIORITY[b.status];
       if (statusDiff !== 0) return statusDiff;
-      return a.federationName.localeCompare(b.federationName, 'pt-BR');
+      const nameDiff = a.federationName.localeCompare(
+        b.federationName,
+        'pt-BR',
+      );
+      if (nameDiff !== 0) return nameDiff;
+      return a.federationId.localeCompare(b.federationId);
     });
+
+    return {
+      memberships,
+      pendingJoinRequests,
+    };
   }
 }

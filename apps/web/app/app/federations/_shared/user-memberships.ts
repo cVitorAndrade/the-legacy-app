@@ -1,17 +1,14 @@
+import {
+  normalizeCatalogSearchText,
+  type FederationMemberStatus,
+} from "@repo/contracts";
 import type {
   ClubAssignmentMode,
-  OnboardingClub,
+  ClubRosterStar,
+  ClubStandingSnapshot,
 } from "./club-assignment";
-import type { StoredOnboardingPatch } from "./federation-invites-store";
-import type { FederationOnboardingScenario } from "../[federationId]/onboarding/_components/onboarding-mock-data";
 
-export type UserFederationMembershipStatus =
-  | "bound"
-  | "staff"
-  | "spectator"
-  | "pending_request"
-  | "waitlist"
-  | "unassigned";
+export type UserFederationMembershipStatus = FederationMemberStatus;
 
 export type UserFederationRole =
   | "owner"
@@ -68,20 +65,47 @@ export interface ClubNextMatchPreview {
   isHome: boolean;
 }
 
+export interface UserFederationClubSummary {
+  id: string;
+  name: string;
+  abbreviation: string;
+  logoUrl: string;
+  divisionId: string | null;
+  divisionName: string | null;
+  divisionLevel: number | null;
+  budget: number;
+  availableBalance?: number | null;
+  escrowReserved?: number | null;
+  isBudgetMasked?: boolean;
+  currencySymbol: string;
+  averageOvr: number | null;
+  squadCount: number;
+  highlightPlayers: ClubRosterStar[];
+  standing: ClubStandingSnapshot | null;
+  isEconomyFrozen: boolean;
+  managerId: string | null;
+  managerName: string | null;
+  managerUsername: string | null;
+  version: number;
+}
+
 export interface UserFederationMembership {
+  memberId?: string;
   federationId: string;
   federationName: string;
   federationSlug: string;
   federationLogo?: string;
   federationCoverImage?: string;
+  timezone?: string;
   formatLabel: string;
-  seasonLabel: string;
+  seasonLabel: string | null;
+  seasonStatus?: string | null;
   patchLabel: string;
   organizerName: string;
   policyMode: ClubAssignmentMode;
   status: UserFederationMembershipStatus;
   role: UserFederationRole;
-  club: OnboardingClub | null;
+  club: UserFederationClubSummary | null;
   bindingOrigin:
     | "self_pick"
     | "admin_assign"
@@ -89,11 +113,24 @@ export interface UserFederationMembership {
     | "club_invite"
     | null;
   waitlistPosition: number | null;
+  hasPendingClubPreference?: boolean;
   pendingPreferencesCount: number;
+  adminPendingActionsCount?: number;
   marketStatus: FederationMarketWindowStatus;
   nextMatch: ClubNextMatchPreview | null;
   isLiveDraftPending: boolean;
-  isDeployedFromWizard: boolean;
+}
+
+export interface UserPendingJoinRequest {
+  requestId: string;
+  federationId: string;
+  federationName: string;
+  federationSlug: string;
+  federationLogo?: string;
+  patchLabel: string;
+  organizerName: string;
+  message: string | null;
+  createdAtIso: string;
 }
 
 export type MembershipFilterKey =
@@ -109,7 +146,6 @@ export const MEMBERSHIP_STATUS_LABELS: Record<
   bound: "Clube Ativo",
   staff: "Staff / Gestão",
   spectator: "Espectador (Leitura)",
-  pending_request: "Aguardando Aprovação",
   waitlist: "Fila de Espera",
   unassigned: "Sem Clube",
 };
@@ -221,7 +257,7 @@ export function resolveTargetHrefForSwitch(
     return `/app/federations/${federationId}/onboarding`;
   }
   if (/^\/app\/federations\/[^/]+\/invites(?:\/|$)/.test(cleanPath)) {
-    // Regra: FED-INV-03, T05-04 — não preserva `/invites` se o usuário não for owner/admin no destino
+    // Regra: FED-INV-03, T05-04 (A02-13) — não preserva `/invites` se o usuário não for owner/admin no destino
     if (
       options?.targetRole !== undefined &&
       !canManageFederationInvites(options.targetRole)
@@ -264,12 +300,26 @@ export function resolveActiveMembership(params: {
   );
 }
 
+export function hasPendingClubAction(
+  membership: Pick<
+    UserFederationMembership,
+    "status" | "hasPendingClubPreference" | "pendingPreferencesCount"
+  >,
+): boolean {
+  return (
+    membership.status === "waitlist" ||
+    membership.status === "unassigned" ||
+    Boolean(membership.hasPendingClubPreference) ||
+    membership.pendingPreferencesCount > 0
+  );
+}
+
 export function filterUserMemberships(
   memberships: readonly UserFederationMembership[],
   filter: MembershipFilterKey,
   searchQuery: string,
 ): UserFederationMembership[] {
-  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const normalizedQuery = normalizeCatalogSearchText(searchQuery);
 
   return memberships.filter((item) => {
     if (filter === "bound" && item.status !== "bound") {
@@ -282,26 +332,24 @@ export function filterUserMemberships(
     ) {
       return false;
     }
-    if (
-      filter === "pending" &&
-      item.status !== "pending_request" &&
-      item.status !== "waitlist" &&
-      item.status !== "unassigned"
-    ) {
+    if (filter === "pending" && !hasPendingClubAction(item)) {
       return false;
     }
 
     if (!normalizedQuery) return true;
 
-    return (
-      item.federationName.toLowerCase().includes(normalizedQuery) ||
-      item.seasonLabel.toLowerCase().includes(normalizedQuery) ||
-      item.patchLabel.toLowerCase().includes(normalizedQuery) ||
-      (item.club?.name.toLowerCase().includes(normalizedQuery) ?? false) ||
-      (item.club?.abbreviation.toLowerCase().includes(normalizedQuery) ??
-        false) ||
-      (item.club?.divisionName.toLowerCase().includes(normalizedQuery) ?? false)
-    );
+    const haystack = [
+      item.federationName,
+      item.seasonLabel ?? "",
+      item.patchLabel,
+      item.club?.name ?? "",
+      item.club?.abbreviation ?? "",
+      item.club?.divisionName ?? "",
+    ]
+      .map(normalizeCatalogSearchText)
+      .join(" ");
+
+    return haystack.includes(normalizedQuery);
   });
 }
 
@@ -315,6 +363,7 @@ export interface PortfolioSummary {
   boundClubsCount: number;
   staffOrOrganizerCount: number;
   pendingCount: number;
+  adminPendingActionsTotal: number;
   combinedBudget: number;
   primaryCurrencySymbol: string;
   budgetsByCurrency: CurrencyBudgetTotal[];
@@ -323,10 +372,12 @@ export interface PortfolioSummary {
 
 export function computePortfolioSummary(
   memberships: readonly UserFederationMembership[],
+  pendingJoinRequestsCount = 0,
 ): PortfolioSummary {
   let boundClubsCount = 0;
   let staffOrOrganizerCount = 0;
-  let pendingCount = 0;
+  let pendingCount = pendingJoinRequestsCount;
+  let adminPendingActionsTotal = 0;
   let combinedBudget = 0;
   let primaryCurrencySymbol = "€";
   let ovrSum = 0;
@@ -355,12 +406,12 @@ export function computePortfolioSummary(
       staffOrOrganizerCount += 1;
     }
 
-    if (
-      membership.status === "pending_request" ||
-      membership.status === "waitlist" ||
-      membership.status === "unassigned"
-    ) {
+    if (hasPendingClubAction(membership)) {
       pendingCount += 1;
+    }
+
+    if (canManageFederationInvites(membership.role)) {
+      adminPendingActionsTotal += membership.adminPendingActionsCount ?? 0;
     }
   }
 
@@ -376,155 +427,11 @@ export function computePortfolioSummary(
     boundClubsCount,
     staffOrOrganizerCount,
     pendingCount,
+    adminPendingActionsTotal,
     combinedBudget,
     primaryCurrencySymbol,
     budgetsByCurrency,
     averageOverall:
       ovrCount > 0 ? Number((ovrSum / ovrCount).toFixed(1)) : null,
-  };
-}
-
-export const NEXT_MATCH_KICKOFF_SLOTS = [
-  "Hoje • 21:00",
-  "Amanhã • 20:30",
-  "Sáb • 19:00",
-  "Dom • 21:30",
-] as const;
-
-export function deriveKickoffLabelForMatch(
-  clubName: string,
-  opponentName: string,
-  roundOffset = 0,
-): string {
-  const seedNum = clubName.length + opponentName.length + roundOffset;
-  return (
-    NEXT_MATCH_KICKOFF_SLOTS[seedNum % NEXT_MATCH_KICKOFF_SLOTS.length] ??
-    "Hoje • 21:00"
-  );
-}
-
-function deriveNextMatchForClub(
-  club: OnboardingClub,
-  allClubs: readonly OnboardingClub[],
-): ClubNextMatchPreview | null {
-  const rivals = allClubs.filter(
-    (candidate) =>
-      candidate.id !== club.id && candidate.divisionId === club.divisionId,
-  );
-  const opponent =
-    rivals[0] ?? allClubs.find((candidate) => candidate.id !== club.id) ?? null;
-
-  if (!opponent) return null;
-
-  const seedNum = club.name.length + opponent.name.length;
-
-  return {
-    opponentName: opponent.name,
-    opponentAbbreviation: opponent.abbreviation,
-    competitionName: club.divisionName,
-    kickoffLabel: deriveKickoffLabelForMatch(club.name, opponent.name, 0),
-    isHome: seedNum % 2 === 0,
-  };
-}
-
-function deriveMarketStatus(
-  scenario: FederationOnboardingScenario,
-  club: OnboardingClub | null,
-): FederationMarketWindowStatus {
-  if (club?.isEconomyFrozen) return "closed";
-  if (scenario.isLiveDraftPending) return "closed";
-  if (scenario.federationId === "5") return "closing_soon";
-  return "open";
-}
-
-export function buildMembershipFromScenarioAndPatch(params: {
-  scenario: FederationOnboardingScenario;
-  patch: StoredOnboardingPatch | null;
-  isDeployedFromWizard?: boolean;
-}): UserFederationMembership | null {
-  const { scenario, patch, isDeployedFromWizard = false } = params;
-
-  const liveClubs =
-    patch && patch.clubs.length > 0 ? patch.clubs : scenario.clubs;
-  const currentUserId = scenario.currentUser.id;
-
-  const effectiveClubId = patch
-    ? patch.currentMemberClubId
-    : scenario.initialMemberClubId;
-  const boundClub = effectiveClubId
-    ? (liveClubs.find((club) => club.id === effectiveClubId) ?? null)
-    : null;
-
-  const effectiveBindingOrigin = patch
-    ? (patch.bindingOrigin ?? null)
-    : (scenario.initialBindingOrigin ?? null);
-
-  const grantedStaffRole = patch?.grantedStaffRole ?? null;
-  const enteredWithoutClub = patch
-    ? patch.enteredWithoutClub
-    : scenario.initialEnteredWithoutClub;
-
-  const preferenceRequests =
-    patch?.preferenceRequests ?? scenario.preferenceRequests;
-  const pendingRequest =
-    preferenceRequests.find(
-      (req) => req.memberId === currentUserId && req.status === "pending",
-    ) ?? null;
-
-  const waitlist = patch?.waitlist ?? scenario.waitlist;
-  const waitlistEntry =
-    waitlist.find((entry) => entry.memberId === currentUserId) ?? null;
-
-  const role: UserFederationRole = isDeployedFromWizard
-    ? "owner"
-    : grantedStaffRole
-      ? grantedStaffRole
-      : (scenario.initialUserRole ?? "member");
-
-  let status: UserFederationMembershipStatus | null = null;
-  if (boundClub) {
-    status = "bound";
-  } else if (role !== "member") {
-    status = "staff";
-  } else if (pendingRequest) {
-    status = "pending_request";
-  } else if (waitlistEntry) {
-    status = "waitlist";
-  } else if (enteredWithoutClub) {
-    status = "unassigned";
-  }
-
-  if (!status) {
-    return null;
-  }
-
-  return {
-    federationId: scenario.federationId,
-    federationName: scenario.federationName,
-    federationSlug: scenario.slug,
-    federationLogo: scenario.logo,
-    federationCoverImage: scenario.coverImage,
-    formatLabel: scenario.formatLabel ?? "Master Liga",
-    seasonLabel: scenario.seasonLabel,
-    patchLabel: scenario.patchLabel,
-    organizerName: scenario.organizerName,
-    policyMode: scenario.policy.mode,
-    status,
-    role,
-    club: boundClub,
-    bindingOrigin: effectiveBindingOrigin,
-    waitlistPosition: waitlistEntry?.position ?? null,
-    pendingPreferencesCount: pendingRequest
-      ? pendingRequest.anyAvailableClub
-        ? 0
-        : pendingRequest.preferredClubIds.length
-      : 0,
-    marketStatus: deriveMarketStatus(scenario, boundClub),
-    nextMatch:
-      boundClub && !scenario.isLiveDraftPending
-        ? deriveNextMatchForClub(boundClub, liveClubs)
-        : null,
-    isLiveDraftPending: scenario.isLiveDraftPending,
-    isDeployedFromWizard,
   };
 }

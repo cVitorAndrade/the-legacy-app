@@ -4,6 +4,7 @@ import { ClubPreferenceRequest } from 'src/modules/federation/domain/entities/cl
 import {
   ClubPreferenceRequestRepository,
   ClubPreferenceRequestWithUser,
+  PendingMemberPreferenceSummary,
 } from 'src/modules/federation/domain/repositories/club-preference-request.repository';
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
 import { PrismaFederationOnboardingMapper } from '../mappers/prisma-federation-onboarding.mapper';
@@ -115,6 +116,69 @@ export class PrismaClubPreferenceRequestRepository
     });
     if (!raw) return null;
     return PrismaFederationOnboardingMapper.toPreferenceRequestDomain(raw);
+  }
+
+  // Regra: FED-MEM-04 (A02-07) — carrega preferências pendentes reais dos membros autenticados por (federationId, seasonId, memberId)
+  async findPendingByMemberSeasonPairs(
+    pairs: ReadonlyArray<{
+      federationId: string;
+      seasonId: string;
+      memberId: string;
+    }>,
+  ): Promise<Map<string, PendingMemberPreferenceSummary>> {
+    const map = new Map<string, PendingMemberPreferenceSummary>();
+    if (pairs.length === 0) return map;
+
+    const rows = await this.prismaService.clubPreferenceRequest.findMany({
+      where: {
+        status: 'pending',
+        OR: pairs.map((pair) => ({
+          federationId: pair.federationId,
+          seasonId: pair.seasonId,
+          memberId: pair.memberId,
+        })),
+      },
+      select: {
+        memberId: true,
+        preferredClubIds: true,
+        anyAvailableClub: true,
+      },
+    });
+
+    for (const row of rows) {
+      map.set(row.memberId, {
+        preferredClubIds: row.preferredClubIds,
+        anyAvailableClub: row.anyAvailableClub,
+      });
+    }
+
+    return map;
+  }
+
+  // Regra: PLT-TEN-01, A02-07 — contagem de preferências pendentes por federação na temporada ativa
+  async countPendingByFederationSeasons(
+    pairs: ReadonlyArray<{ federationId: string; seasonId: string }>,
+  ): Promise<Map<string, number>> {
+    const map = new Map<string, number>();
+    if (pairs.length === 0) return map;
+
+    const groups = await this.prismaService.clubPreferenceRequest.groupBy({
+      by: ['federationId'],
+      where: {
+        status: 'pending',
+        OR: pairs.map((pair) => ({
+          federationId: pair.federationId,
+          seasonId: pair.seasonId,
+        })),
+      },
+      _count: { _all: true },
+    });
+
+    for (const group of groups) {
+      map.set(group.federationId, group._count._all);
+    }
+
+    return map;
   }
 
   async listBySeason(

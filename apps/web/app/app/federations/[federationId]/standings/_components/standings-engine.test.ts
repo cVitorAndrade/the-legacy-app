@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { getCatalogOnboardingScenarioById } from "../../onboarding/_components/onboarding-mock-data";
-import { getFederationCatalogMetadata } from "../../../../_components/active-federation-dashboard-utils";
+import { getPrototypeStandingsCatalogMetadata as getFederationCatalogMetadata } from "./standings-prototype-metadata";
 import {
   buildCompetitionZones,
   buildDivisionIndividualRankings,

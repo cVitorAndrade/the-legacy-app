@@ -4,6 +4,7 @@ import {
   Clock,
   Coins,
   Crown,
+  Dices,
   Gamepad2,
   Gavel,
   Shield,
@@ -12,6 +13,7 @@ import {
   UserCheck,
   Users,
 } from "lucide-react";
+import { formatCompactCurrency } from "@repo/contracts";
 import {
   Avatar,
   AvatarFallback,
@@ -19,6 +21,11 @@ import {
 } from "@repo/ui/components/ui/avatar";
 import { Button } from "@repo/ui/components/ui/button";
 import { cn } from "@repo/ui/lib/utils";
+import type {
+  DashboardClubFinanceState,
+  FederationCatalogMetadata,
+  FederationOccupancySummary,
+} from "../../../types/federation-dashboard";
 import {
   getFederationInitials,
   getSafeImageUrl,
@@ -29,39 +36,40 @@ import {
   MEMBERSHIP_ROLE_LABELS,
   MEMBERSHIP_STATUS_LABELS,
   canManageFederationInvites,
+  type UserFederationClubSummary,
   type UserFederationMembership,
 } from "../federations/_shared/user-memberships";
 import type { FederationOnboardingScenario } from "../federations/[federationId]/onboarding/_components/onboarding-mock-data";
-import { formatCompactCurrencyAmount } from "../federations/new/finances/_components/finances-types";
-import type {
-  ClubFinanceBreakdown,
-  FederationCatalogMetadata,
-  FederationOccupancySummary,
-} from "./active-federation-dashboard-utils";
 
 interface FederationHeroBannerProps {
   membership: UserFederationMembership;
+  club: UserFederationClubSummary | null;
   scenario: FederationOnboardingScenario;
   metadata: FederationCatalogMetadata;
   occupancy: FederationOccupancySummary;
-  finance: ClubFinanceBreakdown | null;
+  finance: DashboardClubFinanceState | null;
   winRate: number | null;
+  seasonStatus: string | null;
+  adminPendingActionsCount: number;
 }
 
 export function FederationHeroBanner({
   membership,
+  club,
   scenario,
   metadata,
   occupancy,
   finance,
   winRate,
+  seasonStatus,
+  adminPendingActionsCount,
 }: FederationHeroBannerProps) {
-  const club = membership.club;
   const safeFedLogo = getSafeImageUrl(scenario.logo);
   const safeCoverImage = getSafeImageUrl(scenario.coverImage);
   const safeClubLogo = club ? getSafeImageUrl(club.logoUrl) : null;
 
   const fedId = scenario.federationId;
+  const draftHref = `/app/federations/${fedId}/draft`;
   const marketHref = `/app/federations/${fedId}/market`;
   const onboardingHref = `/app/federations/${fedId}/onboarding`;
   const invitesHref = `/app/federations/${fedId}/invites`;
@@ -84,12 +92,28 @@ export function FederationHeroBanner({
         ? "border-quaternary/45 bg-quaternary/12 text-quaternary"
         : "border-tertiary/45 bg-tertiary/12 text-tertiary";
 
-  const nonClubPrimaryCtaLabel =
-    membership.status === "pending_request"
-      ? "Ver Solicitação"
-      : membership.status === "waitlist"
-        ? "Ver Fila de Espera"
-        : "Assumir Clube";
+  const nonClubPrimaryCtaLabel = membership.hasPendingClubPreference
+    ? "Ver Preferências"
+    : membership.status === "waitlist"
+      ? "Ver Fila de Espera"
+      : "Assumir Clube";
+
+  const accountingBalance = finance
+    ? finance.accountingBalance
+    : (club?.budget ?? 0);
+  const availableBalance = finance
+    ? finance.availableBalance
+    : (club?.availableBalance ?? accountingBalance);
+  const escrowReserved = finance
+    ? finance.escrowReserved
+    : (club?.escrowReserved ?? 0);
+  const isNegativeBalance = accountingBalance < 0;
+
+  const standingSubtitle = club?.standing
+    ? `${club.standing.points} pts`
+    : seasonStatus === "draft"
+      ? "Pré-temporada"
+      : "—";
 
   return (
     <header className="relative overflow-hidden rounded-2xl border border-border/85 bg-bento-card shadow-2xl">
@@ -161,6 +185,20 @@ export function FederationHeroBanner({
               >
                 {MEMBERSHIP_ROLE_LABELS[membership.role]}
               </span>
+
+              {canManageInvites && adminPendingActionsCount > 0 && (
+                <Link
+                  href={onboardingHref}
+                  className="inline-flex items-center gap-1 rounded-sm border border-quaternary/50 bg-quaternary/15 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-quaternary transition-colors hover:bg-quaternary/25"
+                >
+                  <span>
+                    {adminPendingActionsCount}{" "}
+                    {adminPendingActionsCount === 1
+                      ? "pendência admin"
+                      : "pendências admin"}
+                  </span>
+                </Link>
+              )}
             </div>
 
             {/* Escudo da federação + Título grande + Descrição */}
@@ -223,15 +261,19 @@ export function FederationHeroBanner({
                       <span className="font-heading text-[10px] font-bold uppercase tracking-widest text-primary">
                         Seu Clube sob Comando
                       </span>
-                      <span
-                        aria-hidden="true"
-                        className="text-muted-foreground/60"
-                      >
-                        •
-                      </span>
-                      <span className="font-heading text-[10px] font-bold uppercase tracking-widest text-secondary">
-                        {club.divisionName}
-                      </span>
+                      {club.divisionName && (
+                        <>
+                          <span
+                            aria-hidden="true"
+                            className="text-muted-foreground/60"
+                          >
+                            •
+                          </span>
+                          <span className="font-heading text-[10px] font-bold uppercase tracking-widest text-secondary">
+                            {club.divisionName}
+                          </span>
+                        </>
+                      )}
                     </div>
                     <p className="truncate font-heading text-xl font-black uppercase tracking-tight text-foreground sm:text-2xl">
                       {club.name}
@@ -267,7 +309,7 @@ export function FederationHeroBanner({
                 <div className="flex size-11 shrink-0 items-center justify-center rounded-lg border border-quaternary/45 bg-quaternary/12 text-quaternary">
                   {membership.status === "staff" ? (
                     <Crown className="size-5" aria-hidden="true" />
-                  ) : membership.status === "pending_request" ||
+                  ) : membership.hasPendingClubPreference ||
                     membership.status === "waitlist" ? (
                     <Clock
                       className="size-5 text-secondary"
@@ -282,15 +324,17 @@ export function FederationHeroBanner({
                 </div>
                 <div className="min-w-0 space-y-0.5">
                   <p className="font-heading text-[10px] font-bold uppercase tracking-widest text-secondary">
-                    {MEMBERSHIP_STATUS_LABELS[membership.status]}
+                    {membership.hasPendingClubPreference
+                      ? "Preferências em Análise"
+                      : MEMBERSHIP_STATUS_LABELS[membership.status]}
                   </p>
                   <p className="font-heading text-base font-black uppercase tracking-tight text-foreground">
                     {membership.status === "staff"
                       ? "Modo Organização / Staff sem Clube"
                       : membership.status === "spectator"
                         ? "Modo Espectador (Leitura)"
-                        : membership.status === "pending_request"
-                          ? "Solicitação de Clube em Análise"
+                        : membership.hasPendingClubPreference
+                          ? "Lista de Preferências Enviada à Comissão"
                           : membership.status === "waitlist"
                             ? `Fila de Espera — Posição #${membership.waitlistPosition ?? 1}`
                             : "Nenhum Clube Vinculado Nesta Temporada"}
@@ -300,20 +344,33 @@ export function FederationHeroBanner({
             )}
           </div>
 
-          {/* Coluna de ações principais da federação (sem duplicidade de destino) */}
+          {/* Coluna de ações principais da federação (A02-14: prioriza Sala de Draft quando pendente) */}
           <div className="flex shrink-0 flex-wrap items-center gap-2 xl:w-52 xl:flex-col xl:items-stretch">
             {club ? (
               <>
-                <Button
-                  asChild
-                  variant="default"
-                  className="h-10 gap-2 bg-primary px-4 font-heading text-xs font-black uppercase tracking-widest text-primary-foreground shadow-[0_0_20px_color-mix(in_srgb,var(--primary)_28%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
-                >
-                  <Link href={marketHref}>
-                    <Gavel className="size-4" aria-hidden="true" />
-                    <span>Mercado &amp; Leilões</span>
-                  </Link>
-                </Button>
+                {scenario.isLiveDraftPending ? (
+                  <Button
+                    asChild
+                    variant="default"
+                    className="h-10 gap-2 bg-primary px-4 font-heading text-xs font-black uppercase tracking-widest text-primary-foreground shadow-[0_0_20px_color-mix(in_srgb,var(--primary)_28%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
+                  >
+                    <Link href={draftHref}>
+                      <Dices className="size-4" aria-hidden="true" />
+                      <span>Sala de Draft</span>
+                    </Link>
+                  </Button>
+                ) : (
+                  <Button
+                    asChild
+                    variant="default"
+                    className="h-10 gap-2 bg-primary px-4 font-heading text-xs font-black uppercase tracking-widest text-primary-foreground shadow-[0_0_20px_color-mix(in_srgb,var(--primary)_28%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
+                  >
+                    <Link href={marketHref}>
+                      <Gavel className="size-4" aria-hidden="true" />
+                      <span>Mercado &amp; Leilões</span>
+                    </Link>
+                  </Button>
+                )}
 
                 <Button
                   asChild
@@ -346,9 +403,19 @@ export function FederationHeroBanner({
                   variant="default"
                   className="h-10 gap-2 bg-primary px-4 font-heading text-xs font-black uppercase tracking-widest text-primary-foreground shadow-[0_0_20px_color-mix(in_srgb,var(--primary)_28%,transparent)] hover:bg-primary/90 hover:text-primary-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-bento-card"
                 >
-                  <Link href={invitesHref}>
-                    <Ticket className="size-4" aria-hidden="true" />
-                    <span>Central de Convites</span>
+                  <Link
+                    href={scenario.isLiveDraftPending ? draftHref : invitesHref}
+                  >
+                    {scenario.isLiveDraftPending ? (
+                      <Dices className="size-4" aria-hidden="true" />
+                    ) : (
+                      <Ticket className="size-4" aria-hidden="true" />
+                    )}
+                    <span>
+                      {scenario.isLiveDraftPending
+                        ? "Sala de Draft"
+                        : "Central de Convites"}
+                    </span>
                   </Link>
                 </Button>
 
@@ -362,6 +429,19 @@ export function FederationHeroBanner({
                     <span>Lobby de Vínculos</span>
                   </Link>
                 </Button>
+
+                {scenario.isLiveDraftPending && (
+                  <Button
+                    asChild
+                    variant="outline"
+                    className="h-9 gap-1.5 border-quaternary/45 bg-quaternary/10 font-heading text-[11px] font-bold uppercase tracking-widest text-quaternary hover:bg-quaternary/20 hover:text-quaternary"
+                  >
+                    <Link href={invitesHref}>
+                      <Ticket className="size-3.5" aria-hidden="true" />
+                      <span>Convites</span>
+                    </Link>
+                  </Button>
+                )}
               </>
             ) : (
               <>
@@ -395,7 +475,7 @@ export function FederationHeroBanner({
           </div>
         </div>
 
-        {/* Faixa de Telemetria / KPIs integrados ao Hero (marcação <dl> semanticamente válida) */}
+        {/* Faixa de Telemetria / KPIs integrados ao Hero */}
         <dl className="grid grid-cols-2 gap-3 border-t border-border/70 pt-5 xl:grid-cols-4 tabular-nums">
           {club ? (
             <>
@@ -413,15 +493,13 @@ export function FederationHeroBanner({
                       {club.standing ? `${club.standing.position}º` : "—"}
                     </span>
                     <span className="truncate font-mono text-xs font-semibold text-secondary">
-                      {club.standing
-                        ? `${club.standing.points} pts`
-                        : "Pré-temporada"}
+                      {standingSubtitle}
                     </span>
                   </div>
                   <p className="truncate font-sans text-[11px] text-muted-foreground">
                     {club.standing
                       ? `${club.standing.wins}V ${club.standing.draws}E ${club.standing.losses}D${winRate !== null ? ` • ${winRate}% aprov.` : ""}`
-                      : club.divisionName}
+                      : (club.divisionName ?? "Sem divisão")}
                   </p>
                 </dd>
               </div>
@@ -429,22 +507,32 @@ export function FederationHeroBanner({
               <div className="min-w-0 rounded-xl border border-border/70 bg-background/70 p-3.5">
                 <dt className="flex items-center gap-1.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
                   <Coins
-                    className="size-3.5 shrink-0 text-primary"
+                    className={cn(
+                      "size-3.5 shrink-0",
+                      isNegativeBalance ? "text-tertiary" : "text-primary",
+                    )}
                     aria-hidden="true"
                   />
-                  <span className="truncate">Caixa do Clube</span>
+                  <span className="truncate">Saldo Contábil</span>
                 </dt>
                 <dd className="mt-1.5 space-y-1">
-                  <span className="block font-heading text-2xl font-black text-primary">
-                    {formatCompactCurrencyAmount(
-                      finance ? finance.totalBudget : club.budget,
+                  <span
+                    className={cn(
+                      "block font-heading text-2xl font-black",
+                      isNegativeBalance ? "text-tertiary" : "text-primary",
+                    )}
+                  >
+                    {formatCompactCurrency(
+                      accountingBalance,
                       club.currencySymbol,
                     )}
                   </span>
                   <p className="truncate font-sans text-[11px] text-muted-foreground">
-                    {finance
-                      ? `Margem livre ${formatCompactCurrencyAmount(finance.transferMargin, club.currencySymbol)}`
-                      : "Economia isolada da liga"}
+                    {club.isEconomyFrozen
+                      ? "Economia congelada"
+                      : escrowReserved > 0
+                        ? `Livre ${formatCompactCurrency(availableBalance, club.currencySymbol)} • Escrow ${formatCompactCurrency(escrowReserved, club.currencySymbol)}`
+                        : `Disponível ${formatCompactCurrency(availableBalance, club.currencySymbol)}`}
                   </p>
                 </dd>
               </div>
@@ -493,7 +581,8 @@ export function FederationHeroBanner({
                     {scenario.divisions.length}
                   </span>
                   <p className="truncate font-sans text-[11px] text-muted-foreground">
-                    {scenario.divisions.map((div) => div.acronym).join(" • ")}
+                    {scenario.divisions.map((div) => div.acronym).join(" • ") ||
+                      "Sem divisões"}
                   </p>
                 </dd>
               </div>

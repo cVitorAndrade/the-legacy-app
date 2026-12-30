@@ -1,13 +1,23 @@
 "use client";
 
-import { useEffect, useState } from "react";
 import Link from "next/link";
-import { Coins, Crown, Shield, Timer, UserCheck } from "lucide-react";
+import {
+  AlertTriangle,
+  Coins,
+  Crown,
+  Dices,
+  RefreshCw,
+  Shield,
+  Timer,
+  UserCheck,
+} from "lucide-react";
+import { formatCompactCurrency } from "@repo/contracts";
 import {
   Avatar,
   AvatarFallback,
   AvatarImage,
 } from "@repo/ui/components/ui/avatar";
+import { Button } from "@repo/ui/components/ui/button";
 import { Separator } from "@repo/ui/components/ui/separator";
 import { cn } from "@repo/ui/lib/utils";
 import { getSafeImageUrl } from "../app/app/federations/_components/federation-types";
@@ -16,32 +26,50 @@ import {
   MEMBERSHIP_ROLE_LABELS,
   MEMBERSHIP_STATUS_LABELS,
 } from "../app/app/federations/_shared/user-memberships";
-import { formatCompactCurrencyAmount } from "../app/app/federations/new/finances/_components/finances-types";
-import {
-  CLUB_FINANCES_UPDATED_EVENT,
-  loadLiveClubFinanceSnapshot,
-} from "../app/app/federations/[federationId]/finances/_components/finance-store";
 import { useActiveFederation } from "./active-federation-provider";
-import { UserNotifications } from "./user-notifications";
 
+// Regra: A02-01, A02-05, A02-08, A02-14, A02-19, A15-09 — HUD alimentado 100% por saldo vivo da API, sem mocks
 export function AppHeaderHud() {
-  const { isHydrated, activeMembership } = useActiveFederation();
-  const [financeRevision, setFinanceRevision] = useState(0);
-
-  useEffect(() => {
-    const onFinanceUpdated = () => {
-      setFinanceRevision((prev) => prev + 1);
-    };
-    window.addEventListener(CLUB_FINANCES_UPDATED_EVENT, onFinanceUpdated);
-    return () => {
-      window.removeEventListener(CLUB_FINANCES_UPDATED_EVENT, onFinanceUpdated);
-    };
-  }, []);
+  const { isHydrated, activeMembership, membershipsError, refreshMemberships } =
+    useActiveFederation();
 
   if (!isHydrated) {
     return (
-      <div className="flex flex-1 items-center justify-end gap-2">
-        <UserNotifications />
+      <div
+        aria-busy="true"
+        aria-label="Carregando barra de status da federação"
+        className="flex flex-1 items-center justify-between gap-2"
+      >
+        <div className="h-8 w-44 rounded-md border border-border/60 bg-card/60 motion-safe:animate-pulse" />
+        <div className="ml-auto h-8 w-24 rounded-md border border-border/60 bg-card/60 motion-safe:animate-pulse" />
+      </div>
+    );
+  }
+
+  if (!activeMembership && membershipsError) {
+    return (
+      <div
+        role="alert"
+        className="flex min-w-0 flex-1 items-center justify-between gap-2"
+      >
+        <div className="inline-flex min-w-0 items-center gap-2 rounded-md border border-destructive/45 bg-destructive/10 px-2.5 py-1 text-xs text-destructive">
+          <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
+          <span className="truncate font-heading text-[11px] font-bold uppercase tracking-wider">
+            Falha ao sincronizar federações
+          </span>
+        </div>
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          onClick={() => {
+            void refreshMemberships();
+          }}
+          className="h-8 shrink-0 cursor-pointer gap-1.5 border-destructive/40 bg-card px-2.5 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:text-primary"
+        >
+          <RefreshCw className="size-3" aria-hidden="true" />
+          <span>Tentar novamente</span>
+        </Button>
       </div>
     );
   }
@@ -58,9 +86,6 @@ export function AppHeaderHud() {
             Nenhuma federação ativa — Explorar catálogo
           </span>
         </Link>
-        <div className="ml-auto flex items-center gap-2">
-          <UserNotifications />
-        </div>
       </div>
     );
   }
@@ -72,15 +97,21 @@ export function AppHeaderHud() {
   const matchesHref = `/app/federations/${activeMembership.federationId}/matches`;
   const financesHref = `/app/federations/${activeMembership.federationId}/finances`;
   const marketHref = `/app/federations/${activeMembership.federationId}/market`;
+  const draftHref = `/app/federations/${activeMembership.federationId}/draft`;
 
-  // Re-lê saldo atualizado do ledger quando houver alteração na sessão
-  void financeRevision;
-  const liveFinanceSnapshot = club
-    ? loadLiveClubFinanceSnapshot(activeMembership.federationId, club.id)
-    : null;
-  const displayedBudget = liveFinanceSnapshot
-    ? liveFinanceSnapshot.accountingBalance
-    : (club?.budget ?? 0);
+  const displayedBudget = club?.budget ?? 0;
+  const isNegativeBalance = displayedBudget < 0;
+  const escrowReserved = club?.escrowReserved ?? 0;
+  const availableBalance = club?.availableBalance ?? displayedBudget;
+  const formattedBudget = club
+    ? formatCompactCurrency(displayedBudget, club.currencySymbol)
+    : "";
+
+  const standingDisplayLabel = club?.standing
+    ? `${club.standing.position}º LUGAR`
+    : activeMembership.seasonStatus === "draft"
+      ? "PRÉ-TEMP."
+      : "—";
 
   const marketDotClass =
     activeMembership.marketStatus === "open"
@@ -95,6 +126,14 @@ export function AppHeaderHud() {
       : activeMembership.marketStatus === "closing_soon"
         ? "text-quaternary"
         : "text-tertiary";
+
+  const budgetToneClass = isNegativeBalance ? "text-tertiary" : "text-primary";
+
+  const financeTitle = club
+    ? escrowReserved > 0
+      ? `Abrir Gestão Financeira — Contábil: ${formattedBudget} | Disponível: ${formatCompactCurrency(availableBalance, club.currencySymbol)} | Escrow: ${formatCompactCurrency(escrowReserved, club.currencySymbol)}`
+      : `Abrir Gestão Financeira — Saldo de ${club.name}: ${formattedBudget}`
+    : undefined;
 
   return (
     <div className="flex min-w-0 flex-1 items-center justify-between gap-2">
@@ -163,7 +202,7 @@ export function AppHeaderHud() {
               Posição Atual
             </span>
             <span className="font-heading text-sm font-bold leading-none text-primary tabular-nums">
-              {club.standing ? `${club.standing.position}º LUGAR` : "PRÉ-TEMP."}
+              {standingDisplayLabel}
             </span>
           </Link>
 
@@ -197,23 +236,35 @@ export function AppHeaderHud() {
 
           <Separator orientation="vertical" className="h-6" />
 
-          <Link
-            href={marketHref}
-            className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-md border border-border/70 bg-background/60 px-3 py-1.5 transition-colors hover:border-primary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <span
-              className={cn("size-2 rounded-full", marketDotClass)}
-              aria-hidden="true"
-            />
-            <span
-              className={cn(
-                "font-heading text-[10px] font-bold uppercase tracking-widest",
-                marketTextClass,
-              )}
+          {activeMembership.isLiveDraftPending ? (
+            <Link
+              href={draftHref}
+              className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-md border border-primary/45 bg-primary/12 px-3 py-1.5 text-primary transition-colors hover:bg-primary/20 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              {MARKET_STATUS_LABELS[activeMembership.marketStatus]}
-            </span>
-          </Link>
+              <Dices className="size-3.5" aria-hidden="true" />
+              <span className="font-heading text-[10px] font-bold uppercase tracking-widest">
+                Sala de Draft
+              </span>
+            </Link>
+          ) : (
+            <Link
+              href={marketHref}
+              className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-md border border-border/70 bg-background/60 px-3 py-1.5 transition-colors hover:border-primary/45 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span
+                className={cn("size-2 rounded-full", marketDotClass)}
+                aria-hidden="true"
+              />
+              <span
+                className={cn(
+                  "font-heading text-[10px] font-bold uppercase tracking-widest",
+                  marketTextClass,
+                )}
+              >
+                {MARKET_STATUS_LABELS[activeMembership.marketStatus]}
+              </span>
+            </Link>
+          )}
         </div>
       ) : (
         <div className="hidden items-center gap-2 lg:flex">
@@ -231,32 +282,39 @@ export function AppHeaderHud() {
         </div>
       )}
 
-      {/* Caixa + Notificações */}
+      {/* Caixa vivo do clube */}
       <div className="ml-auto flex shrink-0 items-center gap-2 xl:group-data-[state=collapsed]/sidebar-wrapper:ml-0 2xl:ml-0">
         {club && (
           <Link
             href={financesHref}
-            className="flex w-fit items-center gap-1.5 whitespace-nowrap rounded-md border border-border/70 bg-background/60 px-2 py-1 transition-colors hover:border-primary/50 hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:gap-2 sm:px-3 sm:py-1.5"
-            title={`Abrir Gestão Financeira — Caixa de ${club.name}`}
+            className={cn(
+              "flex w-fit items-center gap-1.5 whitespace-nowrap rounded-md border bg-background/60 px-2 py-1 transition-colors hover:bg-card focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring sm:gap-2 sm:px-3 sm:py-1.5",
+              isNegativeBalance
+                ? "border-tertiary/50 hover:border-tertiary"
+                : "border-border/70 hover:border-primary/50",
+            )}
+            title={financeTitle}
           >
             <span className="sr-only">
-              Abrir Gestão Financeira — Caixa disponível de {club.name}:{" "}
-              {formatCompactCurrencyAmount(displayedBudget, club.currencySymbol)}
+              Abrir Gestão Financeira — Saldo{" "}
+              {isNegativeBalance ? "negativo" : "atual"} de {club.name}:{" "}
+              {formattedBudget}
             </span>
             <Coins
-              className="size-3.5 text-primary sm:size-4"
+              className={cn("size-3.5 sm:size-4", budgetToneClass)}
               aria-hidden="true"
             />
             <span
               aria-hidden="true"
-              className="font-heading text-xs font-bold tracking-wide tabular-nums text-primary sm:text-base"
+              className={cn(
+                "font-heading text-xs font-bold tracking-wide tabular-nums sm:text-base",
+                budgetToneClass,
+              )}
             >
-              {formatCompactCurrencyAmount(displayedBudget, club.currencySymbol)}
+              {formattedBudget}
             </span>
           </Link>
         )}
-
-        <UserNotifications />
       </div>
     </div>
   );

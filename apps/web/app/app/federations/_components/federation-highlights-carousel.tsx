@@ -19,7 +19,7 @@ import type {
   FederationBannerAccent,
   FederationBannerAction,
   FederationBannerBadgeKind,
-} from "./federation-banners-data";
+} from "../../../../types/federation-catalog";
 import type { FederationFilterState } from "./federation-catalog-utils";
 import { getSafeImageUrl } from "./federation-types";
 import { useAutoplayCarousel } from "./use-autoplay-carousel";

@@ -46,7 +46,7 @@ export function NavClub({
           </SidebarMenuItem>
         ) : (
           items.map((item) => (
-            <SidebarMenuItem key={item.title}>
+            <SidebarMenuItem key={item.url}>
               <SidebarMenuButton
                 asChild
                 tooltip={item.title}

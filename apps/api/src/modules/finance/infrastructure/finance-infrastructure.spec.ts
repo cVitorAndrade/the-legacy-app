@@ -155,6 +155,36 @@ describe('Finance Infrastructure (Mapper, Repositories, DTOs, Controller, Module
       orderBy: { clubId: 'asc' },
     });
 
+    const findManyPairsEmpty = await repo.findManyByFederationClubPairs([]);
+    expect(findManyPairsEmpty).toEqual([]);
+
+    findMany.mockResolvedValueOnce([
+      {
+        id: 'acc-pair-1',
+        federationId: 'fed-1',
+        clubId: 'club-a',
+        accountingBalance: 10_000n,
+        availableBalance: 8_000n,
+        escrowReserved: 2_000n,
+        lastSequence: 1,
+        currentRoundNumber: 0,
+        version: 1,
+        createdAt: now,
+        updatedAt: now,
+      },
+    ]);
+    const pairResult = await repo.findManyByFederationClubPairs([
+      { federationId: 'fed-1', clubId: 'club-a' },
+      { federationId: 'fed-1', clubId: 'club-a' },
+    ]);
+    expect(pairResult).toHaveLength(1);
+    expect(findMany).toHaveBeenLastCalledWith({
+      where: {
+        OR: [{ federationId: 'fed-1', clubId: 'club-a' }],
+      },
+      orderBy: [{ federationId: 'asc' }, { clubId: 'asc' }],
+    });
+
     const acc = ClubFinancialAccount.open({
       id: 'acc-1',
       federationId: 'fed-1',

@@ -5,8 +5,12 @@ import Link from "next/link";
 import {
   BadgeCheck,
   CalendarClock,
+  Camera,
   CheckCircle2,
+  ClipboardCheck,
+  Clock,
   Coins,
+  Dices,
   Gamepad2,
   History,
   Info,
@@ -32,6 +36,7 @@ import {
   FederationEmblem,
   FederationStatusBadge,
 } from "./federation-card";
+import { getMatchReportingModalSummary } from "./federation-catalog-utils";
 import {
   FEDERATION_STATUS_CONFIG,
   getAdmissionGuidance,
@@ -40,6 +45,7 @@ import {
 } from "./federation-status-config";
 import {
   getEffectiveFederationStatus,
+  getFederationOccupancy,
   getFederationSpecs,
   getSafeImageUrl,
   type Federation,
@@ -53,6 +59,7 @@ export interface FederationDetailsModalProps {
   primaryHref?: string;
   primaryLabelOverride?: string;
   isAlreadyMember?: boolean;
+  hasPendingJoinRequest?: boolean;
   onPrimaryAction?: (federation: Federation) => void;
   actions?: ReactNode;
 }
@@ -80,6 +87,7 @@ function renderSpecIcon(kind: FederationSpecKind) {
   }
 }
 
+// Regra: A02-02, A02-19, MAT-RPT-01 (Adendo A02/A18)
 export function FederationDetailsModal({
   federation,
   open,
@@ -87,12 +95,14 @@ export function FederationDetailsModal({
   primaryHref,
   primaryLabelOverride,
   isAlreadyMember = false,
+  hasPendingJoinRequest = false,
   onPrimaryAction,
   actions,
 }: FederationDetailsModalProps) {
   const baseId = useId();
   const specsHeadingId = `${baseId}-specs`;
   const competitionsHeadingId = `${baseId}-competitions`;
+  const matchReportingHeadingId = `${baseId}-match-reporting`;
   const rulesHeadingId = `${baseId}-rules`;
 
   if (!federation) {
@@ -100,26 +110,55 @@ export function FederationDetailsModal({
   }
 
   const effectiveStatus = getEffectiveFederationStatus(federation);
+  const occupancy = getFederationOccupancy(federation.participants);
   const config = FEDERATION_STATUS_CONFIG[effectiveStatus];
-  const guidance = getAdmissionGuidance(
+  const baseGuidance = getAdmissionGuidance(
     effectiveStatus,
     federation.reopensAt,
     federation.clubAssignment,
   );
+  const guidance = isAlreadyMember
+    ? {
+        title: "Você já faz parte desta federação",
+        description:
+          "Seu vínculo já está registrado nesta liga. Use o botão abaixo para abrir o painel da federação ou acompanhar seu status no lobby de vínculo.",
+      }
+    : hasPendingJoinRequest
+      ? {
+          title: "Pedido de entrada enviado",
+          description:
+            "Sua solicitação já está registrada junto à comissão organizadora desta federação. Acompanhe a aprovação no lobby de ingresso.",
+        }
+      : occupancy.max === 0
+        ? {
+            title: "Capacidade ainda não disponível",
+            description:
+              "Esta federação não possui vagas de clubes disponíveis na temporada atual.",
+          }
+        : baseGuidance;
+
   const safeCoverUrl = getSafeImageUrl(federation.coverImage);
   const specs = getFederationSpecs(federation);
   const competitions = federation.details?.competitions ?? [];
   const rules = federation.details?.rules ?? [];
+  const matchReportingDetails = federation.matchReporting
+    ? getMatchReportingModalSummary(federation.matchReporting)
+    : null;
 
   const hasPrimaryTrigger = Boolean(primaryHref || onPrimaryAction);
+  const isZeroCapacity = occupancy.max === 0;
   const canJoinWaitlist =
     !isAlreadyMember &&
+    !hasPendingJoinRequest &&
     effectiveStatus === "full" &&
     federation.clubAssignment?.allowWaitlistWhenFull === true &&
     hasPrimaryTrigger;
   const waitlistVisual = canJoinWaitlist ? getWaitlistActionVisual() : null;
   const isPrimaryDisabled =
-    (!isAlreadyMember && config.isUnavailable && !canJoinWaitlist) ||
+    (!isAlreadyMember &&
+      !hasPendingJoinRequest &&
+      (config.isUnavailable || isZeroCapacity) &&
+      !canJoinWaitlist) ||
     !hasPrimaryTrigger;
 
   const primaryButtonClassName = cn(
@@ -127,21 +166,31 @@ export function FederationDetailsModal({
     !isPrimaryDisabled && "cursor-pointer",
     isAlreadyMember
       ? "bg-primary text-primary-foreground shadow-[0_0_16px_color-mix(in_srgb,var(--primary)_25%,transparent)] hover:bg-primary/90 hover:text-primary-foreground"
-      : waitlistVisual
-        ? waitlistVisual.ctaClass
-        : config.ctaClass,
+      : hasPendingJoinRequest
+        ? "border border-secondary/45 bg-secondary/15 text-secondary hover:bg-secondary/25 hover:text-secondary"
+        : waitlistVisual
+          ? waitlistVisual.ctaClass
+          : config.ctaClass,
   );
+
+  const defaultActionLabel = isZeroCapacity
+    ? "Capacidade Indisponível"
+    : config.actionLabel;
 
   const primaryContent = (
     <>
-      {waitlistVisual
-        ? waitlistVisual.icon
-        : renderFederationActionIcon(
-            isAlreadyMember ? "open" : effectiveStatus,
-          )}
+      {hasPendingJoinRequest ? (
+        <Clock className="size-4 shrink-0" aria-hidden="true" />
+      ) : waitlistVisual ? (
+        waitlistVisual.icon
+      ) : (
+        renderFederationActionIcon(
+          isAlreadyMember ? "open" : effectiveStatus,
+        )
+      )}
       <span>
         {primaryLabelOverride ??
-          (waitlistVisual ? waitlistVisual.label : config.actionLabel)}
+          (waitlistVisual ? waitlistVisual.label : defaultActionLabel)}
       </span>
       <span className="sr-only"> — {federation.name}</span>
     </>
@@ -193,6 +242,13 @@ export function FederationDetailsModal({
                 {federation.details?.seasonLabel && (
                   <span className="inline-flex items-center rounded-sm border border-border/60 bg-card/80 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground tabular-nums backdrop-blur-sm">
                     {federation.details.seasonLabel}
+                  </span>
+                )}
+
+                {federation.isLiveDraftPending && (
+                  <span className="inline-flex items-center gap-1 rounded-sm border border-secondary/45 bg-secondary/15 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-secondary backdrop-blur-sm">
+                    <Dices className="size-3" aria-hidden="true" />
+                    <span>Pré-Temporada / Draft</span>
                   </span>
                 )}
               </div>
@@ -282,6 +338,95 @@ export function FederationDetailsModal({
             </section>
           )}
 
+          {/* Regras de Súmula & Prints (automático a partir de Season.operationsConfig — Adendo A02/A18) */}
+          {matchReportingDetails && (
+            <section
+              aria-labelledby={matchReportingHeadingId}
+              className="space-y-2.5"
+            >
+              <h3
+                id={matchReportingHeadingId}
+                className="flex items-center gap-2 font-heading text-xs font-bold uppercase tracking-widest text-muted-foreground"
+              >
+                <ClipboardCheck
+                  className="size-3.5 text-primary"
+                  aria-hidden="true"
+                />
+                <span>Regras de Súmula &amp; Prints</span>
+              </h3>
+
+              <div className="space-y-3 rounded-md border border-border/60 bg-card/45 p-3.5">
+                <div className="space-y-1">
+                  <p className="font-heading text-xs font-black uppercase tracking-wide text-foreground">
+                    {matchReportingDetails.detailLevelLabel}
+                  </p>
+                  <p className="font-sans text-xs leading-relaxed text-muted-foreground">
+                    {matchReportingDetails.detailLevelDescription}
+                  </p>
+                </div>
+
+                <dl className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  <div className="rounded-sm border border-border/50 bg-background/60 px-3 py-2">
+                    <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                      Notas Individuais PES 6
+                    </dt>
+                    <dd className="mt-0.5 font-sans text-xs font-medium text-foreground">
+                      {matchReportingDetails.ratingsLabel}
+                    </dd>
+                  </div>
+
+                  <div className="rounded-sm border border-border/50 bg-background/60 px-3 py-2">
+                    <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                      Estatísticas Técnicas (Layer 2)
+                    </dt>
+                    <dd className="mt-0.5 font-sans text-xs font-medium text-foreground">
+                      {matchReportingDetails.technicalStatsLabel}
+                    </dd>
+                  </div>
+
+                  <div className="rounded-sm border border-border/50 bg-background/60 px-3 py-2">
+                    <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                      Quem Registra o Placar
+                    </dt>
+                    <dd className="mt-0.5 font-sans text-xs font-medium text-foreground">
+                      {matchReportingDetails.registerModeLabel}
+                    </dd>
+                  </div>
+
+                  <div className="rounded-sm border border-border/50 bg-background/60 px-3 py-2">
+                    <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                      Homologação &amp; Expiração
+                    </dt>
+                    <dd className="mt-0.5 font-sans text-xs font-medium text-foreground">
+                      {matchReportingDetails.approvalModeLabel} •{" "}
+                      {matchReportingDetails.expireActionLabel}
+                    </dd>
+                  </div>
+                </dl>
+
+                <div className="space-y-1.5 border-t border-border/50 pt-2.5">
+                  <p className="flex items-center gap-1.5 font-heading text-[10px] font-bold uppercase tracking-widest text-quaternary">
+                    <Camera className="size-3.5" aria-hidden="true" />
+                    <span>Política de Prints &amp; Telas PES 6</span>
+                  </p>
+                  <p className="font-sans text-xs leading-relaxed text-muted-foreground">
+                    {matchReportingDetails.screenshotPolicyLabel}
+                  </p>
+                  <ul className="flex flex-wrap gap-1.5 pt-1">
+                    {matchReportingDetails.screensUsed.map((screenName) => (
+                      <li
+                        key={screenName}
+                        className="rounded-sm border border-border/70 bg-background/70 px-2 py-0.5 font-heading text-[10px] font-semibold tracking-wide text-foreground/90"
+                      >
+                        {screenName}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              </div>
+            </section>
+          )}
+
           {/* Active competitions */}
           {competitions.length > 0 && (
             <section
@@ -301,7 +446,10 @@ export function FederationDetailsModal({
                   const isCup = competition.type === "cup";
                   return (
                     <li
-                      key={`${competition.type}-${competition.name}`}
+                      key={
+                        competition.id ??
+                        `${competition.type}-${competition.name}`
+                      }
                       className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-card/45 px-3 py-2.5"
                     >
                       <div className="flex min-w-0 items-center gap-2">
@@ -379,7 +527,11 @@ export function FederationDetailsModal({
                 aria-hidden="true"
                 className={cn(
                   "absolute left-0 top-0 h-full w-1",
-                  config.leftAccentBar,
+                  isAlreadyMember
+                    ? "bg-primary shadow-[0_0_12px_var(--primary)]"
+                    : hasPendingJoinRequest
+                      ? "bg-secondary shadow-[0_0_12px_var(--secondary)]"
+                      : config.leftAccentBar,
                 )}
               />
               <p className="font-heading text-xs font-black uppercase tracking-wide text-foreground">

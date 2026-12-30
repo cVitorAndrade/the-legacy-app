@@ -3,15 +3,21 @@ import { ListFederationAuditLogsUseCase } from 'src/modules/audit/application/us
 import {
   GetClubsRosterStatsUseCase,
   ListSeasonClubsUseCase,
+  ListSeasonSquadPayrollUseCase,
 } from 'src/modules/club/application/use-cases/club-queries/club-queries.use-case';
+import { CompetitionStageSummaryDto } from 'src/modules/competition/application/dtos/competition-summary.dto';
 import { ListSeasonCompetitionsUseCase } from 'src/modules/competition/application/use-cases/list-season-competitions/list-season-competitions.use-case';
 import { FederationNotFoundError } from 'src/modules/federation/application/errors/federation-not-found.error';
 import {
   ClubAssignmentPolicy,
   FederationStatus,
 } from 'src/modules/federation/domain/enums/federation.enum';
+import { ClubChangeRequestRepository } from 'src/modules/federation/domain/repositories/club-change-request.repository';
+import { ClubPreferenceRequestRepository } from 'src/modules/federation/domain/repositories/club-preference-request.repository';
+import { FederationJoinRequestRepository } from 'src/modules/federation/domain/repositories/federation-join-request.repository';
 import { FederationMemberRepository } from 'src/modules/federation/domain/repositories/federation-member.repository';
 import { FederationRepository } from 'src/modules/federation/domain/repositories/federation.repository';
+import { isFederationAdminRole } from 'src/modules/federation/domain/services/federation-rbac.policy';
 import { ListFederationClubAccountsUseCase } from 'src/modules/finance/application/use-cases/list-federation-club-accounts/list-federation-club-accounts.use-case';
 import {
   canViewerSeeClubFinance,
@@ -25,6 +31,11 @@ import {
   shouldMaskClubRoster,
 } from 'src/shared/domain/federation/federation-visibility.policy';
 import { bigIntToSafeMonetaryNumber } from 'src/shared/domain/money/to-safe-monetary-number';
+import {
+  parseSharedLoanSalaryPayer,
+  parseSharedOvrSalaryTiers,
+  resolveSharedPlayerPayrollEvaluation,
+} from 'src/shared/domain/pes6/pes6-salary.policy';
 import {
   MarketWindowStatus,
   deriveMarketWindowStatus,
@@ -40,9 +51,9 @@ export interface FederationDashboardClubItem {
   name: string;
   abbreviation: string;
   logoUrl: string;
-  divisionId: string;
-  divisionName: string;
-  divisionLevel: number;
+  divisionId: string | null;
+  divisionName: string | null;
+  divisionLevel: number | null;
   budget: number;
   isBudgetMasked: boolean;
   availableBalance: number | null;
@@ -65,6 +76,33 @@ export interface FederationDashboardClubItem {
   version: number;
 }
 
+export interface FederationDashboardDivisionItem {
+  id: string;
+  name: string;
+  acronym: string;
+  divisionLevel: number;
+  color: string;
+  clubsCount: number;
+  format: string;
+  matchFormat: 'single' | 'round_trip' | null;
+  totalRounds: number | null;
+  promotionSlots: number;
+  relegationSlots: number;
+  knockoutQualifiers: number | null;
+  stages: CompetitionStageSummaryDto[];
+}
+
+export interface FederationDashboardViewerClubFinance {
+  clubId: string;
+  accountingBalance: number;
+  availableBalance: number;
+  escrowReserved: number;
+  estimatedRoundPayroll: number;
+  salariesEnabled: boolean;
+  isEconomyFrozen: boolean;
+  currencySymbol: string;
+}
+
 export interface FederationDashboardResponse {
   federation: {
     id: string;
@@ -73,6 +111,7 @@ export interface FederationDashboardResponse {
     description: string | null;
     logo?: string;
     coverImage?: string;
+    timezone: string;
     established: string;
     status: FederationStatus;
     verified: boolean;
@@ -90,9 +129,9 @@ export interface FederationDashboardResponse {
     status: string;
     patchLabel: string;
     currencySymbol: string;
+    isPreDrawnRoster: boolean;
     isLiveDraftPending: boolean;
     marketStatus: MarketWindowStatus;
-    draftSeed: string;
   } | null;
   membership: {
     memberId: string;
@@ -101,15 +140,10 @@ export interface FederationDashboardResponse {
     clubId: string | null;
     bindingOrigin: string | null;
     waitlistPosition: number | null;
+    adminPendingActionsCount: number;
   };
-  divisions: Array<{
-    id: string;
-    name: string;
-    acronym: string;
-    divisionLevel: number;
-    color: string;
-    clubsCount: number;
-  }>;
+  viewerClubFinance: FederationDashboardViewerClubFinance | null;
+  divisions: FederationDashboardDivisionItem[];
   cups: Array<{
     id: string;
     name: string;
@@ -134,19 +168,120 @@ export interface FederationDashboardResponse {
   }>;
 }
 
-function formatAuditSummary(action: string, entityType: string): string {
+// Regra: PLT-TEN-01, PLT-AUD-01, A02-04 (Decisão #4) — allowlist explícita de eventos públicos visíveis a membros comuns/comissários
+// Nota: eventos FINANCE_* (inclusive FINANCE_PAYROLL_ROUND_BILLED em lote de season) são escopados separadamente por (action, entityType) e clubScope
+export const PUBLIC_DASHBOARD_AUDIT_ACTIONS: readonly string[] = [
+  'FEDERATION_DEPLOYED',
+  'CLUB_BOUND',
+  'CLUB_SELF_PICKED',
+  'ADMIN_ASSIGNED',
+  'CLUB_INVITE_CLAIMED',
+  'CLUB_DRAW_LOCKED',
+  'WAITLIST_JOINED',
+  'WAITLIST_LEFT',
+  'ENTERED_WITHOUT_CLUB',
+  'CLUB_RELEASED',
+  'CLUB_CHANGED',
+  'MEMBER_JOINED',
+  'DRAFT_STARTED',
+  'DRAFT_COMPLETED',
+  'DRAFT_BALANCED_REROLLED',
+];
+
+const PUBLIC_DASHBOARD_AUDIT_ACTION_SET = new Set<string>(
+  PUBLIC_DASHBOARD_AUDIT_ACTIONS,
+);
+
+function formatAuditSummary(action: string): string {
   switch (action) {
     case 'FEDERATION_DEPLOYED':
       return 'Federação provisionada e temporada inicial criada.';
     case 'CLUB_BOUND':
-      return 'Técnico vinculado a um clube na temporada.';
+    case 'CLUB_SELF_PICKED':
+      return 'Técnico assumiu o comando de um clube na temporada.';
+    case 'ADMIN_ASSIGNED':
+      return 'Comissão vinculou um técnico a um clube da temporada.';
+    case 'CLUB_INVITE_CLAIMED':
+      return 'Clube assumido por convite direto.';
+    case 'CLUB_DRAW_LOCKED':
+      return 'Sorteio oficial de clubes executado e travado.';
+    case 'CLUB_DRAW_ROUND_OPENED':
+      return 'Nova rodada de sorteio de clubes aberta no lobby.';
+    case 'CLUB_DRAW_MODE_UPDATED':
+      return 'Modo de sorteio de clubes atualizado pela administração.';
+    case 'CLUB_DRAW_PARTICIPANT_UPDATED':
+      return 'Participação/pote de técnico atualizado no lobby de sorteio.';
+    case 'WAITLIST_JOINED':
+      return 'Técnico ingressou na fila de espera da federação.';
+    case 'WAITLIST_LEFT':
+      return 'Técnico saiu da fila de espera da federação.';
+    case 'ENTERED_WITHOUT_CLUB':
+      return 'Membro ingressou em modo espectador sem clube.';
+    case 'CLUB_RELEASED':
+      return 'Clube liberado pela comissão e disponível novamente.';
+    case 'CLUB_CHANGED':
+      return 'Troca de clube aprovada e registrada na temporada.';
+    case 'MEMBER_JOINED':
+      return 'Novo técnico ingressou na federação.';
     case 'INVITE_CREATED':
       return 'Novo código de convite emitido pela administração.';
+    case 'INVITE_REVOKED':
+      return 'Código de convite revogado pela administração.';
+    case 'INVITE_ROTATED':
+      return 'Código de convite rotacionado pela administração.';
+    case 'JOIN_REQUEST_SUBMITTED':
+      return 'Novo pedido de entrada registrado para análise.';
+    case 'JOIN_REQUEST_APPROVED':
+      return 'Pedido de entrada aprovado pela administração.';
+    case 'JOIN_REQUEST_REJECTED':
+      return 'Pedido de entrada recusado pela administração.';
+    case 'JOIN_REQUEST_CANCELLED':
+      return 'Pedido de entrada cancelado.';
+    case 'PREFERENCE_SUBMITTED':
+      return 'Lista de preferências de clube enviada para análise.';
+    case 'PREFERENCE_CANCELLED':
+      return 'Solicitação de preferências cancelada.';
+    case 'PREFERENCE_REJECTED':
+      return 'Solicitação de preferências recusada pela administração.';
+    case 'CLUB_CHANGE_REQUESTED':
+      return 'Solicitação de troca ou liberação de clube enviada.';
+    case 'CLUB_CHANGE_CANCELLED':
+      return 'Solicitação de troca ou liberação de clube cancelada.';
+    case 'CLUB_CHANGE_REJECTED':
+      return 'Solicitação de troca ou liberação recusada pela administração.';
+    case 'DRAFT_STARTED':
+      return 'Sala de Draft da temporada iniciada.';
+    case 'DRAFT_COMPLETED':
+      return 'Sala de Draft concluída e elencos oficializados.';
+    case 'DRAFT_BALANCED_REROLLED':
+      return 'Novo sorteio balanceado de elencos executado.';
+    case 'FINANCE_PAYROLL_ROUND_BILLED':
+      return 'Folha salarial da rodada processada no ledger.';
+    case 'FINANCE_ADMIN_ADJUSTMENT_POSTED':
+      return 'Ajuste administrativo lançado na tesouraria.';
+    case 'FINANCE_ENTRY_REVERSED':
+    case 'FINANCE_LEDGER_ENTRY_REVERSED':
+      return 'Estorno registrado no ledger financeiro.';
+    case 'FINANCE_ESCROW_HELD':
+      return 'Valor reservado em escrow para lance ou proposta.';
+    case 'FINANCE_ESCROW_RELEASED':
+      return 'Reserva de escrow liberada no ledger financeiro.';
+    case 'FINANCE_TRANSFER_POSTED':
+      return 'Movimentação financeira de transferência registrada.';
+    case 'FINANCE_ACCOUNT_RECONCILED':
+      return 'Conta financeira reconciliada contra o ledger.';
+    case 'SQUAD_GAME_PLAN_UPDATED':
+      return 'Plano tático do elenco atualizado.';
+    case 'SQUAD_SHIRT_NUMBERS_UPDATED':
+      return 'Numeração de camisas do elenco atualizada.';
+    case 'SQUAD_TRANSFER_LISTING_UPDATED':
+      return 'Vitrine de transferências do elenco atualizada.';
     default:
-      return `${action} em ${entityType}.`;
+      return 'Evento registrado na federação.';
   }
 }
 
+// Regra: FED-MEM-02, FIN-LED-05, FIN-AUT-01, PLT-TEN-01, PLT-TEN-02, PLT-AUD-01, CMP-FMT-01 (A02-01..16)
 @Injectable()
 export class GetFederationDashboardUseCase {
   constructor(
@@ -158,6 +293,10 @@ export class GetFederationDashboardUseCase {
     private readonly listFederationClubAccountsUseCase: ListFederationClubAccountsUseCase,
     private readonly getClubsRosterStatsUseCase: GetClubsRosterStatsUseCase,
     private readonly listFederationAuditLogsUseCase: ListFederationAuditLogsUseCase,
+    private readonly listSeasonSquadPayrollUseCase: ListSeasonSquadPayrollUseCase,
+    private readonly federationJoinRequestRepository: FederationJoinRequestRepository,
+    private readonly clubPreferenceRequestRepository: ClubPreferenceRequestRepository,
+    private readonly clubChangeRequestRepository: ClubChangeRequestRepository,
   ) {}
 
   async execute(
@@ -182,23 +321,114 @@ export class GetFederationDashboardUseCase {
       throw new FederationNotFoundError();
     }
 
-    const [season, auditLogs, clubAccountsById] = await Promise.all([
+    const isAdminViewer = isFederationAdminRole(currentMember.member.role);
+
+    const [season, clubAccountsById] = await Promise.all([
       this.findActiveSeasonByFederationUseCase.execute(federation.id, {
         includeFinished: true,
-      }),
-      this.listFederationAuditLogsUseCase.execute({
-        federationId: federation.id,
-        limit: 15,
       }),
       this.listFederationClubAccountsUseCase.execute(federation.id),
     ]);
 
-    const [competitions, seasonClubs] = season
-      ? await Promise.all([
-          this.listSeasonCompetitionsUseCase.execute(federation.id, season.id),
-          this.listSeasonClubsUseCase.execute(federation.id, season.id),
-        ])
-      : [[], []];
+    const balanceVisibility =
+      season?.financesConfig?.['balanceVisibility'] === 'club_and_admins'
+        ? 'club_and_admins'
+        : 'public';
+
+    // Regra: PLT-TEN-01, FIN-AUT-01, A02-04 — filtragem SQL pré-LIMIT para evitar truncamento e vazamento de logs privados
+    // Sob club_and_admins, FINANCE_PAYROLL_ROUND_BILLED entra em lote (entityType='season') ou do próprio clube, nunca de rivais.
+    const auditLogsPromise = isAdminViewer
+      ? this.listFederationAuditLogsUseCase.execute({
+          federationId: federation.id,
+          limit: 15,
+        })
+      : balanceVisibility === 'public'
+        ? this.listFederationAuditLogsUseCase.execute({
+            federationId: federation.id,
+            limit: 15,
+            actions: PUBLIC_DASHBOARD_AUDIT_ACTIONS,
+            actionPrefixes: ['FINANCE_'],
+          })
+        : currentMember.member.clubId
+          ? this.listFederationAuditLogsUseCase.execute({
+              federationId: federation.id,
+              limit: 15,
+              actions: PUBLIC_DASHBOARD_AUDIT_ACTIONS,
+              actionPrefixes: ['FINANCE_'],
+              clubScope: {
+                clubId: currentMember.member.clubId,
+                includeActions: PUBLIC_DASHBOARD_AUDIT_ACTIONS,
+                includeActionEntityPairs: [
+                  {
+                    action: 'FINANCE_PAYROLL_ROUND_BILLED',
+                    entityType: 'season',
+                  },
+                ],
+              },
+            })
+          : this.listFederationAuditLogsUseCase.execute({
+              federationId: federation.id,
+              limit: 15,
+              actions: PUBLIC_DASHBOARD_AUDIT_ACTIONS,
+              actionEntityPairs: [
+                {
+                  action: 'FINANCE_PAYROLL_ROUND_BILLED',
+                  entityType: 'season',
+                },
+              ],
+            });
+
+    const viewerClubId = currentMember.member.clubId;
+    const isLiveDraftPending = deriveIsLiveDraftPending(season);
+    const economyEnabled = season?.financesConfig['economyEnabled'] !== false;
+    const salariesEnabled =
+      economyEnabled && season?.financesConfig['salariesEnabled'] !== false;
+    const loanSalaryPayer = parseSharedLoanSalaryPayer(season?.financesConfig);
+    const hasOpenSeasonForRequests =
+      season !== null && season.status !== 'finished';
+
+    const [
+      competitions,
+      seasonClubs,
+      auditLogs,
+      viewerPayrollPlayers,
+      pendingJoinCounts,
+      pendingPrefCounts,
+      pendingChangeCounts,
+    ] = await Promise.all([
+      season
+        ? this.listSeasonCompetitionsUseCase.execute(federation.id, season.id)
+        : Promise.resolve([]),
+      season
+        ? this.listSeasonClubsUseCase.execute(federation.id, season.id)
+        : Promise.resolve([]),
+      auditLogsPromise,
+      season && viewerClubId && salariesEnabled && !isLiveDraftPending
+        ? this.listSeasonSquadPayrollUseCase.execute(
+            federation.id,
+            season.id,
+            [viewerClubId],
+            {
+              includeLoanedOutByOriginClub: loanSalaryPayer === 'origin_club',
+            },
+          )
+        : Promise.resolve([]),
+      isAdminViewer
+        ? this.federationJoinRequestRepository.countPendingByFederationIds([
+            federation.id,
+          ])
+        : Promise.resolve(new Map<string, number>()),
+      isAdminViewer && hasOpenSeasonForRequests && season
+        ? this.clubPreferenceRequestRepository.countPendingByFederationSeasons([
+            { federationId: federation.id, seasonId: season.id },
+          ])
+        : Promise.resolve(new Map<string, number>()),
+      isAdminViewer && hasOpenSeasonForRequests && season
+        ? this.clubChangeRequestRepository.countPendingByFederationSeasons([
+            { federationId: federation.id, seasonId: season.id },
+          ])
+        : Promise.resolve(new Map<string, number>()),
+    ]);
 
     const rosterStatsByClub = await this.getClubsRosterStatsUseCase.execute(
       [federation.id],
@@ -213,7 +443,8 @@ export class GetFederationDashboardUseCase {
     );
     const memberByUserId = new Map(members.map((m) => [m.member.userId, m]));
 
-    const divisions = competitions
+    // Regra: CMP-FMT-01, CMP-ZON-01 (A02-12) — expõe formato, stages e zonas reais das divisões
+    const divisions: FederationDashboardDivisionItem[] = competitions
       .filter((comp) => comp.kind === 'league')
       .sort((a, b) => (a.divisionLevel ?? 99) - (b.divisionLevel ?? 99))
       .map((comp) => ({
@@ -223,6 +454,13 @@ export class GetFederationDashboardUseCase {
         divisionLevel: comp.divisionLevel ?? 1,
         color: comp.color,
         clubsCount: comp.clubsCount,
+        format: comp.format,
+        matchFormat: comp.matchFormat,
+        totalRounds: comp.totalRounds,
+        promotionSlots: comp.promotionSlots,
+        relegationSlots: comp.relegationSlots,
+        knockoutQualifiers: comp.knockoutSlots ?? null,
+        stages: comp.stages ?? [],
       }));
 
     const divisionById = new Map(divisions.map((div) => [div.id, div]));
@@ -238,12 +476,12 @@ export class GetFederationDashboardUseCase {
         clubsCount: comp.clubsCount,
       }));
 
-    const isPreDrawnRoster = deriveIsPreDrawnRoster(season);
+    // Regra: FED-MEM-02 (A02-03, A16-02) — isPreDrawnRoster deriva da config real e desativa em temporadas encerradas
+    const isPreDrawnRoster =
+      season && season.status !== 'finished'
+        ? deriveIsPreDrawnRoster(season)
+        : false;
     const currencySymbol = federation.currencySymbol;
-    const balanceVisibility =
-      season?.financesConfig?.['balanceVisibility'] === 'club_and_admins'
-        ? 'club_and_admins'
-        : 'public';
     const clubs: FederationDashboardClubItem[] = seasonClubs.map((club) => {
       const division = club.divisionCompetitionId
         ? (divisionById.get(club.divisionCompetitionId) ?? null)
@@ -251,7 +489,7 @@ export class GetFederationDashboardUseCase {
       const manager = memberByClubId.get(club.id) ?? null;
       const rosterStats = rosterStatsByClub.get(club.id);
       const financialAccount = clubAccountsById.get(club.id) ?? null;
-      // Regra: PLT-TEN-02 / balanceVisibility — mascara saldo real de rivais quando política for club_and_admins
+      // Regra: PLT-TEN-02 / FIN-AUT-01 — mascara saldo real de rivais quando política for club_and_admins
       const canSeeBalance = canViewerSeeClubFinance({
         balanceVisibility,
         viewerRole: currentMember.member.role,
@@ -279,10 +517,10 @@ export class GetFederationDashboardUseCase {
         name: club.name,
         abbreviation: club.abbreviation,
         logoUrl: club.logoUrl ?? '',
-        divisionId: division?.id ?? divisions[0]?.id ?? 'unassigned',
-        divisionName:
-          division?.name ?? divisions[0]?.name ?? 'Divisão Principal',
-        divisionLevel: division?.divisionLevel ?? 1,
+        // Regra: A02-16 — clube sem divisão não é alocado silenciosamente em divisions[0]
+        divisionId: division?.id ?? null,
+        divisionName: division?.name ?? null,
+        divisionLevel: division?.divisionLevel ?? null,
         budget: canSeeBalance
           ? bigIntToSafeMonetaryNumber(liveAccountingBalance)
           : 0,
@@ -307,7 +545,8 @@ export class GetFederationDashboardUseCase {
             })),
         standing: null,
         isEconomyFrozen: club.isEconomyFrozen,
-        managerId: manager?.member.userId ?? null,
+        // Regra: A02-09, T05-08 — managerId padronizado como memberId em todos os endpoints
+        managerId: manager?.member.id ?? null,
         managerName: manager?.userName ?? null,
         managerUsername: manager?.username ?? null,
         version: club.version,
@@ -320,9 +559,8 @@ export class GetFederationDashboardUseCase {
     const occupancyPercent =
       totalClubs > 0 ? Math.round((occupiedClubs / totalClubs) * 100) : 0;
 
-    const isLiveDraftPending = deriveIsLiveDraftPending(season);
-    const currentClub = currentMember.member.clubId
-      ? (clubs.find((c) => c.id === currentMember.member.clubId) ?? null)
+    const currentClub = viewerClubId
+      ? (clubs.find((c) => c.id === viewerClubId) ?? null)
       : null;
     const marketStatus = deriveMarketWindowStatus(
       season,
@@ -330,11 +568,86 @@ export class GetFederationDashboardUseCase {
       currentClub?.isEconomyFrozen ?? false,
     );
 
-    const draftSeedValue = season?.draftConfig['seed'];
-    const draftSeed =
-      typeof draftSeedValue === 'string' && draftSeedValue.trim().length > 0
-        ? draftSeedValue
-        : 'LEGACY-2026';
+    // Regra: FIN-LED-05, FIN-SAL-01 (A02-01) — folha real calculada via função pura compartilhada (sem 18% fictício)
+    let viewerClubFinance: FederationDashboardViewerClubFinance | null = null;
+    if (currentClub && season) {
+      const salaryTiers = parseSharedOvrSalaryTiers(season.financesConfig);
+      let estimatedRoundPayrollBigInt = 0n;
+      if (salariesEnabled && !isLiveDraftPending) {
+        for (const player of viewerPayrollPlayers) {
+          const evalResult = resolveSharedPlayerPayrollEvaluation({
+            overall: player.overall,
+            currentContractSalary: player.salary,
+            isOnLoan: player.isOnLoan,
+            isLoanedOutByClub: player.isLoanedOutByClub,
+            salariesEnabled,
+            loanSalaryPayer,
+            tiers: salaryTiers,
+          });
+          estimatedRoundPayrollBigInt += evalResult.roundSalary;
+        }
+      }
+
+      viewerClubFinance = {
+        clubId: currentClub.id,
+        accountingBalance: currentClub.budget,
+        availableBalance: currentClub.availableBalance ?? currentClub.budget,
+        escrowReserved: currentClub.escrowReserved ?? 0,
+        estimatedRoundPayroll: bigIntToSafeMonetaryNumber(
+          estimatedRoundPayrollBigInt,
+        ),
+        salariesEnabled,
+        isEconomyFrozen: currentClub.isEconomyFrozen,
+        currencySymbol,
+      };
+    }
+
+    const adminPendingActionsCount = isAdminViewer
+      ? (pendingJoinCounts.get(federation.id) ?? 0) +
+        (pendingPrefCounts.get(federation.id) ?? 0) +
+        (pendingChangeCounts.get(federation.id) ?? 0)
+      : 0;
+
+    const visibleAuditLogs = auditLogs
+      .filter((log) => {
+        if (isAdminViewer) {
+          return true;
+        }
+        if (log.action.startsWith('FINANCE_')) {
+          return canViewerSeeFinanceAuditLog({
+            action: log.action,
+            entityType: log.entityType,
+            entityId: log.entityId,
+            metadata: log.metadata,
+            balanceVisibility,
+            viewerRole: currentMember.member.role,
+            viewerClubId: currentMember.member.clubId,
+          });
+        }
+        return PUBLIC_DASHBOARD_AUDIT_ACTION_SET.has(log.action);
+      })
+      .map((log) => {
+        const metadata = log.metadata ?? {};
+        const actor =
+          (log.actorUserId
+            ? memberByUserId.get(log.actorUserId)?.userName
+            : undefined) ??
+          (typeof metadata['actorName'] === 'string'
+            ? metadata['actorName']
+            : 'Sistema');
+        const summary =
+          typeof metadata['summary'] === 'string' &&
+          metadata['summary'].trim().length > 0
+            ? metadata['summary']
+            : formatAuditSummary(log.action);
+        return {
+          id: log.id,
+          action: log.action,
+          actorName: actor,
+          summary,
+          timestampIso: log.createdAt.toISOString(),
+        };
+      });
 
     return {
       federation: {
@@ -344,6 +657,7 @@ export class GetFederationDashboardUseCase {
         description: federation.description,
         logo: federation.logoUrl ?? undefined,
         coverImage: federation.coverImageUrl ?? undefined,
+        timezone: federation.timezone,
         established: String(federation.createdAt.getUTCFullYear()),
         status: federation.status,
         verified: federation.verified,
@@ -362,9 +676,9 @@ export class GetFederationDashboardUseCase {
             status: season.status,
             patchLabel: federation.patchUsed,
             currencySymbol,
+            isPreDrawnRoster,
             isLiveDraftPending,
             marketStatus,
-            draftSeed,
           }
         : null,
       membership: {
@@ -374,7 +688,9 @@ export class GetFederationDashboardUseCase {
         clubId: currentMember.member.clubId,
         bindingOrigin: currentMember.member.bindingOrigin,
         waitlistPosition: currentMember.member.waitlistPosition,
+        adminPendingActionsCount,
       },
+      viewerClubFinance,
       divisions,
       cups,
       clubs,
@@ -384,39 +700,7 @@ export class GetFederationDashboardUseCase {
         vacantClubs,
         occupancyPercent,
       },
-      recentAuditLogs: auditLogs
-        .filter((log) =>
-          canViewerSeeFinanceAuditLog({
-            action: log.action,
-            entityType: log.entityType,
-            entityId: log.entityId,
-            metadata: log.metadata,
-            balanceVisibility,
-            viewerRole: currentMember.member.role,
-            viewerClubId: currentMember.member.clubId,
-          }),
-        )
-        .map((log) => {
-          const metadata = log.metadata ?? {};
-          const actor =
-            (log.actorUserId
-              ? memberByUserId.get(log.actorUserId)?.userName
-              : undefined) ??
-            (typeof metadata['actorName'] === 'string'
-              ? metadata['actorName']
-              : 'Sistema');
-          const summary =
-            typeof metadata['summary'] === 'string'
-              ? metadata['summary']
-              : formatAuditSummary(log.action, log.entityType);
-          return {
-            id: log.id,
-            action: log.action,
-            actorName: actor,
-            summary,
-            timestampIso: log.createdAt.toISOString(),
-          };
-        }),
+      recentAuditLogs: visibleAuditLogs,
     };
   }
 }

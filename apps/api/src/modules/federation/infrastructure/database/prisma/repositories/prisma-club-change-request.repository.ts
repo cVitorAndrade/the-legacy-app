@@ -113,6 +113,32 @@ export class PrismaClubChangeRequestRepository
     return PrismaFederationOnboardingMapper.toChangeRequestDomain(raw);
   }
 
+  // Regra: PLT-TEN-01, A02-07 — contagem de trocas/liberações de clube pendentes por federação na temporada ativa
+  async countPendingByFederationSeasons(
+    pairs: ReadonlyArray<{ federationId: string; seasonId: string }>,
+  ): Promise<Map<string, number>> {
+    const map = new Map<string, number>();
+    if (pairs.length === 0) return map;
+
+    const groups = await this.prismaService.clubChangeRequest.groupBy({
+      by: ['federationId'],
+      where: {
+        status: 'pending',
+        OR: pairs.map((pair) => ({
+          federationId: pair.federationId,
+          seasonId: pair.seasonId,
+        })),
+      },
+      _count: { _all: true },
+    });
+
+    for (const group of groups) {
+      map.set(group.federationId, group._count._all);
+    }
+
+    return map;
+  }
+
   async listBySeason(
     federationId: string,
     seasonId: string,

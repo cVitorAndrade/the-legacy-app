@@ -1,54 +1,33 @@
-import type { FederationStatus as CanonicalFederationStatus } from "@repo/contracts";
-import {
-  CLUB_ASSIGNMENT_MODE_SHORT_LABELS,
-  type ClubAssignmentPolicy,
-} from "../_shared/club-assignment";
+import type {
+  Federation,
+  FederationBanner,
+  FederationBannerAccent,
+  FederationBannerAction,
+  FederationBannerBadgeKind,
+  FederationBannerStat,
+  FederationCompetitionPreview,
+  FederationDetails,
+  FederationEffectiveStatus,
+  FederationMatchReportingSummary,
+  FederationParticipants,
+  FederationStatus,
+} from "../../../../types/federation-catalog";
+import { CLUB_ASSIGNMENT_MODE_SHORT_LABELS } from "../_shared/club-assignment";
 
-export type FederationStatus = CanonicalFederationStatus;
-
-export type FederationEffectiveStatus =
-  | "open"
-  | "request"
-  | "full"
-  | "closed";
-
-export interface FederationParticipants {
-  current: number;
-  max: number;
-}
-
-export interface FederationCompetitionPreview {
-  name: string;
-  type: "league" | "cup";
-  clubsCount?: number;
-}
-
-export interface FederationDetails {
-  seasonLabel?: string;
-  organizer?: string;
-  connectionType?: string;
-  economyModel?: string;
-  scheduleCadence?: string;
-  competitions?: FederationCompetitionPreview[];
-  rules?: string[];
-}
-
-export interface Federation {
-  id: string;
-  name: string;
-  description: string;
-  logo?: string;
-  coverImage?: string;
-  established: string;
-  participants: FederationParticipants;
-  status: FederationStatus;
-  verified: boolean;
-  format?: string;
-  patch?: string;
-  reopensAt?: string;
-  clubAssignment?: ClubAssignmentPolicy;
-  details?: FederationDetails;
-}
+export type {
+  Federation,
+  FederationBanner,
+  FederationBannerAccent,
+  FederationBannerAction,
+  FederationBannerBadgeKind,
+  FederationBannerStat,
+  FederationCompetitionPreview,
+  FederationDetails,
+  FederationEffectiveStatus,
+  FederationMatchReportingSummary,
+  FederationParticipants,
+  FederationStatus,
+};
 
 export type FederationSpecKind =
   | "patch"
@@ -175,6 +154,18 @@ export function getFederationInitials(name: string): string {
     .toUpperCase();
 }
 
+const LOCAL_DEV_HTTP_URL_PATTERN =
+  /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?(?:\/|$)/i;
+
+function isLocalDevApiEnvironment(): boolean {
+  const configuredApiUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
+  if (!configuredApiUrl) {
+    return true;
+  }
+  return LOCAL_DEV_HTTP_URL_PATTERN.test(configuredApiUrl);
+}
+
+// Regra: seguranca-de-aplicacao, A02-19 — bloqueia javascript:, //, aspas/espaços e libera http://localhost apenas em ambiente local
 export function getSafeImageUrl(url?: string): string | null {
   if (!url) {
     return null;
@@ -190,6 +181,10 @@ export function getSafeImageUrl(url?: string): string | null {
   }
 
   if (trimmed.startsWith("https://")) {
+    return trimmed;
+  }
+
+  if (isLocalDevApiEnvironment() && LOCAL_DEV_HTTP_URL_PATTERN.test(trimmed)) {
     return trimmed;
   }
 

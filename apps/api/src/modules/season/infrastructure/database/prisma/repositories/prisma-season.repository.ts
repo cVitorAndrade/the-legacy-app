@@ -1,5 +1,5 @@
 import { Injectable } from '@nestjs/common';
-import { Prisma } from '@repo/database';
+import { Prisma, Season as PrismaSeason } from '@repo/database';
 import { SeasonConflictError } from 'src/modules/season/application/errors/season-conflict.error';
 import { Season } from 'src/modules/season/domain/entities/season.entity';
 import {
@@ -88,7 +88,7 @@ export class PrismaSeasonRepository implements SeasonRepository {
     return rows.map((row) => PrismaSeasonMapper.toDomain(row));
   }
 
-  // Regra: CMP-TEM-01 / T05-07 — seleção por federação priorizando status='active' antes de 'draft'
+  // Regra: CMP-TEM-01 / T05-07 / A02-10 — seleção otimizada com DISTINCT ON no SQL priorizando active -> draft -> maior number
   async findLatestByFederationIds(
     federationIds: string[],
   ): Promise<Map<string, Season>> {
@@ -97,26 +97,46 @@ export class PrismaSeasonRepository implements SeasonRepository {
       return map;
     }
 
-    const rows = await this.prismaService.season.findMany({
-      where: { federationId: { in: federationIds } },
-      orderBy: [{ federationId: 'asc' }, { number: 'desc' }],
-    });
+    const uniqueFederationIds = Array.from(new Set(federationIds));
+    const rows = await this.prismaService.$queryRaw<PrismaSeason[]>`
+      SELECT DISTINCT ON ("federationId")
+        "id",
+        "federationId",
+        "number",
+        "name",
+        "status",
+        "launchMode",
+        "rulesVersion",
+        "setupConfig",
+        "financesConfig",
+        "operationsConfig",
+        "draftConfig",
+        "manifestSnapshot",
+        "manifestFingerprint",
+        "createdAt",
+        "updatedAt"
+      FROM "seasons"
+      WHERE "federationId" = ANY(${uniqueFederationIds}::text[])
+      ORDER BY
+        "federationId" ASC,
+        CASE "status" WHEN 'active' THEN 0 WHEN 'draft' THEN 1 ELSE 2 END ASC,
+        "number" DESC,
+        "id" ASC
+    `;
 
-    const grouped = new Map<string, typeof rows>();
     for (const row of rows) {
-      const list = grouped.get(row.federationId);
-      if (list) {
-        list.push(row);
-      } else {
-        grouped.set(row.federationId, [row]);
-      }
-    }
-
-    for (const [fedId, fedRows] of grouped.entries()) {
-      const selected = selectActiveOrDraftSeason(fedRows);
-      if (selected) {
-        map.set(fedId, PrismaSeasonMapper.toDomain(selected));
-      }
+      const normalized: PrismaSeason = {
+        ...row,
+        createdAt:
+          row.createdAt instanceof Date
+            ? row.createdAt
+            : new Date(row.createdAt),
+        updatedAt:
+          row.updatedAt instanceof Date
+            ? row.updatedAt
+            : new Date(row.updatedAt),
+      };
+      map.set(normalized.federationId, PrismaSeasonMapper.toDomain(normalized));
     }
 
     return map;

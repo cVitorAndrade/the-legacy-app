@@ -161,6 +161,66 @@ describe('Prisma Onboarding Repositories', () => {
     expect(withUser?.memberName).toBe('Carlos');
   });
 
+  it('A02-07 / PLT-TEN-01: repositórios agregam pedidos pendentes por usuário e contagens administrativas escopadas por federação/temporada', async () => {
+    const joinFindMany = jest.fn().mockResolvedValueOnce([]);
+    const joinGroupBy = jest
+      .fn()
+      .mockResolvedValueOnce([{ federationId: 'fed-1', _count: { _all: 3 } }]);
+    const joinRepo = new PrismaFederationJoinRequestRepository({
+      federationJoinRequest: { findMany: joinFindMany, groupBy: joinGroupBy },
+    } as unknown as PrismaService);
+
+    expect(await joinRepo.findPendingByUserAcrossFederations('u-1')).toEqual(
+      [],
+    );
+    expect(joinFindMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { userId: 'u-1', status: 'pending' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'asc' }],
+      }),
+    );
+    expect((await joinRepo.countPendingByFederationIds([])).size).toBe(0);
+    const joinCounts = await joinRepo.countPendingByFederationIds(['fed-1']);
+    expect(joinCounts.get('fed-1')).toBe(3);
+
+    const prefFindMany = jest.fn().mockResolvedValueOnce([
+      {
+        memberId: 'm-1',
+        preferredClubIds: ['c-1', 'c-2'],
+        anyAvailableClub: false,
+      },
+    ]);
+    const prefGroupBy = jest
+      .fn()
+      .mockResolvedValueOnce([{ federationId: 'fed-1', _count: { _all: 2 } }]);
+    const prefRepo = new PrismaClubPreferenceRequestRepository({
+      clubPreferenceRequest: { findMany: prefFindMany, groupBy: prefGroupBy },
+    } as unknown as PrismaService);
+
+    const pendingPrefs = await prefRepo.findPendingByMemberSeasonPairs([
+      { federationId: 'fed-1', seasonId: 's-1', memberId: 'm-1' },
+    ]);
+    expect(pendingPrefs.get('m-1')).toEqual({
+      preferredClubIds: ['c-1', 'c-2'],
+      anyAvailableClub: false,
+    });
+    const prefCounts = await prefRepo.countPendingByFederationSeasons([
+      { federationId: 'fed-1', seasonId: 's-1' },
+    ]);
+    expect(prefCounts.get('fed-1')).toBe(2);
+
+    const changeGroupBy = jest
+      .fn()
+      .mockResolvedValueOnce([{ federationId: 'fed-1', _count: { _all: 1 } }]);
+    const changeRepo = new PrismaClubChangeRequestRepository({
+      clubChangeRequest: { groupBy: changeGroupBy },
+    } as unknown as PrismaService);
+    const changeCounts = await changeRepo.countPendingByFederationSeasons([
+      { federationId: 'fed-1', seasonId: 's-1' },
+    ]);
+    expect(changeCounts.get('fed-1')).toBe(1);
+  });
+
   it('FED-MEM-05 (A13-05): PrismaClubDrawSessionRepository traduz P2002 para CLUB_DRAW_SESSION_CONFLICT, suporta lockSeasonForDrawSession, listBySeason, upsertCheckin, updateCheckinPotDivision e removeCheckinInOpenLobby', async () => {
     const sessionCreate = jest.fn().mockRejectedValueOnce({ code: 'P2002' });
     const sessionUpdateMany = jest.fn().mockResolvedValueOnce({ count: 0 });

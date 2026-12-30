@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from "react";
 import { usePathname, useRouter } from "next/navigation";
+import { saveActiveFederationId } from "../app/app/federations/_shared/user-memberships-store";
 import {
   isStaleAuthRefreshError,
   refreshAccessTokenSingleFlight,
@@ -29,6 +30,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const handleExpired = () => {
+      // Regra: A02-13 — limpa federação ativa no sessionStorage sincronamente antes do redirecionamento
+      saveActiveFederationId(null);
       clearAuth();
 
       const currentPathname = pathnameRef.current;
