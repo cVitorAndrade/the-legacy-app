@@ -29,6 +29,7 @@ import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-
 import { ApplicationError } from 'src/shared/domain/errors/application.error';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
+import { EnvConfig } from 'src/shared/infrastructure/env/protocols/env-config.protocol';
 import { WsRateLimiterService } from 'src/shared/infrastructure/realtime/adapters/ws-rate-limiter.service';
 
 export type DraftWsErrorCode =
@@ -94,17 +95,57 @@ function extractSocketToken(client: Socket): string | null {
   return null;
 }
 
-function extractClientIp(client: Socket): string {
-  const forwarded = client.handshake.headers?.['x-forwarded-for'];
-  if (typeof forwarded === 'string' && forwarded.trim().length > 0) {
-    const first = forwarded.split(',')[0]?.trim();
-    if (first) return first.slice(0, 64);
+function readNonEmptyIp(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  return trimmed.length > 0 ? trimmed : null;
+}
+
+/**
+ * Regra: seguranca-de-aplicacao (A14-12) — resolve IP real do cliente WS sem aceitar
+ * spoofing trivial de `X-Forwarded-For`:
+ * - `trustProxyHops <= 0`: ignora `X-Forwarded-For` e usa o peer TCP direto (`conn.remoteAddress` / `handshake.address`);
+ * - `trustProxyHops = H >= 1`: seleciona o hop confiável à direita (`hops[max(0, hops.length - H)]`),
+ *   impedindo que um cliente forje cabeçalhos à esquerda para rotacionar a chave de rate limit.
+ */
+export function extractClientIp(
+  client: Socket,
+  trustProxyHops: number,
+): string {
+  const connRemote = (client as { conn?: { remoteAddress?: unknown } }).conn
+    ?.remoteAddress;
+  const directIp =
+    readNonEmptyIp(connRemote) ??
+    readNonEmptyIp(client.handshake?.address) ??
+    'unknown';
+
+  const trustedHops =
+    Number.isSafeInteger(trustProxyHops) && trustProxyHops > 0
+      ? trustProxyHops
+      : 0;
+
+  if (trustedHops === 0) {
+    return directIp.slice(0, 64);
   }
-  const address = client.handshake.address;
-  if (typeof address === 'string' && address.trim().length > 0) {
-    return address.trim().slice(0, 64);
+
+  const rawForwarded = client.handshake?.headers?.['x-forwarded-for'];
+  const forwardedHeader = Array.isArray(rawForwarded)
+    ? rawForwarded.join(',')
+    : typeof rawForwarded === 'string'
+      ? rawForwarded
+      : '';
+
+  const hops = forwardedHeader
+    .split(',')
+    .map((segment) => segment.trim())
+    .filter((segment) => segment.length > 0);
+
+  if (hops.length === 0) {
+    return directIp.slice(0, 64);
   }
-  return 'unknown';
+
+  const selected = hops[Math.max(0, hops.length - trustedHops)] ?? directIp;
+  return selected.slice(0, 64);
 }
 
 function hasCompleteSocketData(
@@ -141,6 +182,7 @@ export class DraftGateway
     private readonly realtimePublisher: RealtimePublisher,
     private readonly rateLimiter: WsRateLimiterService,
     private readonly clock: Clock,
+    private readonly envConfig: EnvConfig,
   ) {}
 
   afterInit(server?: SocketServerLike): void {
@@ -196,9 +238,10 @@ export class DraftGateway
    * Popula `client.data` atomicamente para evitar race condition com `draft:ping` / `draft:sync`.
    */
   async authenticateHandshake(client: Socket): Promise<DraftSocketData> {
-    // Regra: seguranca-de-aplicacao — rate limit por IP antes de verificar JWT contra flood anônimo
+    // Regra: seguranca-de-aplicacao (A14-12) — rate limit por IP confiável antes de verificar JWT contra flood anônimo
+    const clientIp = extractClientIp(client, this.envConfig.getTrustProxy());
     const ipRate = await this.rateLimiter.consume({
-      key: `draft:connect:ip:${extractClientIp(client)}`,
+      key: `draft:connect:ip:${clientIp}`,
       limit: WS_CONNECT_IP_RATE_LIMIT,
       windowMs: WS_RATE_WINDOW_MS,
     });

@@ -13,7 +13,7 @@ import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
 import { EnvConfig } from 'src/shared/infrastructure/env/protocols/env-config.protocol';
 import { WsRateLimiterService } from 'src/shared/infrastructure/realtime/adapters/ws-rate-limiter.service';
-import { DraftGateway } from './draft.gateway';
+import { DraftGateway, extractClientIp } from './draft.gateway';
 
 const VALID_JWT_CLAIMS = {
   sub: 'u-1',
@@ -45,11 +45,15 @@ function createSocketMock(params?: {
   headers?: Record<string, unknown>;
   query?: Record<string, unknown>;
   address?: string;
+  remoteAddress?: string;
 }) {
   const disconnect = jest.fn();
   const join = jest.fn().mockResolvedValue(undefined);
   const emit = jest.fn();
   const socket = {
+    conn: {
+      remoteAddress: params?.remoteAddress ?? params?.address ?? '127.0.0.1',
+    },
     handshake: {
       auth: params?.auth ?? {},
       headers: params?.headers ?? {},
@@ -65,7 +69,11 @@ function createSocketMock(params?: {
 }
 
 describe('DraftGateway (PLT-TEN-01, PLT-TEN-02, AUC-RT-01)', () => {
-  function setupGateway() {
+  function setupGateway(trustProxyHops = 0) {
+    const gatewayEnvConfig: EnvConfig = {
+      ...envConfigStub,
+      getTrustProxy: jest.fn().mockReturnValue(trustProxyHops),
+    };
     let nowMs = new Date('2026-12-15T16:00:00.000Z').getTime();
     const clock: Clock = {
       now: () => new Date(nowMs),
@@ -126,7 +134,7 @@ describe('DraftGateway (PLT-TEN-01, PLT-TEN-02, AUC-RT-01)', () => {
       publish: jest.fn(),
     } as unknown as RealtimePublisher;
 
-    const rateLimiter = new WsRateLimiterService(envConfigStub, clock);
+    const rateLimiter = new WsRateLimiterService(gatewayEnvConfig, clock);
 
     const gateway = new DraftGateway(
       authTokenProvider,
@@ -136,6 +144,7 @@ describe('DraftGateway (PLT-TEN-01, PLT-TEN-02, AUC-RT-01)', () => {
       realtimePublisher,
       rateLimiter,
       clock,
+      gatewayEnvConfig,
     );
 
     return {
@@ -353,20 +362,96 @@ describe('DraftGateway (PLT-TEN-01, PLT-TEN-02, AUC-RT-01)', () => {
     );
     expect(rateErr?.data?.code).toBe('RATE_LIMITED');
 
-    // 9. Rate limit por IP excedido (120/min) antes mesmo de verificar JWT -> RATE_LIMITED
+    // 9. Rate limit por IP excedido (120/min) usando remoteAddress direto (TRUST_PROXY=0 ignora X-Forwarded-For forjado — A14-12)
     for (let i = 0; i < 120; i += 1) {
       await rateLimiter.consume({
-        key: 'draft:connect:ip:10.0.0.99',
+        key: 'draft:connect:ip:10.0.0.55',
         limit: 120,
         windowMs: 60_000,
       });
     }
     const ipRateErr = await runMiddleware(
       createSocketMock({
-        headers: { 'x-forwarded-for': '10.0.0.99, 10.0.0.1' },
+        remoteAddress: '10.0.0.55',
+        headers: { 'x-forwarded-for': '1.2.3.4, 9.9.9.9' },
       }).socket,
     );
     expect(ipRateErr?.data?.code).toBe('RATE_LIMITED');
+
+    await rateLimiter.onModuleDestroy();
+  });
+
+  it.each([
+    {
+      desc: 'TRUST_PROXY=0 ignora X-Forwarded-For forjado e usa conn.remoteAddress',
+      trustProxy: 0,
+      remoteAddress: '198.51.100.7',
+      headers: { 'x-forwarded-for': '1.2.3.4, 5.6.7.8' },
+      expected: '198.51.100.7',
+    },
+    {
+      desc: 'TRUST_PROXY=1 pega o hop confiável mais à direita (bloqueando spoofing à esquerda)',
+      trustProxy: 1,
+      remoteAddress: '172.18.0.2',
+      headers: { 'x-forwarded-for': '1.2.3.4, 203.0.113.9' },
+      expected: '203.0.113.9',
+    },
+    {
+      desc: 'TRUST_PROXY=1 com 1 único hop retorna esse hop',
+      trustProxy: 1,
+      remoteAddress: '172.18.0.2',
+      headers: { 'x-forwarded-for': '203.0.113.5' },
+      expected: '203.0.113.5',
+    },
+    {
+      desc: 'TRUST_PROXY=2 (CDN + Caddy) pega length - 2 e bloqueia spoofing à esquerda',
+      trustProxy: 2,
+      remoteAddress: '172.18.0.2',
+      headers: { 'x-forwarded-for': '1.2.3.4, 203.0.113.9, 10.0.0.1' },
+      expected: '203.0.113.9',
+    },
+    {
+      desc: 'TRUST_PROXY=1 sem cabeçalho X-Forwarded-For faz fallback para conn.remoteAddress',
+      trustProxy: 1,
+      remoteAddress: '198.51.100.12',
+      headers: {},
+      expected: '198.51.100.12',
+    },
+    {
+      desc: 'TRUST_PROXY=1 aceita cabeçalho X-Forwarded-For como array de strings',
+      trustProxy: 1,
+      remoteAddress: '172.18.0.2',
+      headers: { 'x-forwarded-for': ['1.2.3.4', '203.0.113.42'] },
+      expected: '203.0.113.42',
+    },
+  ])(
+    'seguranca-de-aplicacao (A14-12): extractClientIp — $desc',
+    ({ trustProxy, remoteAddress, headers, expected }) => {
+      const { socket } = createSocketMock({ remoteAddress, headers });
+      expect(extractClientIp(socket, trustProxy)).toBe(expected);
+    },
+  );
+
+  it('seguranca-de-aplicacao (A14-12): sob TRUST_PROXY=1, rotacionar IP forjado à esquerda de X-Forwarded-For não burla WS_CONNECT_IP_RATE_LIMIT', async () => {
+    const { gateway, rateLimiter } = setupGateway(1);
+
+    for (let i = 0; i < 120; i += 1) {
+      await rateLimiter.consume({
+        key: 'draft:connect:ip:203.0.113.9',
+        limit: 120,
+        windowMs: 60_000,
+      });
+    }
+
+    const { socket } = createSocketMock({
+      remoteAddress: '172.18.0.2',
+      headers: { 'x-forwarded-for': '8.8.8.8, 203.0.113.9' },
+      auth: { token: 'valid-jwt', federationId: 'fed-1' },
+    });
+
+    await expect(gateway.authenticateHandshake(socket)).rejects.toMatchObject({
+      code: 'RATE_LIMITED',
+    });
 
     await rateLimiter.onModuleDestroy();
   });

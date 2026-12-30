@@ -104,9 +104,10 @@ export abstract class DraftRoomRepository {
 
   abstract saveSession(session: DraftSession): Promise<void>;
 
-  abstract findPickByIdempotencyKey(
-    idempotencyKey: string,
-  ): Promise<DraftPickPersistedRecord | null>;
+  abstract findPickByIdempotencyKey(params: {
+    federationId: string;
+    idempotencyKey: string;
+  }): Promise<DraftPickPersistedRecord | null>;
 
   abstract listPicksBySession(params: {
     federationId: string;
@@ -134,9 +135,10 @@ export abstract class DraftRoomRepository {
 
   abstract saveAuctionLot(lot: DraftAuctionLotPersistedRecord): Promise<void>;
 
-  abstract findBidByIdempotencyKey(
-    idempotencyKey: string,
-  ): Promise<DraftAuctionBidPersistedRecord | null>;
+  abstract findBidByIdempotencyKey(params: {
+    federationId: string;
+    idempotencyKey: string;
+  }): Promise<DraftAuctionBidPersistedRecord | null>;
 
   abstract listBidsByLot(params: {
     federationId: string;

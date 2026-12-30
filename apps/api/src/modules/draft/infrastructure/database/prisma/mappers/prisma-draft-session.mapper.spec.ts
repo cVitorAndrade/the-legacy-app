@@ -73,6 +73,7 @@ describe('PrismaDraftSessionMapper', () => {
     const entity = makeSession();
     const persisted = PrismaDraftSessionMapper.toPersistence(entity);
     expect(persisted.balancedPreviewJson).toBe(Prisma.DbNull);
+    expect(persisted.serverNonce).toBeNull();
 
     const restored = PrismaDraftSessionMapper.toDomain({
       ...persisted,
@@ -83,6 +84,18 @@ describe('PrismaDraftSessionMapper', () => {
     expect(restored.mode).toBe('snake');
     expect(restored.clubOrder).toEqual(['club-1', 'club-2']);
     expect(restored.balancedPreview).toBeNull();
+    expect(restored.serverNonce).toBeNull();
+
+    // Round-trip preservando serverNonce preenchido (DRF-CFG-01, A14-05)
+    const withNonce = PrismaDraftSessionMapper.toDomain({
+      ...persisted,
+      balancedPreviewJson: null,
+      serverNonce: 'csprng-nonce-64hex',
+    } as unknown as PrismaDraftSession);
+    expect(withNonce.serverNonce).toBe('csprng-nonce-64hex');
+    expect(PrismaDraftSessionMapper.toPersistence(withNonce).serverNonce).toBe(
+      'csprng-nonce-64hex',
+    );
   });
 
   it('rejeita dados corrompidos no banco com DomainError', () => {

@@ -194,4 +194,101 @@ describe('PrismaDraftRoomRepository (AUC-CON-01, PLT-TEN-01)', () => {
       },
     });
   });
+
+  it('AUC-BID-05 / PLT-TEN-01 (T05-01): escopa consultas de idempotencyKey de picks e lances por federationId', async () => {
+    const pickFindUnique = jest.fn().mockResolvedValue(null);
+    const bidFindUnique = jest.fn().mockResolvedValue(null);
+    const prismaStub = {
+      draftPick: { findUnique: pickFindUnique },
+      draftAuctionBid: { findUnique: bidFindUnique },
+    } as unknown as PrismaService;
+
+    const repo = new PrismaDraftRoomRepository(prismaStub);
+
+    await repo.findPickByIdempotencyKey({
+      federationId: 'fed-A',
+      idempotencyKey: 'shared-key',
+    });
+    expect(pickFindUnique).toHaveBeenCalledWith({
+      where: {
+        federationId_idempotencyKey: {
+          federationId: 'fed-A',
+          idempotencyKey: 'shared-key',
+        },
+      },
+    });
+
+    await repo.findBidByIdempotencyKey({
+      federationId: 'fed-B',
+      idempotencyKey: 'shared-key',
+    });
+    expect(bidFindUnique).toHaveBeenCalledWith({
+      where: {
+        federationId_idempotencyKey: {
+          federationId: 'fed-B',
+          idempotencyKey: 'shared-key',
+        },
+      },
+    });
+  });
+
+  it('DRF-AUD-01 / AUC-RT-01 (A14-07, A14-09): listRoomEvents ordena DESC sem afterSequence (snapshot recente) e ASC no catch-up; listBidsByLot ordena líder primeiro', async () => {
+    const eventFindMany = jest.fn().mockResolvedValue([]);
+    const bidFindMany = jest.fn().mockResolvedValue([]);
+    const sessionUpdate = jest.fn().mockResolvedValue({});
+    const prismaStub = {
+      draftRoomEvent: { findMany: eventFindMany },
+      draftAuctionBid: { findMany: bidFindMany },
+      draftSession: { update: sessionUpdate },
+    } as unknown as PrismaService;
+
+    const repo = new PrismaDraftRoomRepository(prismaStub);
+
+    // Snapshot inicial (afterSequence undefined) -> sequence DESC
+    await repo.listRoomEvents({
+      federationId: 'fed-1',
+      sessionId: 'sess-1',
+      limit: 120,
+    });
+    expect(eventFindMany).toHaveBeenNthCalledWith(1, {
+      where: { federationId: 'fed-1', sessionId: 'sess-1' },
+      orderBy: { sequence: 'desc' },
+      take: 120,
+    });
+
+    // Catch-up incremental (afterSequence definido) -> sequence > N, sequence ASC
+    await repo.listRoomEvents({
+      federationId: 'fed-1',
+      sessionId: 'sess-1',
+      afterSequence: 120,
+      limit: 50,
+    });
+    expect(eventFindMany).toHaveBeenNthCalledWith(2, {
+      where: {
+        federationId: 'fed-1',
+        sessionId: 'sess-1',
+        sequence: { gt: 120 },
+      },
+      orderBy: { sequence: 'asc' },
+      take: 50,
+    });
+
+    // Lances do lote ordenados do maior/mais recente para o mais antigo (A14-09)
+    await repo.listBidsByLot({
+      federationId: 'fed-1',
+      lotId: 'lot-1',
+    });
+    expect(bidFindMany).toHaveBeenCalledWith({
+      where: { federationId: 'fed-1', lotId: 'lot-1' },
+      orderBy: [{ amount: 'desc' }, { createdAt: 'desc' }],
+    });
+
+    // saveSession persiste serverNonce (A14-05)
+    const session = makeSession();
+    await repo.saveSession(session);
+    const updateCalls = sessionUpdate.mock.calls as Array<
+      [{ data: { serverNonce: string | null } }]
+    >;
+    expect(updateCalls[0]?.[0]?.data.serverNonce).toBeNull();
+  });
 });

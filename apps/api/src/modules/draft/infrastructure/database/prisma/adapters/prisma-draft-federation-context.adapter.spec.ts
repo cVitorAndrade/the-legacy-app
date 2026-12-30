@@ -187,4 +187,129 @@ describe('PrismaDraftFederationContextAdapter (SQD-ELE-01, SQD-ELE-02, CMP-TEM-0
       }),
     ).rejects.toThrow(DraftConflictError);
   });
+
+  it('FED-MEM-02 / MKT-TRF-02 / T01-06 / T05-08: loadFederationDraftContext carrega clubAssignmentMode, hidePreDrawnRoster, operationsConfig, managerMemberId e filtra isRetired=false em existingClubPlayers', async () => {
+    const clubPlayerFindMany = jest.fn().mockResolvedValue([
+      {
+        id: 'cp-1',
+        clubId: 'club-1',
+        playerId: 'p-1',
+        optSlotIndex: 0,
+        shirtNumber: 10,
+        acquiredPrice: 0n,
+        salary: 100_000n,
+        isPreAllocated: true,
+        createdAt: NOW,
+      },
+    ]);
+
+    const prismaStub = {
+      federation: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'fed-1',
+          name: 'Liga PES 6',
+          slug: 'liga-pes-6',
+          patchUsed: 'PES 6 Vanilla',
+          currencySymbol: '€',
+          optSnapshotId: null,
+          clubAssignmentMode: 'self_pick',
+          clubAssignmentPolicy: { hidePreDrawnRoster: true },
+          owner: { name: 'Dono' },
+        }),
+      },
+      season: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'season-1',
+            number: 1,
+            name: 'Temporada 1',
+            status: 'draft',
+            setupConfig: {},
+            draftConfig: {},
+            financesConfig: {},
+            operationsConfig: { windowRegime: 'fixed_windows' },
+            createdAt: NOW,
+            updatedAt: NOW,
+          },
+        ]),
+      },
+      seasonClub: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            clubId: 'club-1',
+            initialBudget: 50_000_000n,
+            club: {
+              optClubIndex: 0,
+              name: 'Arsenal',
+              abbreviation: 'ARS',
+              logoUrl: null,
+            },
+            divisionCompetition: {
+              id: 'div-1',
+              name: 'Série A',
+              divisionLevel: 1,
+            },
+          },
+        ]),
+      },
+      federationMember: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'member-1',
+            clubId: 'club-1',
+            user: { id: 'user-1', name: 'Tec 1', username: 'tec1' },
+          },
+        ]),
+      },
+      clubFinancialAccount: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            clubId: 'club-1',
+            availableBalance: 40_000_000n,
+            escrowReserved: 10_000_000n,
+          },
+        ]),
+      },
+      player: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'p-1',
+            optPlayerId: 101,
+            name: 'Henry',
+            registeredPosition: 'CF',
+            playablePositions: ['CF'],
+            overall: 93,
+            nationality: 'France',
+            originalClubName: 'Arsenal',
+            attributes99: {},
+          },
+        ]),
+      },
+      clubPlayer: {
+        findMany: clubPlayerFindMany,
+      },
+    } as unknown as PrismaService;
+
+    const adapter = new PrismaDraftFederationContextAdapter(prismaStub);
+    const loaded = await adapter.loadFederationDraftContext({
+      federationId: 'fed-1',
+    });
+
+    expect(loaded).not.toBeNull();
+    expect(loaded!.federation.clubAssignmentMode).toBe('self_pick');
+    expect(loaded!.federation.hidePreDrawnRoster).toBe(true);
+    expect(loaded!.season.operationsConfig).toEqual({
+      windowRegime: 'fixed_windows',
+    });
+    expect(loaded!.clubs[0]?.managerMemberId).toBe('member-1');
+    expect(loaded!.clubs[0]?.managerUserId).toBe('user-1');
+    expect(clubPlayerFindMany).toHaveBeenCalledWith({
+      where: {
+        federationId: 'fed-1',
+        seasonId: 'season-1',
+        player: { isRetired: false },
+      },
+      orderBy: [{ optSlotIndex: 'asc' }, { createdAt: 'asc' }],
+    });
+  });
 });

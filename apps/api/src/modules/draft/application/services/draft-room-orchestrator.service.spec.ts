@@ -131,6 +131,8 @@ describe('DraftRoomOrchestratorService (DRF-*, AUC-*, FED-MEM-08, FIN-ESC-01, SQ
         currencySymbol: '€',
         optSnapshotId: null,
         ownerName: 'Dono',
+        clubAssignmentMode: 'self_pick',
+        hidePreDrawnRoster: false,
       },
       season: {
         id: 'season-1',
@@ -190,6 +192,9 @@ describe('DraftRoomOrchestratorService (DRF-*, AUC-*, FED-MEM-08, FIN-ESC-01, SQ
                   },
                 ],
         },
+        operationsConfig: {
+          windowRegime: 'always_open',
+        },
         createdAt: new Date(nowMs),
         updatedAt: new Date(nowMs),
       },
@@ -206,6 +211,7 @@ describe('DraftRoomOrchestratorService (DRF-*, AUC-*, FED-MEM-08, FIN-ESC-01, SQ
           initialBudget: 80_000_000n,
           availableBalance: 80_000_000n,
           escrowReserved: 0n,
+          managerMemberId: 'member-1',
           managerUserId: 'user-1',
           managerName: 'Técnico 1',
           managerUsername: 'tec1',
@@ -222,6 +228,7 @@ describe('DraftRoomOrchestratorService (DRF-*, AUC-*, FED-MEM-08, FIN-ESC-01, SQ
           initialBudget: 80_000_000n,
           availableBalance: 80_000_000n,
           escrowReserved: 0n,
+          managerMemberId: options?.club2Vacant ? null : 'member-2',
           managerUserId: options?.club2Vacant ? null : 'user-2',
           managerName: options?.club2Vacant ? null : 'Técnico 2',
           managerUsername: options?.club2Vacant ? null : 'tec2',
@@ -318,14 +325,25 @@ describe('DraftRoomOrchestratorService (DRF-*, AUC-*, FED-MEM-08, FIN-ESC-01, SQ
         storedSession = s;
         return Promise.resolve();
       }),
-      findPickByIdempotencyKey: jest.fn((key) =>
+      findPickByIdempotencyKey: jest.fn(({ federationId, idempotencyKey }) =>
         Promise.resolve(
-          storedPicks.find((p) => p.idempotencyKey === key) ?? null,
+          storedPicks.find(
+            (p) =>
+              p.federationId === federationId &&
+              p.idempotencyKey === idempotencyKey,
+          ) ?? null,
         ),
       ),
       listPicksBySession: jest
         .fn()
-        .mockImplementation(() => Promise.resolve([...storedPicks])),
+        .mockImplementation(({ federationId, sessionId }) =>
+          Promise.resolve(
+            storedPicks.filter(
+              (p) =>
+                p.federationId === federationId && p.sessionId === sessionId,
+            ),
+          ),
+        ),
       createPicks: jest.fn((picks) => {
         storedPicks.push(...picks);
         return Promise.resolve();
@@ -350,13 +368,21 @@ describe('DraftRoomOrchestratorService (DRF-*, AUC-*, FED-MEM-08, FIN-ESC-01, SQ
         if (idx >= 0) storedLots[idx] = { ...lot };
         return Promise.resolve();
       }),
-      findBidByIdempotencyKey: jest.fn((key) =>
+      findBidByIdempotencyKey: jest.fn(({ federationId, idempotencyKey }) =>
         Promise.resolve(
-          storedBids.find((b) => b.idempotencyKey === key) ?? null,
+          storedBids.find(
+            (b) =>
+              b.federationId === federationId &&
+              b.idempotencyKey === idempotencyKey,
+          ) ?? null,
         ),
       ),
-      listBidsByLot: jest.fn(({ lotId }) =>
-        Promise.resolve(storedBids.filter((b) => b.lotId === lotId)),
+      listBidsByLot: jest.fn(({ federationId, lotId }) =>
+        Promise.resolve(
+          storedBids.filter(
+            (b) => b.federationId === federationId && b.lotId === lotId,
+          ),
+        ),
       ),
       createAuctionBid: jest.fn((bid) => {
         storedBids.push(bid);
@@ -485,6 +511,8 @@ describe('DraftRoomOrchestratorService (DRF-*, AUC-*, FED-MEM-08, FIN-ESC-01, SQ
       timerScheduler,
       balances,
       escrows,
+      storedPicks,
+      storedBids,
     };
   }
 
@@ -998,15 +1026,16 @@ describe('DraftRoomOrchestratorService (DRF-*, AUC-*, FED-MEM-08, FIN-ESC-01, SQ
     expect(resumedLotSchedule?.lotVersion).toBe(2);
   });
 
-  it('DRF-QUO-01 / AUC-LIQ-02: no opening_auction, quando club-2 enche o elenco cedo vencendo lotes do club-1, pula slots do club-2 e gera turnos extras para club-1 completar elenco', async () => {
-    // 2 clubes × 6 vagas cada (1 GK, 2 DEF, 2 MID, 1 FWD) -> 12 slots iniciais
+  it('DRF-QUO-01 / AUC-LIQ-02 (T01-03): no opening_auction com elenco mínimo de 11 atletas, quando club-2 enche cedo vencendo lotes do club-1, pula slots do club-2 e gera turnos extras para club-1 completar 11/11', async () => {
+    // 2 clubes × 11 vagas cada (1 GK, 4 DEF, 4 MID, 2 FWD) -> 22 slots iniciais
     const h = createHarness({
       draftMode: 'opening_auction',
+      ovrReferenceValueEnabled: false,
       positionCounts: {
         goalkeepers: 1,
-        defenders: 2,
-        midfielders: 2,
-        forwards: 1,
+        defenders: 4,
+        midfielders: 4,
+        forwards: 2,
       },
     });
 
@@ -1019,9 +1048,21 @@ describe('DraftRoomOrchestratorService (DRF-*, AUC-*, FED-MEM-08, FIN-ESC-01, SQ
       allowVacantClubs: false,
     });
 
-    // Club-2 vence os primeiros 6 lotes (inclusive os nomeados por club-1), enchendo 6/6 cedo
-    const firstSixPlayers = ['p-1', 'p-5', 'p-6', 'p-15', 'p-16', 'p-25']; // 1 GK, 2 DEF, 2 MID, 1 FWD
-    for (let i = 0; i < firstSixPlayers.length; i += 1) {
+    // Club-2 vence os primeiros 11 lotes (inclusive os nomeados por club-1), enchendo 11/11 cedo
+    const firstElevenPlayers = [
+      'p-1',
+      'p-5',
+      'p-6',
+      'p-7',
+      'p-8',
+      'p-15',
+      'p-16',
+      'p-17',
+      'p-18',
+      'p-25',
+      'p-26',
+    ]; // 1 GK, 4 DEF, 4 MID, 2 FWD
+    for (let i = 0; i < firstElevenPlayers.length; i += 1) {
       const stateBefore = await h.orchestrator.getDraftRoom({
         federationId: 'fed-1',
         actorUserId: 'owner-1',
@@ -1039,7 +1080,7 @@ describe('DraftRoomOrchestratorService (DRF-*, AUC-*, FED-MEM-08, FIN-ESC-01, SQ
         actorName: nominatorUserId,
         actorRole: FederationMemberRole.MEMBER,
         actorClubId: activeSlot.clubId,
-        playerId: firstSixPlayers[i],
+        playerId: firstElevenPlayers[i],
         idempotencyKey: `early-fill-nom-${i}`,
       });
       if (activeSlot.clubId === 'club-1') {
@@ -1064,9 +1105,21 @@ describe('DraftRoomOrchestratorService (DRF-*, AUC-*, FED-MEM-08, FIN-ESC-01, SQ
       });
     }
 
-    // Club-2 já tem 6/6 -> todos os próximos slots ativos devem pertencer a club-1 (slots do club-2 pulados)
-    // E club-1 consegue completar todos os 6 atletas (gerando turnos extras além do schedule inicial)
-    const club1Players = ['p-2', 'p-7', 'p-8', 'p-17', 'p-18', 'p-26'];
+    // Club-2 já tem 11/11 -> todos os próximos slots ativos devem pertencer a club-1 (slots do club-2 pulados)
+    // E club-1 consegue completar todos os 11 atletas (gerando turnos extras além do schedule inicial)
+    const club1Players = [
+      'p-2',
+      'p-9',
+      'p-10',
+      'p-11',
+      'p-12',
+      'p-19',
+      'p-20',
+      'p-21',
+      'p-22',
+      'p-27',
+      'p-28',
+    ];
     let lastState = await h.orchestrator.getDraftRoom({
       federationId: 'fed-1',
       actorUserId: 'owner-1',
@@ -1106,8 +1159,195 @@ describe('DraftRoomOrchestratorService (DRF-*, AUC-*, FED-MEM-08, FIN-ESC-01, SQ
     const club2Picks = lastState.roomState.picks.filter(
       (p) => p.clubId === 'club-2',
     );
-    expect(club1Picks).toHaveLength(6);
-    expect(club2Picks).toHaveLength(6);
+    expect(club1Picks).toHaveLength(11);
+    expect(club2Picks).toHaveLength(11);
+  });
+
+  it('AUC-BID-05 / PLT-TEN-01 (T05-01): idempotencyKey de pick/lance usada por outra federação não colide nem cria oráculo cross-tenant', async () => {
+    const h = createHarness({ draftMode: 'snake' });
+    await h.orchestrator.startDraftRoom({
+      federationId: 'fed-1',
+      actorUserId: 'owner-1',
+      actorName: 'Dono',
+      actorRole: FederationMemberRole.OWNER,
+      actorClubId: null,
+      allowVacantClubs: false,
+    });
+
+    // Simula pick pré-existente com a mesma idempotencyKey em outra federação
+    h.storedPicks.push({
+      id: 'pick-other-tenant',
+      federationId: 'fed-other',
+      sessionId: 'sess-other',
+      seasonId: 'season-other',
+      slotIndex: 0,
+      overallPickNumber: 1,
+      roundNumber: 1,
+      clubId: 'club-other',
+      playerId: 'p-1',
+      origin: 'manual_pick',
+      winningBid: null,
+      ruleVersion: 1,
+      validationSummary: {},
+      idempotencyKey: 'shared-cross-tenant-key',
+      actorUserId: 'user-other',
+      actorName: 'Outro Técnico',
+      createdAt: new Date(nowMs),
+    });
+
+    const picked = await h.orchestrator.submitDraftPick({
+      federationId: 'fed-1',
+      actorUserId: 'user-1',
+      actorName: 'Técnico 1',
+      actorRole: FederationMemberRole.MEMBER,
+      actorClubId: 'club-1',
+      playerId: 'p-25',
+      idempotencyKey: 'shared-cross-tenant-key',
+    });
+
+    expect(picked.roomState.picks).toHaveLength(1);
+    expect(h.draftRepo.findPickByIdempotencyKey.mock.calls).toContainEqual([
+      {
+        federationId: 'fed-1',
+        idempotencyKey: 'shared-cross-tenant-key',
+      },
+    ]);
+
+    // Mesmo cenário para lance/nomeação no opening_auction: chave em fed-other não bloqueia fed-1
+    const hAuc = createHarness({
+      draftMode: 'opening_auction',
+      ovrReferenceValueEnabled: false,
+    });
+    await hAuc.orchestrator.startDraftRoom({
+      federationId: 'fed-1',
+      actorUserId: 'owner-1',
+      actorName: 'Dono',
+      actorRole: FederationMemberRole.OWNER,
+      actorClubId: null,
+      allowVacantClubs: false,
+    });
+    hAuc.storedBids.push({
+      id: 'bid-other-tenant',
+      federationId: 'fed-other',
+      sessionId: 'sess-other',
+      lotId: 'lot-other',
+      clubId: 'club-other',
+      actorUserId: 'user-other',
+      bidderName: 'Outro Técnico',
+      amount: 1_000_000n,
+      isInitialNomination: true,
+      idempotencyKey: 'shared-bid-cross-tenant',
+      createdAt: new Date(nowMs),
+    });
+    const nominated = await hAuc.orchestrator.nominateAuctionPlayer({
+      federationId: 'fed-1',
+      actorUserId: 'user-1',
+      actorName: 'Técnico 1',
+      actorRole: FederationMemberRole.MEMBER,
+      actorClubId: 'club-1',
+      playerId: 'p-25',
+      idempotencyKey: 'shared-bid-cross-tenant',
+    });
+    expect(nominated.roomState.activeAuction?.playerId).toBe('p-25');
+    expect(hAuc.draftRepo.findBidByIdempotencyKey.mock.calls).toContainEqual([
+      {
+        federationId: 'fed-1',
+        idempotencyKey: 'shared-bid-cross-tenant',
+      },
+    ]);
+  });
+
+  it('FED-MEM-02 (T05-02): dryRunAction não vaza elenco de clube vago mascarado via oráculo DRAFT_PLAYER_ALREADY_DRAFTED', async () => {
+    const h = createHarness({
+      draftMode: 'balanced_auto',
+      club2Vacant: true,
+    });
+    h.context.federation.clubAssignmentMode = 'self_pick';
+    h.context.federation.hidePreDrawnRoster = true;
+    h.context.season.status = 'active';
+    h.context.season.draftConfig = {
+      ...h.context.season.draftConfig,
+      draftMode: 'balanced_auto',
+      executionTiming: 'pre_deploy',
+    };
+    h.context.existingClubPlayers.push(
+      {
+        id: 'cp-occupied',
+        clubId: 'club-1',
+        playerId: 'p-1',
+        optSlotIndex: 0,
+        shirtNumber: 1,
+        acquiredPrice: 0n,
+        salary: 100_000n,
+        isPreAllocated: false,
+        createdAt: new Date(nowMs),
+      },
+      {
+        id: 'cp-vacant-secret',
+        clubId: 'club-2',
+        playerId: 'p-25',
+        optSlotIndex: 0,
+        shirtNumber: 9,
+        acquiredPrice: 0n,
+        salary: 200_000n,
+        isPreAllocated: false,
+        createdAt: new Date(nowMs),
+      },
+    );
+
+    // Membro sem clube (ou comissário) sonda o atleta p-25 do clube vago mascarado via dry-run
+    for (const role of [
+      FederationMemberRole.MEMBER,
+      FederationMemberRole.COMMISSIONER,
+    ]) {
+      const dryRun = await h.orchestrator.dryRunAction({
+        federationId: 'fed-1',
+        actorUserId: 'probe-user',
+        actorName: 'Sondador',
+        actorRole: role,
+        actorClubId: null,
+        kind: 'pick',
+        playerId: 'p-25',
+      });
+
+      expect(
+        dryRun.validation.violations.some(
+          (v) => v.code === 'DRAFT_PLAYER_ALREADY_DRAFTED',
+        ),
+      ).toBe(false);
+    }
+
+    // Já para o atleta p-1 de clube OCUPADO, o dry-run continua identificando normalmente
+    const occupiedDryRun = await h.orchestrator.dryRunAction({
+      federationId: 'fed-1',
+      actorUserId: 'probe-user',
+      actorName: 'Sondador',
+      actorRole: FederationMemberRole.MEMBER,
+      actorClubId: null,
+      kind: 'pick',
+      playerId: 'p-1',
+    });
+    expect(
+      occupiedDryRun.validation.violations.some(
+        (v) => v.code === 'DRAFT_PLAYER_ALREADY_DRAFTED',
+      ),
+    ).toBe(true);
+
+    // OWNER vê tudo sem mascaramento
+    const ownerDryRun = await h.orchestrator.dryRunAction({
+      federationId: 'fed-1',
+      actorUserId: 'owner-1',
+      actorName: 'Dono',
+      actorRole: FederationMemberRole.OWNER,
+      actorClubId: null,
+      kind: 'pick',
+      playerId: 'p-25',
+    });
+    expect(
+      ownerDryRun.validation.violations.some(
+        (v) => v.code === 'DRAFT_PLAYER_ALREADY_DRAFTED',
+      ),
+    ).toBe(true);
   });
 
   it('AUC-RT-01: getDraftRealtimeCursor e listDraftEvents usam consulta leve de temporada sem carregar contexto completo', async () => {

@@ -11,6 +11,7 @@ import {
   Put,
   Query,
 } from '@nestjs/common';
+import { Throttle } from '@nestjs/throttler';
 import { DraftInvalidStateError } from 'src/modules/draft/application/errors/draft.errors';
 import { DraftRoomOrchestratorService } from 'src/modules/draft/application/services/draft-room-orchestrator.service';
 import {
@@ -63,6 +64,8 @@ function resolveIdempotencyKey(
 export class FederationDraftController {
   constructor(private readonly orchestrator: DraftRoomOrchestratorService) {}
 
+  // Regra: seguranca-de-aplicacao (A14-12) — rate limit explícito em todas as rotas HTTP de /draft
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @RequireFederationMember()
   @Get()
   @HttpCode(HttpStatus.OK)
@@ -81,6 +84,7 @@ export class FederationDraftController {
     });
   }
 
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @RequireFederationMember()
   @Get('events')
   @HttpCode(HttpStatus.OK)
@@ -101,6 +105,7 @@ export class FederationDraftController {
     });
   }
 
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @RequireFederationMember()
   @Post('dry-run')
   @HttpCode(HttpStatus.OK)
@@ -123,6 +128,7 @@ export class FederationDraftController {
   }
 
   // Regra: DRF-AUT-01 — controles de sala restritos a owner/admin (guard + domínio)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @FederationRoles(FederationMemberRole.OWNER, FederationMemberRole.ADMIN)
   @Patch('lobby/mode')
   @HttpCode(HttpStatus.OK)
@@ -143,6 +149,7 @@ export class FederationDraftController {
     });
   }
 
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @FederationRoles(FederationMemberRole.OWNER, FederationMemberRole.ADMIN)
   @Post('start')
   @HttpCode(HttpStatus.OK)
@@ -163,6 +170,7 @@ export class FederationDraftController {
     });
   }
 
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @FederationRoles(FederationMemberRole.OWNER, FederationMemberRole.ADMIN)
   @Post('pause')
   @HttpCode(HttpStatus.OK)
@@ -181,6 +189,7 @@ export class FederationDraftController {
     });
   }
 
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @FederationRoles(FederationMemberRole.OWNER, FederationMemberRole.ADMIN)
   @Post('resume')
   @HttpCode(HttpStatus.OK)
@@ -199,6 +208,7 @@ export class FederationDraftController {
     });
   }
 
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @RequireFederationMember()
   @Post('picks')
   @HttpCode(HttpStatus.OK)
@@ -225,6 +235,7 @@ export class FederationDraftController {
     });
   }
 
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @RequireFederationMember()
   @Post('auction/nominate')
   @HttpCode(HttpStatus.OK)
@@ -252,6 +263,7 @@ export class FederationDraftController {
     });
   }
 
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
   @RequireFederationMember()
   @Post('auction/bids')
   @HttpCode(HttpStatus.OK)
@@ -278,6 +290,7 @@ export class FederationDraftController {
     });
   }
 
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @FederationRoles(FederationMemberRole.OWNER, FederationMemberRole.ADMIN)
   @Post('auction/settle')
   @HttpCode(HttpStatus.OK)
@@ -298,6 +311,7 @@ export class FederationDraftController {
     });
   }
 
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   @FederationRoles(FederationMemberRole.OWNER, FederationMemberRole.ADMIN)
   @Post('timeout')
   @HttpCode(HttpStatus.OK)
@@ -320,6 +334,7 @@ export class FederationDraftController {
     });
   }
 
+  @Throttle({ default: { limit: 15, ttl: 60_000 } })
   @FederationRoles(FederationMemberRole.OWNER, FederationMemberRole.ADMIN)
   @Post('balanced/reroll')
   @HttpCode(HttpStatus.OK)
@@ -340,6 +355,7 @@ export class FederationDraftController {
     });
   }
 
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   @FederationRoles(FederationMemberRole.OWNER, FederationMemberRole.ADMIN)
   @Post('finalize')
   @HttpCode(HttpStatus.OK)
@@ -358,6 +374,7 @@ export class FederationDraftController {
     });
   }
 
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   @RequireFederationMember()
   @Put('shortlist')
   @HttpCode(HttpStatus.OK)

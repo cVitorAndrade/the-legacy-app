@@ -11,7 +11,9 @@ import {
 } from 'src/modules/draft/application/ports/draft-federation-context.port';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
 import {
+  CLUB_ASSIGNMENT_MODES,
   SEASON_STATUSES,
+  SharedClubAssignmentMode,
   SharedSeasonStatus,
   selectActiveOrDraftSeason,
 } from 'src/shared/domain/federation/federation-visibility.policy';
@@ -31,7 +33,28 @@ import { JsonObject } from 'src/shared/domain/types/json.type';
 import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.service';
 
 const VALID_SEASON_STATUSES = new Set<string>(SEASON_STATUSES);
+const VALID_ASSIGNMENT_MODES = new Set<string>(CLUB_ASSIGNMENT_MODES);
 const VALID_POSITIONS = new Set<string>(PES6_POSITIONS);
+
+function parseClubAssignmentMode(rawMode: unknown): SharedClubAssignmentMode {
+  if (typeof rawMode === 'string' && VALID_ASSIGNMENT_MODES.has(rawMode)) {
+    return rawMode as SharedClubAssignmentMode;
+  }
+  return 'self_pick';
+}
+
+function parseHidePreDrawnRoster(rawPolicy: unknown): boolean {
+  if (
+    typeof rawPolicy === 'object' &&
+    rawPolicy !== null &&
+    !Array.isArray(rawPolicy)
+  ) {
+    return (
+      (rawPolicy as Record<string, unknown>)['hidePreDrawnRoster'] === true
+    );
+  }
+  return false;
+}
 
 function toJsonObject(raw: Prisma.JsonValue | null | undefined): JsonObject {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -133,6 +156,8 @@ export class PrismaDraftFederationContextAdapter
         patchUsed: true,
         currencySymbol: true,
         optSnapshotId: true,
+        clubAssignmentMode: true,
+        clubAssignmentPolicy: true,
         owner: { select: { name: true } },
       },
     });
@@ -149,6 +174,7 @@ export class PrismaDraftFederationContextAdapter
         setupConfig: true,
         draftConfig: true,
         financesConfig: true,
+        operationsConfig: true,
         createdAt: true,
         updatedAt: true,
       },
@@ -193,8 +219,13 @@ export class PrismaDraftFederationContextAdapter
         where: { federationId: federation.id, isRetired: false },
         orderBy: [{ overall: 'desc' }, { name: 'asc' }],
       }),
+      // Regra: T01-06 — filtra atletas aposentados de forma consistente com `players`
       this.prismaService.clubPlayer.findMany({
-        where: { federationId: federation.id, seasonId: season.id },
+        where: {
+          federationId: federation.id,
+          seasonId: season.id,
+          player: { isRetired: false },
+        },
         orderBy: [{ optSlotIndex: 'asc' }, { createdAt: 'asc' }],
       }),
       federation.optSnapshotId
@@ -235,6 +266,12 @@ export class PrismaDraftFederationContextAdapter
         currencySymbol: federation.currencySymbol,
         optSnapshotId: federation.optSnapshotId,
         ownerName: federation.owner.name,
+        clubAssignmentMode: parseClubAssignmentMode(
+          federation.clubAssignmentMode,
+        ),
+        hidePreDrawnRoster: parseHidePreDrawnRoster(
+          federation.clubAssignmentPolicy,
+        ),
       },
       season: {
         id: season.id,
@@ -244,6 +281,7 @@ export class PrismaDraftFederationContextAdapter
         setupConfig: toJsonObject(season.setupConfig),
         draftConfig: toJsonObject(season.draftConfig),
         financesConfig: toJsonObject(season.financesConfig),
+        operationsConfig: toJsonObject(season.operationsConfig),
         createdAt: season.createdAt,
         updatedAt: season.updatedAt,
       },
@@ -263,6 +301,7 @@ export class PrismaDraftFederationContextAdapter
             initialBudget: sc.initialBudget,
             availableBalance: acc ? acc.availableBalance : sc.initialBudget,
             escrowReserved: acc ? acc.escrowReserved : 0n,
+            managerMemberId: manager?.id ?? null,
             managerUserId: manager?.user.id ?? null,
             managerName: manager?.user.name ?? null,
             managerUsername: manager?.user.username ?? null,

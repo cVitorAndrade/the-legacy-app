@@ -97,6 +97,7 @@ export class PrismaDraftSessionMapper {
         configVersion: raw.configVersion,
         configSnapshot: configObj as unknown as DraftRoomConfigSnapshot,
         snapshotFingerprint: raw.snapshotFingerprint,
+        serverNonce: raw.serverNonce ?? null,
         clubOrder,
         schedule: scheduleArr as unknown as DraftTurnSlot[],
         currentSlotIndex: raw.currentSlotIndex,
@@ -131,6 +132,7 @@ export class PrismaDraftSessionMapper {
       configSnapshotJson:
         session.configSnapshot as unknown as Prisma.InputJsonValue,
       snapshotFingerprint: session.snapshotFingerprint,
+      serverNonce: session.serverNonce,
       clubOrderJson: session.clubOrder as unknown as Prisma.InputJsonValue,
       scheduleJson: session.schedule as unknown as Prisma.InputJsonValue,
       currentSlotIndex: session.currentSlotIndex,
