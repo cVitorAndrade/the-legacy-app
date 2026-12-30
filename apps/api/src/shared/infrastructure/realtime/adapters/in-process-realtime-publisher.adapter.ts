@@ -21,10 +21,11 @@ export class InProcessRealtimePublisherAdapter implements RealtimePublisher {
   publish(message: RealtimeBroadcastEvent): void {
     const handler = this.broadcasters.get(message.namespace);
     if (!handler) {
-      this.logger.warn(
-        `Nenhum broadcaster registrado para namespace "${message.namespace}" ao publicar "${message.event}" (sala "${message.room}").`,
-      );
-      return;
+      // Regra: AUC-RT-01 / observabilidade-e-erros (A14-10) — falha explicitamente para que
+      // o OutboxRelayService execute retry com backoff quando o broadcaster ainda não subiu.
+      const errorMessage = `Nenhum broadcaster registrado para namespace "${message.namespace}" ao publicar "${message.event}" (sala "${message.room}").`;
+      this.logger.warn(errorMessage);
+      throw new Error(errorMessage);
     }
     try {
       handler(message);

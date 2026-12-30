@@ -311,5 +311,233 @@ describe('PrismaDraftFederationContextAdapter (SQD-ELE-01, SQD-ELE-02, CMP-TEM-0
       },
       orderBy: [{ optSlotIndex: 'asc' }, { createdAt: 'asc' }],
     });
+    // A14-13: sem includeFinalizationData, omite attributes99 e não consulta optionFileSnapshot
+    expect(loaded!.players[0]?.attributes99).toBeUndefined();
+    expect(loaded!.optFormationsByClubIndex.size).toBe(0);
+    expect(loaded!.hasLockedClubDrawSession).toBe(false);
+  });
+
+  it('A14-13 / A14-16 / A13-12 / A14-11: omite attributes99/formationsJson fora da finalização, rejeita posição/atributos corrompidos, calcula optSlotIndex com buracos e carrega club_draw travado', async () => {
+    // 1. optSlotIndex com buracos (ex.: slots [0, 3]) usa max + 1 = 4 em vez de length = 2
+    const createClubPlayer = jest.fn().mockResolvedValue({});
+    const createManyClubPlayer = jest.fn().mockResolvedValue({ count: 1 });
+    const slotPrisma = {
+      clubPlayer: {
+        findMany: jest.fn().mockResolvedValue([
+          { shirtNumber: 1, optSlotIndex: 0 },
+          { shirtNumber: 2, optSlotIndex: 3 },
+        ]),
+        create: createClubPlayer,
+        createMany: createManyClubPlayer,
+      },
+    } as unknown as PrismaService;
+    const slotAdapter = new PrismaDraftFederationContextAdapter(slotPrisma);
+    const assigned = await slotAdapter.assignDraftedPlayerToClub({
+      id: 'cp-hole-1',
+      federationId: 'fed-1',
+      seasonId: 'season-1',
+      clubId: 'club-1',
+      playerId: 'p-1',
+      acquiredPrice: 0n,
+      salary: 20_000n,
+      isPreAllocated: false,
+      createdAt: NOW,
+    });
+    expect(assigned.optSlotIndex).toBe(4);
+    expect(assigned.shirtNumber).toBe(3);
+
+    await slotAdapter.assignDraftedPlayersBatch([
+      {
+        id: 'cp-hole-2',
+        federationId: 'fed-1',
+        seasonId: 'season-1',
+        clubId: 'club-1',
+        playerId: 'p-2',
+        acquiredPrice: 0n,
+        salary: 20_000n,
+        isPreAllocated: false,
+        createdAt: NOW,
+      },
+    ]);
+    const batchCalls = createManyClubPlayer.mock.calls as Array<
+      [{ data: Array<{ optSlotIndex: number }> }]
+    >;
+    expect(batchCalls[0]?.[0]?.data[0]?.optSlotIndex).toBe(4);
+
+    // 2. Posição corrompida rejeitada com CORRUPTED_PLAYER_POSITION (sem fallback 'CF')
+    const corruptPosPrisma = {
+      federation: {
+        findUnique: jest.fn().mockResolvedValue({
+          id: 'fed-1',
+          name: 'Liga',
+          slug: 'liga',
+          patchUsed: 'Vanilla',
+          currencySymbol: '€',
+          optSnapshotId: null,
+          visibility: 'public',
+          status: 'open',
+          clubAssignmentMode: 'club_draw',
+          clubAssignmentPolicy: {},
+          owner: { name: 'Dono' },
+        }),
+      },
+      season: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'season-1',
+            number: 1,
+            name: 'T1',
+            status: 'draft',
+            setupConfig: {},
+            draftConfig: {},
+            financesConfig: {},
+            operationsConfig: {},
+            createdAt: NOW,
+            updatedAt: NOW,
+          },
+        ]),
+      },
+      seasonClub: { findMany: jest.fn().mockResolvedValue([]) },
+      federationMember: { findMany: jest.fn().mockResolvedValue([]) },
+      clubFinancialAccount: { findMany: jest.fn().mockResolvedValue([]) },
+      clubPlayer: { findMany: jest.fn().mockResolvedValue([]) },
+      clubDrawSession: { count: jest.fn().mockResolvedValue(1) },
+      player: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'p-bad',
+            optPlayerId: 1,
+            name: 'Bad',
+            registeredPosition: 'INVALID_POS',
+            playablePositions: [],
+            overall: 80,
+            nationality: 'Brazil',
+            originalClubName: null,
+          },
+        ]),
+      },
+    } as unknown as PrismaService;
+    const corruptAdapter = new PrismaDraftFederationContextAdapter(
+      corruptPosPrisma,
+    );
+    await expect(
+      corruptAdapter.loadFederationDraftContext({ federationId: 'fed-1' }),
+    ).rejects.toThrow(/corrompida/i);
+
+    // 3. includeFinalizationData: true rejeita attributes99 corrompido (sem fabricar 70)
+    const corruptAttrPrisma = {
+      ...corruptPosPrisma,
+      player: {
+        findMany: jest.fn().mockResolvedValue([
+          {
+            id: 'p-bad-attr',
+            optPlayerId: 1,
+            name: 'BadAttr',
+            registeredPosition: 'CF',
+            playablePositions: ['CF'],
+            overall: 80,
+            nationality: 'Brazil',
+            originalClubName: null,
+            attributes99: { attack: 999 },
+          },
+        ]),
+      },
+    } as unknown as PrismaService;
+    await expect(
+      new PrismaDraftFederationContextAdapter(
+        corruptAttrPrisma,
+      ).loadFederationDraftContext({
+        federationId: 'fed-1',
+        includeFinalizationData: true,
+      }),
+    ).rejects.toThrow(/corrompido/i);
+
+    // 4. updateLobbyAuctionSettings atualiza Season + initialBudget por SeasonClub e activateSeasonIfDraft sincroniza status
+    const seasonUpdateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const seasonClubUpdateMany = jest.fn().mockResolvedValue({ count: 1 });
+    const fedFindUnique = jest
+      .fn()
+      .mockResolvedValue({ visibility: 'request', status: 'open' });
+    const fedUpdate = jest.fn().mockResolvedValue({});
+    const writePrisma = {
+      season: { updateMany: seasonUpdateMany },
+      seasonClub: { updateMany: seasonClubUpdateMany },
+      federation: { findUnique: fedFindUnique, update: fedUpdate },
+    } as unknown as PrismaService;
+    const writeAdapter = new PrismaDraftFederationContextAdapter(writePrisma);
+
+    await writeAdapter.updateLobbyAuctionSettings({
+      federationId: 'fed-1',
+      seasonId: 'season-1',
+      nextDraftConfig: { fixedOpeningBid: 2_000_000 },
+      nextFinancesConfig: { ovrReferenceValueEnabled: false },
+      clubInitialBudgets: [{ clubId: 'club-1', initialBudget: 95_000_000n }],
+      updatedAt: NOW,
+    });
+    expect(seasonUpdateMany).toHaveBeenCalledTimes(1);
+    expect(seasonClubUpdateMany).toHaveBeenCalledWith({
+      where: {
+        federationId: 'fed-1',
+        seasonId: 'season-1',
+        clubId: 'club-1',
+      },
+      data: { initialBudget: 95_000_000n },
+    });
+
+    await writeAdapter.activateSeasonIfDraft({
+      federationId: 'fed-1',
+      seasonId: 'season-1',
+      updatedAt: NOW,
+    });
+    expect(fedUpdate).toHaveBeenCalledWith({
+      where: { id: 'fed-1' },
+      data: { status: 'request', updatedAt: NOW },
+    });
+
+    // 5. consistencia-e-concorrencia / A14-02: lockClubFinancialBalancesForUpdate trava contas em ordem lexicográfica
+    const queryRaw = jest.fn().mockResolvedValue([]);
+    const findManyAccounts = jest.fn().mockResolvedValue([
+      {
+        clubId: 'club-a',
+        availableBalance: 25_000_000n,
+        escrowReserved: 0n,
+      },
+      {
+        clubId: 'club-z',
+        availableBalance: 40_000_000n,
+        escrowReserved: 5_000_000n,
+      },
+    ]);
+    const lockAdapter = new PrismaDraftFederationContextAdapter({
+      $queryRaw: queryRaw,
+      clubFinancialAccount: { findMany: findManyAccounts },
+    } as unknown as PrismaService);
+
+    const emptyLocked = await lockAdapter.lockClubFinancialBalancesForUpdate({
+      federationId: 'fed-1',
+      clubIds: [],
+    });
+    expect(emptyLocked.size).toBe(0);
+    expect(queryRaw).not.toHaveBeenCalled();
+
+    const lockedMap = await lockAdapter.lockClubFinancialBalancesForUpdate({
+      federationId: 'fed-1',
+      clubIds: ['club-z', 'club-a', 'club-z'],
+    });
+    expect(queryRaw).toHaveBeenCalledTimes(1);
+    expect(findManyAccounts).toHaveBeenCalledWith({
+      where: {
+        federationId: 'fed-1',
+        clubId: { in: ['club-a', 'club-z'] },
+      },
+      select: {
+        clubId: true,
+        availableBalance: true,
+        escrowReserved: true,
+      },
+      orderBy: { clubId: 'asc' },
+    });
+    expect(lockedMap.get('club-a')?.availableBalance).toBe(25_000_000n);
+    expect(lockedMap.get('club-z')?.escrowReserved).toBe(5_000_000n);
   });
 });

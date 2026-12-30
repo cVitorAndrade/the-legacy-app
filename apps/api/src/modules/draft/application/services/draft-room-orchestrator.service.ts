@@ -1,10 +1,31 @@
 import { createHash } from 'crypto';
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
 import {
+  BeforeApplicationShutdown,
+  Injectable,
+  Logger,
+  OnModuleDestroy,
+  OnModuleInit,
+  Optional,
+} from '@nestjs/common';
+import {
+  CONTRACT_OPENING_BID_MODES,
+  MAX_MONETARY_ENTRY_AMOUNT_NUMBER,
+  MAX_OPENING_AUCTION_ANTI_SNIPING_SEC,
+  MAX_OPENING_AUCTION_LOT_TIMER_SECONDS,
+  MAX_OVR,
+  MIN_OPENING_AUCTION_LOT_TIMER_SECONDS,
+  MIN_OVR,
+  type ContractOpeningBidMode,
+  type OvrReferenceValueTier,
+} from '@repo/contracts';
+import {
+  MAX_DRAFT_SEED_LENGTH,
+  MAX_OPENING_BID_OVR_PERCENT,
+  MIN_OPENING_BID_OVR_PERCENT,
+  MIN_SQUAD_PLAYERS,
   advanceOpeningAuctionSchedule as advanceOpeningAuctionScheduleCore,
   checkInitialDraftSetupFeasibility,
   computeDraftSnapshotFingerprint,
-  deriveNextSeed,
   getTotalTargetPlayers,
   resolveDraftPositionCategory,
   selectAutoPickCandidate,
@@ -12,6 +33,9 @@ import {
   validateAuctionNomination,
   validateDraftPick,
   validateOpeningAuctionBid,
+  type DraftOpeningAuctionLot,
+  type DraftPickRecord,
+  type DraftRoomAuditAction,
   type DraftRoomState,
   type DraftSimulationResult,
   type DraftTurnSlot,
@@ -31,12 +55,18 @@ import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-
 import { ApplicationError } from 'src/shared/domain/errors/application.error';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
 import {
+  deriveIsLiveDraftPending,
+  deriveIsPreDrawnRoster,
+} from 'src/shared/domain/federation/federation-visibility.policy';
+import {
   parseSharedOvrSalaryTiers,
   resolveSharedSalaryPerRoundByOverall,
 } from 'src/shared/domain/pes6/pes6-salary.policy';
+import { bigIntToSafeMonetaryNumber } from 'src/shared/domain/pes6/pes6-squad.constants';
 import { Clock } from 'src/shared/domain/protocols/clock.protocol';
 import { Random } from 'src/shared/domain/protocols/random.protocol';
 import { JsonObject } from 'src/shared/domain/types/json.type';
+import { EnvConfig } from 'src/shared/infrastructure/env/protocols/env-config.protocol';
 import { DraftSession } from '../../domain/entities/draft-session.entity';
 import {
   DRAFT_DEFAULT_EVENTS_LIMIT,
@@ -56,13 +86,17 @@ import {
   DraftRoomRepository,
 } from '../../domain/repositories/draft-room.repository';
 import {
+  DraftClubBudgetDeltaWireDto,
   DraftDryRunResponseDto,
   DraftRoomEventsResponseDto,
+  DraftRoomRealtimeDeltaWireDto,
   DraftRoomResponseDto,
 } from '../dtos/draft-wire.dto';
 import {
+  DraftAuctionBudgetInfeasibleError,
   DraftAuctionLotNotFoundError,
   DraftClubActionForbiddenError,
+  DraftClubDrawPendingError,
   DraftConflictError,
   DraftFederationNotFoundError,
   DraftIdempotencyConflictError,
@@ -70,6 +104,7 @@ import {
   DraftRoomControlForbiddenError,
   DraftRuleValidationError,
   DraftSeasonNotFoundError,
+  DraftVacantClubBidForbiddenError,
   DraftVacantClubsNotAllowedError,
 } from '../errors/draft.errors';
 import {
@@ -88,6 +123,73 @@ export interface DraftActorContext {
   actorRole: FederationMemberRole;
   actorClubId: string | null;
   ipAddress?: string | null;
+}
+
+export interface UpdateLobbyAuctionConfigInput extends DraftActorContext {
+  openingBidMode?: ContractOpeningBidMode;
+  fixedOpeningBid?: number;
+  openingBidOvrPercent?: number;
+  minBidIncrement?: number;
+  auctionLotTimerSeconds?: number;
+  auctionAntiSnipingWindowSec?: number;
+  auctionAntiSnipingExtensionSec?: number;
+  ovrReferenceValueEnabled?: boolean;
+  ovrReferenceValueTiers?: Array<{
+    id?: string;
+    minOverall: number;
+    maxOverall: number;
+    referenceValue: number;
+  }>;
+  clubBudgetAdjustments?: Array<{
+    clubId: string;
+    targetBudget: number;
+  }>;
+}
+
+const HEX_ALPHABET = '0123456789abcdef';
+const DRAFT_SERVER_NONCE_HEX_LENGTH = 32;
+const DRAFT_TIMER_SWEEP_INTERVAL_MS = 10_000;
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHAR_PATTERN = /[\x00-\x1f\x7f]/;
+
+// Regra: DRF-CFG-01 (A14-05, Invariante #7) — entropia 128-bit injetada via Random (determinística em testes)
+function generateDraftServerNonce(random: Random): string {
+  let nonce = '';
+  for (let i = 0; i < DRAFT_SERVER_NONCE_HEX_LENGTH; i += 1) {
+    nonce += HEX_ALPHABET[random.nextInt(0, 15)];
+  }
+  return nonce;
+}
+
+function normalizeOptionalSeedTag(rawTag?: string | null): string | null {
+  if (rawTag === undefined || rawTag === null) return null;
+  const trimmed = rawTag.trim();
+  if (trimmed.length === 0) return null;
+  if (
+    trimmed.length > MAX_DRAFT_SEED_LENGTH ||
+    CONTROL_CHAR_PATTERN.test(trimmed)
+  ) {
+    throw new DraftInvalidStateError(
+      'INVALID_DRAFT_SEED_TAG',
+      `A tag opcional do sorteio deve ter no máximo ${MAX_DRAFT_SEED_LENGTH} caracteres válidos.`,
+      'BAD_INPUT',
+    );
+  }
+  return trimmed;
+}
+
+// Regra: DRF-CFG-01 (A14-05) — combina tag opcional + serverNonce CSPRNG via SHA-256
+// impedindo pré-simulação maliciosa (seed cherry-picking) no balanced_auto pós-deploy
+function deriveAuditableBalancedSeed(
+  tagOrBase: string,
+  serverNonce: string,
+): string {
+  const digest = createHash('sha256')
+    .update(`${tagOrBase}:${serverNonce}`)
+    .digest('hex')
+    .slice(0, 32)
+    .toUpperCase();
+  return `BAL-${digest}`;
 }
 
 type PostCommitTimerEffect =
@@ -119,7 +221,7 @@ type PostCommitTimerEffect =
  * uma `idempotencyKey` no limite máximo de 160 caracteres.
  */
 function buildCompactLedgerIdempotencyKey(
-  prefix: 'draft:eh' | 'draft:er',
+  prefix: 'draft:eh' | 'draft:er' | 'draft:la',
   sessionId: string,
   callerKey: string,
 ): string {
@@ -202,7 +304,8 @@ function advanceTurnSchedule(params: {
 function advanceOpeningAuctionSchedule(params: {
   schedule: readonly DraftTurnSlot[];
   completedSlotIndex: number;
-  pickId: string;
+  pickId: string | null;
+  slotStatus?: 'picked' | 'skipped';
   clubOrder: readonly string[];
   targetSquadSize: number;
   picksCountByClub: ReadonlyMap<string, number>;
@@ -221,6 +324,7 @@ function advanceOpeningAuctionSchedule(params: {
     schedule: params.schedule,
     completedSlotIndex: params.completedSlotIndex,
     pickId: params.pickId,
+    slotStatus: params.slotStatus,
     clubOrder: params.clubOrder,
     targetSquadSize: params.targetSquadSize,
     picksCountByClub: params.picksCountByClub,
@@ -250,8 +354,13 @@ function advanceOpeningAuctionSchedule(params: {
  * FIN-ESC-01, FIN-SAL-01, SQD-TAC-01.
  */
 @Injectable()
-export class DraftRoomOrchestratorService implements OnModuleInit {
+export class DraftRoomOrchestratorService
+  implements OnModuleInit, BeforeApplicationShutdown, OnModuleDestroy
+{
   private readonly logger = new Logger(DraftRoomOrchestratorService.name);
+  private sweepTimer: ReturnType<typeof setInterval> | null = null;
+  private isSweeping = false;
+  private shuttingDown = false;
 
   constructor(
     private readonly contextPort: DraftFederationContextPort,
@@ -267,6 +376,8 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
     private readonly transactionManagerService: TransactionManagerService,
     private readonly clock: Clock,
     private readonly random: Random,
+    @Optional()
+    private readonly envConfig?: EnvConfig,
   ) {}
 
   onModuleInit(): void {
@@ -335,6 +446,112 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
         throw error;
       }
     });
+
+    // Regra: DRF-TMO-01 / AUC-LIQ-01 (A14-10) + core-invariants #4 — sweeper periódico de
+    // recuperação para turnos/lotes expirados caso o Redis reinicie ou falhe no agendamento BullMQ.
+    // Nunca lê process.env diretamente: fallback seguro 'test' quando EnvConfig é omitido em testes unitários.
+    const nodeEnv = this.envConfig?.getNodeEnv() ?? 'test';
+    if (nodeEnv !== 'test') {
+      this.startTimerSweeper();
+    }
+  }
+
+  private startTimerSweeper(intervalMs = DRAFT_TIMER_SWEEP_INTERVAL_MS): void {
+    if (this.sweepTimer !== null) return;
+    this.sweepTimer = setInterval(() => {
+      void this.sweepExpiredTimers().catch((error) => {
+        this.logger.warn(
+          `Erro no ciclo periódico do sweeper de timers do Draft: ${
+            error instanceof Error ? error.message : String(error)
+          }`,
+        );
+      });
+    }, intervalMs);
+    this.sweepTimer.unref();
+  }
+
+  private stopTimerSweeper(): void {
+    if (this.sweepTimer !== null) {
+      clearInterval(this.sweepTimer);
+      this.sweepTimer = null;
+    }
+  }
+
+  beforeApplicationShutdown(): void {
+    this.shuttingDown = true;
+    this.stopTimerSweeper();
+  }
+
+  onModuleDestroy(): void {
+    this.shuttingDown = true;
+    this.stopTimerSweeper();
+  }
+
+  /**
+   * Regra: DRF-TMO-01 / AUC-LIQ-01 (A14-10) — recupera turnos vencidos (`turnEndsAt <= now`)
+   * e lotes expirados (`endsAt <= now`) chamando os mesmos handlers idempotentes do BullMQ.
+   */
+  async sweepExpiredTimers(limit = 50): Promise<number> {
+    if (this.shuttingDown || this.isSweeping) {
+      return 0;
+    }
+    this.isSweeping = true;
+    let processed = 0;
+
+    try {
+      const candidates = await this.draftRepo.findExpiredLiveSessionsAndLots({
+        now: this.clock.now(),
+        limit,
+      });
+
+      for (const candidate of candidates) {
+        if (this.shuttingDown) break;
+        try {
+          if (candidate.kind === 'auction_lot_close') {
+            await this.settleAuctionLot({
+              federationId: candidate.federationId,
+              seasonId: candidate.seasonId,
+              actorUserId: 'system',
+              actorName: 'Relógio Oficial',
+              actorRole: FederationMemberRole.OWNER,
+              actorClubId: null,
+              isSystemTimer: true,
+              expectedLotId: candidate.lotId,
+            });
+          } else {
+            await this.resolveTurnTimeout({
+              federationId: candidate.federationId,
+              seasonId: candidate.seasonId,
+              actorUserId: 'system',
+              actorName: 'Relógio Oficial',
+              actorRole: FederationMemberRole.OWNER,
+              actorClubId: null,
+              isSystemTimer: true,
+              expectedSlotIndex: candidate.slotIndex,
+            });
+          }
+          processed += 1;
+        } catch (error) {
+          if (
+            error instanceof ApplicationError ||
+            error instanceof DomainError
+          ) {
+            this.logger.warn(
+              `Sweeper de timer do draft (${candidate.kind}, session=${candidate.sessionId}) ignorou estado esperado (${error.code}): ${error.message}`,
+            );
+          } else {
+            this.logger.error(
+              `Erro no sweeper de timer do draft (${candidate.kind}, session=${candidate.sessionId}): ${
+                error instanceof Error ? error.message : String(error)
+              }`,
+            );
+          }
+        }
+      }
+      return processed;
+    } finally {
+      this.isSweeping = false;
+    }
   }
 
   /**
@@ -447,18 +664,26 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
       sessionId: session.id,
       currentSequence: session.sequence,
       serverNowMs: this.clock.nowMs(),
-      events: rows.map((ev) => ({
-        id: ev.id,
-        sequence: ev.sequence,
-        action:
-          ev.action as DraftRoomEventsResponseDto['events'][number]['action'],
-        actorName: ev.actorName,
-        actorRole: ev.actorRole,
-        summary: ev.summary,
-        configVersion: ev.configVersion,
-        timestampMs: ev.createdAt.getTime(),
-        ruleWarningsCount: ev.ruleWarningsCount,
-      })),
+      events: rows.map((ev) => {
+        const rawDelta = ev.payload['delta'];
+        const delta =
+          rawDelta && typeof rawDelta === 'object' && !Array.isArray(rawDelta)
+            ? (rawDelta as unknown as DraftRoomRealtimeDeltaWireDto)
+            : undefined;
+        return {
+          id: ev.id,
+          sequence: ev.sequence,
+          action:
+            ev.action as DraftRoomEventsResponseDto['events'][number]['action'],
+          actorName: ev.actorName,
+          actorRole: ev.actorRole,
+          summary: ev.summary,
+          configVersion: ev.configVersion,
+          timestampMs: ev.createdAt.getTime(),
+          ruleWarningsCount: ev.ruleWarningsCount,
+          ...(delta ? { delta } : {}),
+        };
+      }),
     };
   }
 
@@ -510,6 +735,13 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
     ) {
       throw new DraftClubActionForbiddenError();
     }
+    // Regra: FED-MEM-08 (A14-06) — veda lances competitivos manuais de clubes vagos também no dry-run
+    if (input.kind === 'bid' && targetClubId) {
+      const targetClub = context.clubs.find((c) => c.clubId === targetClubId);
+      if (targetClub && targetClub.managerUserId === null) {
+        throw new DraftVacantClubBidForbiddenError(targetClubId);
+      }
+    }
     const nowMs = this.clock.nowMs();
 
     const validation =
@@ -559,6 +791,9 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
           );
         }
 
+        const previousMode = session.mode;
+        const previousConfigVersion = session.configVersion;
+
         const blueprint = this.assembler.buildInitialBlueprint({
           context,
           modeOverride: input.mode,
@@ -594,6 +829,10 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
           action: 'DRAFT_LOBBY_MODE_CHANGED',
           entityType: 'DraftSession',
           entityId: session.id,
+          before: {
+            mode: previousMode,
+            configVersion: previousConfigVersion,
+          },
           after: { mode: input.mode, configVersion: session.configVersion },
           ipAddress: input.ipAddress ?? null,
         });
@@ -613,7 +852,529 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
   }
 
   /**
-   * Abre a sala de draft, valida clubes vagos (`FED-MEM-08`) e viabilidade inicial (`DRF-VIA-02`),
+   * Regra: DRF-FIN-01 / FIN-VAL-01 / FIN-LED-01 / PLT-AUD-01 (A14-02) — permite ao organizador
+   * (`owner`/`admin`) ajustar parâmetros do Leilão de Abertura (piso fixo >= 1, fator % OVR,
+   * tabela de referência OVR, timers/incremento e aportes de orçamento via ledger append-only)
+   * exclusivamente enquanto a sala estiver em `status === 'lobby'`.
+   */
+  async updateLobbyAuctionConfig(
+    input: UpdateLobbyAuctionConfigInput,
+  ): Promise<DraftRoomResponseDto> {
+    this.assertCanControlRoom(input.actorRole);
+    const now = this.clock.now();
+
+    const { response } = await this.transactionManagerService.execute(
+      async () => {
+        const { session, context } =
+          await this.ensureLockedSessionAndContextInTx({
+            federationId: input.federationId,
+            seasonId: input.seasonId,
+            now,
+            actorName: input.actorName,
+            actorUserId: input.actorUserId,
+            actorRole: input.actorRole,
+          });
+
+        if (session.status !== 'lobby') {
+          throw new DraftInvalidStateError(
+            'DRAFT_CONFIG_IMMUTABLE',
+            'Os parâmetros do leilão e aportes do Lobby só podem ser alterados antes do início do draft.',
+          );
+        }
+
+        const currentParsed = this.assembler.parseSeasonDraftSetup(context);
+        const beforeSnapshot: JsonObject = {
+          openingBidMode: currentParsed.openingBidMode,
+          fixedOpeningBid: currentParsed.fixedOpeningBid,
+          openingBidOvrPercent: currentParsed.openingBidOvrPercent,
+          minBidIncrement: currentParsed.minBidIncrement,
+          auctionLotTimerSeconds: currentParsed.auctionLotTimerSeconds,
+          auctionAntiSnipingWindowSec:
+            currentParsed.auctionAntiSnipingWindowSec,
+          auctionAntiSnipingExtensionSec:
+            currentParsed.auctionAntiSnipingExtensionSec,
+          ovrReferenceValueEnabled: currentParsed.ovrReferenceValueEnabled,
+          ovrReferenceValueTiersCount:
+            currentParsed.ovrReferenceValueTiers.length,
+        };
+
+        // 1. Valida escalares e eventual nova tabela de valor de referência por OVR no domínio
+        // Regra: fonte-unica-de-regras, FIN-VAL-01, FIN-LED-03, DRF-FIN-01 (A14-02)
+        if (
+          input.openingBidMode !== undefined &&
+          !(CONTRACT_OPENING_BID_MODES as readonly string[]).includes(
+            input.openingBidMode,
+          )
+        ) {
+          throw new DraftInvalidStateError(
+            'INVALID_OPENING_BID_CONFIG',
+            'Modo de lance inicial inválido para o Leilão de Abertura.',
+            'BAD_INPUT',
+          );
+        }
+        if (
+          input.fixedOpeningBid !== undefined &&
+          (!Number.isSafeInteger(input.fixedOpeningBid) ||
+            input.fixedOpeningBid < 1 ||
+            input.fixedOpeningBid > MAX_MONETARY_ENTRY_AMOUNT_NUMBER)
+        ) {
+          throw new DraftInvalidStateError(
+            'INVALID_OPENING_BID_CONFIG',
+            'O piso fixo do Leilão de Abertura deve ser um inteiro positivo dentro do teto monetário permitido.',
+            'BAD_INPUT',
+          );
+        }
+        if (
+          input.openingBidOvrPercent !== undefined &&
+          (!Number.isInteger(input.openingBidOvrPercent) ||
+            input.openingBidOvrPercent < MIN_OPENING_BID_OVR_PERCENT ||
+            input.openingBidOvrPercent > MAX_OPENING_BID_OVR_PERCENT)
+        ) {
+          throw new DraftInvalidStateError(
+            'INVALID_OPENING_BID_CONFIG',
+            `O fator percentual da Tabela OVR deve estar entre ${MIN_OPENING_BID_OVR_PERCENT}% e ${MAX_OPENING_BID_OVR_PERCENT}%.`,
+            'BAD_INPUT',
+          );
+        }
+        if (
+          input.minBidIncrement !== undefined &&
+          (!Number.isSafeInteger(input.minBidIncrement) ||
+            input.minBidIncrement < 1 ||
+            input.minBidIncrement > MAX_MONETARY_ENTRY_AMOUNT_NUMBER)
+        ) {
+          throw new DraftInvalidStateError(
+            'INVALID_OPENING_BID_CONFIG',
+            'O incremento mínimo de lance deve ser um inteiro positivo dentro do teto monetário permitido.',
+            'BAD_INPUT',
+          );
+        }
+        if (
+          input.auctionLotTimerSeconds !== undefined &&
+          (!Number.isInteger(input.auctionLotTimerSeconds) ||
+            input.auctionLotTimerSeconds <
+              MIN_OPENING_AUCTION_LOT_TIMER_SECONDS ||
+            input.auctionLotTimerSeconds >
+              MAX_OPENING_AUCTION_LOT_TIMER_SECONDS)
+        ) {
+          throw new DraftInvalidStateError(
+            'INVALID_OPENING_BID_CONFIG',
+            `O tempo base por lote deve estar entre ${MIN_OPENING_AUCTION_LOT_TIMER_SECONDS}s e ${MAX_OPENING_AUCTION_LOT_TIMER_SECONDS}s.`,
+            'BAD_INPUT',
+          );
+        }
+        if (
+          input.auctionAntiSnipingWindowSec !== undefined &&
+          (!Number.isInteger(input.auctionAntiSnipingWindowSec) ||
+            input.auctionAntiSnipingWindowSec < 0 ||
+            input.auctionAntiSnipingWindowSec >
+              MAX_OPENING_AUCTION_ANTI_SNIPING_SEC)
+        ) {
+          throw new DraftInvalidStateError(
+            'INVALID_OPENING_BID_CONFIG',
+            `A janela de anti-sniping deve estar entre 0s e ${MAX_OPENING_AUCTION_ANTI_SNIPING_SEC}s.`,
+            'BAD_INPUT',
+          );
+        }
+        if (
+          input.auctionAntiSnipingExtensionSec !== undefined &&
+          (!Number.isInteger(input.auctionAntiSnipingExtensionSec) ||
+            input.auctionAntiSnipingExtensionSec < 0 ||
+            input.auctionAntiSnipingExtensionSec >
+              MAX_OPENING_AUCTION_ANTI_SNIPING_SEC)
+        ) {
+          throw new DraftInvalidStateError(
+            'INVALID_OPENING_BID_CONFIG',
+            `A extensão de anti-sniping deve estar entre 0s e ${MAX_OPENING_AUCTION_ANTI_SNIPING_SEC}s.`,
+            'BAD_INPUT',
+          );
+        }
+
+        let nextOvrRefTiers: OvrReferenceValueTier[] =
+          currentParsed.ovrReferenceValueTiers;
+        if (input.ovrReferenceValueTiers !== undefined) {
+          if (input.ovrReferenceValueTiers.length > MAX_OVR) {
+            throw new DraftInvalidStateError(
+              'INVALID_OVR_REFERENCE_TIERS',
+              `A tabela de valor de referência por OVR aceita no máximo ${MAX_OVR} faixas.`,
+              'BAD_INPUT',
+            );
+          }
+          const normalizedTiers: OvrReferenceValueTier[] =
+            input.ovrReferenceValueTiers.map((tier, idx) => ({
+              id: tier.id?.trim() || `ovr-ref-tier-${idx + 1}`,
+              minOverall: tier.minOverall,
+              maxOverall: tier.maxOverall,
+              referenceValue: tier.referenceValue,
+            }));
+          const sortedTiers = [...normalizedTiers].sort((a, b) =>
+            a.minOverall !== b.minOverall
+              ? a.minOverall - b.minOverall
+              : a.maxOverall - b.maxOverall,
+          );
+          for (let i = 0; i < sortedTiers.length; i += 1) {
+            const tier = sortedTiers[i];
+            const invalidBounds =
+              !Number.isInteger(tier.minOverall) ||
+              !Number.isInteger(tier.maxOverall) ||
+              tier.minOverall < MIN_OVR ||
+              tier.maxOverall > MAX_OVR ||
+              tier.minOverall > tier.maxOverall ||
+              !Number.isSafeInteger(tier.referenceValue) ||
+              tier.referenceValue < 1 ||
+              tier.referenceValue > MAX_MONETARY_ENTRY_AMOUNT_NUMBER;
+            const overlapsNext =
+              i + 1 < sortedTiers.length &&
+              tier.maxOverall >= sortedTiers[i + 1].minOverall;
+            if (invalidBounds || overlapsNext) {
+              throw new DraftInvalidStateError(
+                'INVALID_OVR_REFERENCE_TIERS',
+                'A tabela de valor de referência por OVR deve possuir faixas disjuntas em 1..99 com valores inteiros positivos.',
+                'BAD_INPUT',
+              );
+            }
+          }
+          nextOvrRefTiers = sortedTiers;
+        }
+
+        const nextOvrRefEnabled =
+          input.ovrReferenceValueEnabled ??
+          currentParsed.ovrReferenceValueEnabled;
+        const nextOpeningBidMode: ContractOpeningBidMode =
+          input.openingBidMode ??
+          (nextOvrRefEnabled ? currentParsed.openingBidMode : 'fixed');
+
+        // Regra: FIN-VAL-01 — sempre que a Tabela OVR estiver ativa (independentemente de openingBidMode),
+        // exige cobertura contínua e disjunta de MIN_OVR (1) até MAX_OVR (99) sem lacunas.
+        if (nextOvrRefEnabled) {
+          const sortedForContinuity = [...nextOvrRefTiers].sort((a, b) =>
+            a.minOverall !== b.minOverall
+              ? a.minOverall - b.minOverall
+              : a.maxOverall - b.maxOverall,
+          );
+          let isContinuousFullScale =
+            sortedForContinuity.length > 0 &&
+            sortedForContinuity[0].minOverall === MIN_OVR &&
+            sortedForContinuity[sortedForContinuity.length - 1].maxOverall ===
+              MAX_OVR;
+          for (
+            let i = 1;
+            isContinuousFullScale && i < sortedForContinuity.length;
+            i += 1
+          ) {
+            if (
+              sortedForContinuity[i].minOverall !==
+              sortedForContinuity[i - 1].maxOverall + 1
+            ) {
+              isContinuousFullScale = false;
+            }
+          }
+          if (!isContinuousFullScale) {
+            throw new DraftInvalidStateError(
+              'INVALID_OVR_REFERENCE_TIERS',
+              `Quando a tabela de valor de referência por OVR estiver ativa, as faixas devem cobrir continuamente de ${MIN_OVR} a ${MAX_OVR} sem sobreposição nem lacunas.`,
+              'BAD_INPUT',
+            );
+          }
+        }
+
+        if (nextOpeningBidMode === 'ovr_reference_pct' && !nextOvrRefEnabled) {
+          throw new DraftInvalidStateError(
+            'INVALID_OPENING_BID_CONFIG',
+            'O modo de lance inicial por % da Tabela OVR exige que a tabela de valor de referência esteja ativa e preenchida.',
+            'DOMAIN_RULE',
+          );
+        }
+
+        const nextFixedOpeningBid =
+          input.fixedOpeningBid ?? currentParsed.fixedOpeningBid;
+        const nextOpeningBidOvrPercent =
+          input.openingBidOvrPercent ?? currentParsed.openingBidOvrPercent;
+        const nextMinBidIncrement =
+          input.minBidIncrement ?? currentParsed.minBidIncrement;
+        const nextLotTimerSec =
+          input.auctionLotTimerSeconds ?? currentParsed.auctionLotTimerSeconds;
+        const nextAntiWindowSec =
+          input.auctionAntiSnipingWindowSec ??
+          currentParsed.auctionAntiSnipingWindowSec;
+        const nextAntiExtSec =
+          input.auctionAntiSnipingExtensionSec ??
+          currentParsed.auctionAntiSnipingExtensionSec;
+
+        // 2. Aplica eventuais ajustes de orçamento dos clubes sob lock pessimista FOR UPDATE + ledger append-only
+        // Regra: consistencia-e-concorrencia / FIN-LED-01 / FIN-LED-03 / FIN-LED-05 (A14-02)
+        const nextVersion = session.configVersion + 1;
+        const clubInitialBudgetsToUpdate: Array<{
+          clubId: string;
+          initialBudget: bigint;
+        }> = [];
+        const budgetAdjustmentsAudit: JsonObject[] = [];
+
+        if (
+          input.clubBudgetAdjustments &&
+          input.clubBudgetAdjustments.length > 0
+        ) {
+          const seenClubIds = new Set<string>();
+          const clubById = new Map(context.clubs.map((c) => [c.clubId, c]));
+          const validatedAdjustments: Array<{
+            clubId: string;
+            clubName: string;
+            currentInitialBudget: bigint;
+            targetBigInt: bigint;
+          }> = [];
+
+          for (const adj of input.clubBudgetAdjustments) {
+            if (seenClubIds.has(adj.clubId)) {
+              throw new DraftInvalidStateError(
+                'DUPLICATE_CLUB_BUDGET_ADJUSTMENT',
+                'Não informe ajustes de orçamento duplicados para o mesmo clube.',
+                'BAD_INPUT',
+              );
+            }
+            seenClubIds.add(adj.clubId);
+
+            const club = clubById.get(adj.clubId);
+            if (!club) {
+              throw new DraftInvalidStateError(
+                'DRAFT_CLUB_NOT_IN_ROOM',
+                `Clube "${adj.clubId}" não pertence a esta temporada.`,
+                'BAD_INPUT',
+              );
+            }
+            if (
+              typeof adj.targetBudget !== 'number' ||
+              !Number.isSafeInteger(adj.targetBudget) ||
+              adj.targetBudget < 0 ||
+              adj.targetBudget > MAX_MONETARY_ENTRY_AMOUNT_NUMBER
+            ) {
+              throw new DraftInvalidStateError(
+                'INVALID_CLUB_BUDGET_TARGET',
+                `O orçamento-alvo de ${club.name} deve ser um inteiro não negativo dentro do teto monetário permitido.`,
+                'BAD_INPUT',
+              );
+            }
+            validatedAdjustments.push({
+              clubId: club.clubId,
+              clubName: club.name,
+              currentInitialBudget: club.initialBudget,
+              targetBigInt: BigInt(adj.targetBudget),
+            });
+          }
+
+          // Lock pessimista ordenado em `club_financial_accounts` ANTES de ler saldo/escrow e calcular diffs (anti-TOCTOU)
+          const lockedBalances =
+            await this.contextPort.lockClubFinancialBalancesForUpdate({
+              federationId: context.federation.id,
+              clubIds: validatedAdjustments.map((item) => item.clubId),
+            });
+
+          const ledgerLines: Parameters<
+            PostLedgerEntriesUseCase['execute']
+          >[0]['lines'] = [];
+          const pendingLockedBeforeByClubId = new Map<string, bigint>();
+
+          for (const item of validatedAdjustments) {
+            const locked = lockedBalances.get(item.clubId);
+            if (!locked) {
+              throw new DraftInvalidStateError(
+                'FINANCE_ACCOUNT_NOT_FOUND',
+                `Conta financeira de ${item.clubName} não encontrada nesta federação.`,
+                'NOT_FOUND',
+              );
+            }
+            if (locked.escrowReserved > 0n) {
+              throw new DraftInvalidStateError(
+                'DRAFT_CLUB_HAS_ESCROW',
+                `Não é possível ajustar o orçamento inicial de ${item.clubName} enquanto houver valor retido em escrow.`,
+                'CONFLICT',
+              );
+            }
+            const diff = item.targetBigInt - locked.availableBalance;
+            if (diff !== 0n) {
+              pendingLockedBeforeByClubId.set(
+                item.clubId,
+                locked.availableBalance,
+              );
+              ledgerLines.push({
+                clubId: item.clubId,
+                seasonId: context.season.id,
+                direction: diff > 0n ? 'credit' : 'debit',
+                amount: diff > 0n ? diff : -diff,
+                escrowDelta: 0n,
+                category: 'admin_adjustment',
+                description:
+                  'Ajuste administrativo de orçamento no Lobby do Leilão de Abertura',
+                causeRef: `draft-lobby-config:${session.id}:v${nextVersion}`,
+                counterpartyLabel: 'Tesouraria · Lobby do Draft',
+                actorUserId: input.actorUserId,
+                actorRole: mapActorRoleToLedgerRole(input.actorRole),
+                idempotencyKey: buildCompactLedgerIdempotencyKey(
+                  'draft:la',
+                  session.id,
+                  `v${nextVersion}:${item.clubId}:${item.targetBigInt.toString()}`,
+                ),
+                minimumAvailableBalanceAfter: 0n,
+                useInsufficientBalanceError: true,
+                metadata: {
+                  sessionId: session.id,
+                  configVersion: nextVersion,
+                  previousBudget: locked.availableBalance.toString(),
+                  targetBudget: item.targetBigInt.toString(),
+                },
+              });
+            } else {
+              // Mesmo sem delta no ledger, sincroniza initialBudget e memória se divergente da conta travada
+              const club = clubById.get(item.clubId);
+              if (club) {
+                club.availableBalance = locked.availableBalance;
+                club.escrowReserved = locked.escrowReserved;
+                club.initialBudget = locked.availableBalance;
+              }
+              if (item.currentInitialBudget !== locked.availableBalance) {
+                clubInitialBudgetsToUpdate.push({
+                  clubId: item.clubId,
+                  initialBudget: locked.availableBalance,
+                });
+              }
+            }
+          }
+
+          if (ledgerLines.length > 0) {
+            const ledgerRes = await this.postLedgerEntriesUseCase.execute({
+              federationId: context.federation.id,
+              lines: ledgerLines,
+            });
+            for (const [clubId, lockedBefore] of pendingLockedBeforeByClubId) {
+              const updatedAcc = ledgerRes.accountsByClubId.get(clubId);
+              if (!updatedAcc) continue;
+              const club = clubById.get(clubId);
+              if (club) {
+                club.availableBalance = updatedAcc.availableBalance;
+                club.escrowReserved = updatedAcc.escrowReserved;
+                club.initialBudget = updatedAcc.availableBalance;
+              }
+              clubInitialBudgetsToUpdate.push({
+                clubId,
+                initialBudget: updatedAcc.availableBalance,
+              });
+              budgetAdjustmentsAudit.push({
+                clubId,
+                before: lockedBefore.toString(),
+                after: updatedAcc.availableBalance.toString(),
+              });
+            }
+          }
+        }
+
+        // 3. Atualiza configurações da Season + snapshot do Lobby na mesma transação ACID
+        const nextDraftConfig: JsonObject = {
+          ...context.season.draftConfig,
+          openingBidMode: nextOpeningBidMode,
+          openingBidByOvrReference: nextOpeningBidMode === 'ovr_reference_pct',
+          fixedOpeningBid: nextFixedOpeningBid,
+          minReservePerRemainingSlot: nextFixedOpeningBid,
+          openingBidOvrPercent: nextOpeningBidOvrPercent,
+          minBidIncrement: nextMinBidIncrement,
+          auctionLotTimerSeconds: nextLotTimerSec,
+          auctionAntiSnipingWindowSec: nextAntiWindowSec,
+          auctionAntiSnipingExtensionSec: nextAntiExtSec,
+        };
+        const nextFinancesConfig: JsonObject = {
+          ...context.season.financesConfig,
+          ovrReferenceValueEnabled: nextOvrRefEnabled,
+          ovrReferenceValueTiers: nextOvrRefTiers.map((tier) => ({
+            id: tier.id,
+            minOverall: tier.minOverall,
+            maxOverall: tier.maxOverall,
+            referenceValue: tier.referenceValue,
+          })),
+        };
+
+        await this.contextPort.updateLobbyAuctionSettings({
+          federationId: context.federation.id,
+          seasonId: context.season.id,
+          nextDraftConfig,
+          nextFinancesConfig,
+          clubInitialBudgets: clubInitialBudgetsToUpdate,
+          updatedAt: now,
+        });
+
+        context.season.draftConfig = nextDraftConfig;
+        context.season.financesConfig = nextFinancesConfig;
+
+        const blueprint = this.assembler.buildInitialBlueprint({
+          context,
+          modeOverride: session.mode,
+          configVersion: nextVersion,
+        });
+
+        const seq = session.updateLobbyConfig({
+          configSnapshot: blueprint.configSnapshot,
+          snapshotFingerprint: blueprint.snapshotFingerprint,
+          clubOrder: blueprint.clubOrder,
+          schedule: blueprint.schedule,
+          updatedAt: now,
+        });
+        await this.draftRepo.saveSession(session);
+
+        await this.recordRoomEventAndOutbox({
+          session,
+          sequence: seq,
+          action: 'lobby_config_updated',
+          actorUserId: input.actorUserId,
+          actorName: input.actorName,
+          actorRole: input.actorRole,
+          summary: `Configurações do Leilão de Abertura atualizadas no Lobby (snapshot v${session.configVersion}).`,
+          payload: {
+            configVersion: session.configVersion,
+            openingBidMode: nextOpeningBidMode,
+            fixedOpeningBid: nextFixedOpeningBid,
+            openingBidOvrPercent: nextOpeningBidOvrPercent,
+            adjustedClubsCount: clubInitialBudgetsToUpdate.length,
+          },
+          now,
+        });
+
+        await this.recordAuditLogUseCase.execute({
+          federationId: context.federation.id,
+          actorUserId: input.actorUserId,
+          actorRole: input.actorRole,
+          action: 'DRAFT_LOBBY_AUCTION_CONFIG_UPDATED',
+          entityType: 'DraftSession',
+          entityId: session.id,
+          before: beforeSnapshot,
+          after: {
+            configVersion: session.configVersion,
+            openingBidMode: nextOpeningBidMode,
+            fixedOpeningBid: nextFixedOpeningBid,
+            openingBidOvrPercent: nextOpeningBidOvrPercent,
+            minBidIncrement: nextMinBidIncrement,
+            auctionLotTimerSeconds: nextLotTimerSec,
+            auctionAntiSnipingWindowSec: nextAntiWindowSec,
+            auctionAntiSnipingExtensionSec: nextAntiExtSec,
+            ovrReferenceValueEnabled: nextOvrRefEnabled,
+            ovrReferenceValueTiersCount: nextOvrRefTiers.length,
+            budgetAdjustments: budgetAdjustmentsAudit,
+          },
+          ipAddress: input.ipAddress ?? null,
+        });
+
+        return {
+          response: await this.buildCurrentWireResponseInTx(
+            context,
+            session,
+            input,
+          ),
+        };
+      },
+    );
+
+    await this.flushOutboxSafely();
+    return response;
+  }
+
+  /**
+   * Abre a sala de draft, valida trava cruzada `club_draw` (`A13-12`/`A14-11`), clubes vagos
+   * (`FED-MEM-08`), viabilidade 2D (`DRF-VIA-02`) e viabilidade financeira (`DRF-FIN-01`),
    * trava o snapshot imutável (`DRF-CFG-01`) e agenda o 1º timer no BullMQ.
    */
   async startDraftRoom(
@@ -639,6 +1400,16 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
             'DRAFT_ALREADY_STARTED',
             'A Sala de Draft já foi iniciada.',
           );
+        }
+
+        // Regra: FED-MEM-05 / FED-MEM-08 (A13-12, A14-11) — exige ao menos 1 rodada de club_draw
+        // travada quando a federação usa sorteio de clubes, salvo confirmação explícita `allowVacantClubs`
+        if (
+          context.federation.clubAssignmentMode === 'club_draw' &&
+          context.hasLockedClubDrawSession === false &&
+          !input.allowVacantClubs
+        ) {
+          throw new DraftClubDrawPendingError();
         }
 
         // Regra: FED-MEM-08 — escolha explícita do organizador sobre clubes sem técnico
@@ -749,6 +1520,20 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
           );
         }
 
+        // Regra: DRF-FIN-01 / FIN-VAL-01 (A14-02) — bloqueia abertura do opening_auction quando
+        // o orçamento real de algum clube não cobre as cotas mínimas + faixas de OVR
+        if (session.mode === 'opening_auction') {
+          const financialFeasibility =
+            this.assembler.evaluateOpeningAuctionFeasibility({
+              context,
+              configSnapshot: blueprint.configSnapshot,
+              picks: picksExisting,
+            });
+          if (!financialFeasibility.feasible) {
+            throw new DraftAuctionBudgetInfeasibleError(financialFeasibility);
+          }
+        }
+
         let timerEffect: PostCommitTimerEffect = { kind: 'none' };
         let schedule = blueprint.schedule.map((slot) => ({ ...slot }));
         let currentSlotIndex = 0;
@@ -756,20 +1541,36 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
         let turnEndsAt: Date | null = null;
         let balancedPreview: DraftSimulationResult | null = null;
         let autoCompleteImmediately = false;
+        let effectiveConfigSnapshot = blueprint.configSnapshot;
+        let effectiveFingerprint = blueprint.snapshotFingerprint;
+        let effectiveClubOrder = blueprint.clubOrder;
+        let effectiveServerNonce: string | null = null;
 
         if (session.mode === 'balanced_auto') {
+          // Regra: DRF-CFG-01 (A14-05) — entropia CSPRNG no servidor impede cherry-picking da seed inicial
+          effectiveServerNonce = generateDraftServerNonce(this.random);
+          const effectiveSeed = deriveAuditableBalancedSeed(
+            blueprint.configSnapshot.seed,
+            effectiveServerNonce,
+          );
           const parsed = this.assembler.parseSeasonDraftSetup(context);
           const { setup, draftConfig } =
             this.assembler.buildSetupContextForCore({
               context,
-              parsed: { ...parsed, mode: 'balanced_auto' },
-              orderedClubIds: blueprint.clubOrder,
+              parsed: { ...parsed, mode: 'balanced_auto', seed: effectiveSeed },
             });
           balancedPreview = simulateBalancedDraft(setup, {
             ...draftConfig,
             configVersion: session.configVersion,
-            seed: blueprint.configSnapshot.seed,
+            seed: effectiveSeed,
           });
+          effectiveClubOrder = [...balancedPreview.orderedClubIds];
+          effectiveFingerprint = balancedPreview.snapshotFingerprint;
+          effectiveConfigSnapshot = {
+            ...blueprint.configSnapshot,
+            seed: effectiveSeed,
+            snapshotFingerprint: effectiveFingerprint,
+          };
         } else {
           const firstPendingIdx = schedule.findIndex(
             (slot) => slot.status === 'pending',
@@ -802,9 +1603,10 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
 
         const seq = session.start({
           allowVacantClubs: input.allowVacantClubs,
-          configSnapshot: blueprint.configSnapshot,
-          snapshotFingerprint: blueprint.snapshotFingerprint,
-          clubOrder: blueprint.clubOrder,
+          configSnapshot: effectiveConfigSnapshot,
+          snapshotFingerprint: effectiveFingerprint,
+          serverNonce: effectiveServerNonce,
+          clubOrder: effectiveClubOrder,
           schedule,
           currentSlotIndex,
           turnStartedAt,
@@ -831,6 +1633,13 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
             mode: session.mode,
             allowVacantClubs: input.allowVacantClubs,
             vacantClubsCount: vacantClubs.length,
+            ...(effectiveServerNonce
+              ? {
+                  seedBase: blueprint.configSnapshot.seed,
+                  seed: effectiveConfigSnapshot.seed,
+                  serverNonce: effectiveServerNonce,
+                }
+              : {}),
           },
           now,
         });
@@ -846,6 +1655,13 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
             mode: session.mode,
             configVersion: session.configVersion,
             snapshotFingerprint: session.snapshotFingerprint,
+            ...(effectiveServerNonce
+              ? {
+                  seedBase: blueprint.configSnapshot.seed,
+                  seed: effectiveConfigSnapshot.seed,
+                }
+              : {}),
+            serverNonce: effectiveServerNonce,
             allowVacantClubs: input.allowVacantClubs,
             vacantClubsCount: vacantClubs.length,
           },
@@ -862,16 +1678,13 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
             ipAddress: input.ipAddress ?? null,
             now,
           });
+          context.season.status = 'active';
           timerEffect = { kind: 'cancel', sessionId: session.id };
         }
 
-        const finalContext = autoCompleteImmediately
-          ? await this.requireContext(input.federationId, context.season.id)
-          : context;
-
         return {
           response: await this.buildCurrentWireResponseInTx(
-            finalContext,
+            context,
             session,
             input,
           ),
@@ -899,6 +1712,13 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
             input.federationId,
             input.seasonId,
           );
+        // Regra: DRF-CFG-01 (A14-14) — proibir pausa em balanced_auto (não possui relógio)
+        if (session.mode === 'balanced_auto') {
+          throw new DraftInvalidStateError(
+            'DRAFT_PAUSE_UNSUPPORTED_MODE',
+            'O modo Sorteio Balanceado não possui relógio e não pode ser pausado.',
+          );
+        }
         if (session.status !== 'live') {
           throw new DraftInvalidStateError(
             'DRAFT_NOT_LIVE',
@@ -928,6 +1748,23 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
           summary: 'Relógio oficial da Sala de Draft pausado pelo organizador.',
           payload: { pausedRemainingMs: remainingMs },
           now,
+        });
+
+        // Regra: PLT-AUD-01 (A14-14) — intervenção administrativa manual registrada em audit_logs
+        await this.recordAuditLogUseCase.execute({
+          federationId: context.federation.id,
+          actorUserId: input.actorUserId,
+          actorRole: input.actorRole,
+          action: 'DRAFT_ROOM_PAUSED',
+          entityType: 'DraftSession',
+          entityId: session.id,
+          before: { status: 'live' },
+          after: {
+            status: 'paused',
+            pausedRemainingMs: remainingMs,
+            openLotId: openLot?.id ?? null,
+          },
+          ipAddress: input.ipAddress ?? null,
         });
 
         return {
@@ -978,6 +1815,7 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
         });
 
         let timerEffect: PostCommitTimerEffect = { kind: 'none' };
+        let resumedActiveAuctionDelta: DraftOpeningAuctionLot | undefined;
         if (openLot) {
           const lockedLot = await this.draftRepo.lockAuctionLotForUpdate({
             federationId: context.federation.id,
@@ -988,6 +1826,15 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
             lockedLot.version += 1;
             lockedLot.updatedAt = now;
             await this.draftRepo.saveAuctionLot(lockedLot);
+            const lotBids = await this.draftRepo.listBidsByLot({
+              federationId: context.federation.id,
+              lotId: lockedLot.id,
+            });
+            resumedActiveAuctionDelta = this.buildAuctionLotWireFromPersisted(
+              context,
+              lockedLot,
+              lotBids,
+            );
             timerEffect = {
               kind: 'auction_lot_close',
               federationId: context.federation.id,
@@ -1018,6 +1865,8 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
               sessionId: session.id,
               slotIndex: session.currentSlotIndex,
               runAt: nextDeadline,
+              // Regra: observabilidade-e-erros (A14-14) — propaga correlationId no agendamento BullMQ
+              correlationId: this.random.uuid(),
             };
           }
         }
@@ -1033,7 +1882,28 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
           actorRole: input.actorRole,
           summary: 'Relógio oficial retomado pelo organizador.',
           payload: { resumedEndsAt: nextDeadline.toISOString() },
+          deltaPatch:
+            resumedActiveAuctionDelta !== undefined
+              ? { activeAuction: resumedActiveAuctionDelta }
+              : undefined,
           now,
+        });
+
+        // Regra: PLT-AUD-01 (A14-14) — intervenção administrativa manual registrada em audit_logs
+        await this.recordAuditLogUseCase.execute({
+          federationId: context.federation.id,
+          actorUserId: input.actorUserId,
+          actorRole: input.actorRole,
+          action: 'DRAFT_ROOM_RESUMED',
+          entityType: 'DraftSession',
+          entityId: session.id,
+          before: { status: 'paused', pausedRemainingMs: remainingMs },
+          after: {
+            status: 'live',
+            resumedEndsAt: nextDeadline.toISOString(),
+            openLotId: openLot?.id ?? null,
+          },
+          ipAddress: input.ipAddress ?? null,
         });
 
         return {
@@ -1213,12 +2083,25 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
 
     // Regra: FIN-SAL-01 — salário do atleta calculado pela tabela OvrSalaryTier
     const salary = this.resolvePlayerSalaryForSeason(context, player.overall);
-    await this.contextPort.assignDraftedPlayerToClub({
-      id: this.random.uuid(),
+    const assignedClubPlayerId = this.random.uuid();
+    const assignedSlot = await this.contextPort.assignDraftedPlayerToClub({
+      id: assignedClubPlayerId,
       federationId: context.federation.id,
       seasonId: context.season.id,
       clubId: club.clubId,
       playerId: player.id,
+      acquiredPrice: 0n,
+      salary,
+      isPreAllocated: false,
+      createdAt: now,
+    });
+    // Regra: A14-13 — atualiza contexto em memória evitando recarregar 5k atletas do PostgreSQL
+    context.existingClubPlayers.push({
+      id: assignedClubPlayerId,
+      clubId: club.clubId,
+      playerId: player.id,
+      optSlotIndex: assignedSlot.optSlotIndex,
+      shirtNumber: assignedSlot.shirtNumber,
       acquiredPrice: 0n,
       salary,
       isPreAllocated: false,
@@ -1243,6 +2126,31 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
 
     const eventAction =
       origin === 'manual_pick' ? 'pick_confirmed' : 'auto_pick_executed';
+    const playerCategory =
+      resolveDraftPositionCategory(player.registeredPosition) ?? 'FWD';
+    const pickWireDelta: DraftPickRecord = {
+      id: pickId,
+      federationId: context.federation.id,
+      sequence: loaded.picks.length + 1,
+      overallPickNumber: activeSlot.overallPickNumber,
+      roundNumber: activeSlot.roundNumber,
+      clubId: club.clubId,
+      playerId: player.id,
+      playerName: player.name,
+      playerPosition: player.registeredPosition,
+      category: playerCategory,
+      overall: player.overall,
+      nationality: player.nationality,
+      originalClub: player.originalClubName ?? 'Sem Clube',
+      source: origin as DraftPickRecord['source'],
+      pricePaid: null,
+      pickedByName: input.actorName,
+      pickedAtMs: now.getTime(),
+      configVersion: session.configVersion,
+    };
+    const nextActiveSlotDelta = advanced.isCompleted
+      ? null
+      : (advanced.nextSchedule[advanced.nextSlotIndex] ?? null);
     let timerEffect: PostCommitTimerEffect = { kind: 'none' };
 
     if (advanced.isCompleted) {
@@ -1270,6 +2178,15 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
           playerId: player.id,
           origin,
         },
+        deltaPatch: {
+          pick: pickWireDelta,
+          slotUpdate: {
+            slotIndex: activeSlot.slotIndex,
+            status: 'picked',
+            pickId,
+          },
+          nextActiveSlot: null,
+        },
         now,
       });
 
@@ -1282,6 +2199,7 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
         ipAddress: input.ipAddress ?? null,
         now,
       });
+      context.season.status = 'active';
       timerEffect = { kind: 'cancel', sessionId: session.id };
     } else {
       session.advanceSchedule({
@@ -1308,6 +2226,15 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
           playerId: player.id,
           origin,
         },
+        deltaPatch: {
+          pick: pickWireDelta,
+          slotUpdate: {
+            slotIndex: activeSlot.slotIndex,
+            status: 'picked',
+            pickId,
+          },
+          nextActiveSlot: nextActiveSlotDelta,
+        },
         now,
       });
 
@@ -1324,13 +2251,9 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
       }
     }
 
-    const refreshedContext = await this.requireContext(
-      input.federationId,
-      context.season.id,
-    );
     return {
       response: await this.buildCurrentWireResponseInTx(
-        refreshedContext,
+        context,
         session,
         input,
       ),
@@ -1496,7 +2419,7 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
     );
 
     // Regra: FIN-ESC-01 — reserva escrow do lance inicial na mesma transação ACID
-    await this.postLedgerEntriesUseCase.execute({
+    const holdLedgerRes = await this.postLedgerEntriesUseCase.execute({
       federationId: context.federation.id,
       lines: [
         {
@@ -1528,6 +2451,12 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
         },
       ],
     });
+    // Regra: A14-13 — atualiza saldos em memória com o retorno do ledger (sem recarregar 5k atletas)
+    this.applyLedgerBalancesToContext(context, holdLedgerRes?.accountsByClubId);
+    if (!holdLedgerRes?.accountsByClubId?.has(club.clubId)) {
+      club.availableBalance -= openingBidBigInt;
+      club.escrowReserved += openingBidBigInt;
+    }
 
     const lot: DraftAuctionLotPersistedRecord = {
       id: lotId,
@@ -1570,6 +2499,18 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
     const seq = session.recordEventMutation(now);
     await this.draftRepo.saveSession(session);
 
+    const activeAuctionDelta = this.buildAuctionLotWireFromPersisted(
+      context,
+      lot,
+      [initialBid],
+    );
+    const budgetDeltas = this.buildClubBudgetDeltasForBroadcast(
+      context,
+      session,
+      [club.clubId],
+      lot,
+    );
+
     await this.recordRoomEventAndOutbox({
       session,
       sequence: seq,
@@ -1578,6 +2519,7 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
       actorName: input.actorName,
       actorRole: input.isSystemAutoNomination ? 'system' : input.actorRole,
       summary: `${club.name} nomeou ${player.name} (${player.registeredPosition} · ${player.overall}) por ${session.configSnapshot.currencySymbol} ${openingBidNumber}.`,
+      ruleWarningsCount: nominationCheck.validation.warnings.length,
       payload: {
         lotId,
         playerId: player.id,
@@ -1585,16 +2527,16 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
         openingBid: openingBidNumber,
         endsAtMs: endsAt.getTime(),
       },
+      deltaPatch: {
+        ...(activeAuctionDelta ? { activeAuction: activeAuctionDelta } : {}),
+        ...(budgetDeltas ? { clubBudgetUpdates: budgetDeltas } : {}),
+      },
       now,
     });
 
-    const refreshedContext = await this.requireContext(
-      input.federationId,
-      context.season.id,
-    );
     return {
       response: await this.buildCurrentWireResponseInTx(
-        refreshedContext,
+        context,
         session,
         input,
       ),
@@ -1650,6 +2592,14 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
           input,
           targetClubId,
         });
+
+        // Regra: FED-MEM-08 (A14-06, Decisão #4b) — veda lances competitivos manuais de clubes vagos
+        const targetClubCheck = context.clubs.find(
+          (c) => c.clubId === targetClubId,
+        );
+        if (targetClubCheck && targetClubCheck.managerUserId === null) {
+          throw new DraftVacantClubBidForbiddenError(targetClubId);
+        }
 
         const openLotRef = await this.draftRepo.findOpenAuctionLot({
           federationId: context.federation.id,
@@ -1730,7 +2680,7 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
         )!;
 
         // Regra: FIN-ESC-01 / FIN-LED-06 — libera escrow do líder anterior e retém do novo líder em 1 transação ACID
-        await this.postLedgerEntriesUseCase.execute({
+        const bidLedgerRes = await this.postLedgerEntriesUseCase.execute({
           federationId: context.federation.id,
           lines: [
             {
@@ -1775,6 +2725,27 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
             },
           ],
         });
+        // Regra: A14-13 — atualiza saldos em memória sem recarregar 5k atletas do PostgreSQL
+        this.applyLedgerBalancesToContext(
+          context,
+          bidLedgerRes?.accountsByClubId,
+        );
+        if (!bidLedgerRes?.accountsByClubId?.has(previousLeaderId)) {
+          const prevClub = context.clubs.find(
+            (c) => c.clubId === previousLeaderId,
+          );
+          if (prevClub) {
+            prevClub.availableBalance += previousBidBigInt;
+            prevClub.escrowReserved =
+              prevClub.escrowReserved >= previousBidBigInt
+                ? prevClub.escrowReserved - previousBidBigInt
+                : 0n;
+          }
+        }
+        if (!bidLedgerRes?.accountsByClubId?.has(bidderClub.clubId)) {
+          bidderClub.availableBalance -= bidAmountBigInt;
+          bidderClub.escrowReserved += bidAmountBigInt;
+        }
 
         // Regra: AUC-SNP-01 — anti-sniping configurável por federação (nunca encurta o prazo restante)
         const antiWindowMs =
@@ -1816,7 +2787,7 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
 
         await this.draftRepo.saveAuctionLot(lockedLot);
 
-        await this.draftRepo.createAuctionBid({
+        const newBidRecord: DraftAuctionBidPersistedRecord = {
           id: this.random.uuid(),
           federationId: context.federation.id,
           sessionId: session.id,
@@ -1828,10 +2799,23 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
           isInitialNomination: false,
           idempotencyKey,
           createdAt: now,
-        });
+        };
+        await this.draftRepo.createAuctionBid(newBidRecord);
 
         const seq = session.recordEventMutation(now);
         await this.draftRepo.saveSession(session);
+
+        const activeAuctionDelta = this.buildAuctionLotWireFromPersisted(
+          context,
+          lockedLot,
+          [newBidRecord, ...loaded.openLotBids],
+        );
+        const budgetDeltas = this.buildClubBudgetDeltasForBroadcast(
+          context,
+          session,
+          [previousLeaderId, bidderClub.clubId],
+          lockedLot,
+        );
 
         await this.recordRoomEventAndOutbox({
           session,
@@ -1841,6 +2825,8 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
           actorName: input.actorName,
           actorRole: input.actorRole,
           summary: `${bidderClub.name} assumiu a liderança por ${player.name} com ${session.configSnapshot.currencySymbol} ${input.amount}.`,
+          // Regra: T01-10 — propaga warnings consultivos (ex.: DRAFT_OVR_BALANCE_ADVISORY) também nos lances
+          ruleWarningsCount: validation.warnings.length,
           payload: {
             lotId: lockedLot.id,
             clubId: bidderClub.clubId,
@@ -1848,16 +2834,18 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
             endsAtMs: lockedLot.endsAt.getTime(),
             antiSnipingCount: lockedLot.antiSnipingCount,
           },
+          deltaPatch: {
+            ...(activeAuctionDelta
+              ? { activeAuction: activeAuctionDelta }
+              : {}),
+            ...(budgetDeltas ? { clubBudgetUpdates: budgetDeltas } : {}),
+          },
           now,
         });
 
-        const refreshedContext = await this.requireContext(
-          input.federationId,
-          context.season.id,
-        );
         return {
           response: await this.buildCurrentWireResponseInTx(
-            refreshedContext,
+            context,
             session,
             input,
           ),
@@ -2005,7 +2993,7 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
     const winningBid = lockedLot.currentBid;
 
     // Regra: AUC-LIQ-02 / FIN-ESC-01 — libera escrow + debita auction_win atomicamente
-    await this.postLedgerEntriesUseCase.execute({
+    const settleLedgerRes = await this.postLedgerEntriesUseCase.execute({
       federationId: context.federation.id,
       lines: [
         {
@@ -2050,6 +3038,16 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
         },
       ],
     });
+    this.applyLedgerBalancesToContext(
+      context,
+      settleLedgerRes?.accountsByClubId,
+    );
+    if (!settleLedgerRes?.accountsByClubId?.has(winnerClub.clubId)) {
+      winnerClub.escrowReserved =
+        winnerClub.escrowReserved >= winningBid
+          ? winnerClub.escrowReserved - winningBid
+          : 0n;
+    }
 
     lockedLot.status = 'settled';
     lockedLot.settledAt = now;
@@ -2081,12 +3079,24 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
     ]);
 
     const salary = this.resolvePlayerSalaryForSeason(context, player.overall);
-    await this.contextPort.assignDraftedPlayerToClub({
-      id: this.random.uuid(),
+    const assignedClubPlayerId = this.random.uuid();
+    const assignedSlot = await this.contextPort.assignDraftedPlayerToClub({
+      id: assignedClubPlayerId,
       federationId: context.federation.id,
       seasonId: context.season.id,
       clubId: winnerClub.clubId,
       playerId: player.id,
+      acquiredPrice: winningBid,
+      salary,
+      isPreAllocated: false,
+      createdAt: now,
+    });
+    context.existingClubPlayers.push({
+      id: assignedClubPlayerId,
+      clubId: winnerClub.clubId,
+      playerId: player.id,
+      optSlotIndex: assignedSlot.optSlotIndex,
+      shirtNumber: assignedSlot.shirtNumber,
       acquiredPrice: winningBid,
       salary,
       isPreAllocated: false,
@@ -2120,6 +3130,7 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
       session.configSnapshot.positionCounts,
     );
 
+    const prevScheduleLength = session.schedule.length;
     const advanced = advanceOpeningAuctionSchedule({
       schedule: session.schedule,
       completedSlotIndex: lockedLot.slotIndex,
@@ -2131,6 +3142,10 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
       pickTimerSeconds: session.configSnapshot.pickTimerSeconds,
       now,
     });
+    const appendedSlots =
+      advanced.nextSchedule.length > prevScheduleLength
+        ? advanced.nextSchedule.slice(prevScheduleLength)
+        : undefined;
 
     session.advanceSchedule({
       schedule: advanced.nextSchedule,
@@ -2140,6 +3155,35 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
       updatedAt: now,
     });
     await this.draftRepo.saveSession(session);
+
+    const playerCategory =
+      resolveDraftPositionCategory(player.registeredPosition) ?? 'FWD';
+    const settledPickDelta: DraftPickRecord = {
+      id: pickId,
+      federationId: context.federation.id,
+      sequence: allPicksAfter.length,
+      overallPickNumber: lockedLot.overallPickNumber,
+      roundNumber: lockedLot.roundNumber,
+      clubId: winnerClub.clubId,
+      playerId: player.id,
+      playerName: player.name,
+      playerPosition: player.registeredPosition,
+      category: playerCategory,
+      overall: player.overall,
+      nationality: player.nationality,
+      originalClub: player.originalClubName ?? 'Sem Clube',
+      source: 'auction_win',
+      pricePaid: bigIntToSafeMonetaryNumber(winningBid),
+      pickedByName: input.actorName,
+      pickedAtMs: now.getTime(),
+      configVersion: session.configVersion,
+    };
+    const budgetDeltas = this.buildClubBudgetDeltasForBroadcast(
+      context,
+      session,
+      [winnerClub.clubId],
+      null,
+    );
 
     await this.recordRoomEventAndOutbox({
       session,
@@ -2155,8 +3199,41 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
         playerId: player.id,
         winningBid: winningBid.toString(),
       },
+      deltaPatch: {
+        activeAuction: null,
+        pick: settledPickDelta,
+        slotUpdate: {
+          slotIndex: lockedLot.slotIndex,
+          status: 'picked',
+          pickId,
+        },
+        nextActiveSlot: advanced.isCompleted
+          ? null
+          : (advanced.nextSchedule[advanced.nextSlotIndex] ?? null),
+        ...(appendedSlots ? { appendedSlots } : {}),
+        ...(budgetDeltas ? { clubBudgetUpdates: budgetDeltas } : {}),
+      },
       now,
     });
+
+    // Regra: PLT-AUD-01 (A14-14) — registra intervenção administrativa manual ao liquidar lote
+    if (!input.isSystemTimer) {
+      await this.recordAuditLogUseCase.execute({
+        federationId: context.federation.id,
+        actorUserId: input.actorUserId,
+        actorRole: input.actorRole,
+        action: 'DRAFT_AUCTION_SETTLED_MANUALLY',
+        entityType: 'DraftAuctionLot',
+        entityId: lockedLot.id,
+        after: {
+          sessionId: session.id,
+          winnerClubId: winnerClub.clubId,
+          playerId: player.id,
+          winningBid: winningBid.toString(),
+        },
+        ipAddress: input.ipAddress ?? null,
+      });
+    }
 
     let timerEffect: PostCommitTimerEffect = { kind: 'none' };
     if (advanced.isCompleted) {
@@ -2169,6 +3246,7 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
         ipAddress: input.ipAddress ?? null,
         now,
       });
+      context.season.status = 'active';
       timerEffect = { kind: 'cancel', sessionId: session.id };
     } else if (advanced.turnEndsAt) {
       timerEffect = {
@@ -2182,13 +3260,9 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
       };
     }
 
-    const refreshedContext = await this.requireContext(
-      input.federationId,
-      context.season.id,
-    );
     return {
       response: await this.buildCurrentWireResponseInTx(
-        refreshedContext,
+        context,
         session,
         input,
       ),
@@ -2335,6 +3409,155 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
         const deterministicKey = `draft-timeout:${session.id}:slot-${activeSlot.slotIndex}`;
 
         if (!candidate) {
+          const picksCountByClub = new Map<string, number>();
+          const draftedPlayerIds = new Set<string>();
+          for (const p of loaded.picks) {
+            if (!p.playerId || p.origin === 'skipped') continue;
+            draftedPlayerIds.add(p.playerId);
+            picksCountByClub.set(
+              p.clubId,
+              (picksCountByClub.get(p.clubId) ?? 0) + 1,
+            );
+          }
+          const remainingPoolCount = context.players.filter(
+            (pl) => !draftedPlayerIds.has(pl.id),
+          ).length;
+          const targetSquadSize = getTotalTargetPlayers(
+            session.configSnapshot.positionCounts,
+          );
+
+          // Regra: DRF-TMO-01 / DRF-QUO-01 / SQD-TAC-01 (A14-06) — avalia avanço e deadlock
+          // EM MEMÓRIA ANTES de gravar DraftPick(origin='skipped') ou mutar schedule[activeSlot],
+          // preservando o slot 'active' para retomada limpa via POST /draft/resume após intervenção.
+          const prevScheduleLength = session.schedule.length;
+          const advanced =
+            session.mode === 'opening_auction'
+              ? advanceOpeningAuctionSchedule({
+                  schedule: session.schedule,
+                  completedSlotIndex: activeSlot.slotIndex,
+                  pickId: null,
+                  slotStatus: 'skipped',
+                  clubOrder: session.clubOrder,
+                  targetSquadSize,
+                  picksCountByClub,
+                  remainingPoolCount,
+                  pickTimerSeconds: session.configSnapshot.pickTimerSeconds,
+                  now,
+                })
+              : advanceTurnSchedule({
+                  schedule: session.schedule,
+                  completedSlotIndex: activeSlot.slotIndex,
+                  slotStatus: 'skipped',
+                  pickId: null,
+                  pickTimerSeconds: session.configSnapshot.pickTimerSeconds,
+                  now,
+                });
+          const appendedSlots =
+            advanced.nextSchedule.length > prevScheduleLength
+              ? advanced.nextSchedule.slice(prevScheduleLength)
+              : undefined;
+
+          const incompleteClubs = context.clubs
+            .map((club) => ({
+              clubId: club.clubId,
+              name: club.name,
+              count: picksCountByClub.get(club.clubId) ?? 0,
+            }))
+            .filter((item) => item.count < targetSquadSize);
+
+          const incompleteUnderMinimum = incompleteClubs.filter(
+            (item) => item.count < MIN_SQUAD_PLAYERS,
+          );
+
+          const otherIncompleteClubIds = session.clubOrder.filter(
+            (cid) =>
+              cid !== activeSlot.clubId &&
+              (picksCountByClub.get(cid) ?? 0) < targetSquadSize,
+          );
+          const anyOtherIncompleteClubEligible = otherIncompleteClubIds.some(
+            (cid) =>
+              selectAutoPickCandidate(
+                coreState,
+                cid,
+                'best_fit',
+                now.getTime(),
+              ) !== null,
+          );
+
+          // Deadlock real em dois cenários:
+          // (1) Qualquer clube com < MIN_SQUAD_PLAYERS (11) quando avançar encerraria ou nenhum outro clube incompleto é elegível;
+          // (2) Em opening_auction, qualquer clube incompleto (< targetSquadSize) quando nenhum outro clube incompleto é elegível
+          //     (evita loop infinito de rodadas extras geradas por advanceOpeningAuctionSchedule quando todos estão bloqueados).
+          const isUnderMinimumDeadlock =
+            incompleteUnderMinimum.length > 0 &&
+            (advanced.isCompleted || !anyOtherIncompleteClubEligible);
+          const isOpeningAuctionStallDeadlock =
+            session.mode === 'opening_auction' &&
+            incompleteClubs.length > 0 &&
+            !anyOtherIncompleteClubEligible;
+          const isRoomDeadlocked =
+            isUnderMinimumDeadlock || isOpeningAuctionStallDeadlock;
+
+          if (isRoomDeadlocked) {
+            const pauseSeq = session.pause({
+              remainingMs: session.configSnapshot.pickTimerSeconds * 1000,
+              pausedAt: now,
+            });
+            await this.draftRepo.saveSession(session);
+
+            const affectedClubs =
+              incompleteUnderMinimum.length > 0
+                ? incompleteUnderMinimum
+                : incompleteClubs;
+            const summary = isUnderMinimumDeadlock
+              ? `Deadlock detectado: ${incompleteUnderMinimum.length} clube(s) abaixo do mínimo de ${MIN_SQUAD_PLAYERS} atletas sem opções elegíveis. Sala pausada para intervenção administrativa.`
+              : `Deadlock detectado no Leilão de Abertura: ${incompleteClubs.length} clube(s) incompleto(s) sem atletas elegíveis. Sala pausada para intervenção administrativa.`;
+
+            await this.recordRoomEventAndOutbox({
+              session,
+              sequence: pauseSeq,
+              action: 'room_paused',
+              actorUserId: input.isSystemTimer ? null : input.actorUserId,
+              actorName: input.actorName,
+              actorRole: input.isSystemTimer ? 'system' : input.actorRole,
+              summary,
+              ruleWarningsCount: affectedClubs.length,
+              payload: {
+                deadlockDetected: true,
+                slotIndex: activeSlot.slotIndex,
+                incompleteClubs: affectedClubs,
+              },
+              now,
+            });
+
+            await this.recordAuditLogUseCase.execute({
+              federationId: context.federation.id,
+              actorUserId: input.isSystemTimer ? null : input.actorUserId,
+              actorRole: input.isSystemTimer ? 'system' : input.actorRole,
+              action: 'DRAFT_DEADLOCK_DETECTED',
+              entityType: 'DraftSession',
+              entityId: session.id,
+              after: {
+                slotIndex: activeSlot.slotIndex,
+                incompleteUnderMinimum,
+                incompleteClubs,
+              },
+              ipAddress: input.ipAddress ?? null,
+            });
+
+            return {
+              response: await this.buildCurrentWireResponseInTx(
+                context,
+                session,
+                input,
+              ),
+              timerEffect: {
+                kind: 'cancel',
+                sessionId: session.id,
+              } as PostCommitTimerEffect,
+            };
+          }
+
           await this.draftRepo.createPicks([
             {
               id: this.random.uuid(),
@@ -2357,14 +3580,6 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
             },
           ]);
 
-          const advanced = advanceTurnSchedule({
-            schedule: session.schedule,
-            completedSlotIndex: activeSlot.slotIndex,
-            slotStatus: 'skipped',
-            pickId: null,
-            pickTimerSeconds: session.configSnapshot.pickTimerSeconds,
-            now,
-          });
           session.advanceSchedule({
             schedule: advanced.nextSchedule,
             currentSlotIndex: advanced.nextSlotIndex,
@@ -2384,8 +3599,35 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
             summary: `Pick #${activeSlot.overallPickNumber} pulado por ausência de atleta elegível.`,
             ruleWarningsCount: 1,
             payload: { slotIndex: activeSlot.slotIndex },
+            deltaPatch: {
+              slotUpdate: {
+                slotIndex: activeSlot.slotIndex,
+                status: 'skipped',
+                pickId: null,
+              },
+              nextActiveSlot: advanced.isCompleted
+                ? null
+                : (advanced.nextSchedule[advanced.nextSlotIndex] ?? null),
+              ...(appendedSlots ? { appendedSlots } : {}),
+            },
             now,
           });
+
+          if (!input.isSystemTimer) {
+            await this.recordAuditLogUseCase.execute({
+              federationId: context.federation.id,
+              actorUserId: input.actorUserId,
+              actorRole: input.actorRole,
+              action: 'DRAFT_TIMEOUT_FORCED',
+              entityType: 'DraftSession',
+              entityId: session.id,
+              after: {
+                slotIndex: activeSlot.slotIndex,
+                outcome: 'skipped',
+              },
+              ipAddress: input.ipAddress ?? null,
+            });
+          }
 
           let timerEffect: PostCommitTimerEffect = { kind: 'none' };
           if (advanced.isCompleted) {
@@ -2398,6 +3640,7 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
               ipAddress: input.ipAddress ?? null,
               now,
             });
+            context.season.status = 'active';
             timerEffect = { kind: 'cancel', sessionId: session.id };
           } else if (advanced.turnEndsAt) {
             timerEffect = {
@@ -2419,6 +3662,25 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
             ),
             timerEffect,
           };
+        }
+
+        // Regra: PLT-AUD-01 (A14-14) — audita forçamento manual de timeout pelo organizador
+        if (!input.isSystemTimer) {
+          await this.recordAuditLogUseCase.execute({
+            federationId: context.federation.id,
+            actorUserId: input.actorUserId,
+            actorRole: input.actorRole,
+            action: 'DRAFT_TIMEOUT_FORCED',
+            entityType: 'DraftSession',
+            entityId: session.id,
+            after: {
+              slotIndex: activeSlot.slotIndex,
+              clubId: activeSlot.clubId,
+              playerId: candidate.player.id,
+              mode: session.mode,
+            },
+            ipAddress: input.ipAddress ?? null,
+          });
         }
 
         if (session.mode === 'opening_auction') {
@@ -2456,13 +3718,16 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
   }
 
   /**
-   * Re-sorteia a prévia do modo `balanced_auto` respeitando `maxPostDeployRerolls`.
+   * Re-sorteia a prévia do modo `balanced_auto` respeitando `maxPostDeployRerolls`,
+   * injetando `serverNonce` CSPRNG anti-cherry-picking (`A14-05`), atualizando `clubOrder`
+   * (`T01-05`) e registrando `audit_log` (`PLT-AUD-01`, `A14-14`).
    */
   async rerollBalancedDraft(
-    input: DraftActorContext & { customSeed?: string },
+    input: DraftActorContext & { seedTag?: string; customSeed?: string },
   ): Promise<DraftRoomResponseDto> {
     this.assertCanControlRoom(input.actorRole);
     const now = this.clock.now();
+    const seedTag = normalizeOptionalSeedTag(input.seedTag ?? input.customSeed);
 
     const { response } = await this.transactionManagerService.execute(
       async () => {
@@ -2488,14 +3753,21 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
           );
         }
 
-        const nextSeed =
-          input.customSeed?.trim() ||
-          deriveNextSeed(session.configSnapshot.seed, session.rerollCount + 1);
+        const previousSeed = session.configSnapshot.seed;
+        const previousNonce = session.serverNonce;
+
+        // Regra: DRF-CFG-01 (A14-05) — entropia CSPRNG obrigatória impede pré-simulação maliciosa
+        const serverNonce = generateDraftServerNonce(this.random);
+        const nextSeed = deriveAuditableBalancedSeed(
+          seedTag ?? `reroll-${session.rerollCount + 1}`,
+          serverNonce,
+        );
         const parsed = this.assembler.parseSeasonDraftSetup(context);
+        // Regra: T01-05 — não trava `orderedClubIds` antigo, permitindo que `resolveClubOrder`
+        // re-sorteie `random_seed` mantendo `divisionId` reais intactos
         const { setup, draftConfig } = this.assembler.buildSetupContextForCore({
           context,
           parsed: { ...parsed, mode: 'balanced_auto', seed: nextSeed },
-          orderedClubIds: session.clubOrder,
         });
         const nextVersion = session.configVersion + 1;
         const nextFingerprint = computeDraftSnapshotFingerprint(setup, {
@@ -2512,6 +3784,7 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
         const seq = session.applyBalancedReroll({
           nextSeed,
           nextFingerprint,
+          serverNonce,
           preview,
           updatedAt: now,
         });
@@ -2527,10 +3800,37 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
           summary: `Novo sorteio balanceado executado (seed ${nextSeed} · tentativa ${session.rerollCount}/${session.configSnapshot.maxPostDeployRerolls}).`,
           payload: {
             seed: nextSeed,
+            serverNonce,
+            ...(seedTag ? { seedTag } : {}),
+            snapshotFingerprint: nextFingerprint,
             rerollCount: session.rerollCount,
             ovrSpread: preview.metrics.ovrSpread,
           },
           now,
+        });
+
+        // Regra: PLT-AUD-01 (A14-05, A14-14) — auditoria completa com seed, nonce e fingerprint
+        await this.recordAuditLogUseCase.execute({
+          federationId: context.federation.id,
+          actorUserId: input.actorUserId,
+          actorRole: input.actorRole,
+          action: 'DRAFT_BALANCED_REROLLED',
+          entityType: 'DraftSession',
+          entityId: session.id,
+          before: {
+            seed: previousSeed,
+            serverNonce: previousNonce,
+            rerollCount: session.rerollCount - 1,
+          },
+          after: {
+            seed: nextSeed,
+            serverNonce,
+            seedTag,
+            snapshotFingerprint: nextFingerprint,
+            rerollCount: session.rerollCount,
+            ovrSpread: preview.metrics.ovrSpread,
+          },
+          ipAddress: input.ipAddress ?? null,
         });
 
         return {
@@ -2575,6 +3875,9 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
             ),
           };
         }
+
+        let completeScheduleOverride: DraftTurnSlot[] | undefined;
+        let completeSlotIndexOverride: number | undefined;
 
         if (session.mode === 'balanced_auto') {
           if (!session.balancedPreview) {
@@ -2660,14 +3963,10 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
             await this.contextPort.assignDraftedPlayersBatch(newClubPlayers);
           }
 
-          // Em `balanced_auto`, não há grade de turnos pendentes após efetivação do sorteio
-          session.advanceSchedule({
-            schedule: [],
-            currentSlotIndex: 0,
-            turnStartedAt: null,
-            turnEndsAt: null,
-            updatedAt: now,
-          });
+          // Regra: AUC-RT-01 (A14-14) — passa schedule=[] direto para session.complete()
+          // evitando advanceSchedule() extra que criava lacuna de sequence (#N -> #N+2)
+          completeScheduleOverride = [];
+          completeSlotIndexOverride = 0;
         } else {
           // Em modos interativos, só permite finalizar quando não há lote aberto nem slots pendentes
           const openLot = await this.draftRepo.findOpenAuctionLot({
@@ -2691,24 +3990,22 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
           }
         }
 
-        await this.completeDraftAndActivateSeasonInTx({
+        const finalizedContext = await this.completeDraftAndActivateSeasonInTx({
           context,
           session,
           actorUserId: input.actorUserId,
           actorName: input.actorName,
           actorRole: input.actorRole,
           ipAddress: input.ipAddress ?? null,
+          scheduleOverride: completeScheduleOverride,
+          currentSlotIndexOverride: completeSlotIndexOverride,
           now,
         });
 
-        const refreshedContext = await this.requireContext(
-          input.federationId,
-          context.season.id,
-        );
         return {
           sessionId: session.id,
           response: await this.buildCurrentWireResponseInTx(
-            refreshedContext,
+            finalizedContext,
             session,
             input,
           ),
@@ -2748,6 +4045,14 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
         },
       );
 
+      // Regra: DRF-CFG-01 (A14-03) — impede alterar shortlist após encerramento do draft
+      if (session.status === 'completed') {
+        throw new DraftInvalidStateError(
+          'DRAFT_ALREADY_COMPLETED',
+          'Não é possível alterar a fila de prioridades após a conclusão do draft.',
+        );
+      }
+
       this.assertCanActForTargetClub({
         context,
         session,
@@ -2755,12 +4060,28 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
         targetClubId,
       });
 
+      // Regra: A14-18 — descarta atletas já draftados ou pré-alocados ao salvar shortlist
+      const sessionPicks = await this.draftRepo.listPicksBySession({
+        federationId: context.federation.id,
+        sessionId: session.id,
+      });
+      const draftedIds = new Set<string>();
+      for (const pick of sessionPicks) {
+        if (pick.playerId && pick.origin !== 'skipped') {
+          draftedIds.add(pick.playerId);
+        }
+      }
+      for (const cp of context.existingClubPlayers) {
+        draftedIds.add(cp.playerId);
+      }
+
       const validPoolIds = new Set(context.players.map((p) => p.id));
       const deduplicated: string[] = [];
       const seen = new Set<string>();
       for (const id of input.playerIds) {
         if (
           validPoolIds.has(id) &&
+          !draftedIds.has(id) &&
           !seen.has(id) &&
           deduplicated.length < DRAFT_MAX_SHORTLIST_LENGTH
         ) {
@@ -2835,10 +4156,12 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
   private async requireContext(
     federationId: string,
     seasonId?: string,
+    includeFinalizationData = false,
   ): Promise<DraftFederationContext> {
     const ctx = await this.contextPort.loadFederationDraftContext({
       federationId,
       seasonId,
+      includeFinalizationData,
     });
     if (!ctx) {
       throw new DraftFederationNotFoundError();
@@ -2850,9 +4173,40 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
   }
 
   /**
-   * Garante existência da sessão, adquire lock `FOR UPDATE` e **recarrega** o contexto da federação
-   * DEPOIS do lock para eliminar leitura obsoleta sob concorrência (`READ COMMITTED`).
-   * Trata corrida `P2002` na criação simultânea da primeira sessão em lobby.
+   * Regra: DRF-CFG-01 / CMP-TEM-01 (A14-03) — impede criação lazy de DraftSession(status='lobby')
+   * ou reabertura de draft sobre temporadas `pre_deploy`, já ativas, encerradas ou com elencos prontos.
+   */
+  private assertSeasonEligibleForLiveDraftCreation(
+    context: DraftFederationContext,
+  ): void {
+    if (
+      deriveIsPreDrawnRoster(context.season) ||
+      context.existingClubPlayers.some((cp) => !cp.isPreAllocated)
+    ) {
+      throw new DraftInvalidStateError(
+        'DRAFT_ALREADY_COMPLETED',
+        'Os elencos desta temporada já foram definidos (pré-sorteio ou draft anterior concluído).',
+      );
+    }
+    if (context.season.status !== 'draft') {
+      throw new DraftInvalidStateError(
+        'DRAFT_SEASON_NOT_IN_DRAFT',
+        'A temporada não está em fase de draft e não aceita abertura de Sala de Draft.',
+      );
+    }
+    if (!deriveIsLiveDraftPending(context.season)) {
+      throw new DraftInvalidStateError(
+        'DRAFT_ALREADY_COMPLETED',
+        'Esta temporada não possui Sala de Draft ao vivo pendente.',
+      );
+    }
+  }
+
+  /**
+   * Garante existência da sessão, adquire lock `FOR UPDATE` e carrega o contexto da federação
+   * **apenas 1 vez após o lock** (`A14-13`), usando `resolveActiveSeasonId` antes do lock para
+   * eliminar over-fetching de 5.000 atletas sob concorrência (`READ COMMITTED`).
+   * Bloqueia criação lazy em temporadas `pre_deploy`, `active` ou `finished` (`A14-03`).
    */
   private async ensureLockedSessionAndContextInTx(params: {
     federationId: string;
@@ -2862,19 +4216,25 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
     actorName: string;
     actorRole: FederationMemberRole;
   }): Promise<{ session: DraftSession; context: DraftFederationContext }> {
-    const initialContext = await this.requireContext(
-      params.federationId,
-      params.seasonId,
-    );
+    const resolvedSeasonId = await this.contextPort.resolveActiveSeasonId({
+      federationId: params.federationId,
+      seasonId: params.seasonId,
+    });
+    if (!resolvedSeasonId) {
+      // Delega a requireContext para distinguir corretamente FEDERATION_NOT_FOUND vs SEASON_NOT_FOUND
+      await this.requireContext(params.federationId, params.seasonId);
+      throw new DraftSeasonNotFoundError();
+    }
+
     const existing = await this.draftRepo.findSessionBySeasonAndKind({
-      federationId: initialContext.federation.id,
-      seasonId: initialContext.season.id,
+      federationId: params.federationId,
+      seasonId: resolvedSeasonId,
       kind: 'initial',
     });
 
     if (existing) {
       const locked = await this.draftRepo.lockSessionForUpdate({
-        federationId: initialContext.federation.id,
+        federationId: params.federationId,
         sessionId: existing.id,
       });
       if (!locked) {
@@ -2888,8 +4248,23 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
         params.federationId,
         locked.seasonId,
       );
+      if (locked.status === 'completed') {
+        return { session: locked, context: freshContext };
+      }
+      if (freshContext.season.status !== 'draft') {
+        throw new DraftInvalidStateError(
+          'DRAFT_SEASON_NOT_IN_DRAFT',
+          'A temporada não está mais em fase de draft.',
+        );
+      }
       return { session: locked, context: freshContext };
     }
+
+    const initialContext = await this.requireContext(
+      params.federationId,
+      resolvedSeasonId,
+    );
+    this.assertSeasonEligibleForLiveDraftCreation(initialContext);
 
     const blueprint = this.assembler.buildInitialBlueprint({
       context: initialContext,
@@ -2999,25 +4374,30 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
       federationId: initialContext.federation.id,
       sessionId: session.id,
     });
-    const freshContext = await this.requireContext(
-      params.federationId,
-      initialContext.season.id,
-    );
-    return { session: locked ?? session, context: freshContext };
+    return { session: locked ?? session, context: initialContext };
   }
 
   /**
-   * Localiza a sessão, adquire lock `FOR UPDATE` e **recarrega** o contexto da federação
-   * DEPOIS do lock para que saldos, técnicos e elencos reflitam todas as transações já commitadas.
+   * Localiza a sessão usando consulta mínima (`resolveActiveSeasonId`), adquire lock `FOR UPDATE`
+   * e carrega o contexto da federação **uma única vez DEPOIS do lock** (`A14-13`), eliminando
+   * a leitura duplicada antes do lock e garantindo visão fresca sob `READ COMMITTED`.
    */
   private async requireLockedSessionAndContextInTx(
     federationId: string,
     seasonId?: string,
   ): Promise<{ session: DraftSession; context: DraftFederationContext }> {
-    const initialContext = await this.requireContext(federationId, seasonId);
+    const resolvedSeasonId = await this.contextPort.resolveActiveSeasonId({
+      federationId,
+      seasonId,
+    });
+    if (!resolvedSeasonId) {
+      await this.requireContext(federationId, seasonId);
+      throw new DraftSeasonNotFoundError();
+    }
+
     const existing = await this.draftRepo.findSessionBySeasonAndKind({
-      federationId: initialContext.federation.id,
-      seasonId: initialContext.season.id,
+      federationId,
+      seasonId: resolvedSeasonId,
       kind: 'initial',
     });
     if (!existing) {
@@ -3028,7 +4408,7 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
       );
     }
     const locked = await this.draftRepo.lockSessionForUpdate({
-      federationId: initialContext.federation.id,
+      federationId,
       sessionId: existing.id,
     });
     if (!locked) {
@@ -3052,15 +4432,23 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
     actorName: string;
     actorRole: 'owner' | 'admin' | 'commissioner' | 'member' | 'system';
     ipAddress: string | null;
+    scheduleOverride?: DraftTurnSlot[];
+    currentSlotIndexOverride?: number;
     now: Date;
-  }): Promise<void> {
-    const seq = params.session.complete({ completedAt: params.now });
+  }): Promise<DraftFederationContext> {
+    const seq = params.session.complete({
+      schedule: params.scheduleOverride,
+      currentSlotIndex: params.currentSlotIndexOverride,
+      completedAt: params.now,
+    });
     await this.draftRepo.saveSession(params.session);
 
-    // Recarrega todos os ClubPlayers da temporada para inicializar SquadGamePlan 364B (SQD-TAC-01)
+    // Regra: A14-13 / SQD-TAC-01 — carrega `attributes99` e `formationsJson` exclusivamente
+    // na finalização do draft para inicializar SquadGamePlan 364B sem penalizar picks/lances.
     const freshCtx = await this.requireContext(
       params.context.federation.id,
       params.context.season.id,
+      true,
     );
     const playerById = new Map(freshCtx.players.map((p) => [p.id, p]));
     const squadItems: InitializeClubSquadGamePlanItem[] = [];
@@ -3074,7 +4462,7 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
       const roster = clubPlayers
         .map((cp, idx) => {
           const p = playerById.get(cp.playerId);
-          if (!p) return null;
+          if (!p || !p.attributes99) return null;
           return {
             playerId: p.id,
             optSlotIndex: cp.optSlotIndex ?? idx,
@@ -3114,6 +4502,7 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
       seasonId: freshCtx.season.id,
       updatedAt: params.now,
     });
+    freshCtx.season.status = 'active';
 
     await this.recordRoomEventAndOutbox({
       session: params.session,
@@ -3127,6 +4516,9 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
         seasonId: freshCtx.season.id,
         seasonStatus: 'active',
         squadPlansCreated: squadItems.length,
+      },
+      deltaPatch: {
+        activeAuction: null,
       },
       now: params.now,
     });
@@ -3146,22 +4538,174 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
       },
       ipAddress: params.ipAddress,
     });
+
+    return freshCtx;
+  }
+
+  private applyLedgerBalancesToContext(
+    context: DraftFederationContext,
+    accountsByClubId?: Map<
+      string,
+      { availableBalance: bigint; escrowReserved: bigint }
+    >,
+  ): void {
+    if (!accountsByClubId || accountsByClubId.size === 0) return;
+    for (const club of context.clubs) {
+      const updated = accountsByClubId.get(club.clubId);
+      if (updated) {
+        club.availableBalance = updated.availableBalance;
+        club.escrowReserved = updated.escrowReserved;
+      }
+    }
+  }
+
+  private buildAuctionLotWireFromPersisted(
+    context: DraftFederationContext,
+    lot: DraftAuctionLotPersistedRecord,
+    bids: readonly DraftAuctionBidPersistedRecord[],
+  ): DraftOpeningAuctionLot | undefined {
+    const player = context.players.find((p) => p.id === lot.playerId);
+    const category = player
+      ? resolveDraftPositionCategory(player.registeredPosition)
+      : null;
+    if (!player || !category) return undefined;
+    const clubById = new Map(context.clubs.map((c) => [c.clubId, c]));
+    return {
+      id: lot.id,
+      slotIndex: lot.slotIndex,
+      overallPickNumber: lot.overallPickNumber,
+      roundNumber: lot.roundNumber,
+      nominatedByClubId: lot.nominatedByClubId,
+      playerId: player.id,
+      playerName: player.name,
+      playerPosition: player.registeredPosition,
+      category,
+      overall: player.overall,
+      nationality: player.nationality,
+      originalClub: player.originalClubName ?? 'Sem Clube',
+      openingBid: bigIntToSafeMonetaryNumber(lot.openingBid),
+      currentBid: bigIntToSafeMonetaryNumber(lot.currentBid),
+      leadingClubId: lot.leaderClubId,
+      minIncrement: bigIntToSafeMonetaryNumber(lot.minIncrement),
+      endsAtMs: lot.endsAt.getTime(),
+      bids: [...bids]
+        .sort((a, b) => {
+          if (a.amount !== b.amount) {
+            return b.amount > a.amount ? 1 : -1;
+          }
+          return b.createdAt.getTime() - a.createdAt.getTime();
+        })
+        .map((b) => {
+          const bidClub = clubById.get(b.clubId);
+          return {
+            id: b.id,
+            clubId: b.clubId,
+            clubName: bidClub?.name ?? 'Clube',
+            clubAbbreviation: bidClub?.abbreviation ?? 'CLB',
+            bidderName: b.bidderName,
+            amount: bigIntToSafeMonetaryNumber(b.amount),
+            createdAtMs: b.createdAt.getTime(),
+            isInitialNomination: b.isInitialNomination,
+          };
+        }),
+    };
+  }
+
+  /**
+   * Regra: FIN-AUT-01 / A14-13 — só inclui deltas de caixa no broadcast público quando
+   * o modo é `opening_auction` (transparência da mesa de leilão) ou `balanceVisibility !== 'club_and_admins'`.
+   */
+  private buildClubBudgetDeltasForBroadcast(
+    context: DraftFederationContext,
+    session: DraftSession,
+    affectedClubIds: readonly string[],
+    openLot: DraftAuctionLotPersistedRecord | null,
+  ): DraftClubBudgetDeltaWireDto[] | undefined {
+    const isRestrictedBalance =
+      context.season.financesConfig['balanceVisibility'] === 'club_and_admins';
+    if (isRestrictedBalance && session.mode !== 'opening_auction') {
+      return undefined;
+    }
+    const uniqueIds = Array.from(new Set(affectedClubIds));
+    const clubById = new Map(context.clubs.map((c) => [c.clubId, c]));
+    const openLeaderClubId =
+      openLot && openLot.status === 'open' ? openLot.leaderClubId : null;
+    const openLeaderHeldEscrow =
+      openLot && openLot.status === 'open' ? openLot.currentBid : 0n;
+
+    const deltas: DraftClubBudgetDeltaWireDto[] = [];
+    for (const cid of uniqueIds) {
+      const club = clubById.get(cid);
+      if (!club) continue;
+      const effectiveRemaining =
+        openLeaderClubId !== null && club.clubId === openLeaderClubId
+          ? club.availableBalance + openLeaderHeldEscrow
+          : club.availableBalance;
+      deltas.push({
+        clubId: club.clubId,
+        remainingBudget: bigIntToSafeMonetaryNumber(effectiveRemaining),
+        availableBalance: bigIntToSafeMonetaryNumber(club.availableBalance),
+        escrowReserved: bigIntToSafeMonetaryNumber(club.escrowReserved),
+      });
+    }
+    return deltas.length > 0 ? deltas : undefined;
   }
 
   private async recordRoomEventAndOutbox(params: {
     session: DraftSession;
     sequence: number;
-    action: string;
+    action: DraftRoomAuditAction;
     actorUserId: string | null;
     actorName: string;
     actorRole: 'owner' | 'admin' | 'commissioner' | 'member' | 'system';
     summary: string;
     ruleWarningsCount?: number;
     payload: JsonObject;
+    deltaPatch?: Partial<
+      Omit<
+        DraftRoomRealtimeDeltaWireDto,
+        | 'status'
+        | 'sequence'
+        | 'version'
+        | 'configVersion'
+        | 'currentSlotIndex'
+        | 'turnStartedAtMs'
+        | 'turnEndsAtMs'
+        | 'pausedRemainingMs'
+        | 'auditEntry'
+      >
+    >;
     now: Date;
   }): Promise<void> {
+    const eventId = this.random.uuid();
+    const ruleWarningsCount = params.ruleWarningsCount ?? 0;
+
+    // Regra: AUC-RT-01 (A14-13) — monta delta leve aditivo para broadcast WS e catch-up `draft:sync`
+    const delta: DraftRoomRealtimeDeltaWireDto = {
+      status: params.session.status,
+      sequence: params.sequence,
+      version: params.session.version,
+      configVersion: params.session.configVersion,
+      currentSlotIndex: params.session.currentSlotIndex,
+      turnStartedAtMs: params.session.turnStartedAt?.getTime() ?? null,
+      turnEndsAtMs: params.session.turnEndsAt?.getTime() ?? null,
+      pausedRemainingMs: params.session.pausedRemainingMs,
+      auditEntry: {
+        id: eventId,
+        sequence: params.sequence,
+        action: params.action,
+        actorName: params.actorName,
+        actorRole: params.actorRole,
+        summary: params.summary,
+        configVersion: params.session.configVersion,
+        timestampMs: params.now.getTime(),
+        ruleWarningsCount,
+      },
+      ...(params.deltaPatch ?? {}),
+    };
+
     await this.draftRepo.appendRoomEvent({
-      id: this.random.uuid(),
+      id: eventId,
       federationId: params.session.federationId,
       sessionId: params.session.id,
       sequence: params.sequence,
@@ -3171,8 +4715,11 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
       actorRole: params.actorRole,
       summary: params.summary,
       configVersion: params.session.configVersion,
-      ruleWarningsCount: params.ruleWarningsCount ?? 0,
-      payload: params.payload,
+      ruleWarningsCount,
+      payload: {
+        ...params.payload,
+        delta: delta as unknown as JsonObject,
+      },
       createdAt: params.now,
     });
 
@@ -3189,6 +4736,7 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
         sequence: params.sequence,
         action: params.action,
         status: params.session.status,
+        delta: delta as unknown as JsonObject,
       },
     });
   }

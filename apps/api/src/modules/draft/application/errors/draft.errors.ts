@@ -1,4 +1,7 @@
-import type { DraftRuleViolation } from '@repo/draft-core';
+import type {
+  DraftRuleViolation,
+  OpeningAuctionFinancialFeasibilityResult,
+} from '@repo/draft-core';
 import {
   ApplicationError,
   ErrorKind,
@@ -115,5 +118,51 @@ export class DraftConflictError extends ApplicationError {
       code,
       kind: 'CONFLICT',
     });
+  }
+}
+
+// Regra: DRF-FIN-01 (A14-02) — bloqueia abertura do opening_auction quando orçamento não cobre cotas mínimas
+export class DraftAuctionBudgetInfeasibleError extends ApplicationError {
+  constructor(feasibility: OpeningAuctionFinancialFeasibilityResult) {
+    super(
+      'O orçamento atual de um ou mais clubes é insuficiente para fechar as cotas mínimas do Leilão de Abertura. Ajuste os aportes, o piso ou a tabela OVR no Lobby antes de iniciar.',
+      {
+        code: 'DRAFT_AUCTION_BUDGET_INFEASIBLE',
+        kind: 'DOMAIN_RULE',
+        details: {
+          blockingReason: feasibility.blockingReason,
+          effectiveFloorPerSlot: feasibility.effectiveFloorPerSlot,
+          clubDeficits: feasibility.clubDeficits,
+          minRequiredBudgetByClubId: feasibility.minRequiredBudgetByClubId,
+        },
+      },
+    );
+  }
+}
+
+// Regra: FED-MEM-05 / FED-MEM-08 (A13-12, A14-11) — exige ao menos 1 rodada de club_draw travada salvo allowVacantClubs
+export class DraftClubDrawPendingError extends ApplicationError {
+  constructor() {
+    super(
+      'O sorteio de clubes (club_draw) ainda não possui nenhuma rodada travada nesta temporada. Trave o sorteio no Onboarding ou habilite explicitamente a opção de iniciar com clubes vagos.',
+      {
+        code: 'DRAFT_CLUB_DRAW_PENDING',
+        kind: 'DOMAIN_RULE',
+      },
+    );
+  }
+}
+
+// Regra: FED-MEM-08 (A14-06, Decisão #4b) — veda lances competitivos manuais de clubes vagos
+export class DraftVacantClubBidForbiddenError extends ApplicationError {
+  constructor(clubId: string) {
+    super(
+      'Clubes vagos não podem dar lances competitivos manuais contra técnicos humanos no Leilão de Abertura.',
+      {
+        code: 'DRAFT_VACANT_CLUB_BID_FORBIDDEN',
+        kind: 'DOMAIN_RULE',
+        details: { clubId },
+      },
+    );
   }
 }

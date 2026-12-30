@@ -6,6 +6,7 @@ import {
   FEDERATION_PLAN_TIERS,
   FEDERATION_STATUSES,
   FEDERATION_VISIBILITIES,
+  deriveFederationStatus,
   type ClubAssignmentMode,
   type ClubDrawMode,
   type FederationInviteKind,
@@ -28,6 +29,7 @@ export {
   FEDERATION_PLAN_TIERS,
   FEDERATION_STATUSES,
   FEDERATION_VISIBILITIES,
+  deriveFederationStatus,
 };
 export type {
   ClubAssignmentMode,
@@ -49,17 +51,4 @@ export interface ClubAssignmentPolicy {
   allowWaitlistWhenFull: boolean;
   allowSpectatorOrAdminWithoutClub: boolean;
   drawMode?: ClubDrawMode;
-}
-
-// Regra: FED-CAD-01 / T05-09 — status canônicos: open | request | closed (sem 'pending' órfão nem draft_only)
-export function deriveFederationStatus(
-  visibility: FederationVisibility,
-): FederationStatus {
-  if (visibility === 'private') {
-    return 'closed';
-  }
-  if (visibility === 'request') {
-    return 'request';
-  }
-  return 'open';
 }

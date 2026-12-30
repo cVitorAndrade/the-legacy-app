@@ -1,4 +1,13 @@
 import { Injectable } from '@nestjs/common';
+import {
+  FEDERATION_STATUSES,
+  FEDERATION_VISIBILITIES,
+  MAX_OVR,
+  MIN_OVR,
+  deriveFederationStatus,
+  type FederationStatus,
+  type FederationVisibility,
+} from '@repo/contracts';
 import { Prisma } from '@repo/database';
 import {
   DraftConflictError,
@@ -8,6 +17,8 @@ import {
   AssignDraftedClubPlayerInput,
   DraftFederationContext,
   DraftFederationContextPort,
+  DraftLockedClubFinancialBalance,
+  UpdateLobbyAuctionSettingsInput,
 } from 'src/modules/draft/application/ports/draft-federation-context.port';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
 import {
@@ -35,6 +46,25 @@ import { PrismaService } from 'src/shared/infrastructure/database/prisma/prisma.
 const VALID_SEASON_STATUSES = new Set<string>(SEASON_STATUSES);
 const VALID_ASSIGNMENT_MODES = new Set<string>(CLUB_ASSIGNMENT_MODES);
 const VALID_POSITIONS = new Set<string>(PES6_POSITIONS);
+const VALID_VISIBILITIES = new Set<string>(FEDERATION_VISIBILITIES);
+const VALID_FEDERATION_STATUSES = new Set<string>(FEDERATION_STATUSES);
+
+function parseFederationVisibility(raw: unknown): FederationVisibility {
+  if (typeof raw === 'string' && VALID_VISIBILITIES.has(raw)) {
+    return raw as FederationVisibility;
+  }
+  return 'public';
+}
+
+function parseFederationStatus(
+  raw: unknown,
+  visibility: FederationVisibility,
+): FederationStatus {
+  if (typeof raw === 'string' && VALID_FEDERATION_STATUSES.has(raw)) {
+    return raw as FederationStatus;
+  }
+  return deriveFederationStatus(visibility);
+}
 
 function parseClubAssignmentMode(rawMode: unknown): SharedClubAssignmentMode {
   if (typeof rawMode === 'string' && VALID_ASSIGNMENT_MODES.has(rawMode)) {
@@ -75,24 +105,73 @@ function parseSeasonStatus(raw: string): SharedSeasonStatus {
   return raw as SharedSeasonStatus;
 }
 
+// Regra: SQD-PLY-01 (A14-16) — rejeita posição corrompida no banco em vez de fabricar 'CF'
 function parsePosition(raw: string): Pes6Position {
   if (!VALID_POSITIONS.has(raw)) {
-    return 'CF';
+    throw new DomainError(
+      `Posição PES 6 corrompida no banco de dados: "${raw}".`,
+      { code: 'CORRUPTED_PLAYER_POSITION' },
+    );
   }
   return raw as Pes6Position;
 }
 
+// Regra: SQD-PLY-01 (T01-09, A14-16) — valida atributos 1..99 sem fabricar 70 silenciosamente
 function parseAttributes99(raw: Prisma.JsonValue): Pes6Attributes99 {
-  const obj =
-    raw && typeof raw === 'object' && !Array.isArray(raw)
-      ? (raw as Record<string, unknown>)
-      : {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    throw new DomainError(
+      'Dados de atributos 1–99 do atleta estão corrompidos no banco de dados.',
+      { code: 'CORRUPTED_PLAYER_DATA' },
+    );
+  }
+  const obj = raw as Record<string, unknown>;
   const out = {} as Pes6Attributes99;
   for (const key of PES6_ATTRIBUTE_99_KEYS) {
     const val = obj[key];
-    out[key] = typeof val === 'number' && Number.isFinite(val) ? val : 70;
+    if (
+      typeof val !== 'number' ||
+      !Number.isFinite(val) ||
+      val < MIN_OVR ||
+      val > MAX_OVR
+    ) {
+      throw new DomainError(
+        `Atributo PES 6 corrompido no banco de dados ("${key}").`,
+        { code: 'CORRUPTED_PLAYER_DATA' },
+      );
+    }
+    out[key] = val;
   }
   return out;
+}
+
+/**
+ * Regra: SQD-ELE-01 (A14-16) — calcula o próximo `optSlotIndex` (0..31) a partir de
+ * `max(existing) + 1` (com fallback para o menor slot livre em 0..31 caso existam buracos
+ * no fim da faixa), evitando colisões com índices parciais quando houve saídas anteriores.
+ */
+function pickNextFreeOptSlot(usedSlots: Set<number>): number {
+  let maxUsed = -1;
+  for (const slot of usedSlots) {
+    if (slot > maxUsed) {
+      maxUsed = slot;
+    }
+  }
+  if (maxUsed + 1 < PES6_MAX_CLUB_SQUAD_SIZE && !usedSlots.has(maxUsed + 1)) {
+    const next = maxUsed + 1;
+    usedSlots.add(next);
+    return next;
+  }
+  for (let slot = 0; slot < PES6_MAX_CLUB_SQUAD_SIZE; slot += 1) {
+    if (!usedSlots.has(slot)) {
+      usedSlots.add(slot);
+      return slot;
+    }
+  }
+  throw new DraftInvalidStateError(
+    'DRAFT_SQUAD_FULL',
+    `Não há slot livre (0..${PES6_MAX_CLUB_SQUAD_SIZE - 1}) disponível no elenco do clube.`,
+    'DOMAIN_RULE',
+  );
 }
 
 function pickNextFreeShirt(used: Set<number>): number {
@@ -146,7 +225,9 @@ export class PrismaDraftFederationContextAdapter
   async loadFederationDraftContext(params: {
     federationId: string;
     seasonId?: string;
+    includeFinalizationData?: boolean;
   }): Promise<DraftFederationContext | null> {
+    const includeFinalizationData = params.includeFinalizationData === true;
     const federation = await this.prismaService.federation.findUnique({
       where: { id: params.federationId },
       select: {
@@ -156,6 +237,8 @@ export class PrismaDraftFederationContextAdapter
         patchUsed: true,
         currencySymbol: true,
         optSnapshotId: true,
+        visibility: true,
+        status: true,
         clubAssignmentMode: true,
         clubAssignmentPolicy: true,
         owner: { select: { name: true } },
@@ -191,6 +274,7 @@ export class PrismaDraftFederationContextAdapter
       players,
       existingClubPlayers,
       optSnapshot,
+      lockedClubDrawCount,
     ] = await Promise.all([
       this.prismaService.seasonClub.findMany({
         where: { federationId: federation.id, seasonId: season.id },
@@ -215,9 +299,21 @@ export class PrismaDraftFederationContextAdapter
           escrowReserved: true,
         },
       }),
+      // Regra: A14-13 — omite `attributes99` (26 campos JSONB × 5k atletas) fora da finalização
       this.prismaService.player.findMany({
         where: { federationId: federation.id, isRetired: false },
         orderBy: [{ overall: 'desc' }, { name: 'asc' }],
+        select: {
+          id: true,
+          optPlayerId: true,
+          name: true,
+          registeredPosition: true,
+          playablePositions: true,
+          overall: true,
+          nationality: true,
+          originalClubName: true,
+          ...(includeFinalizationData ? { attributes99: true } : {}),
+        },
       }),
       // Regra: T01-06 — filtra atletas aposentados de forma consistente com `players`
       this.prismaService.clubPlayer.findMany({
@@ -228,12 +324,23 @@ export class PrismaDraftFederationContextAdapter
         },
         orderBy: [{ optSlotIndex: 'asc' }, { createdAt: 'asc' }],
       }),
-      federation.optSnapshotId
+      // Regra: A14-13 — carrega `formationsJson` (364B × 140 clubes) exclusivamente na finalização
+      includeFinalizationData && federation.optSnapshotId
         ? this.prismaService.optionFileSnapshot.findUnique({
             where: { id: federation.optSnapshotId },
             select: { formationsJson: true },
           })
         : Promise.resolve(null),
+      // Regra: FED-MEM-05 / FED-MEM-08 (A13-12, A14-11) — verifica se ao menos 1 rodada de club_draw foi travada
+      federation.clubAssignmentMode === 'club_draw'
+        ? this.prismaService.clubDrawSession.count({
+            where: {
+              federationId: federation.id,
+              seasonId: season.id,
+              status: 'locked',
+            },
+          })
+        : Promise.resolve(0),
     ]);
 
     const memberByClubId = new Map(
@@ -257,6 +364,9 @@ export class PrismaDraftFederationContextAdapter
       }
     }
 
+    const visibility = parseFederationVisibility(federation.visibility);
+    const status = parseFederationStatus(federation.status, visibility);
+
     return {
       federation: {
         id: federation.id,
@@ -266,6 +376,8 @@ export class PrismaDraftFederationContextAdapter
         currencySymbol: federation.currencySymbol,
         optSnapshotId: federation.optSnapshotId,
         ownerName: federation.owner.name,
+        visibility,
+        status,
         clubAssignmentMode: parseClubAssignmentMode(
           federation.clubAssignmentMode,
         ),
@@ -285,6 +397,7 @@ export class PrismaDraftFederationContextAdapter
         createdAt: season.createdAt,
         updatedAt: season.updatedAt,
       },
+      hasLockedClubDrawSession: lockedClubDrawCount > 0,
       clubs: seasonClubs
         .map((sc) => {
           const manager = memberByClubId.get(sc.clubId) ?? null;
@@ -313,17 +426,28 @@ export class PrismaDraftFederationContextAdapter
           }
           return a.name.localeCompare(b.name, 'pt-BR');
         }),
-      players: players.map((p) => ({
-        id: p.id,
-        optPlayerId: p.optPlayerId,
-        name: p.name,
-        registeredPosition: parsePosition(p.registeredPosition),
-        playablePositions: p.playablePositions.map(parsePosition),
-        overall: p.overall,
-        nationality: p.nationality,
-        originalClubName: p.originalClubName,
-        attributes99: parseAttributes99(p.attributes99),
-      })),
+      players: players.map((p) => {
+        const rawWithAttrs = p as typeof p & {
+          attributes99?: Prisma.JsonValue;
+        };
+        return {
+          id: p.id,
+          optPlayerId: p.optPlayerId,
+          name: p.name,
+          registeredPosition: parsePosition(p.registeredPosition),
+          playablePositions: p.playablePositions.map(parsePosition),
+          overall: p.overall,
+          nationality: p.nationality,
+          originalClubName: p.originalClubName,
+          ...(includeFinalizationData
+            ? {
+                attributes99: parseAttributes99(
+                  rawWithAttrs.attributes99 ?? null,
+                ),
+              }
+            : {}),
+        };
+      }),
       existingClubPlayers: existingClubPlayers.map((cp) => ({
         id: cp.id,
         clubId: cp.clubId,
@@ -362,7 +486,16 @@ export class PrismaDraftFederationContextAdapter
 
     const usedShirts = new Set(existingRows.map((r) => r.shirtNumber));
     const shirtNumber = pickNextFreeShirt(usedShirts);
-    const nextSlot = existingRows.length;
+    // Regra: SQD-ELE-01 (A14-16) — calcula optSlotIndex a partir de max + 1 (nunca assume ausência de buracos)
+    const usedSlots = new Set<number>(
+      existingRows
+        .map((r) => r.optSlotIndex)
+        .filter(
+          (slot): slot is number =>
+            slot !== null && slot >= 0 && slot < PES6_MAX_CLUB_SQUAD_SIZE,
+        ),
+    );
+    const nextSlot = pickNextFreeOptSlot(usedSlots);
 
     try {
       await this.prismaService.clubPlayer.create({
@@ -419,7 +552,7 @@ export class PrismaDraftFederationContextAdapter
           seasonId: first.seasonId,
           clubId,
         },
-        select: { shirtNumber: true },
+        select: { shirtNumber: true, optSlotIndex: true },
       });
       // Regra: SQD-ELE-01 — limite máximo de 32 atletas por clube no PES 6
       if (existing.length + clubEntries.length > PES6_MAX_CLUB_SQUAD_SIZE) {
@@ -431,11 +564,18 @@ export class PrismaDraftFederationContextAdapter
       }
 
       const usedShirts = new Set(existing.map((r) => r.shirtNumber));
-      let slotCursor = existing.length;
+      const usedSlots = new Set<number>(
+        existing
+          .map((r) => r.optSlotIndex)
+          .filter(
+            (slot): slot is number =>
+              slot !== null && slot >= 0 && slot < PES6_MAX_CLUB_SQUAD_SIZE,
+          ),
+      );
 
       for (const item of clubEntries) {
         const shirtNumber = pickNextFreeShirt(usedShirts);
-        const optSlotIndex = slotCursor++;
+        const optSlotIndex = pickNextFreeOptSlot(usedSlots);
         rowsToCreate.push({
           id: item.id,
           federationId: item.federationId,
@@ -472,6 +612,82 @@ export class PrismaDraftFederationContextAdapter
     }
   }
 
+  async lockClubFinancialBalancesForUpdate(params: {
+    federationId: string;
+    clubIds: string[];
+  }): Promise<Map<string, DraftLockedClubFinancialBalance>> {
+    const result = new Map<string, DraftLockedClubFinancialBalance>();
+    if (params.clubIds.length === 0) {
+      return result;
+    }
+
+    // Regra: consistencia-e-concorrencia / FIN-LED-05 (A14-02) — lock pessimista ordenado por clubId (anti-deadlock)
+    const sortedClubIds = Array.from(new Set(params.clubIds)).sort((a, b) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    );
+
+    await this.prismaService.$queryRaw`
+      SELECT id
+      FROM club_financial_accounts
+      WHERE "federationId" = ${params.federationId}
+        AND "clubId" = ANY(${sortedClubIds}::text[])
+      ORDER BY "clubId" ASC
+      FOR UPDATE
+    `;
+
+    const rows = await this.prismaService.clubFinancialAccount.findMany({
+      where: {
+        federationId: params.federationId,
+        clubId: { in: sortedClubIds },
+      },
+      select: {
+        clubId: true,
+        availableBalance: true,
+        escrowReserved: true,
+      },
+      orderBy: { clubId: 'asc' },
+    });
+
+    for (const row of rows) {
+      result.set(row.clubId, {
+        clubId: row.clubId,
+        availableBalance: row.availableBalance,
+        escrowReserved: row.escrowReserved,
+      });
+    }
+    return result;
+  }
+
+  async updateLobbyAuctionSettings(
+    input: UpdateLobbyAuctionSettingsInput,
+  ): Promise<void> {
+    await this.prismaService.season.updateMany({
+      where: {
+        id: input.seasonId,
+        federationId: input.federationId,
+      },
+      data: {
+        draftConfig: input.nextDraftConfig as unknown as Prisma.InputJsonValue,
+        financesConfig:
+          input.nextFinancesConfig as unknown as Prisma.InputJsonValue,
+        updatedAt: input.updatedAt,
+      },
+    });
+
+    for (const item of input.clubInitialBudgets) {
+      await this.prismaService.seasonClub.updateMany({
+        where: {
+          federationId: input.federationId,
+          seasonId: input.seasonId,
+          clubId: item.clubId,
+        },
+        data: {
+          initialBudget: item.initialBudget,
+        },
+      });
+    }
+  }
+
   async activateSeasonIfDraft(params: {
     federationId: string;
     seasonId: string;
@@ -489,6 +705,26 @@ export class PrismaDraftFederationContextAdapter
           updatedAt: params.updatedAt,
         },
       });
+
+      // Regra: FED-CAD-01 (A14-11) — garante que federations.status permaneça sincronizado à visibilidade canônica
+      const federation = await this.prismaService.federation.findUnique({
+        where: { id: params.federationId },
+        select: { visibility: true, status: true },
+      });
+      if (federation) {
+        const expectedStatus = deriveFederationStatus(
+          parseFederationVisibility(federation.visibility),
+        );
+        if (federation.status !== expectedStatus) {
+          await this.prismaService.federation.update({
+            where: { id: params.federationId },
+            data: {
+              status: expectedStatus,
+              updatedAt: params.updatedAt,
+            },
+          });
+        }
+      }
     } catch (error) {
       if (
         error instanceof Prisma.PrismaClientKnownRequestError &&

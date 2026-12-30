@@ -25,9 +25,10 @@ describe('FederationDraftController (DRF-AUT-01, PLT-TEN-03, AUC-BID-05)', () =>
     sessionId: 's-1',
   };
 
-  it('DRF-AUT-01: aplica @FederationRoles(OWNER, ADMIN) nas 8 rotas administrativas de controle da sala', () => {
+  it('DRF-AUT-01: aplica @FederationRoles(OWNER, ADMIN) nas 9 rotas administrativas de controle da sala', () => {
     const adminMethods: Array<keyof FederationDraftController> = [
       'changeLobbyMode',
+      'updateLobbyAuctionConfig',
       'startDraftRoom',
       'pauseDraftRoom',
       'resumeDraftRoom',
@@ -49,12 +50,13 @@ describe('FederationDraftController (DRF-AUT-01, PLT-TEN-03, AUC-BID-05)', () =>
     }
   });
 
-  it('seguranca-de-aplicacao (A14-12): aplica @Throttle explícito em todas as 15 rotas HTTP de FederationDraftController', () => {
+  it('seguranca-de-aplicacao (A14-12): aplica @Throttle explícito em todas as 16 rotas HTTP de FederationDraftController', () => {
     const allMethods: Array<keyof FederationDraftController> = [
       'getDraftRoom',
       'listDraftEvents',
       'dryRunAction',
       'changeLobbyMode',
+      'updateLobbyAuctionConfig',
       'startDraftRoom',
       'pauseDraftRoom',
       'resumeDraftRoom',
@@ -154,6 +156,44 @@ describe('FederationDraftController (DRF-AUT-01, PLT-TEN-03, AUC-BID-05)', () =>
       expect.objectContaining({
         federationId: 'fed-1',
         expectedLotId: 'lot-9',
+      }),
+    );
+
+    const updateLobbyAuctionConfig = jest.fn().mockResolvedValue({ ok: true });
+    const rerollBalancedDraft = jest.fn().mockResolvedValue({ ok: true });
+    const controller2 = new FederationDraftController({
+      updateLobbyAuctionConfig,
+      rerollBalancedDraft,
+    } as unknown as DraftRoomOrchestratorService);
+
+    await controller2.updateLobbyAuctionConfig(
+      access,
+      user,
+      {
+        openingBidMode: 'fixed',
+        fixedOpeningBid: 2_000_000,
+        clubBudgetAdjustments: [{ clubId: 'club-1', targetBudget: 50_000_000 }],
+      },
+      '127.0.0.1',
+    );
+    expect(updateLobbyAuctionConfig).toHaveBeenCalledWith(
+      expect.objectContaining({
+        federationId: 'fed-1',
+        openingBidMode: 'fixed',
+        fixedOpeningBid: 2_000_000,
+      }),
+    );
+
+    await controller2.rerollBalanced(
+      access,
+      user,
+      { seedTag: 'TAG-A', customSeed: 'IGNORED' },
+      '127.0.0.1',
+    );
+    expect(rerollBalancedDraft).toHaveBeenCalledWith(
+      expect.objectContaining({
+        federationId: 'fed-1',
+        seedTag: 'TAG-A',
       }),
     );
   });

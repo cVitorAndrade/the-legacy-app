@@ -1,6 +1,8 @@
 import { randomUUID } from 'crypto';
 import { Test, TestingModule } from '@nestjs/testing';
 import { AppModule } from './../src/app.module';
+import { DraftRuleValidationError } from './../src/modules/draft/application/errors/draft.errors';
+import { DraftRoomOrchestratorService } from './../src/modules/draft/application/services/draft-room-orchestrator.service';
 import { RedeemFederationInviteUseCase } from './../src/modules/federation/application/use-cases/invites/redeem-federation-invite.use-case';
 import { ClaimClubUseCase } from './../src/modules/federation/application/use-cases/onboarding/claim-and-waitlist.use-case';
 import {
@@ -7130,6 +7132,629 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
       await cleanupSyntheticFederation(prisma, {
         federationId: m8OtherFedId,
         userIds: [],
+      });
+    }
+  });
+
+  it('AUC-CON-01 / AUC-BID-05 / FIN-ESC-01 / FIN-LED-05 (A14-18): serializa lances simultâneos reais no PostgreSQL sob FOR UPDATE sem dois líderes vencedores, garante replay idempotente paralelo e preserva escrow/ledger 100% íntegros', async () => {
+    const cSuffix = randomUUID().slice(0, 8);
+    const cFedId = `test-fed-6b-conc-${cSuffix}`;
+    const cOwnerId = `test-owner-6b-${cSuffix}`;
+    const cUser1Id = `test-u1-6b-${cSuffix}`;
+    const cUser2Id = `test-u2-6b-${cSuffix}`;
+    const cUser3Id = `test-u3-6b-${cSuffix}`;
+    const cSeasonId = `test-season-6b-${cSuffix}`;
+    const cClub1Id = `test-club1-6b-${cSuffix}`;
+    const cClub2Id = `test-club2-6b-${cSuffix}`;
+    const cClub3Id = `test-club3-6b-${cSuffix}`;
+    const now = new Date();
+
+    const fullAttrs99 = {
+      attack: 80,
+      defense: 75,
+      balance: 78,
+      stamina: 82,
+      topSpeed: 84,
+      acceleration: 83,
+      response: 79,
+      agility: 81,
+      dribbleAccuracy: 80,
+      dribbleSpeed: 80,
+      shortPassAccuracy: 80,
+      shortPassSpeed: 78,
+      longPassAccuracy: 77,
+      longPassSpeed: 76,
+      shotAccuracy: 81,
+      shotPower: 80,
+      shotTechnique: 79,
+      freeKickAccuracy: 74,
+      curling: 75,
+      header: 76,
+      jump: 77,
+      technique: 80,
+      aggressiveness: 75,
+      mentality: 78,
+      goalkeepingSkills: 50,
+      teamwork: 79,
+    };
+    const fullAttrs8 = {
+      condition: 6,
+      consistency: 6,
+      weakFootFrequency: 5,
+      weakFootAccuracy: 5,
+    };
+
+    try {
+      await prisma.user.createMany({
+        data: [
+          {
+            id: cOwnerId,
+            email: `owner-6b-${cSuffix}@test.local`,
+            username: `owner6b${cSuffix}`,
+            name: 'Organizador 6B',
+            role: 'USER',
+            status: 'ACTIVE',
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: cUser1Id,
+            email: `u1-6b-${cSuffix}@test.local`,
+            username: `u16b${cSuffix}`,
+            name: 'Técnico 1',
+            role: 'USER',
+            status: 'ACTIVE',
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: cUser2Id,
+            email: `u2-6b-${cSuffix}@test.local`,
+            username: `u26b${cSuffix}`,
+            name: 'Técnico 2',
+            role: 'USER',
+            status: 'ACTIVE',
+            createdAt: now,
+            updatedAt: now,
+          },
+          {
+            id: cUser3Id,
+            email: `u3-6b-${cSuffix}@test.local`,
+            username: `u36b${cSuffix}`,
+            name: 'Técnico 3',
+            role: 'USER',
+            status: 'ACTIVE',
+            createdAt: now,
+            updatedAt: now,
+          },
+        ],
+      });
+
+      await prisma.federation.create({
+        data: {
+          id: cFedId,
+          ownerId: cOwnerId,
+          name: `Fed Concorrência Leilão ${cSuffix}`,
+          slug: `fed-6b-conc-${cSuffix}`,
+          visibility: 'public',
+          isPublic: true,
+          status: 'open',
+          clubAssignmentMode: 'self_pick',
+          clubAssignmentPolicy: {},
+          currencySymbol: '€',
+          currencyPreset: 'EUR',
+          timezone: 'America/Sao_Paulo',
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      await prisma.season.create({
+        data: {
+          id: cSeasonId,
+          federationId: cFedId,
+          number: 1,
+          name: 'Temporada 1',
+          status: 'draft',
+          launchMode: 'open_registrations',
+          rulesVersion: 1,
+          setupConfig: {
+            positionCounts: {
+              goalkeepers: 1,
+              defenders: 4,
+              midfielders: 4,
+              forwards: 2,
+            },
+            overallRules: [],
+          },
+          draftConfig: {
+            draftMode: 'opening_auction',
+            executionTiming: 'post_deploy',
+            clubOrderMode: 'manual',
+            manualClubOrder: [cClub1Id, cClub2Id, cClub3Id],
+            seed: 'CONC-6B-SEED',
+            pickTimerSeconds: 60,
+            auctionLotTimerSeconds: 45,
+            auctionAntiSnipingWindowSec: 10,
+            auctionAntiSnipingExtensionSec: 15,
+            minBidIncrement: 500_000,
+            fixedOpeningBid: 1_000_000,
+            minReservePerRemainingSlot: 1_000_000,
+            openingBidMode: 'fixed',
+            openingBidByOvrReference: false,
+            surplusPolicy: 'free_agents',
+            timeoutPolicy: 'auto_pick_best_fit',
+          },
+          financesConfig: {
+            salariesEnabled: true,
+            ovrReferenceValueEnabled: false,
+            ovrReferenceValueTiers: [],
+            balanceVisibility: 'public',
+          },
+          operationsConfig: {
+            windowRegime: 'always_open',
+          },
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      const clubSpecs = [
+        {
+          clubId: cClub1Id,
+          userId: cUser1Id,
+          memberId: `test-mem1-6b-${cSuffix}`,
+          name: 'Clube Alfa',
+          abbr: 'ALF',
+          optIdx: 0,
+        },
+        {
+          clubId: cClub2Id,
+          userId: cUser2Id,
+          memberId: `test-mem2-6b-${cSuffix}`,
+          name: 'Clube Beta',
+          abbr: 'BET',
+          optIdx: 1,
+        },
+        {
+          clubId: cClub3Id,
+          userId: cUser3Id,
+          memberId: `test-mem3-6b-${cSuffix}`,
+          name: 'Clube Gama',
+          abbr: 'GAM',
+          optIdx: 2,
+        },
+      ];
+
+      await prisma.club.createMany({
+        data: clubSpecs.map((c) => ({
+          id: c.clubId,
+          federationId: cFedId,
+          optClubIndex: c.optIdx,
+          name: c.name,
+          abbreviation: c.abbr,
+          createdAt: now,
+          updatedAt: now,
+        })),
+      });
+
+      await prisma.seasonClub.createMany({
+        data: clubSpecs.map((c) => ({
+          id: `test-sc-${c.clubId}`,
+          federationId: cFedId,
+          seasonId: cSeasonId,
+          clubId: c.clubId,
+          initialBudget: 50_000_000n,
+          createdAt: now,
+        })),
+      });
+
+      await prisma.federationMember.createMany({
+        data: [
+          {
+            id: `test-mem-owner-6b-${cSuffix}`,
+            federationId: cFedId,
+            userId: cOwnerId,
+            role: 'owner',
+            status: 'staff',
+            clubId: null,
+            joinedAt: now,
+            updatedAt: now,
+          },
+          ...clubSpecs.map((c) => ({
+            id: c.memberId,
+            federationId: cFedId,
+            userId: c.userId,
+            role: 'member',
+            status: 'bound',
+            clubId: c.clubId,
+            joinedAt: now,
+            updatedAt: now,
+          })),
+        ],
+      });
+
+      await prisma.clubFinancialAccount.createMany({
+        data: clubSpecs.map((c) => ({
+          id: `test-acc-${c.clubId}`,
+          federationId: cFedId,
+          clubId: c.clubId,
+          accountingBalance: 50_000_000n,
+          availableBalance: 50_000_000n,
+          escrowReserved: 0n,
+          lastSequence: 1,
+          currentRoundNumber: 0,
+          version: 1,
+          createdAt: now,
+          updatedAt: now,
+        })),
+      });
+
+      await prisma.financialLedgerEntry.createMany({
+        data: clubSpecs.map((c) => ({
+          id: `test-open-${c.clubId}`,
+          federationId: cFedId,
+          clubId: c.clubId,
+          seasonId: cSeasonId,
+          sequence: 1,
+          direction: 'credit',
+          amount: 50_000_000n,
+          signedAmount: 50_000_000n,
+          escrowDelta: 0n,
+          category: 'opening_balance',
+          description: `Saldo inicial ${c.name}`,
+          causeRef: `opening:${cSeasonId}`,
+          counterpartyLabel: 'Tesouraria',
+          actorUserId: cOwnerId,
+          actorRole: 'system',
+          idempotencyKey: `opening:${cFedId}:${cSeasonId}:${c.clubId}`,
+          requestPayloadHash: 'b'.repeat(64),
+          roundNumber: 0,
+          metadata: {},
+          createdAt: now,
+        })),
+      });
+
+      // Cria 36 atletas válidos (4 GK, 13 CB, 13 CM, 7 CF) para 3 clubes × 11 vagas
+      const playerSpecs: Array<{
+        pos: string;
+        count: number;
+        baseOvr: number;
+      }> = [
+        { pos: 'GK', count: 4, baseOvr: 82 },
+        { pos: 'CB', count: 13, baseOvr: 84 },
+        { pos: 'CM', count: 13, baseOvr: 85 },
+        { pos: 'CF', count: 7, baseOvr: 91 },
+      ];
+      const createdPlayerIds: string[] = [];
+      const playerRows: Array<{
+        id: string;
+        federationId: string;
+        optPlayerId: number;
+        name: string;
+        shirtName: string;
+        nationality: string;
+        nationalityCode: number;
+        age: number;
+        heightCm: number;
+        weightKg: number;
+        preferredFoot: string;
+        favouredSide: string;
+        injuryTolerance: string;
+        growthType: number;
+        registeredPosition: string;
+        playablePositions: string[];
+        basePlayablePositions: string[];
+        overall: number;
+        baseOverall: number;
+        attributes99: typeof fullAttrs99;
+        baseAttributes99: typeof fullAttrs99;
+        attributes8: typeof fullAttrs8;
+        baseAttributes8: typeof fullAttrs8;
+        specialSkills: string[];
+        baseSpecialSkills: string[];
+        isRetired: boolean;
+        retiringAtSeasonEnd: boolean;
+        createdAt: Date;
+        updatedAt: Date;
+      }> = [];
+      let pSeq = 1;
+      for (const spec of playerSpecs) {
+        for (let i = 0; i < spec.count; i += 1) {
+          const pid = `test-p6b-${cSuffix}-${pSeq}`;
+          createdPlayerIds.push(pid);
+          const ovr = Math.max(70, spec.baseOvr - i);
+          playerRows.push({
+            id: pid,
+            federationId: cFedId,
+            optPlayerId: 500 + pSeq,
+            name: `Atleta ${spec.pos} ${pSeq}`,
+            shirtName: `ATL${pSeq}`,
+            nationality: 'Brazil',
+            nationalityCode: 45,
+            age: 24,
+            heightCm: 180,
+            weightKg: 75,
+            preferredFoot: 'R',
+            favouredSide: 'S',
+            injuryTolerance: 'B',
+            growthType: 1,
+            registeredPosition: spec.pos,
+            playablePositions: [spec.pos],
+            basePlayablePositions: [spec.pos],
+            overall: ovr,
+            baseOverall: ovr,
+            attributes99: fullAttrs99,
+            baseAttributes99: fullAttrs99,
+            attributes8: fullAttrs8,
+            baseAttributes8: fullAttrs8,
+            specialSkills: [],
+            baseSpecialSkills: [],
+            isRetired: false,
+            retiringAtSeasonEnd: false,
+            createdAt: now,
+            updatedAt: now,
+          });
+          pSeq += 1;
+        }
+      }
+      await prisma.player.createMany({ data: playerRows });
+
+      const orchestrator = moduleFixture.get(DraftRoomOrchestratorService);
+
+      // 1. Inicia sala e nomeia atleta (club-1 abre em 1_000_000)
+      await orchestrator.startDraftRoom({
+        federationId: cFedId,
+        seasonId: cSeasonId,
+        actorUserId: cOwnerId,
+        actorName: 'Organizador 6B',
+        actorRole: FederationMemberRole.OWNER,
+        actorClubId: null,
+        allowVacantClubs: false,
+      });
+
+      const nominatedPlayerId = createdPlayerIds[createdPlayerIds.length - 1];
+      const nomRes = await orchestrator.nominateAuctionPlayer({
+        federationId: cFedId,
+        seasonId: cSeasonId,
+        actorUserId: cUser1Id,
+        actorName: 'Técnico 1',
+        actorRole: FederationMemberRole.MEMBER,
+        actorClubId: cClub1Id,
+        playerId: nominatedPlayerId,
+        idempotencyKey: `conc-6b-nom-${cSuffix}`,
+      });
+      const lotId = nomRes.roomState.activeAuction!.id;
+
+      // 2. AUC-CON-01: 2 clubes dão lances simultâneos de MESMO valor (2_000_000) -> exatamente 1 vence e 1 falha
+      const sameAmountRace = await Promise.allSettled([
+        orchestrator.placeAuctionBid({
+          federationId: cFedId,
+          seasonId: cSeasonId,
+          actorUserId: cUser2Id,
+          actorName: 'Técnico 2',
+          actorRole: FederationMemberRole.MEMBER,
+          actorClubId: cClub2Id,
+          amount: 2_000_000,
+          idempotencyKey: `conc-6b-bid-c2-${cSuffix}`,
+        }),
+        orchestrator.placeAuctionBid({
+          federationId: cFedId,
+          seasonId: cSeasonId,
+          actorUserId: cUser3Id,
+          actorName: 'Técnico 3',
+          actorRole: FederationMemberRole.MEMBER,
+          actorClubId: cClub3Id,
+          amount: 2_000_000,
+          idempotencyKey: `conc-6b-bid-c3-${cSuffix}`,
+        }),
+      ]);
+
+      const fulfilledSame = sameAmountRace.filter(
+        (r) => r.status === 'fulfilled',
+      );
+      const rejectedSame = sameAmountRace.filter(
+        (r): r is PromiseRejectedResult => r.status === 'rejected',
+      );
+      expect(fulfilledSame).toHaveLength(1);
+      expect(rejectedSame).toHaveLength(1);
+      expect(rejectedSame[0].reason).toBeInstanceOf(DraftRuleValidationError);
+
+      // 3. AUC-BID-05: 3 chamadas paralelas com a MESMA idempotencyKey (3_000_000 por club-1)
+      // Serializam sob FOR UPDATE: 1 grava lance + 2 recebem replay idempotente sem duplicar
+      const sameKeyBid = `conc-6b-bid-replay-${cSuffix}`;
+      const replayRace = await Promise.all([
+        orchestrator.placeAuctionBid({
+          federationId: cFedId,
+          seasonId: cSeasonId,
+          actorUserId: cUser1Id,
+          actorName: 'Técnico 1',
+          actorRole: FederationMemberRole.MEMBER,
+          actorClubId: cClub1Id,
+          amount: 3_000_000,
+          idempotencyKey: sameKeyBid,
+        }),
+        orchestrator.placeAuctionBid({
+          federationId: cFedId,
+          seasonId: cSeasonId,
+          actorUserId: cUser1Id,
+          actorName: 'Técnico 1',
+          actorRole: FederationMemberRole.MEMBER,
+          actorClubId: cClub1Id,
+          amount: 3_000_000,
+          idempotencyKey: sameKeyBid,
+        }),
+        orchestrator.placeAuctionBid({
+          federationId: cFedId,
+          seasonId: cSeasonId,
+          actorUserId: cUser1Id,
+          actorName: 'Técnico 1',
+          actorRole: FederationMemberRole.MEMBER,
+          actorClubId: cClub1Id,
+          amount: 3_000_000,
+          idempotencyKey: sameKeyBid,
+        }),
+      ]);
+      expect(replayRace).toHaveLength(3);
+      const replayRows = await prisma.draftAuctionBid.findMany({
+        where: { federationId: cFedId, idempotencyKey: sameKeyBid },
+      });
+      expect(replayRows).toHaveLength(1);
+
+      // 4. Corrida de lances distintos (4M por club-2 e 5M por club-3) + liquidação
+      await Promise.allSettled([
+        orchestrator.placeAuctionBid({
+          federationId: cFedId,
+          seasonId: cSeasonId,
+          actorUserId: cUser2Id,
+          actorName: 'Técnico 2',
+          actorRole: FederationMemberRole.MEMBER,
+          actorClubId: cClub2Id,
+          amount: 4_000_000,
+          idempotencyKey: `conc-6b-bid-4m-${cSuffix}`,
+        }),
+        orchestrator.placeAuctionBid({
+          federationId: cFedId,
+          seasonId: cSeasonId,
+          actorUserId: cUser3Id,
+          actorName: 'Técnico 3',
+          actorRole: FederationMemberRole.MEMBER,
+          actorClubId: cClub3Id,
+          amount: 5_000_000,
+          idempotencyKey: `conc-6b-bid-5m-${cSuffix}`,
+        }),
+      ]);
+
+      const lotBeforeSettle = await prisma.draftAuctionLot.findUniqueOrThrow({
+        where: { id: lotId },
+      });
+      expect(lotBeforeSettle.leaderClubId).toBe(cClub3Id);
+      expect(lotBeforeSettle.currentBid).toBe(5_000_000n);
+
+      // 5. AUC-LIQ-01: liquidação paralela dupla do mesmo lote -> idempotente (1 única liquidação/débito)
+      const doubleSettleRace = await Promise.allSettled([
+        orchestrator.settleAuctionLot({
+          federationId: cFedId,
+          seasonId: cSeasonId,
+          actorUserId: cOwnerId,
+          actorName: 'Organizador 6B',
+          actorRole: FederationMemberRole.OWNER,
+          actorClubId: null,
+          expectedLotId: lotId,
+        }),
+        orchestrator.settleAuctionLot({
+          federationId: cFedId,
+          seasonId: cSeasonId,
+          actorUserId: cOwnerId,
+          actorName: 'Organizador 6B',
+          actorRole: FederationMemberRole.OWNER,
+          actorClubId: null,
+          expectedLotId: lotId,
+        }),
+      ]);
+      const doubleSettleFulfilled = doubleSettleRace.filter(
+        (r) => r.status === 'fulfilled',
+      );
+      expect(doubleSettleFulfilled.length).toBeGreaterThanOrEqual(1);
+      const picksForLot1 = await prisma.draftPick.findMany({
+        where: { federationId: cFedId, playerId: nominatedPlayerId },
+      });
+      expect(picksForLot1).toHaveLength(1);
+      expect(picksForLot1[0]?.winningBid).toBe(5_000_000n);
+
+      // 6. AUC-LIQ-01 / AUC-CON-01: disputa real settleAuctionLot vs placeAuctionBid no Lote #2
+      const secondPlayerId = createdPlayerIds[createdPlayerIds.length - 2];
+      const nom2Res = await orchestrator.nominateAuctionPlayer({
+        federationId: cFedId,
+        seasonId: cSeasonId,
+        actorUserId: cUser2Id,
+        actorName: 'Técnico 2',
+        actorRole: FederationMemberRole.MEMBER,
+        actorClubId: cClub2Id,
+        playerId: secondPlayerId,
+        idempotencyKey: `conc-6b-nom2-${cSuffix}`,
+      });
+      const lot2Id = nom2Res.roomState.activeAuction!.id;
+      await Promise.allSettled([
+        orchestrator.settleAuctionLot({
+          federationId: cFedId,
+          seasonId: cSeasonId,
+          actorUserId: cOwnerId,
+          actorName: 'Organizador 6B',
+          actorRole: FederationMemberRole.OWNER,
+          actorClubId: null,
+          expectedLotId: lot2Id,
+        }),
+        orchestrator.placeAuctionBid({
+          federationId: cFedId,
+          seasonId: cSeasonId,
+          actorUserId: cUser1Id,
+          actorName: 'Técnico 1',
+          actorRole: FederationMemberRole.MEMBER,
+          actorClubId: cClub1Id,
+          amount: 2_000_000,
+          idempotencyKey: `conc-6b-lot2-bid-${cSuffix}`,
+        }),
+      ]);
+
+      // Se o lance venceu a corrida antes do settle, settle já liquidou com 2M (ou estendeu e liquidamos agora)
+      const lot2AfterRace = await prisma.draftAuctionLot.findUniqueOrThrow({
+        where: { id: lot2Id },
+      });
+      if (lot2AfterRace.status === 'open') {
+        await orchestrator.settleAuctionLot({
+          federationId: cFedId,
+          seasonId: cSeasonId,
+          actorUserId: cOwnerId,
+          actorName: 'Organizador 6B',
+          actorRole: FederationMemberRole.OWNER,
+          actorClubId: null,
+          expectedLotId: lot2Id,
+        });
+      }
+      const lot2Settled = await prisma.draftAuctionLot.findUniqueOrThrow({
+        where: { id: lot2Id },
+      });
+      expect(lot2Settled.status).toBe('settled');
+      const picksForLot2 = await prisma.draftPick.findMany({
+        where: { federationId: cFedId, playerId: secondPlayerId },
+      });
+      expect(picksForLot2).toHaveLength(1);
+      expect([cClub1Id, cClub2Id]).toContain(picksForLot2[0]?.clubId);
+
+      // Confere invariante contábil integral no PostgreSQL para TODOS os clubes (FIN-LED-05 / FIN-ESC-01)
+      const finalAccounts = await prisma.clubFinancialAccount.findMany({
+        where: { federationId: cFedId },
+      });
+      for (const acc of finalAccounts) {
+        const entries = await prisma.financialLedgerEntry.findMany({
+          where: { federationId: cFedId, clubId: acc.clubId },
+        });
+        const sumSigned = entries.reduce((sum, e) => sum + e.signedAmount, 0n);
+        const sumEscrow = entries.reduce((sum, e) => sum + e.escrowDelta, 0n);
+        expect(acc.availableBalance).toBe(sumSigned);
+        expect(acc.escrowReserved).toBe(sumEscrow);
+        expect(acc.escrowReserved).toBe(0n);
+        expect(acc.availableBalance + acc.escrowReserved).toBe(
+          acc.accountingBalance,
+        );
+      }
+
+      const club3Account = finalAccounts.find((a) => a.clubId === cClub3Id)!;
+      expect(club3Account.availableBalance).toBe(45_000_000n);
+      const lot2WinnerIsClub1 = picksForLot2[0]?.clubId === cClub1Id;
+      const club1Account = finalAccounts.find((a) => a.clubId === cClub1Id)!;
+      const club2Account = finalAccounts.find((a) => a.clubId === cClub2Id)!;
+      expect(club1Account.availableBalance).toBe(
+        lot2WinnerIsClub1 ? 48_000_000n : 50_000_000n,
+      );
+      expect(club2Account.availableBalance).toBe(
+        lot2WinnerIsClub1 ? 50_000_000n : 49_000_000n,
+      );
+    } finally {
+      await cleanupSyntheticFederation(prisma, {
+        federationId: cFedId,
+        userIds: [cOwnerId, cUser1Id, cUser2Id, cUser3Id],
       });
     }
   });
