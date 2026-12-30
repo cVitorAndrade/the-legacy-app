@@ -6,7 +6,9 @@ import {
   DRAFT_SURPLUS_LABELS,
   DRAFT_TIMEOUT_LABELS,
   advanceOpeningAuctionSchedule,
+  buildDraftSetupContextFromState,
   buildDraftTurnSchedule,
+  changeLobbyDraftMode,
   checkInitialDraftSetupFeasibility,
   checkOpeningAuctionFinancialFeasibility,
   computeClubOverallFreeSlotsSnapshot,
@@ -1120,5 +1122,40 @@ describe("@repo/draft-core (DRF-*, AUC-*, FIN-VAL-01, CMP-DIV-01)", () => {
       overallRules: derived.overallRules,
     });
     assert.equal(derivedCheck.feasible, true);
+  });
+
+  it("MKT-TRF-02 (T03-07): propaga marketWindowRegime real do configSnapshot em buildDraftSetupContextFromState", () => {
+    const baseState = makeRoomState("snake");
+    assert.equal(
+      buildDraftSetupContextFromState(baseState).marketWindowRegime,
+      "always_open",
+    );
+
+    const fixedState: DraftRoomState = {
+      ...baseState,
+      config: { ...baseState.config, marketWindowRegime: "fixed_windows" },
+    };
+    const closedState: DraftRoomState = {
+      ...baseState,
+      config: { ...baseState.config, marketWindowRegime: "closed" },
+    };
+
+    assert.equal(
+      buildDraftSetupContextFromState(fixedState).marketWindowRegime,
+      "fixed_windows",
+    );
+    assert.equal(
+      buildDraftSetupContextFromState(closedState).marketWindowRegime,
+      "closed",
+    );
+
+    const resClosed = changeLobbyDraftMode(
+      closedState,
+      "opening_auction",
+      actor,
+      nowMs,
+    );
+    assert.equal(resClosed.ok, true);
+    assert.equal(resClosed.state.config.marketWindowRegime, "closed");
   });
 });

@@ -116,6 +116,8 @@ export interface DraftRoomConfigSnapshot {
   allowPostDeployReroll: boolean;
   maxPostDeployRerolls: number;
   currencySymbol: string;
+  /** Regime real de janelas de mercado da temporada (MKT-TRF-02, T03-07) */
+  marketWindowRegime?: "always_open" | "fixed_windows" | "closed";
   openingBidByOvrReference: boolean;
   /** Contrato canônico FIN-VAL-01 / DRF-FIN-01 (A14-01) */
   openingBidMode?: OpeningBidMode;
@@ -144,6 +146,12 @@ export interface DraftRoomClub {
   managerName: string | null;
   initialBudget: number;
   remainingBudget: number;
+  /** Saldo líquido livre (exposto na mesa do Leilão de Abertura — FIN-AUT-01, A14-08) */
+  availableBalance?: number;
+  /** Valor atualmente retido em escrow (exposto na mesa do Leilão de Abertura — FIN-ESC-01, A14-08) */
+  escrowReserved?: number;
+  /** Indica se o elenco pré-sorteado do clube foi mascarado server-side (FED-MEM-02, T05-02) */
+  isRosterMasked?: boolean;
   isUserClub: boolean;
 }
 
@@ -1985,7 +1993,7 @@ export function validateOpeningAuctionBid(
   };
 }
 
-function buildDraftSetupContextFromState(
+export function buildDraftSetupContextFromState(
   state: Pick<DraftRoomState, "clubs" | "pool" | "preAllocations" | "config">,
 ): DraftSetupContext {
   // Regra: CMP-DIV-01, T01-05 — preserva divisionId e clubIds explícitos (sem fatiamento posicional)
@@ -2022,7 +2030,7 @@ function buildDraftSetupContextFromState(
     overallRules: state.config.overallRules,
     preAllocatedPlayers: state.preAllocations,
     divisions: Array.from(divisionsMap.values()),
-    marketWindowRegime: "fixed_windows",
+    marketWindowRegime: state.config.marketWindowRegime ?? "always_open",
     currencySymbol: state.config.currencySymbol,
   };
 }

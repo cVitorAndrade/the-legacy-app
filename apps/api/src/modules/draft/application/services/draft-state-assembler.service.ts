@@ -1,8 +1,20 @@
 import { Injectable } from '@nestjs/common';
-import { MAX_OVR, MIN_OVR, type OvrReferenceValueTier } from '@repo/contracts';
 import {
+  MAX_MONETARY_ENTRY_AMOUNT_NUMBER,
+  MAX_OPENING_AUCTION_ANTI_SNIPING_SEC,
+  MAX_OPENING_AUCTION_LOT_TIMER_SECONDS,
+  MAX_OVR,
+  MIN_OPENING_AUCTION_LOT_TIMER_SECONDS,
+  MIN_OVR,
+  type OvrReferenceValueTier,
+} from '@repo/contracts';
+import {
+  DEFAULT_AUCTION_ANTI_SNIPING_EXTENSION_SEC,
+  DEFAULT_AUCTION_ANTI_SNIPING_WINDOW_SEC,
+  DEFAULT_AUCTION_LOT_TIMER_SECONDS,
   DEFAULT_DRAFT_SEED,
   DEFAULT_FIXED_OPENING_BID,
+  DEFAULT_MIN_BID_INCREMENT,
   DEFAULT_OPENING_BID_OVR_PERCENT,
   DRAFT_CONFIG_VERSION,
   DRAFT_ENGINE_VERSION,
@@ -15,6 +27,7 @@ import {
   MIN_OVR_SPREAD_TENTHS,
   MIN_PICK_TIMER_SECONDS,
   MIN_POST_DEPLOY_REROLLS,
+  MIN_SQUAD_PLAYERS,
   buildDraftTurnSchedule,
   computeDraftSnapshotFingerprint,
   getTotalTargetPlayers,
@@ -44,7 +57,11 @@ import {
   type OpeningBidMode,
 } from '@repo/draft-core';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
-import { deriveIsLiveDraftPending } from 'src/shared/domain/federation/federation-visibility.policy';
+import {
+  deriveIsLiveDraftPending,
+  deriveIsPreDrawnRoster,
+  shouldMaskClubRoster,
+} from 'src/shared/domain/federation/federation-visibility.policy';
 import { bigIntToSafeMonetaryNumber } from 'src/shared/domain/pes6/pes6-squad.constants';
 import { JsonObject } from 'src/shared/domain/types/json.type';
 import { DraftSession } from '../../domain/entities/draft-session.entity';
@@ -79,6 +96,12 @@ const VALID_TIMEOUT_POLICIES = new Set<string>([
   'auto_pick_random_fit',
 ]);
 const VALID_SURPLUS_POLICIES = new Set<string>(['free_agents', 'admin_pool']);
+const VALID_WINDOW_REGIMES = new Set<string>([
+  'always_open',
+  'fixed_windows',
+  'closed',
+]);
+const MAX_SECTOR_QUOTA = MAX_SQUAD_PLAYERS - 3; // 29 (mínimo 1 nos outros 3 setores)
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -137,6 +160,7 @@ export interface ParsedSeasonDraftSetup {
   surplusPolicy: DraftSurplusPolicy;
   allowPostDeployReroll: boolean;
   maxPostDeployRerolls: number;
+  marketWindowRegime: 'always_open' | 'fixed_windows' | 'closed';
   openingBidByOvrReference: boolean;
   openingBidMode: OpeningBidMode;
   fixedOpeningBid: number;
@@ -190,13 +214,14 @@ export class DraftStateAssemblerService {
     const rawCounts = isRecord(setupCfg['positionCounts'])
       ? setupCfg['positionCounts']
       : {};
+    // Regra: DRF-QUO-01 / SQD-ELE-01 (A14-04, T01-03) — aceita 1..29 por setor (>= 1 por setor, soma 11..32)
     const positionCounts: DraftPositionCounts = {
-      goalkeepers: readInt(rawCounts, 'goalkeepers', 2, 1, 5),
-      defenders: readInt(rawCounts, 'defenders', 6, 2, 12),
-      midfielders: readInt(rawCounts, 'midfielders', 6, 2, 12),
-      forwards: readInt(rawCounts, 'forwards', 4, 1, 10),
+      goalkeepers: readInt(rawCounts, 'goalkeepers', 2, 1, MAX_SECTOR_QUOTA),
+      defenders: readInt(rawCounts, 'defenders', 6, 1, MAX_SECTOR_QUOTA),
+      midfielders: readInt(rawCounts, 'midfielders', 6, 1, MAX_SECTOR_QUOTA),
+      forwards: readInt(rawCounts, 'forwards', 4, 1, MAX_SECTOR_QUOTA),
     };
-    // Regra: SQD-ELE-01 — garante que a soma de cotas não exceda 32 atletas do PES 6
+    // Garante que a soma de cotas não exceda 32 atletas do PES 6 mantendo >= 1 por setor
     let excess = getTotalTargetPlayers(positionCounts) - MAX_SQUAD_PLAYERS;
     if (excess > 0) {
       const trimKeys: Array<keyof DraftPositionCounts> = [
@@ -207,27 +232,79 @@ export class DraftStateAssemblerService {
       ];
       for (const key of trimKeys) {
         if (excess <= 0) break;
-        const minAllowed = key === 'defenders' || key === 'midfielders' ? 2 : 1;
-        const reducible = Math.max(0, positionCounts[key] - minAllowed);
+        const reducible = Math.max(0, positionCounts[key] - 1);
         const delta = Math.min(reducible, excess);
         positionCounts[key] -= delta;
         excess -= delta;
       }
     }
+    // Regra: DRF-QUO-01 / SQD-TAC-01 (T01-03) — garante piso mínimo de 11 atletas por elenco
+    let deficit = MIN_SQUAD_PLAYERS - getTotalTargetPlayers(positionCounts);
+    if (deficit > 0) {
+      const padKeys: Array<keyof DraftPositionCounts> = [
+        'defenders',
+        'midfielders',
+        'forwards',
+        'goalkeepers',
+      ];
+      let cursor = 0;
+      while (deficit > 0) {
+        const key = padKeys[cursor % padKeys.length];
+        if (positionCounts[key] < MAX_SECTOR_QUOTA) {
+          positionCounts[key] += 1;
+          deficit -= 1;
+        }
+        cursor += 1;
+      }
+    }
 
+    const totalTargetPlayers = getTotalTargetPlayers(positionCounts);
     const rawOverallRules = Array.isArray(setupCfg['overallRules'])
       ? setupCfg['overallRules']
       : [];
     const overallRules: DraftOverallRule[] = [];
+    const seenOverallRuleIds = new Set<string>();
+    let remainingOverallQuota = totalTargetPlayers;
     for (let i = 0; i < rawOverallRules.length; i += 1) {
+      if (remainingOverallQuota <= 0) break;
       const item = rawOverallRules[i];
       if (!isRecord(item) || !isRecord(item['range'])) continue;
-      // Regra: SQD-OVR-01, Premissa #10 — faixa completa 1..99 (sem piso fixo 40/70)
-      const min = readInt(item['range'], 'min', MIN_OVR, MIN_OVR, MAX_OVR);
-      const max = readInt(item['range'], 'max', MAX_OVR, min, MAX_OVR);
-      const quantity = readInt(item, 'quantity', 1, 1, 32);
+      // Regra: SQD-OVR-01, DRF-OVR-01, T01-03 (A14-04) — faixa estrita 1..99 sem reescrita silenciosa
+      const rawMin = item['range']['min'];
+      const rawMax = item['range']['max'];
+      if (
+        typeof rawMin !== 'number' ||
+        typeof rawMax !== 'number' ||
+        !Number.isSafeInteger(rawMin) ||
+        !Number.isSafeInteger(rawMax) ||
+        rawMin < MIN_OVR ||
+        rawMax > MAX_OVR ||
+        rawMin > rawMax
+      ) {
+        continue;
+      }
+      const rawQuantity = item['quantity'];
+      if (
+        typeof rawQuantity !== 'number' ||
+        !Number.isSafeInteger(rawQuantity) ||
+        rawQuantity < 1 ||
+        rawQuantity > MAX_SQUAD_PLAYERS
+      ) {
+        continue;
+      }
+      // Regra: DRF-OVR-01 — descarta faixas sobrepostas em JSONB legado corrompido
+      const overlapsExisting = overallRules.some(
+        (existing) =>
+          rawMin <= existing.range.max && existing.range.min <= rawMax,
+      );
+      if (overlapsExisting) continue;
+      const quantity = Math.min(rawQuantity, remainingOverallQuota);
+      if (quantity <= 0) continue;
       const id = readString(item, 'id', `ovr-rule-${i + 1}`);
-      overallRules.push({ id, range: { min, max }, quantity });
+      if (seenOverallRuleIds.has(id)) continue;
+      seenOverallRuleIds.add(id);
+      overallRules.push({ id, range: { min: rawMin, max: rawMax }, quantity });
+      remainingOverallQuota -= quantity;
     }
 
     const rawMode = draftCfg['draftMode'];
@@ -264,6 +341,16 @@ export class DraftStateAssemblerService {
         : rawSurplusPolicy === 'auction_pool' || rawSurplusPolicy === 'excluded'
           ? 'admin_pool'
           : 'free_agents';
+
+    // Regra: MKT-TRF-02 (T03-07) — lê regime real de janelas em Season.operationsConfig
+    const operationsCfg: JsonObject = context.season.operationsConfig;
+    const rawWindowRegime =
+      operationsCfg['windowRegime'] ?? operationsCfg['marketWindowRegime'];
+    const marketWindowRegime: 'always_open' | 'fixed_windows' | 'closed' =
+      typeof rawWindowRegime === 'string' &&
+      VALID_WINDOW_REGIMES.has(rawWindowRegime)
+        ? (rawWindowRegime as 'always_open' | 'fixed_windows' | 'closed')
+        : 'always_open';
 
     // Mapeia manualClubOrder do Wizard (que pode conter optClubIndex em string ou UUID real) -> clubId real
     const clubIdByOptIndex = new Map<string, string>();
@@ -312,19 +399,21 @@ export class DraftStateAssemblerService {
         ? 'ovr_reference_pct'
         : 'fixed';
     const openingBidByOvrReference = openingBidMode === 'ovr_reference_pct';
-    const minReservePerRemainingSlot = readInt(
-      draftCfg,
-      'minReservePerRemainingSlot',
-      DEFAULT_FIXED_OPENING_BID,
-      1,
-      100_000_000,
-    );
+    // Regra: fonte-unica-de-regras, FIN-LED-03, DRF-FIN-01 — usa limites canônicos de `@repo/contracts`
+    // e lê `fixedOpeningBid` antes de `minReservePerRemainingSlot` (alinhado ao DeployManifest)
     const fixedOpeningBid = readInt(
       draftCfg,
       'fixedOpeningBid',
-      minReservePerRemainingSlot,
+      DEFAULT_FIXED_OPENING_BID,
       1,
-      100_000_000,
+      MAX_MONETARY_ENTRY_AMOUNT_NUMBER,
+    );
+    const minReservePerRemainingSlot = readInt(
+      draftCfg,
+      'minReservePerRemainingSlot',
+      fixedOpeningBid,
+      1,
+      MAX_MONETARY_ENTRY_AMOUNT_NUMBER,
     );
     const openingBidOvrPercent = readInt(
       draftCfg,
@@ -367,6 +456,7 @@ export class DraftStateAssemblerService {
         MIN_POST_DEPLOY_REROLLS,
         MAX_POST_DEPLOY_REROLLS,
       ),
+      marketWindowRegime,
       openingBidByOvrReference,
       openingBidMode,
       fixedOpeningBid,
@@ -376,31 +466,31 @@ export class DraftStateAssemblerService {
       minBidIncrement: readInt(
         draftCfg,
         'minBidIncrement',
-        500_000,
+        DEFAULT_MIN_BID_INCREMENT,
         1,
-        100_000_000,
+        MAX_MONETARY_ENTRY_AMOUNT_NUMBER,
       ),
       minReservePerRemainingSlot,
       auctionLotTimerSeconds: readInt(
         draftCfg,
         'auctionLotTimerSeconds',
-        45,
-        10,
-        300,
+        DEFAULT_AUCTION_LOT_TIMER_SECONDS,
+        MIN_OPENING_AUCTION_LOT_TIMER_SECONDS,
+        MAX_OPENING_AUCTION_LOT_TIMER_SECONDS,
       ),
       auctionAntiSnipingWindowSec: readInt(
         draftCfg,
         'auctionAntiSnipingWindowSec',
-        10,
+        DEFAULT_AUCTION_ANTI_SNIPING_WINDOW_SEC,
         0,
-        120,
+        MAX_OPENING_AUCTION_ANTI_SNIPING_SEC,
       ),
       auctionAntiSnipingExtensionSec: readInt(
         draftCfg,
         'auctionAntiSnipingExtensionSec',
-        15,
+        DEFAULT_AUCTION_ANTI_SNIPING_EXTENSION_SEC,
         0,
-        120,
+        MAX_OPENING_AUCTION_ANTI_SNIPING_SEC,
       ),
     };
   }
@@ -470,7 +560,9 @@ export class DraftStateAssemblerService {
     }
 
     const divisions: DraftDivisionContext[] = Array.from(divCounts.values())
-      .sort((a, b) => a.level - b.level)
+      .sort((a, b) =>
+        a.level !== b.level ? a.level - b.level : a.id.localeCompare(b.id),
+      )
       .map((div) => ({
         id: div.id,
         name: div.name,
@@ -481,20 +573,23 @@ export class DraftStateAssemblerService {
         clubIds: div.clubIds,
       }));
 
+    // Regra: T01-06 — omite pré-alocações cujo atleta não exista na pool ativa (nunca sintetiza 'CF'/75)
     const preAllocations: DraftPreAllocation[] = context.existingClubPlayers
       .filter((cp) => cp.isPreAllocated)
-      .map((cp) => {
+      .map((cp): DraftPreAllocation | null => {
         const player = playerById.get(cp.playerId);
+        if (!player) return null;
         return {
           id: cp.id,
           playerId: cp.playerId,
-          name: player?.name ?? 'Atleta',
-          positions: player ? [player.registeredPosition] : ['CF'],
+          name: player.name,
+          positions: [player.registeredPosition],
           allocatedClubId: cp.clubId,
           allocatedAt: cp.createdAt.toISOString(),
-          overall: player?.overall ?? 75,
+          overall: player.overall,
         };
-      });
+      })
+      .filter((item): item is DraftPreAllocation => item !== null);
 
     const setup: DraftSetupContext = {
       optFileName: context.federation.patchUsed,
@@ -504,7 +599,7 @@ export class DraftStateAssemblerService {
       overallRules: parsed.overallRules,
       preAllocatedPlayers: preAllocations,
       divisions,
-      marketWindowRegime: 'always_open',
+      marketWindowRegime: parsed.marketWindowRegime,
       currencySymbol: context.federation.currencySymbol,
     };
 
@@ -574,10 +669,13 @@ export class DraftStateAssemblerService {
         divisionName: club.divisionName,
         divisionLevel: club.divisionLevel,
         orderIndex: idx,
-        managerId: club.managerUserId,
+        // Regra: T05-08 — padroniza managerId = memberId (FederationMember.id)
+        managerId: club.managerMemberId,
         managerName: club.managerName,
         initialBudget: bigIntToSafeMonetaryNumber(club.initialBudget),
         remainingBudget: bigIntToSafeMonetaryNumber(club.availableBalance),
+        availableBalance: bigIntToSafeMonetaryNumber(club.availableBalance),
+        escrowReserved: bigIntToSafeMonetaryNumber(club.escrowReserved),
         isUserClub: false,
       };
     });
@@ -607,6 +705,7 @@ export class DraftStateAssemblerService {
       allowPostDeployReroll: effectiveParsed.allowPostDeployReroll,
       maxPostDeployRerolls: effectiveParsed.maxPostDeployRerolls,
       currencySymbol: params.context.federation.currencySymbol,
+      marketWindowRegime: effectiveParsed.marketWindowRegime,
       openingBidByOvrReference: effectiveParsed.openingBidByOvrReference,
       openingBidMode: effectiveParsed.openingBidMode,
       fixedOpeningBid: effectiveParsed.fixedOpeningBid,
@@ -848,10 +947,13 @@ export class DraftStateAssemblerService {
           divisionName: club.divisionName,
           divisionLevel: club.divisionLevel,
           orderIndex: idx,
-          managerId: club.managerUserId,
+          // Regra: T05-08 — padroniza managerId = memberId (FederationMember.id)
+          managerId: club.managerMemberId,
           managerName: club.managerName,
           initialBudget: bigIntToSafeMonetaryNumber(club.initialBudget),
           remainingBudget: bigIntToSafeMonetaryNumber(effectiveBudgetBigInt),
+          availableBalance: bigIntToSafeMonetaryNumber(club.availableBalance),
+          escrowReserved: bigIntToSafeMonetaryNumber(club.escrowReserved),
           isUserClub: viewerClubId !== null && club.clubId === viewerClubId,
         };
       })
@@ -892,20 +994,23 @@ export class DraftStateAssemblerService {
       })
       .filter((item): item is DraftPickRecord => item !== null);
 
+    // Regra: T01-06 — omite pré-alocações cujo atleta não exista na pool ativa (nunca sintetiza 'CF'/75)
     const preAllocations: DraftPreAllocation[] = context.existingClubPlayers
       .filter((cp) => cp.isPreAllocated)
-      .map((cp) => {
+      .map((cp): DraftPreAllocation | null => {
         const player = playerById.get(cp.playerId);
+        if (!player) return null;
         return {
           id: cp.id,
           playerId: cp.playerId,
-          name: player?.name ?? 'Atleta',
-          positions: player ? [player.registeredPosition] : ['CF'],
+          name: player.name,
+          positions: [player.registeredPosition],
           allocatedClubId: cp.clubId,
           allocatedAt: cp.createdAt.toISOString(),
-          overall: player?.overall ?? 75,
+          overall: player.overall,
         };
-      });
+      })
+      .filter((item): item is DraftPreAllocation => item !== null);
 
     let activeAuction: DraftOpeningAuctionLot | null = null;
     if (params.openLot && params.openLot.status === 'open') {
@@ -932,19 +1037,27 @@ export class DraftStateAssemblerService {
           leadingClubId: params.openLot.leaderClubId,
           minIncrement: bigIntToSafeMonetaryNumber(params.openLot.minIncrement),
           endsAtMs: params.openLot.endsAt.getTime(),
-          bids: params.openLotBids.map((b) => {
-            const bidClub = clubCtxById.get(b.clubId);
-            return {
-              id: b.id,
-              clubId: b.clubId,
-              clubName: bidClub?.name ?? 'Clube',
-              clubAbbreviation: bidClub?.abbreviation ?? 'CLB',
-              bidderName: b.bidderName,
-              amount: bigIntToSafeMonetaryNumber(b.amount),
-              createdAtMs: b.createdAt.getTime(),
-              isInitialNomination: b.isInitialNomination,
-            };
-          }),
+          // Regra: AUC-RT-01 (A14-09) — garante líder mais recente no índice 0
+          bids: [...params.openLotBids]
+            .sort((a, b) => {
+              if (a.amount !== b.amount) {
+                return b.amount > a.amount ? 1 : -1;
+              }
+              return b.createdAt.getTime() - a.createdAt.getTime();
+            })
+            .map((b) => {
+              const bidClub = clubCtxById.get(b.clubId);
+              return {
+                id: b.id,
+                clubId: b.clubId,
+                clubName: bidClub?.name ?? 'Clube',
+                clubAbbreviation: bidClub?.abbreviation ?? 'CLB',
+                bidderName: b.bidderName,
+                amount: bigIntToSafeMonetaryNumber(b.amount),
+                createdAtMs: b.createdAt.getTime(),
+                isInitialNomination: b.isInitialNomination,
+              };
+            }),
         };
       }
     }
@@ -997,6 +1110,101 @@ export class DraftStateAssemblerService {
     };
   }
 
+  /**
+   * Aplica mascaramento server-side unificado (`FIN-AUT-01` + `FED-MEM-02`) sobre `DraftRoomState`
+   * antes de devolvê-lo no wire (`GET /draft`) ou passá-lo à simulação `POST /draft/dry-run`
+   * (eliminando oráculos de jogador por jogador e reconstrução local via `config.seed`).
+   */
+  maskRoomStateForViewer(params: {
+    context: DraftFederationContext;
+    roomState: DraftRoomState;
+    viewerRole: FederationMemberRole;
+    viewerClubId: string | null;
+  }): DraftRoomState {
+    // Regra: FIN-AUT-01 (A14-08) — respeita `balanceVisibility = 'club_and_admins'` fora do `opening_auction`.
+    // Apenas `owner`/`admin` veem saldos rivais; `commissioner` permanece restrito ao próprio clube.
+    const isRestrictedBalance =
+      params.context.season.financesConfig['balanceVisibility'] ===
+      'club_and_admins';
+    const canBypassBalanceVisibility = canUserControlDraftRoom(
+      params.viewerRole,
+    );
+    const shouldMaskRivalBudgets =
+      isRestrictedBalance &&
+      !canBypassBalanceVisibility &&
+      params.roomState.config.draftMode !== 'opening_auction';
+
+    // Regra: FED-MEM-02 (T05-02) — mascara picks, pré-alocações, seed determinística e balancedSimulation
+    // de clubes vagos em `self_pick` com `hidePreDrawnRoster = true` (`balanced_auto + pre_deploy`, nunca em `finished`).
+    const isPreDrawnRoster = deriveIsPreDrawnRoster(params.context.season);
+    const maskedClubIds = new Set<string>();
+    if (params.context.season.status !== 'finished') {
+      for (const club of params.roomState.clubs) {
+        const masked = shouldMaskClubRoster({
+          hidePreDrawnRoster: params.context.federation.hidePreDrawnRoster,
+          isPreDrawnRoster,
+          assignmentMode: params.context.federation.clubAssignmentMode,
+          viewerRole: params.viewerRole,
+          viewerClubId: params.viewerClubId,
+          clubId: club.id,
+          isOccupied: club.managerId !== null,
+        });
+        if (masked) {
+          maskedClubIds.add(club.id);
+        }
+      }
+    }
+
+    const hasMaskedRosters = maskedClubIds.size > 0;
+    const wireClubs = params.roomState.clubs.map((club) => {
+      const maskBudget =
+        shouldMaskRivalBudgets &&
+        !(params.viewerClubId !== null && club.id === params.viewerClubId);
+      const isRosterMasked = maskedClubIds.has(club.id);
+      return {
+        ...club,
+        ...(maskBudget
+          ? {
+              initialBudget: 0,
+              remainingBudget: 0,
+              availableBalance: 0,
+              escrowReserved: 0,
+            }
+          : {}),
+        isRosterMasked,
+      };
+    });
+
+    // Regra: FED-MEM-02 — oculta `config.seed`/`snapshotFingerprint` e omite `balancedSimulation`
+    // enquanto houver clubes mascarados para impedir reconstrução determinística ou dedução por `surplusPlayers`.
+    const wireConfig: DraftRoomConfigSnapshot = hasMaskedRosters
+      ? {
+          ...params.roomState.config,
+          seed: '',
+          snapshotFingerprint: '',
+        }
+      : params.roomState.config;
+
+    return {
+      ...params.roomState,
+      config: wireConfig,
+      clubs: wireClubs,
+      picks: hasMaskedRosters
+        ? params.roomState.picks.filter(
+            (pick) => !maskedClubIds.has(pick.clubId),
+          )
+        : params.roomState.picks,
+      preAllocations: hasMaskedRosters
+        ? params.roomState.preAllocations.filter(
+            (alloc) => !maskedClubIds.has(alloc.allocatedClubId),
+          )
+        : params.roomState.preAllocations,
+      balancedSimulation: hasMaskedRosters
+        ? null
+        : params.roomState.balancedSimulation,
+    };
+  }
+
   buildWireResponse(params: {
     context: DraftFederationContext;
     session: DraftSession | null;
@@ -1007,39 +1215,19 @@ export class DraftStateAssemblerService {
     serverNowMs: number;
   }): DraftRoomResponseDto {
     const vacantClubs = params.context.clubs
-      .filter((club) => club.managerUserId === null)
+      .filter((club) => club.managerMemberId === null)
       .map((club) => ({
         id: club.clubId,
         name: club.name,
         abbreviation: club.abbreviation,
       }));
 
-    // Regra: FIN-AUT-01 — respeita `balanceVisibility = 'club_and_admins'` fora do modo `opening_auction`
-    const isRestrictedBalance =
-      params.context.season.financesConfig['balanceVisibility'] ===
-      'club_and_admins';
-    const isAdminOrStaff =
-      canUserControlDraftRoom(params.viewerRole) ||
-      params.viewerRole === FederationMemberRole.COMMISSIONER;
-    const shouldMaskRivalBudgets =
-      isRestrictedBalance &&
-      !isAdminOrStaff &&
-      params.roomState.config.draftMode !== 'opening_auction';
-
-    const wireRoomState: DraftRoomState = shouldMaskRivalBudgets
-      ? {
-          ...params.roomState,
-          clubs: params.roomState.clubs.map((club) =>
-            params.viewerClubId !== null && club.id === params.viewerClubId
-              ? club
-              : {
-                  ...club,
-                  initialBudget: 0,
-                  remainingBudget: 0,
-                },
-          ),
-        }
-      : params.roomState;
+    const wireRoomState = this.maskRoomStateForViewer({
+      context: params.context,
+      roomState: params.roomState,
+      viewerRole: params.viewerRole,
+      viewerClubId: params.viewerClubId,
+    });
 
     return {
       sessionId: params.session?.id ?? null,

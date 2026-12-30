@@ -49,6 +49,38 @@ describe('FederationDraftController (DRF-AUT-01, PLT-TEN-03, AUC-BID-05)', () =>
     }
   });
 
+  it('seguranca-de-aplicacao (A14-12): aplica @Throttle explícito em todas as 15 rotas HTTP de FederationDraftController', () => {
+    const allMethods: Array<keyof FederationDraftController> = [
+      'getDraftRoom',
+      'listDraftEvents',
+      'dryRunAction',
+      'changeLobbyMode',
+      'startDraftRoom',
+      'pauseDraftRoom',
+      'resumeDraftRoom',
+      'submitDraftPick',
+      'nominateAuctionPlayer',
+      'placeAuctionBid',
+      'settleAuctionLot',
+      'resolveTimeout',
+      'rerollBalanced',
+      'finalizeDraft',
+      'updateShortlist',
+    ];
+
+    for (const methodName of allMethods) {
+      const handler = FederationDraftController.prototype[methodName];
+      const metadataKeys = Reflect.getMetadataKeys(handler) as unknown[];
+      const limitKey = metadataKeys.find(
+        (key): key is string =>
+          typeof key === 'string' && key.includes('THROTTLER:LIMIT'),
+      );
+      expect(limitKey).toBeDefined();
+      const limit = Reflect.getMetadata(limitKey ?? '', handler) as number;
+      expect(limit).toBeGreaterThan(0);
+    }
+  });
+
   it('exige Idempotency-Key válido (4..160 chars) e delega corretamente ao orquestrador usando federationId do contexto', async () => {
     const submitDraftPick = jest.fn().mockResolvedValue({ ok: true });
     const resolveTurnTimeout = jest.fn().mockResolvedValue({ ok: true });

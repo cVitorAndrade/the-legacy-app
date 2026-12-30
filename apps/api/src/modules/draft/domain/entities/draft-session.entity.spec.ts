@@ -239,5 +239,70 @@ describe('DraftSession & Draft Permissions (DRF-CFG-01, DRF-AUT-01)', () => {
           'sess-bad',
         ),
     ).toThrow(DomainError);
+    // Rejeita serverNonce vazio ou apenas espaços (DRF-CFG-01, A14-05)
+    expect(
+      () =>
+        new DraftSession(
+          {
+            federationId: 'fed-1',
+            seasonId: 'season-1',
+            kind: 'initial',
+            mode: 'snake',
+            status: 'lobby',
+            allowVacantClubs: false,
+            configVersion: 1,
+            configSnapshot: makeConfigSnapshot(),
+            snapshotFingerprint: 'fp-1',
+            serverNonce: '   ',
+            clubOrder: ['club-1'],
+            schedule: [],
+            currentSlotIndex: 0,
+            turnStartedAt: null,
+            turnEndsAt: null,
+            pausedRemainingMs: null,
+            rerollCount: 0,
+            balancedPreview: null,
+            sequence: 0,
+            version: 1,
+            startedAt: null,
+            completedAt: null,
+            createdAt: NOW,
+            updatedAt: NOW,
+          },
+          'sess-bad-nonce',
+        ),
+    ).toThrow(DomainError);
+
+    const withNonce = new DraftSession(
+      {
+        federationId: 'fed-1',
+        seasonId: 'season-1',
+        kind: 'initial',
+        mode: 'balanced_auto',
+        status: 'lobby',
+        allowVacantClubs: false,
+        configVersion: 1,
+        configSnapshot: makeConfigSnapshot(),
+        snapshotFingerprint: 'fp-1',
+        serverNonce: '  nonce-hex-abc  ',
+        clubOrder: ['club-1'],
+        schedule: [],
+        currentSlotIndex: 0,
+        turnStartedAt: null,
+        turnEndsAt: null,
+        pausedRemainingMs: null,
+        rerollCount: 0,
+        balancedPreview: null,
+        sequence: 1,
+        version: 1,
+        startedAt: null,
+        completedAt: null,
+        createdAt: NOW,
+        updatedAt: NOW,
+      },
+      'sess-nonce',
+    );
+    expect(withNonce.serverNonce).toBe('nonce-hex-abc');
+    expect(makeLobbySession().serverNonce).toBeNull();
   });
 });

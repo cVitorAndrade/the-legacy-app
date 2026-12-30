@@ -23,6 +23,7 @@ export interface DraftSessionProps {
   configVersion: number;
   configSnapshot: DraftRoomConfigSnapshot;
   snapshotFingerprint: string;
+  serverNonce?: string | null;
   clubOrder: string[];
   schedule: DraftTurnSlot[];
   currentSlotIndex: number;
@@ -104,10 +105,27 @@ export class DraftSession {
         code: 'INVALID_DRAFT_VERSION',
       });
     }
+    // Regra: DRF-CFG-01 (A14-05) — serverNonce CSPRNG quando informado nunca pode ser vazio
+    if (
+      props.serverNonce !== undefined &&
+      props.serverNonce !== null &&
+      props.serverNonce.trim().length === 0
+    ) {
+      throw new DomainError(
+        'serverNonce não pode ser vazio quando informado.',
+        {
+          code: 'INVALID_DRAFT_SERVER_NONCE',
+        },
+      );
+    }
 
     this.id = id;
     this.props = {
       ...props,
+      serverNonce:
+        props.serverNonce !== undefined && props.serverNonce !== null
+          ? props.serverNonce.trim()
+          : null,
       clubOrder: [...props.clubOrder],
       schedule: props.schedule.map((slot) => ({ ...slot })),
       configSnapshot: {
@@ -163,6 +181,10 @@ export class DraftSession {
 
   get snapshotFingerprint(): string {
     return this.props.snapshotFingerprint;
+  }
+
+  get serverNonce(): string | null {
+    return this.props.serverNonce ?? null;
   }
 
   get clubOrder(): string[] {

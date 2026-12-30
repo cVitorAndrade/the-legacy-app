@@ -486,12 +486,20 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
       context.federation.id,
       session,
     );
-    const roomState = this.assembler.assembleCoreState({
+    const rawRoomState = this.assembler.assembleCoreState({
       context,
       session,
       ...loaded,
       viewerClubId: input.actorClubId,
       includeAllShortlists: false,
+    });
+    // Regra: FED-MEM-02 / FIN-AUT-01 (T05-02) — aplica mascaramento server-side antes de simular
+    // para impedir oráculo via `DRAFT_PLAYER_ALREADY_DRAFTED` sobre clubes vagos mascarados.
+    const roomState = this.assembler.maskRoomStateForViewer({
+      context,
+      roomState: rawRoomState,
+      viewerRole: input.actorRole,
+      viewerClubId: input.actorClubId,
     });
 
     const targetClubId = input.clubId ?? input.actorClubId ?? '';
@@ -1118,9 +1126,11 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
       });
     }
 
-    // Idempotência persistida no PostgreSQL dentro da seção crítica
-    const existingPick =
-      await this.draftRepo.findPickByIdempotencyKey(idempotencyKey);
+    // Idempotência persistida no PostgreSQL dentro da seção crítica (escopada por tenant — AUC-BID-05, T05-01)
+    const existingPick = await this.draftRepo.findPickByIdempotencyKey({
+      federationId: context.federation.id,
+      idempotencyKey,
+    });
     if (existingPick) {
       if (
         existingPick.sessionId !== session.id ||
@@ -1412,9 +1422,11 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
       );
     }
 
-    // Idempotência da nomeação via draft_auction_bids.idempotencyKey (AUC-BID-05)
-    const existingBid =
-      await this.draftRepo.findBidByIdempotencyKey(idempotencyKey);
+    // Idempotência da nomeação via draft_auction_bids.idempotencyKey escopada por tenant (AUC-BID-05, T05-01)
+    const existingBid = await this.draftRepo.findBidByIdempotencyKey({
+      federationId: context.federation.id,
+      idempotencyKey,
+    });
     if (existingBid) {
       const existingLot = await this.draftRepo.findAuctionLotById({
         federationId: context.federation.id,
@@ -1644,9 +1656,11 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
           sessionId: session.id,
         });
 
-        // Idempotência do lance (AUC-BID-05)
-        const existingBid =
-          await this.draftRepo.findBidByIdempotencyKey(idempotencyKey);
+        // Idempotência do lance escopada por tenant (AUC-BID-05, T05-01)
+        const existingBid = await this.draftRepo.findBidByIdempotencyKey({
+          federationId: context.federation.id,
+          idempotencyKey,
+        });
         if (existingBid) {
           if (
             existingBid.isInitialNomination ||
@@ -2891,6 +2905,7 @@ export class DraftRoomOrchestratorService implements OnModuleInit {
         configVersion: blueprint.configSnapshot.configVersion,
         configSnapshot: blueprint.configSnapshot,
         snapshotFingerprint: blueprint.snapshotFingerprint,
+        serverNonce: null,
         clubOrder: blueprint.clubOrder,
         schedule: blueprint.schedule,
         currentSlotIndex: 0,

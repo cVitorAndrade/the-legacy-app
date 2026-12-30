@@ -1,3 +1,4 @@
+import { SharedClubAssignmentMode } from 'src/shared/domain/federation/federation-visibility.policy';
 import {
   Pes6Attributes99,
   Pes6Position,
@@ -17,6 +18,7 @@ export interface DraftFederationClubContext {
   initialBudget: bigint;
   availableBalance: bigint;
   escrowReserved: bigint;
+  managerMemberId: string | null;
   managerUserId: string | null;
   managerName: string | null;
   managerUsername: string | null;
@@ -55,6 +57,8 @@ export interface DraftFederationContext {
     currencySymbol: string;
     optSnapshotId: string | null;
     ownerName: string;
+    clubAssignmentMode: SharedClubAssignmentMode;
+    hidePreDrawnRoster: boolean;
   };
   season: {
     id: string;
@@ -64,6 +68,7 @@ export interface DraftFederationContext {
     setupConfig: JsonObject;
     draftConfig: JsonObject;
     financesConfig: JsonObject;
+    operationsConfig: JsonObject;
     createdAt: Date;
     updatedAt: Date;
   };

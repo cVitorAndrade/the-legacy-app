@@ -911,6 +911,7 @@ model DraftSession {
   configVersion       Int       @default(1)
   configSnapshotJson  Json
   snapshotFingerprint String
+  serverNonce         String?
   clubOrderJson       Json
   scheduleJson        Json
   currentSlotIndex    Int       @default(0)
@@ -954,7 +955,7 @@ model DraftPick {
   winningBid            BigInt?
   ruleVersion           Int
   validationSummaryJson Json     @default("{}")
-  idempotencyKey        String   @unique
+  idempotencyKey        String
   actorUserId           String?
   actorName             String
   createdAt             DateTime @db.Timestamptz(3)
@@ -966,6 +967,7 @@ model DraftPick {
   player     Player?      @relation(fields: [playerId], references: [id], onDelete: Restrict)
   actorUser  User?        @relation("DraftPickActor", fields: [actorUserId], references: [id], onDelete: Restrict)
 
+  @@unique([federationId, idempotencyKey])
   @@index([federationId, sessionId, overallPickNumber])
   @@index([sessionId, clubId])
   @@index([seasonId, clubId])
@@ -1020,7 +1022,7 @@ model DraftAuctionBid {
   bidderName          String
   amount              BigInt
   isInitialNomination Boolean  @default(false)
-  idempotencyKey      String   @unique
+  idempotencyKey      String
   createdAt           DateTime @db.Timestamptz(3)
 
   federation Federation      @relation(fields: [federationId], references: [id], onDelete: Cascade)
@@ -1029,6 +1031,7 @@ model DraftAuctionBid {
   club       Club            @relation(fields: [clubId], references: [id], onDelete: Cascade)
   actorUser  User?           @relation("DraftBidActor", fields: [actorUserId], references: [id], onDelete: Restrict)
 
+  @@unique([federationId, idempotencyKey])
   @@index([federationId, lotId, createdAt])
   @@index([sessionId, clubId])
   @@index([actorUserId])

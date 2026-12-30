@@ -6826,4 +6826,311 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
       expect(roleRows[0]?.session_replication_role).toBe('origin');
     }
   });
+
+  it('AUC-BID-05 / PLT-TEN-01 / DRF-CFG-01 (M8 — T05-01, A14-05): idempotencyKey de draft_picks e draft_auction_bids isolada por tenant e serverNonce validado em draft_sessions', async () => {
+    const m8OtherFedId = `test-fed-m8-other-${suffix}`;
+    const m8OtherSeasonId = `m8-other-season-${suffix}`;
+    const m8OtherClubId = `m8-other-club-${suffix}`;
+    const m8OtherPlayerId = `m8-other-player-${suffix}`;
+    const sessFed1Id = `m8-sess-fed1-${suffix}`;
+    const sessFed2Id = `m8-sess-fed2-${suffix}`;
+    const lotFed1Id = `m8-lot-fed1-${suffix}`;
+    const lotFed2Id = `m8-lot-fed2-${suffix}`;
+    const sharedPickKey = `m8-shared-pick-key-${suffix}`;
+    const sharedBidKey = `m8-shared-bid-key-${suffix}`;
+
+    try {
+      await prisma.federation.create({
+        data: {
+          id: m8OtherFedId,
+          ownerId,
+          name: `M8 Other Fed ${suffix}`,
+          slug: `m8-other-fed-${suffix}`,
+          visibility: 'private',
+          isPublic: false,
+          status: 'closed',
+          clubAssignmentMode: 'self_pick',
+          clubAssignmentPolicy: {
+            mode: 'self_pick',
+            allowPreferenceList: false,
+            hidePreDrawnRoster: false,
+            respectDivisionsOnDraw: true,
+            allowWaitlistWhenFull: false,
+            allowSpectatorOrAdminWithoutClub: true,
+          },
+          patchUsed: 'PES 6 Vanilla',
+          currencySymbol: '€',
+          currencyPreset: 'EUR',
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      await prisma.season.create({
+        data: {
+          id: m8OtherSeasonId,
+          federationId: m8OtherFedId,
+          number: 1,
+          name: 'T1 M8 Outro Tenant',
+          status: 'draft',
+          launchMode: 'open_registrations',
+          rulesVersion: 1,
+          setupConfig: {},
+          financesConfig: {},
+          operationsConfig: {},
+          draftConfig: {},
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      await prisma.club.create({
+        data: {
+          id: m8OtherClubId,
+          federationId: m8OtherFedId,
+          optClubIndex: 1,
+          name: 'M8 Outro FC',
+          abbreviation: 'M8O',
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      await prisma.player.create({
+        data: {
+          id: m8OtherPlayerId,
+          federationId: m8OtherFedId,
+          optPlayerId: 201,
+          name: 'Atleta M8 Outro',
+          nationality: 'Brazil',
+          nationalityCode: 45,
+          age: 24,
+          heightCm: 180,
+          weightKg: 76,
+          preferredFoot: 'R',
+          favouredSide: 'S',
+          injuryTolerance: 'A',
+          registeredPosition: 'CF',
+          playablePositions: ['CF'],
+          basePlayablePositions: ['CF'],
+          attributes99: { attack: 85 },
+          baseAttributes99: { attack: 85 },
+          attributes8: { condition: 6 },
+          baseAttributes8: { condition: 6 },
+          specialSkills: [],
+          baseSpecialSkills: [],
+          growthType: 42,
+          overall: 85,
+          baseOverall: 85,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      // 1. draft_sessions.serverNonce: rejeita vazio/espaços via CHECK, aceita null e string não vazia (A14-05)
+      await expect(
+        prisma.draftSession.create({
+          data: {
+            id: `m8-sess-bad-nonce-${suffix}`,
+            federationId,
+            seasonId: season2Id,
+            kind: 'initial',
+            mode: 'balanced_auto',
+            status: 'lobby',
+            configSnapshotJson: {},
+            snapshotFingerprint: 'fp-m8-bad',
+            serverNonce: '   ',
+            clubOrderJson: [],
+            scheduleJson: [],
+            createdAt: now,
+            updatedAt: now,
+          },
+        }),
+      ).rejects.toThrow(/draft_sessions_server_nonce_non_empty_check/);
+
+      await prisma.draftSession.create({
+        data: {
+          id: sessFed1Id,
+          federationId,
+          seasonId: season2Id,
+          kind: 'initial',
+          mode: 'opening_auction',
+          status: 'live',
+          configSnapshotJson: {},
+          snapshotFingerprint: 'fp-m8-1',
+          serverNonce: 'csprng-nonce-hex-fed1',
+          clubOrderJson: [club1Id],
+          scheduleJson: [],
+          startedAt: now,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      await prisma.draftSession.create({
+        data: {
+          id: sessFed2Id,
+          federationId: m8OtherFedId,
+          seasonId: m8OtherSeasonId,
+          kind: 'initial',
+          mode: 'opening_auction',
+          status: 'live',
+          configSnapshotJson: {},
+          snapshotFingerprint: 'fp-m8-2',
+          serverNonce: null,
+          clubOrderJson: [m8OtherClubId],
+          scheduleJson: [],
+          startedAt: now,
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      // 2. draft_picks @@unique([federationId, idempotencyKey]) — mesma chave aceita em 2 federações distintas, rejeitada na mesma
+      await prisma.draftPick.create({
+        data: {
+          id: `m8-pick-fed1-${suffix}`,
+          federationId,
+          sessionId: sessFed1Id,
+          seasonId: season2Id,
+          slotIndex: 0,
+          overallPickNumber: 1,
+          roundNumber: 1,
+          clubId: club1Id,
+          playerId: player1Id,
+          origin: 'manual_pick',
+          ruleVersion: 1,
+          idempotencyKey: sharedPickKey,
+          actorName: 'Tec Fed 1',
+          createdAt: now,
+        },
+      });
+      await prisma.draftPick.create({
+        data: {
+          id: `m8-pick-fed2-${suffix}`,
+          federationId: m8OtherFedId,
+          sessionId: sessFed2Id,
+          seasonId: m8OtherSeasonId,
+          slotIndex: 0,
+          overallPickNumber: 1,
+          roundNumber: 1,
+          clubId: m8OtherClubId,
+          playerId: m8OtherPlayerId,
+          origin: 'manual_pick',
+          ruleVersion: 1,
+          idempotencyKey: sharedPickKey,
+          actorName: 'Tec Fed 2',
+          createdAt: now,
+        },
+      });
+      await expect(
+        prisma.draftPick.create({
+          data: {
+            id: `m8-pick-fed1-dup-${suffix}`,
+            federationId,
+            sessionId: sessFed1Id,
+            seasonId: season2Id,
+            slotIndex: 1,
+            overallPickNumber: 2,
+            roundNumber: 1,
+            clubId: club2Id,
+            playerId: null,
+            origin: 'skipped',
+            ruleVersion: 1,
+            idempotencyKey: sharedPickKey,
+            actorName: 'Dup Mesmo Tenant',
+            createdAt: now,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      // 3. draft_auction_bids @@unique([federationId, idempotencyKey]) — mesma chave aceita em 2 federações distintas, rejeitada na mesma
+      await prisma.draftAuctionLot.create({
+        data: {
+          id: lotFed1Id,
+          federationId,
+          sessionId: sessFed1Id,
+          slotIndex: 0,
+          overallPickNumber: 1,
+          roundNumber: 1,
+          nominatedByClubId: club1Id,
+          playerId: player1Id,
+          status: 'open',
+          openingBid: 1_000_000n,
+          currentBid: 1_000_000n,
+          minIncrement: 500_000n,
+          leaderClubId: club1Id,
+          endsAt: new Date(now.getTime() + 45_000),
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+      await prisma.draftAuctionLot.create({
+        data: {
+          id: lotFed2Id,
+          federationId: m8OtherFedId,
+          sessionId: sessFed2Id,
+          slotIndex: 0,
+          overallPickNumber: 1,
+          roundNumber: 1,
+          nominatedByClubId: m8OtherClubId,
+          playerId: m8OtherPlayerId,
+          status: 'open',
+          openingBid: 1_000_000n,
+          currentBid: 1_000_000n,
+          minIncrement: 500_000n,
+          leaderClubId: m8OtherClubId,
+          endsAt: new Date(now.getTime() + 45_000),
+          createdAt: now,
+          updatedAt: now,
+        },
+      });
+
+      await prisma.draftAuctionBid.create({
+        data: {
+          id: `m8-bid-fed1-${suffix}`,
+          federationId,
+          sessionId: sessFed1Id,
+          lotId: lotFed1Id,
+          clubId: club1Id,
+          bidderName: 'Tec Fed 1',
+          amount: 1_000_000n,
+          idempotencyKey: sharedBidKey,
+          createdAt: now,
+        },
+      });
+      await prisma.draftAuctionBid.create({
+        data: {
+          id: `m8-bid-fed2-${suffix}`,
+          federationId: m8OtherFedId,
+          sessionId: sessFed2Id,
+          lotId: lotFed2Id,
+          clubId: m8OtherClubId,
+          bidderName: 'Tec Fed 2',
+          amount: 1_000_000n,
+          idempotencyKey: sharedBidKey,
+          createdAt: now,
+        },
+      });
+      await expect(
+        prisma.draftAuctionBid.create({
+          data: {
+            id: `m8-bid-fed1-dup-${suffix}`,
+            federationId,
+            sessionId: sessFed1Id,
+            lotId: lotFed1Id,
+            clubId: club2Id,
+            bidderName: 'Dup Mesmo Tenant',
+            amount: 1_500_000n,
+            idempotencyKey: sharedBidKey,
+            createdAt: now,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+    } finally {
+      await prisma.draftSession.deleteMany({
+        where: { id: { in: [sessFed1Id, sessFed2Id] } },
+      });
+      await cleanupSyntheticFederation(prisma, {
+        federationId: m8OtherFedId,
+        userIds: [],
+      });
+    }
+  });
 });

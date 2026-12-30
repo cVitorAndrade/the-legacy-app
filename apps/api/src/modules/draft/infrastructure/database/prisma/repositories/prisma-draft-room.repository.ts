@@ -148,6 +148,7 @@ export class PrismaDraftRoomRepository implements DraftRoomRepository {
         configVersion: persisted.configVersion,
         configSnapshotJson: persisted.configSnapshotJson,
         snapshotFingerprint: persisted.snapshotFingerprint,
+        serverNonce: persisted.serverNonce,
         clubOrderJson: persisted.clubOrderJson,
         scheduleJson: persisted.scheduleJson,
         currentSlotIndex: persisted.currentSlotIndex,
@@ -165,11 +166,18 @@ export class PrismaDraftRoomRepository implements DraftRoomRepository {
     });
   }
 
-  async findPickByIdempotencyKey(
-    idempotencyKey: string,
-  ): Promise<DraftPickPersistedRecord | null> {
+  async findPickByIdempotencyKey(params: {
+    federationId: string;
+    idempotencyKey: string;
+  }): Promise<DraftPickPersistedRecord | null> {
+    // Regra: AUC-BID-05, PLT-TEN-01 (T05-01) — busca escopada por tenant (sem oráculo/DoS cross-tenant)
     const raw = await this.prismaService.draftPick.findUnique({
-      where: { idempotencyKey },
+      where: {
+        federationId_idempotencyKey: {
+          federationId: params.federationId,
+          idempotencyKey: params.idempotencyKey,
+        },
+      },
     });
     if (!raw) return null;
     return {
@@ -435,11 +443,18 @@ export class PrismaDraftRoomRepository implements DraftRoomRepository {
     });
   }
 
-  async findBidByIdempotencyKey(
-    idempotencyKey: string,
-  ): Promise<DraftAuctionBidPersistedRecord | null> {
+  async findBidByIdempotencyKey(params: {
+    federationId: string;
+    idempotencyKey: string;
+  }): Promise<DraftAuctionBidPersistedRecord | null> {
+    // Regra: AUC-BID-05, PLT-TEN-01 (T05-01) — busca escopada por tenant (sem oráculo/DoS cross-tenant)
     const raw = await this.prismaService.draftAuctionBid.findUnique({
-      where: { idempotencyKey },
+      where: {
+        federationId_idempotencyKey: {
+          federationId: params.federationId,
+          idempotencyKey: params.idempotencyKey,
+        },
+      },
     });
     if (!raw) return null;
     return {
@@ -461,12 +476,14 @@ export class PrismaDraftRoomRepository implements DraftRoomRepository {
     federationId: string;
     lotId: string;
   }): Promise<DraftAuctionBidPersistedRecord[]> {
+    // Regra: AUC-RT-01 (A14-09) — ordena lances do maior/mais recente para o mais antigo,
+    // mantendo o lance líder em índice 0 (compatível 1:1 com `@repo/draft-core` e `DraftLiveAuctionStage`).
     const rows = await this.prismaService.draftAuctionBid.findMany({
       where: {
         federationId: params.federationId,
         lotId: params.lotId,
       },
-      orderBy: { createdAt: 'asc' },
+      orderBy: [{ amount: 'desc' }, { createdAt: 'desc' }],
     });
 
     return rows.map((raw) => ({
@@ -646,15 +663,19 @@ export class PrismaDraftRoomRepository implements DraftRoomRepository {
     afterSequence?: number;
     limit?: number;
   }): Promise<DraftRoomEventPersistedRecord[]> {
+    // Regra: DRF-AUD-01 / AUC-RT-01 (A14-07) — snapshot inicial (`afterSequence === undefined`)
+    // busca os N eventos mais recentes (`sequence DESC`), evitando congelar nos 120 primeiros;
+    // catch-up incremental (`afterSequence !== undefined`) busca em ordem crescente (`sequence ASC`).
+    const isIncrementalCatchUp = params.afterSequence !== undefined;
     const rows = await this.prismaService.draftRoomEvent.findMany({
       where: {
         federationId: params.federationId,
         sessionId: params.sessionId,
-        ...(params.afterSequence !== undefined
+        ...(isIncrementalCatchUp
           ? { sequence: { gt: params.afterSequence } }
           : {}),
       },
-      orderBy: { sequence: 'asc' },
+      orderBy: { sequence: isIncrementalCatchUp ? 'asc' : 'desc' },
       take: params.limit ?? 120,
     });
 
