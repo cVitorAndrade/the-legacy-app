@@ -16,6 +16,7 @@ import {
   DraftRoomEventPersistedRecord,
   DraftRoomRepository,
   DraftShortlistPersistedRecord,
+  ExpiredDraftTimerCandidate,
 } from 'src/modules/draft/domain/repositories/draft-room.repository';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
 import { JsonObject } from 'src/shared/domain/types/json.type';
@@ -88,6 +89,82 @@ export class PrismaDraftRoomRepository implements DraftRoomRepository {
       },
     });
     return raw ? PrismaDraftSessionMapper.toDomain(raw) : null;
+  }
+
+  /**
+   * Regra: DRF-TMO-01 / AUC-LIQ-01 (A14-10) — consulta leve para o sweeper periódico
+   * localizar sessões `live` com turno vencido e lotes `open` com prazo expirado.
+   */
+  async findExpiredLiveSessionsAndLots(params: {
+    now: Date;
+    limit?: number;
+  }): Promise<ExpiredDraftTimerCandidate[]> {
+    const take = Math.max(1, Math.min(params.limit ?? 50, 200));
+
+    const [expiredLots, expiredSessions] = await Promise.all([
+      this.prismaService.draftAuctionLot.findMany({
+        where: {
+          status: 'open',
+          endsAt: { lte: params.now },
+          session: { status: 'live' },
+        },
+        select: {
+          id: true,
+          federationId: true,
+          sessionId: true,
+          endsAt: true,
+          session: { select: { seasonId: true } },
+        },
+        orderBy: { endsAt: 'asc' },
+        take,
+      }),
+      this.prismaService.draftSession.findMany({
+        where: {
+          status: 'live',
+          turnEndsAt: { lte: params.now },
+          auctionLots: { none: { status: 'open' } },
+        },
+        select: {
+          id: true,
+          federationId: true,
+          seasonId: true,
+          currentSlotIndex: true,
+          turnEndsAt: true,
+        },
+        orderBy: { turnEndsAt: 'asc' },
+        take,
+      }),
+    ]);
+
+    const candidates: ExpiredDraftTimerCandidate[] = [
+      ...expiredLots.map(
+        (lot): ExpiredDraftTimerCandidate => ({
+          kind: 'auction_lot_close',
+          federationId: lot.federationId,
+          seasonId: lot.session.seasonId,
+          sessionId: lot.sessionId,
+          lotId: lot.id,
+          dueAt: lot.endsAt,
+        }),
+      ),
+      ...expiredSessions
+        .filter((s): s is typeof s & { turnEndsAt: Date } =>
+          Boolean(s.turnEndsAt),
+        )
+        .map(
+          (session): ExpiredDraftTimerCandidate => ({
+            kind: 'turn_timeout',
+            federationId: session.federationId,
+            seasonId: session.seasonId,
+            sessionId: session.id,
+            slotIndex: session.currentSlotIndex,
+            dueAt: session.turnEndsAt,
+          }),
+        ),
+    ];
+
+    candidates.sort((a, b) => a.dueAt.getTime() - b.dueAt.getTime());
+    return candidates.slice(0, take);
   }
 
   /**

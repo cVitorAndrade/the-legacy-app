@@ -40,6 +40,7 @@ import {
   StartDraftRoomRequestDto,
   SubmitDraftPickRequestDto,
   UpdateDraftShortlistRequestDto,
+  UpdateLobbyAuctionConfigRequestDto,
 } from '../dtos/draft.dto';
 
 function resolveIdempotencyKey(
@@ -146,6 +147,37 @@ export class FederationDraftController {
       actorClubId: access.clubId,
       ipAddress,
       mode: body.mode,
+    });
+  }
+
+  // Regra: DRF-FIN-01 / DRF-AUT-01 (A14-02) — ajustes de piso/fator/tabela OVR/orçamentos no Lobby
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  @FederationRoles(FederationMemberRole.OWNER, FederationMemberRole.ADMIN)
+  @Patch('lobby/auction-config')
+  @HttpCode(HttpStatus.OK)
+  async updateLobbyAuctionConfig(
+    @CurrentFederationAccess() access: FederationAccessContext,
+    @CurrentUser() user: AuthenticatedUser,
+    @Body() body: UpdateLobbyAuctionConfigRequestDto,
+    @Ip() ipAddress: string,
+  ) {
+    return this.orchestrator.updateLobbyAuctionConfig({
+      federationId: access.federationId,
+      actorUserId: user.id,
+      actorName: user.name,
+      actorRole: access.role,
+      actorClubId: access.clubId,
+      ipAddress,
+      openingBidMode: body.openingBidMode,
+      fixedOpeningBid: body.fixedOpeningBid,
+      openingBidOvrPercent: body.openingBidOvrPercent,
+      minBidIncrement: body.minBidIncrement,
+      auctionLotTimerSeconds: body.auctionLotTimerSeconds,
+      auctionAntiSnipingWindowSec: body.auctionAntiSnipingWindowSec,
+      auctionAntiSnipingExtensionSec: body.auctionAntiSnipingExtensionSec,
+      ovrReferenceValueEnabled: body.ovrReferenceValueEnabled,
+      ovrReferenceValueTiers: body.ovrReferenceValueTiers,
+      clubBudgetAdjustments: body.clubBudgetAdjustments,
     });
   }
 
@@ -351,7 +383,7 @@ export class FederationDraftController {
       actorRole: access.role,
       actorClubId: access.clubId,
       ipAddress,
-      customSeed: body.customSeed,
+      seedTag: body.seedTag ?? body.customSeed,
     });
   }
 

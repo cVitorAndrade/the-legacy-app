@@ -88,12 +88,35 @@ export interface DraftRoomEventPersistedRecord {
   createdAt: Date;
 }
 
+export type ExpiredDraftTimerCandidate =
+  | {
+      kind: 'turn_timeout';
+      federationId: string;
+      seasonId: string;
+      sessionId: string;
+      slotIndex: number;
+      dueAt: Date;
+    }
+  | {
+      kind: 'auction_lot_close';
+      federationId: string;
+      seasonId: string;
+      sessionId: string;
+      lotId: string;
+      dueAt: Date;
+    };
+
 export abstract class DraftRoomRepository {
   abstract findSessionBySeasonAndKind(params: {
     federationId: string;
     seasonId: string;
     kind: DraftSessionKind;
   }): Promise<DraftSession | null>;
+
+  abstract findExpiredLiveSessionsAndLots(params: {
+    now: Date;
+    limit?: number;
+  }): Promise<ExpiredDraftTimerCandidate[]>;
 
   abstract lockSessionForUpdate(params: {
     federationId: string;

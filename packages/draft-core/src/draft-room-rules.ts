@@ -3,6 +3,8 @@ import {
   MIN_OVR,
   formatCompactCurrency,
   type OvrReferenceValueTier,
+  type OvrSalaryTier,
+  type SalaryCapExceedAction,
 } from "@repo/contracts";
 import {
   checkInitialDraftSetupFeasibility,
@@ -77,6 +79,7 @@ export type DraftPickRuleCode =
   | "DRAFT_AUCTION_BID_TOO_LOW"
   | "DRAFT_AUCTION_INSUFFICIENT_BUDGET"
   | "DRAFT_AUCTION_ROOM_BUDGET_FEASIBILITY"
+  | "DRAFT_AUCTION_SALARY_CAP_EXCEEDED"
   | "DRAFT_AUCTION_UNSUPPORTED_MODE"
   | "DRAFT_AUCTION_ALREADY_LEADING"
   | "DRAFT_OVR_BALANCE_ADVISORY";
@@ -125,6 +128,12 @@ export interface DraftRoomConfigSnapshot {
   openingBidOvrPercent?: number;
   ovrReferenceValueEnabled?: boolean;
   ovrReferenceValueTiers?: OvrReferenceValueTier[];
+  /** Contrato canônico FIN-SAL-01 / FIN-CAP-01 / AUC-BID-04 (A14-02) */
+  salariesEnabled?: boolean;
+  ovrSalaryTiers?: OvrSalaryTier[];
+  salaryCapEnabled?: boolean;
+  salaryCapAmount?: number | null;
+  salaryCapExceedAction?: SalaryCapExceedAction;
   minBidIncrement: number;
   minReservePerRemainingSlot: number;
   auctionLotTimerSeconds: number;
@@ -236,6 +245,7 @@ export type DraftRoomAuditAction =
   | "room_paused"
   | "room_resumed"
   | "mode_changed"
+  | "lobby_config_updated"
   | "pick_confirmed"
   | "auto_pick_executed"
   | "turn_skipped"
@@ -755,6 +765,11 @@ export function formatDraftRuleViolation(violation: DraftRuleViolation): {
         detail:
           "Esta operação deixaria outro clube sem atletas financeiramente acessíveis para completar suas cotas obrigatórias de posição e OVR.",
       };
+    case "draft.room.auction_salary_cap_exceeded":
+      return {
+        title: "Teto salarial da federação excedido",
+        detail: `Com este atleta a folha projetada mínima chega a ${formatDraftCurrency(Number(p.projectedMinTotalSalary ?? 0), currency)}/rodada, acima do teto salarial de ${formatDraftCurrency(Number(p.salaryCapAmount ?? 0), currency)}/rodada.`,
+      };
     case "draft.room.auction_unsupported_mode":
       return {
         title: "Ação exclusiva do Leilão de Abertura",
@@ -806,6 +821,195 @@ function getPositionTarget(
   category: PositionCategory,
 ): number {
   return counts[CATEGORY_TO_COUNT_FIELD[category]];
+}
+
+/**
+ * Regra: FIN-SAL-01 / FIN-CAP-01 / DRF-FIN-01 (A14-02) — resolve o salário por rodada
+ * de um atleta pela tabela `ovrSalaryTiers` do snapshot da sala.
+ */
+export function resolveDraftPlayerSalaryByOvr(
+  overall: number,
+  config: Pick<DraftRoomConfigSnapshot, "salariesEnabled" | "ovrSalaryTiers">,
+): number {
+  if (config.salariesEnabled === false) {
+    return 0;
+  }
+  const tiers = config.ovrSalaryTiers;
+  if (!tiers || tiers.length === 0) {
+    return 0;
+  }
+  const intOvr = Math.trunc(overall);
+  for (const tier of tiers) {
+    if (intOvr >= tier.minOverall && intOvr <= tier.maxOverall) {
+      return Number.isSafeInteger(tier.salaryPerRound) &&
+        tier.salaryPerRound >= 0
+        ? tier.salaryPerRound
+        : 0;
+    }
+  }
+  const sorted = [...tiers].sort((a, b) => a.minOverall - b.minOverall);
+  const fallback = sorted[0];
+  if (
+    fallback &&
+    Number.isSafeInteger(fallback.salaryPerRound) &&
+    fallback.salaryPerRound >= 0
+  ) {
+    return fallback.salaryPerRound;
+  }
+  return 0;
+}
+
+/**
+ * Regra: DRF-FIN-01 / FIN-CAP-01 (A14-02) — calcula a folha salarial atual projetada
+ * por rodada de um clube na Sala de Draft.
+ */
+export function computeClubProjectedDraftPayroll(
+  clubPicks: readonly DraftPickRecord[],
+  config: Pick<DraftRoomConfigSnapshot, "salariesEnabled" | "ovrSalaryTiers">,
+): number {
+  if (config.salariesEnabled === false) {
+    return 0;
+  }
+  let total = 0;
+  for (const pick of clubPicks) {
+    total += resolveDraftPlayerSalaryByOvr(pick.overall, config);
+  }
+  return total;
+}
+
+/**
+ * Regra: FIN-CAP-01 / AUC-BID-04 / DRF-FIN-01 (A14-02) — valida teto salarial com ação
+ * `block_signings` no Leilão de Abertura, garantindo que o teto comporte o elenco atual,
+ * o atleta candidato e o menor salário da tabela para todas as vagas restantes do elenco.
+ */
+function evaluateOpeningAuctionSalaryCap(
+  state: DraftRoomState,
+  clubPicks: readonly DraftPickRecord[],
+  candidateOverall: number,
+  totalTarget: number,
+): DraftRuleViolation | null {
+  if (state.config.draftMode !== "opening_auction") {
+    return null;
+  }
+  if (
+    state.config.salariesEnabled === false ||
+    state.config.salaryCapEnabled !== true ||
+    state.config.salaryCapExceedAction !== "block_signings"
+  ) {
+    return null;
+  }
+  const salaryCapAmount = state.config.salaryCapAmount;
+  const tiers = state.config.ovrSalaryTiers;
+  if (
+    typeof salaryCapAmount !== "number" ||
+    !Number.isSafeInteger(salaryCapAmount) ||
+    salaryCapAmount <= 0 ||
+    !tiers ||
+    tiers.length === 0
+  ) {
+    return null;
+  }
+
+  const currentPayroll = computeClubProjectedDraftPayroll(
+    clubPicks,
+    state.config,
+  );
+  const candidateSalary = resolveDraftPlayerSalaryByOvr(
+    candidateOverall,
+    state.config,
+  );
+  const remainingSlotsAfter = Math.max(0, totalTarget - (clubPicks.length + 1));
+  let minTierSalary = Number.POSITIVE_INFINITY;
+  for (const tier of tiers) {
+    if (
+      Number.isSafeInteger(tier.salaryPerRound) &&
+      tier.salaryPerRound >= 0 &&
+      tier.salaryPerRound < minTierSalary
+    ) {
+      minTierSalary = tier.salaryPerRound;
+    }
+  }
+  const safeMinTierSalary = Number.isFinite(minTierSalary) ? minTierSalary : 0;
+  const projectedMinTotalSalary =
+    currentPayroll + candidateSalary + remainingSlotsAfter * safeMinTierSalary;
+
+  if (
+    currentPayroll + candidateSalary > salaryCapAmount ||
+    projectedMinTotalSalary > salaryCapAmount
+  ) {
+    return {
+      code: "DRAFT_AUCTION_SALARY_CAP_EXCEEDED",
+      severity: "error",
+      messageKey: "draft.room.auction_salary_cap_exceeded",
+      params: {
+        currentPayroll,
+        candidateSalary,
+        projectedMinTotalSalary,
+        remainingSlotsAfter,
+        salaryCapAmount,
+        currencySymbol: state.config.currencySymbol,
+      },
+      path: "club.salaryCap",
+    };
+  }
+  return null;
+}
+
+/**
+ * Regra: DRF-CFG-01 (T01-10) — aviso consultivo não-bloqueante de equilíbrio de OVR,
+ * aplicado simetricamente tanto em picks/nomeações (`validateDraftPick`) quanto em
+ * lances competitivos (`validateOpeningAuctionBid`).
+ */
+function evaluateOvrBalanceAdvisory(
+  state: DraftRoomState,
+  clubId: string,
+  clubPicks: readonly DraftPickRecord[],
+  candidateOverall: number,
+): DraftRuleViolation | null {
+  if (
+    !state.config.balanceOvrEnabled ||
+    clubPicks.length < 2 ||
+    state.clubs.length < 2
+  ) {
+    return null;
+  }
+
+  const projectedAvg =
+    (clubPicks.reduce((sum, item) => sum + item.overall, 0) +
+      candidateOverall) /
+    (clubPicks.length + 1);
+  const otherAvgs = state.clubs
+    .filter((other) => other.id !== clubId)
+    .map((other) => {
+      const otherPicks = getClubPicks(state.picks, other.id);
+      if (otherPicks.length === 0) return null;
+      return (
+        otherPicks.reduce((sum, item) => sum + item.overall, 0) /
+        otherPicks.length
+      );
+    })
+    .filter((value): value is number => value !== null);
+
+  if (otherAvgs.length === 0) {
+    return null;
+  }
+
+  const minOther = Math.min(...otherAvgs);
+  const projectedSpread = Math.max(0, projectedAvg - minOther);
+  const limit = state.config.maxOvrSpreadTenths / 10;
+  if (projectedSpread > limit) {
+    return {
+      code: "DRAFT_OVR_BALANCE_ADVISORY",
+      severity: "warning",
+      messageKey: "draft.room.ovr_balance_advisory",
+      params: {
+        projectedSpread: Number(projectedSpread.toFixed(2)),
+        limit: Number(limit.toFixed(2)),
+      },
+      path: "balanceOvr",
+    };
+  }
+  return null;
 }
 
 function evaluateOverallRulesCompliance(
@@ -1652,45 +1856,32 @@ export function validateDraftPick(
         }
       }
 
-      // Aviso consultivo (não bloqueante) de equilíbrio de Overall
+      // Regra: FIN-CAP-01 / AUC-BID-04 (A14-02) — bloqueia nomeação se estourar teto salarial (`block_signings`)
       if (
-        state.config.balanceOvrEnabled &&
-        clubPicks.length >= 2 &&
-        state.clubs.length >= 2
+        state.config.draftMode === "opening_auction" &&
+        !existingPick &&
+        clubPicks.length < totalTarget
       ) {
-        const projectedAvg =
-          (clubPicks.reduce((sum, item) => sum + item.overall, 0) +
-            player.overall) /
-          (clubPicks.length + 1);
-        const otherAvgs = state.clubs
-          .filter((other) => other.id !== club.id)
-          .map((other) => {
-            const otherPicks = getClubPicks(state.picks, other.id);
-            if (otherPicks.length === 0) return null;
-            return (
-              otherPicks.reduce((sum, item) => sum + item.overall, 0) /
-              otherPicks.length
-            );
-          })
-          .filter((value): value is number => value !== null);
-
-        if (otherAvgs.length > 0) {
-          const minOther = Math.min(...otherAvgs);
-          const projectedSpread = Math.max(0, projectedAvg - minOther);
-          const limit = state.config.maxOvrSpreadTenths / 10;
-          if (projectedSpread > limit) {
-            violations.push({
-              code: "DRAFT_OVR_BALANCE_ADVISORY",
-              severity: "warning",
-              messageKey: "draft.room.ovr_balance_advisory",
-              params: {
-                projectedSpread: Number(projectedSpread.toFixed(2)),
-                limit: Number(limit.toFixed(2)),
-              },
-              path: "balanceOvr",
-            });
-          }
+        const salaryCapViolation = evaluateOpeningAuctionSalaryCap(
+          state,
+          clubPicks,
+          player.overall,
+          totalTarget,
+        );
+        if (salaryCapViolation) {
+          violations.push(salaryCapViolation);
         }
+      }
+
+      // Aviso consultivo (não bloqueante) de equilíbrio de Overall (DRF-CFG-01, T01-10)
+      const balanceAdvisory = evaluateOvrBalanceAdvisory(
+        state,
+        club.id,
+        clubPicks,
+        player.overall,
+      );
+      if (balanceAdvisory) {
+        violations.push(balanceAdvisory);
       }
     }
   }
@@ -1976,6 +2167,29 @@ export function validateOpeningAuctionBid(
             path: "room.budgetFeasibility",
           });
         }
+      }
+      // Regra: FIN-CAP-01 / AUC-BID-04 (A14-02) — bloqueia lance se estourar teto salarial (`block_signings`)
+      if (clubPicks.length < totalTarget) {
+        const salaryCapViolation = evaluateOpeningAuctionSalaryCap(
+          state,
+          clubPicks,
+          lot.overall,
+          totalTarget,
+        );
+        if (salaryCapViolation) {
+          violations.push(salaryCapViolation);
+        }
+      }
+
+      // Regra: DRF-CFG-01 (T01-10) — aviso consultivo simétrico de equilíbrio de Overall em lances
+      const balanceAdvisory = evaluateOvrBalanceAdvisory(
+        state,
+        club.id,
+        clubPicks,
+        lot.overall,
+      );
+      if (balanceAdvisory) {
+        violations.push(balanceAdvisory);
       }
     }
   }
@@ -2937,7 +3151,7 @@ export function placeOpeningAuctionBid(
     summary: `${club.name} cobriu ${lot.playerName} com lance de ${formatDraftCurrency(amount, state.config.currencySymbol)}.`,
     configVersion: state.config.configVersion,
     timestampMs: nowMs,
-    ruleWarningsCount: 0,
+    ruleWarningsCount: validation.warnings.length,
   };
 
   return {
@@ -2970,7 +3184,8 @@ export function placeOpeningAuctionBid(
 export function advanceOpeningAuctionSchedule(params: {
   schedule: readonly DraftTurnSlot[];
   completedSlotIndex: number;
-  pickId: string;
+  pickId: string | null;
+  slotStatus?: "picked" | "skipped";
   clubOrder: readonly string[];
   targetSquadSize: number;
   picksCountByClub: ReadonlyMap<string, number>;
@@ -2980,9 +3195,14 @@ export function advanceOpeningAuctionSchedule(params: {
   nextSlotIndex: number;
   isCompleted: boolean;
 } {
+  const completedStatus = params.slotStatus ?? "picked";
   const nextSchedule: DraftTurnSlot[] = params.schedule.map((slot, index) =>
     index === params.completedSlotIndex
-      ? { ...slot, status: "picked" as const, pickId: params.pickId }
+      ? {
+          ...slot,
+          status: completedStatus,
+          pickId: completedStatus === "skipped" ? null : params.pickId,
+        }
       : { ...slot },
   );
 
@@ -3300,8 +3520,48 @@ export function selectAutoPickCandidate(
     }
   }
 
-  const validCandidates = state.pool.filter((candidate) => {
-    if (draftedIds.has(candidate.id)) return false;
+  const availablePool = state.pool.filter(
+    (candidate) => !draftedIds.has(candidate.id),
+  );
+  if (availablePool.length === 0) {
+    return null;
+  }
+
+  // Regra: A14-13 — short-circuit por `overall DESC` em `best_fit`, evitando executar o solver
+  // Min-Cost Max-Flow sobre todos os 5.000 jogadores da pool quando o primeiro elegível já serve.
+  if (policy === "best_fit") {
+    const orderedByOverall = [...availablePool].sort((a, b) => {
+      if (b.overall !== a.overall) return b.overall - a.overall;
+      return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+    });
+    for (const candidate of orderedByOverall) {
+      const check = validateDraftPick(state, {
+        clubId,
+        playerId: candidate.id,
+        nowMs,
+        ignoreRoomStatus: true,
+        ignoreTurnCheck: true,
+      });
+      if (check.valid) {
+        return { player: candidate, source: "auto_pick_best" };
+      }
+    }
+    return null;
+  }
+
+  // Regra: DRF-TMO-01 / A14-13 — embaralhamento determinístico Fisher-Yates com short-circuit
+  // preserva distribuição uniforme sobre os candidatos válidos sem avaliar a pool inteira.
+  const rng = createSeededRng(
+    `${state.config.seed}:auto-random:${state.sequence}:${clubId}`,
+  );
+  const shuffled = [...availablePool];
+  for (let i = shuffled.length - 1; i > 0; i -= 1) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = shuffled[i]!;
+    shuffled[i] = shuffled[j]!;
+    shuffled[j] = tmp;
+  }
+  for (const candidate of shuffled) {
     const check = validateDraftPick(state, {
       clubId,
       playerId: candidate.id,
@@ -3309,26 +3569,11 @@ export function selectAutoPickCandidate(
       ignoreRoomStatus: true,
       ignoreTurnCheck: true,
     });
-    return check.valid;
-  });
-
-  if (validCandidates.length === 0) {
-    return null;
+    if (check.valid) {
+      return { player: candidate, source: "auto_pick_random" };
+    }
   }
-
-  if (policy === "random_fit") {
-    const rng = createSeededRng(
-      `${state.config.seed}:auto-random:${state.sequence}:${clubId}`,
-    );
-    const chosen = validCandidates[Math.floor(rng() * validCandidates.length)]!;
-    return { player: chosen, source: "auto_pick_random" };
-  }
-
-  const sorted = [...validCandidates].sort((a, b) => {
-    if (b.overall !== a.overall) return b.overall - a.overall;
-    return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
-  });
-  return { player: sorted[0]!, source: "auto_pick_best" };
+  return null;
 }
 
 function skipActiveTurnSlot(
@@ -3338,14 +3583,53 @@ function skipActiveTurnSlot(
   reasonSummary: string,
 ): DraftActionResult {
   const activeSlot = state.schedule[state.currentSlotIndex]!;
-  const advanced = advanceScheduleAfterSlot({
-    schedule: state.schedule,
-    completedSlotIndex: state.currentSlotIndex,
-    status: "skipped",
-    pickId: null,
-    pickTimerSeconds: state.config.pickTimerSeconds,
-    nowMs,
-  });
+  let advanced: {
+    nextSchedule: DraftTurnSlot[];
+    nextSlotIndex: number;
+    isCompleted: boolean;
+    turnStartedAtMs: number | null;
+    turnEndsAtMs: number | null;
+  };
+  if (state.config.draftMode === "opening_auction") {
+    const totalTarget = getTotalTargetPlayers(state.config.positionCounts);
+    const picksCountByClub = new Map<string, number>();
+    for (const club of state.clubs) {
+      picksCountByClub.set(club.id, getClubPicks(state.picks, club.id).length);
+    }
+    const draftedIds = new Set(state.picks.map((pick) => pick.playerId));
+    const remainingPoolCount = state.pool.filter(
+      (player) => !draftedIds.has(player.id),
+    ).length;
+    const clubOrder = [...state.clubs]
+      .sort((a, b) => a.orderIndex - b.orderIndex)
+      .map((club) => club.id);
+    const aucAdvanced = advanceOpeningAuctionSchedule({
+      schedule: state.schedule,
+      completedSlotIndex: state.currentSlotIndex,
+      pickId: null,
+      slotStatus: "skipped",
+      clubOrder,
+      targetSquadSize: totalTarget,
+      picksCountByClub,
+      remainingPoolCount,
+    });
+    advanced = {
+      ...aucAdvanced,
+      turnStartedAtMs: aucAdvanced.isCompleted ? null : nowMs,
+      turnEndsAtMs: aucAdvanced.isCompleted
+        ? null
+        : nowMs + state.config.pickTimerSeconds * 1000,
+    };
+  } else {
+    advanced = advanceScheduleAfterSlot({
+      schedule: state.schedule,
+      completedSlotIndex: state.currentSlotIndex,
+      status: "skipped",
+      pickId: null,
+      pickTimerSeconds: state.config.pickTimerSeconds,
+      nowMs,
+    });
+  }
 
   const { nextSequence, nextAuditLog } = appendAuditEntry(state, {
     action: "turn_skipped",

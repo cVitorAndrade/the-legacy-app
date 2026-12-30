@@ -1158,4 +1158,299 @@ describe("@repo/draft-core (DRF-*, AUC-*, FIN-VAL-01, CMP-DIV-01)", () => {
     assert.equal(resClosed.ok, true);
     assert.equal(resClosed.state.config.marketWindowRegime, "closed");
   });
+
+  it("FIN-CAP-01 / AUC-BID-04 (A14-02): bloqueia nomeação e lance no opening_auction quando salaryCapExceedAction = block_signings (considerando reserva salarial das vagas restantes)", () => {
+    const lobby = makeRoomState("opening_auction");
+    const salaryTiers = [
+      { id: "s1", minOverall: 90, maxOverall: 99, salaryPerRound: 500_000 },
+      { id: "s2", minOverall: 80, maxOverall: 89, salaryPerRound: 200_000 },
+      { id: "s3", minOverall: 1, maxOverall: 79, salaryPerRound: 50_000 },
+    ];
+    // 11 vagas: 1 atleta de 500k + 10 vagas restantes × 50k (piso) = 1.000.000 > teto 900.000 -> bloqueia!
+    const started = startDraftRoom(
+      {
+        ...lobby,
+        config: {
+          ...lobby.config,
+          salariesEnabled: true,
+          ovrSalaryTiers: salaryTiers,
+          salaryCapEnabled: true,
+          salaryCapAmount: 900_000,
+          salaryCapExceedAction: "block_signings",
+        },
+      },
+      actor,
+      nowMs,
+    );
+    assert.equal(started.ok, true);
+
+    // Nomeação de p-29 (OVR 92 -> 500k; 500k + 10*50k = 1M > 900k) deve falhar com DRAFT_AUCTION_SALARY_CAP_EXCEEDED
+    const blockedNom = validateDraftPick(started.state, {
+      clubId: "club-1",
+      playerId: "p-29",
+      nowMs,
+    });
+    assert.equal(blockedNom.valid, false);
+    assert.ok(
+      blockedNom.errors.some(
+        (v) => v.code === "DRAFT_AUCTION_SALARY_CAP_EXCEEDED",
+      ),
+    );
+    const formattedCap = formatDraftRuleViolation(
+      blockedNom.errors.find(
+        (v) => v.code === "DRAFT_AUCTION_SALARY_CAP_EXCEEDED",
+      )!,
+    );
+    assert.ok(formattedCap.title.includes("Teto salarial"));
+
+    // Nomeação de atleta OVR 82 (200k + 10*50k = 700k <= 900k) deve passar
+    const midPlayer = started.state.pool.find(
+      (p) => p.overall >= 80 && p.overall <= 85,
+    )!;
+    const okNom = validateDraftPick(started.state, {
+      clubId: "club-1",
+      playerId: midPlayer.id,
+      nowMs,
+    });
+    assert.equal(okNom.valid, true);
+
+    // Em modo fine (não block_signings), não bloqueia nomeação nem lance
+    const fineState: DraftRoomState = {
+      ...started.state,
+      config: {
+        ...started.state.config,
+        salaryCapExceedAction: "fine",
+      },
+    };
+    const fineNom = validateDraftPick(fineState, {
+      clubId: "club-1",
+      playerId: "p-29",
+      nowMs,
+    });
+    assert.equal(fineNom.valid, true);
+
+    // Em lance competitivo: simula lote aberto de OVR 92 -> club-2 bloqueado por block_signings
+    const openLotState = nominateAuctionPlayer(fineState, {
+      clubId: "club-1",
+      playerId: "p-29",
+      actor,
+      nowMs,
+    });
+    assert.equal(openLotState.ok, true);
+    const strictBidState: DraftRoomState = {
+      ...openLotState.state,
+      config: {
+        ...openLotState.state.config,
+        salaryCapExceedAction: "block_signings",
+      },
+    };
+    const blockedBid = validateOpeningAuctionBid(strictBidState, {
+      clubId: "club-2",
+      amount:
+        strictBidState.activeAuction!.currentBid +
+        strictBidState.activeAuction!.minIncrement,
+      nowMs: nowMs + 1_000,
+    });
+    assert.equal(blockedBid.valid, false);
+    assert.ok(
+      blockedBid.errors.some(
+        (v) => v.code === "DRAFT_AUCTION_SALARY_CAP_EXCEEDED",
+      ),
+    );
+  });
+
+  it("DRF-CFG-01 (T01-10): validateOpeningAuctionBid emite warning DRAFT_OVR_BALANCE_ADVISORY simétrico ao validateDraftPick", () => {
+    const lobby = makeRoomState("opening_auction");
+    const started = startDraftRoom(
+      {
+        ...lobby,
+        config: {
+          ...lobby.config,
+          balanceOvrEnabled: true,
+          maxOvrSpreadTenths: 10, // 1.0 OVR de tolerância
+        },
+      },
+      actor,
+      nowMs,
+    );
+    assert.equal(started.ok, true);
+
+    // Club-2 já possui 2 craques (p-29 CF OVR 92, p-17 CM OVR 88) e club-1 possui 2 jogadores mais baixos (p-15 CB OVR 70, p-16 CB OVR 70)
+    const stateWithPicks: DraftRoomState = {
+      ...started.state,
+      picks: [
+        {
+          id: "pk-1",
+          federationId: "fed-1",
+          sequence: 1,
+          overallPickNumber: 1,
+          roundNumber: 1,
+          clubId: "club-1",
+          playerId: "p-15",
+          playerName: "Atleta CB 15",
+          playerPosition: "CB",
+          category: "DEF",
+          overall: 70,
+          nationality: "Brazil",
+          originalClub: "PES FC",
+          source: "auction_win",
+          pricePaid: 1_000_000,
+          pickedByName: "T1",
+          pickedAtMs: nowMs,
+          configVersion: 1,
+        },
+        {
+          id: "pk-2",
+          federationId: "fed-1",
+          sequence: 2,
+          overallPickNumber: 2,
+          roundNumber: 1,
+          clubId: "club-1",
+          playerId: "p-16",
+          playerName: "Atleta CB 16",
+          playerPosition: "CB",
+          category: "DEF",
+          overall: 70,
+          nationality: "Brazil",
+          originalClub: "PES FC",
+          source: "auction_win",
+          pricePaid: 1_000_000,
+          pickedByName: "T1",
+          pickedAtMs: nowMs,
+          configVersion: 1,
+        },
+        {
+          id: "pk-3",
+          federationId: "fed-1",
+          sequence: 3,
+          overallPickNumber: 3,
+          roundNumber: 2,
+          clubId: "club-2",
+          playerId: "p-29",
+          playerName: "Atleta CF 29",
+          playerPosition: "CF",
+          category: "FWD",
+          overall: 92,
+          nationality: "Brazil",
+          originalClub: "PES FC",
+          source: "auction_win",
+          pricePaid: 2_000_000,
+          pickedByName: "T2",
+          pickedAtMs: nowMs,
+          configVersion: 1,
+        },
+        {
+          id: "pk-4",
+          federationId: "fed-1",
+          sequence: 4,
+          overallPickNumber: 4,
+          roundNumber: 2,
+          clubId: "club-2",
+          playerId: "p-17",
+          playerName: "Atleta CM 17",
+          playerPosition: "CM",
+          category: "MID",
+          overall: 88,
+          nationality: "Brazil",
+          originalClub: "PES FC",
+          source: "auction_win",
+          pricePaid: 2_000_000,
+          pickedByName: "T2",
+          pickedAtMs: nowMs,
+          configVersion: 1,
+        },
+      ],
+      activeAuction: {
+        id: "lot-adv-1",
+        slotIndex: 0,
+        overallPickNumber: 5,
+        roundNumber: 3,
+        nominatedByClubId: "club-1",
+        playerId: "p-18",
+        playerName: "Atleta CM 18",
+        playerPosition: "CM",
+        category: "MID",
+        overall: 86,
+        nationality: "Brazil",
+        originalClub: "PES FC",
+        openingBid: 1_000_000,
+        currentBid: 1_000_000,
+        leadingClubId: "club-1",
+        minIncrement: 500_000,
+        endsAtMs: nowMs + 45_000,
+        bids: [],
+      },
+    };
+
+    const bidValidation = validateOpeningAuctionBid(stateWithPicks, {
+      clubId: "club-2",
+      amount: 1_500_000,
+      nowMs: nowMs + 1_000,
+    });
+    assert.equal(bidValidation.valid, true);
+    assert.ok(
+      bidValidation.warnings.some(
+        (w) => w.code === "DRAFT_OVR_BALANCE_ADVISORY",
+      ),
+    );
+  });
+
+  it("DRF-TMO-01 / A14-06 / A14-13: advanceOpeningAuctionSchedule aceita slotStatus skipped e selectAutoPickCandidate faz short-circuit determinístico por overall DESC", () => {
+    const schedule: DraftTurnSlot[] = [
+      {
+        slotIndex: 0,
+        overallPickNumber: 1,
+        roundNumber: 1,
+        pickInRound: 1,
+        clubId: "club-1",
+        requiredCategory: null,
+        status: "active",
+        pickId: null,
+      },
+      {
+        slotIndex: 1,
+        overallPickNumber: 2,
+        roundNumber: 1,
+        pickInRound: 2,
+        clubId: "club-2",
+        requiredCategory: null,
+        status: "pending",
+        pickId: null,
+      },
+    ];
+    // Slot 0 é pulado sem candidato e club-2 já fechou o elenco -> cria rodada 2 só para club-1
+    const skippedRes = advanceOpeningAuctionSchedule({
+      schedule,
+      completedSlotIndex: 0,
+      pickId: null,
+      slotStatus: "skipped",
+      clubOrder: ["club-1", "club-2"],
+      targetSquadSize: 2,
+      picksCountByClub: new Map([
+        ["club-1", 1],
+        ["club-2", 2],
+      ]),
+      remainingPoolCount: 5,
+    });
+    assert.equal(skippedRes.isCompleted, false);
+    assert.equal(skippedRes.nextSchedule[0]?.status, "skipped");
+    assert.equal(skippedRes.nextSchedule[0]?.pickId, null);
+    assert.equal(skippedRes.nextSchedule[1]?.status, "skipped");
+    assert.equal(skippedRes.nextSchedule[2]?.clubId, "club-1");
+    assert.equal(skippedRes.nextSchedule[2]?.status, "active");
+
+    // Short-circuit best_fit seleciona o maior OVR válido na pool
+    const lobby = makeRoomState("snake");
+    const started = startDraftRoom(lobby, actor, nowMs);
+    const best = selectAutoPickCandidate(
+      started.state,
+      "club-1",
+      "best_fit",
+      nowMs,
+    );
+    assert.notEqual(best, null);
+    assert.equal(best?.source, "auto_pick_best");
+    const maxOvrInPool = Math.max(...started.state.pool.map((p) => p.overall));
+    assert.equal(best?.player.overall, maxOvrInPool);
+  });
 });

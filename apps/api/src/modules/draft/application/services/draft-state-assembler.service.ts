@@ -6,7 +6,10 @@ import {
   MAX_OVR,
   MIN_OPENING_AUCTION_LOT_TIMER_SECONDS,
   MIN_OVR,
+  SALARY_CAP_EXCEED_ACTIONS,
   type OvrReferenceValueTier,
+  type OvrSalaryTier,
+  type SalaryCapExceedAction,
 } from '@repo/contracts';
 import {
   DEFAULT_AUCTION_ANTI_SNIPING_EXTENSION_SEC,
@@ -29,10 +32,12 @@ import {
   MIN_POST_DEPLOY_REROLLS,
   MIN_SQUAD_PLAYERS,
   buildDraftTurnSchedule,
+  checkOpeningAuctionFinancialFeasibility,
   computeDraftSnapshotFingerprint,
   getTotalTargetPlayers,
   resolveClubOrder,
   resolveDraftPositionCategory,
+  resolveRoomOpeningBidPolicy,
   type DraftClub,
   type DraftClubOrderMode,
   type DraftConfig,
@@ -54,7 +59,9 @@ import {
   type DraftSetupContext,
   type DraftSurplusPolicy,
   type DraftTimeoutPolicy,
+  type OpeningAuctionFinancialFeasibilityResult,
   type OpeningBidMode,
+  type PositionCategory,
 } from '@repo/draft-core';
 import { FederationMemberRole } from 'src/shared/domain/enums/federation-member-role.enum';
 import {
@@ -62,6 +69,10 @@ import {
   deriveIsPreDrawnRoster,
   shouldMaskClubRoster,
 } from 'src/shared/domain/federation/federation-visibility.policy';
+import {
+  parseSharedOvrReferenceValueTiers,
+  parseSharedOvrSalaryTiers,
+} from 'src/shared/domain/pes6/pes6-salary.policy';
 import { bigIntToSafeMonetaryNumber } from 'src/shared/domain/pes6/pes6-squad.constants';
 import { JsonObject } from 'src/shared/domain/types/json.type';
 import { DraftSession } from '../../domain/entities/draft-session.entity';
@@ -101,6 +112,7 @@ const VALID_WINDOW_REGIMES = new Set<string>([
   'fixed_windows',
   'closed',
 ]);
+const VALID_SALARY_CAP_ACTIONS = new Set<string>(SALARY_CAP_EXCEED_ACTIONS);
 const MAX_SECTOR_QUOTA = MAX_SQUAD_PLAYERS - 3; // 29 (mínimo 1 nos outros 3 setores)
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -167,40 +179,16 @@ export interface ParsedSeasonDraftSetup {
   openingBidOvrPercent: number;
   ovrReferenceValueEnabled: boolean;
   ovrReferenceValueTiers: OvrReferenceValueTier[];
+  salariesEnabled: boolean;
+  ovrSalaryTiers: OvrSalaryTier[];
+  salaryCapEnabled: boolean;
+  salaryCapAmount: number | null;
+  salaryCapExceedAction: SalaryCapExceedAction;
   minBidIncrement: number;
   minReservePerRemainingSlot: number;
   auctionLotTimerSeconds: number;
   auctionAntiSnipingWindowSec: number;
   auctionAntiSnipingExtensionSec: number;
-}
-
-function parseOvrReferenceValueTiers(raw: unknown): OvrReferenceValueTier[] {
-  if (!Array.isArray(raw)) return [];
-  const tiers: OvrReferenceValueTier[] = [];
-  for (let i = 0; i < raw.length; i += 1) {
-    const item: unknown = raw[i];
-    if (!isRecord(item)) continue;
-    const minOverall = item['minOverall'];
-    const maxOverall = item['maxOverall'];
-    const referenceValue = item['referenceValue'];
-    if (
-      typeof minOverall !== 'number' ||
-      typeof maxOverall !== 'number' ||
-      typeof referenceValue !== 'number' ||
-      !Number.isInteger(minOverall) ||
-      !Number.isInteger(maxOverall) ||
-      !Number.isSafeInteger(referenceValue) ||
-      minOverall < MIN_OVR ||
-      maxOverall > MAX_OVR ||
-      minOverall > maxOverall ||
-      referenceValue <= 0
-    ) {
-      continue;
-    }
-    const id = readString(item, 'id', `ovr-ref-tier-${i + 1}`);
-    tiers.push({ id, minOverall, maxOverall, referenceValue });
-  }
-  return tiers;
 }
 
 @Injectable()
@@ -378,11 +366,20 @@ export class DraftStateAssemblerService {
       }
     }
 
-    // Regra: FIN-VAL-01, DRF-FIN-01 (A14-01) — lê política real da tabela OVR sem fallback hardcoded
+    // Regra: FIN-VAL-01, DRF-FIN-01 (A14-01) — reutiliza parser canônico compartilhado sem fallback hardcoded
     const financesCfg: JsonObject = context.season.financesConfig;
-    const ovrReferenceValueTiers = parseOvrReferenceValueTiers(
-      financesCfg['ovrReferenceValueTiers'],
-    );
+    const ovrReferenceValueTiers: OvrReferenceValueTier[] =
+      parseSharedOvrReferenceValueTiers(financesCfg)
+        .filter(
+          (tier) =>
+            tier.referenceValue <= BigInt(MAX_MONETARY_ENTRY_AMOUNT_NUMBER),
+        )
+        .map((tier) => ({
+          id: tier.id,
+          minOverall: tier.minOverall,
+          maxOverall: tier.maxOverall,
+          referenceValue: bigIntToSafeMonetaryNumber(tier.referenceValue),
+        }));
     const ovrReferenceValueEnabled =
       readBool(financesCfg, 'ovrReferenceValueEnabled', false) &&
       ovrReferenceValueTiers.length > 0;
@@ -422,6 +419,52 @@ export class DraftStateAssemblerService {
       MIN_OPENING_BID_OVR_PERCENT,
       MAX_OPENING_BID_OVR_PERCENT,
     );
+
+    // Regra: FIN-SAL-01 / FIN-CAP-01 / AUC-BID-04 (A14-02) — carrega régua salarial e teto salarial global
+    const salariesEnabled = financesCfg['salariesEnabled'] !== false;
+    const ovrSalaryTiers: OvrSalaryTier[] = parseSharedOvrSalaryTiers(
+      financesCfg,
+    ).map((tier) => ({
+      id: tier.id,
+      minOverall: tier.minOverall,
+      maxOverall: tier.maxOverall,
+      salaryPerRound: bigIntToSafeMonetaryNumber(tier.salaryPerRound),
+    }));
+    const rawSalaryCapEnabled = readBool(
+      financesCfg,
+      'salaryCapEnabled',
+      false,
+    );
+    const rawSalaryCapAmount = financesCfg['salaryCapAmount'];
+    let parsedSalaryCapAmount: number | null = null;
+    if (
+      typeof rawSalaryCapAmount === 'number' &&
+      Number.isSafeInteger(rawSalaryCapAmount) &&
+      rawSalaryCapAmount > 0 &&
+      rawSalaryCapAmount <= MAX_MONETARY_ENTRY_AMOUNT_NUMBER
+    ) {
+      parsedSalaryCapAmount = rawSalaryCapAmount;
+    } else if (
+      typeof rawSalaryCapAmount === 'string' &&
+      /^\d+$/.test(rawSalaryCapAmount.trim())
+    ) {
+      const asBigInt = BigInt(rawSalaryCapAmount.trim());
+      if (asBigInt > 0n) {
+        const asNumber = bigIntToSafeMonetaryNumber(asBigInt);
+        if (asNumber <= MAX_MONETARY_ENTRY_AMOUNT_NUMBER) {
+          parsedSalaryCapAmount = asNumber;
+        }
+      }
+    }
+    const salaryCapEnabled =
+      salariesEnabled && rawSalaryCapEnabled && parsedSalaryCapAmount !== null;
+    const salaryCapAmount = salaryCapEnabled ? parsedSalaryCapAmount : null;
+    const rawCapAction = financesCfg['salaryCapExceedAction'];
+    const salaryCapExceedAction: SalaryCapExceedAction =
+      typeof rawCapAction === 'string' &&
+      VALID_SALARY_CAP_ACTIONS.has(rawCapAction)
+        ? (rawCapAction as SalaryCapExceedAction)
+        : 'fine';
 
     return {
       mode,
@@ -463,6 +506,11 @@ export class DraftStateAssemblerService {
       openingBidOvrPercent,
       ovrReferenceValueEnabled,
       ovrReferenceValueTiers,
+      salariesEnabled,
+      ovrSalaryTiers,
+      salaryCapEnabled,
+      salaryCapAmount,
+      salaryCapExceedAction,
       minBidIncrement: readInt(
         draftCfg,
         'minBidIncrement',
@@ -712,6 +760,11 @@ export class DraftStateAssemblerService {
       openingBidOvrPercent: effectiveParsed.openingBidOvrPercent,
       ovrReferenceValueEnabled: effectiveParsed.ovrReferenceValueEnabled,
       ovrReferenceValueTiers: effectiveParsed.ovrReferenceValueTiers,
+      salariesEnabled: effectiveParsed.salariesEnabled,
+      ovrSalaryTiers: effectiveParsed.ovrSalaryTiers,
+      salaryCapEnabled: effectiveParsed.salaryCapEnabled,
+      salaryCapAmount: effectiveParsed.salaryCapAmount,
+      salaryCapExceedAction: effectiveParsed.salaryCapExceedAction,
       minBidIncrement: effectiveParsed.minBidIncrement,
       minReservePerRemainingSlot: effectiveParsed.minReservePerRemainingSlot,
       auctionLotTimerSeconds: effectiveParsed.auctionLotTimerSeconds,
@@ -1205,6 +1258,89 @@ export class DraftStateAssemblerService {
     };
   }
 
+  /**
+   * Regra: DRF-FIN-01 / FIN-VAL-01 (A14-02) — avalia a viabilidade financeira clube a clube
+   * no Leilão de Abertura sobre o estado real atual (orçamentos livres + pré-alocações/picks).
+   */
+  evaluateOpeningAuctionFeasibility(params: {
+    context: DraftFederationContext;
+    configSnapshot: DraftRoomConfigSnapshot;
+    picks: ReadonlyArray<{ clubId: string; playerId: string | null }>;
+  }): OpeningAuctionFinancialFeasibilityResult {
+    const { context, configSnapshot, picks } = params;
+    const allocatedPlayerIds = new Set<string>();
+    for (const pick of picks) {
+      if (pick.playerId) {
+        allocatedPlayerIds.add(pick.playerId);
+      }
+    }
+    const playerById = new Map(context.players.map((p) => [p.id, p]));
+    const availablePool = context.players
+      .filter((p) => !allocatedPlayerIds.has(p.id))
+      .map((p) => {
+        const category = resolveDraftPositionCategory(p.registeredPosition);
+        return category ? { id: p.id, category, overall: p.overall } : null;
+      })
+      .filter(
+        (
+          item,
+        ): item is {
+          id: string;
+          category: PositionCategory;
+          overall: number;
+        } => item !== null,
+      );
+
+    const posCounts = configSnapshot.positionCounts;
+    const targetPerClub = getTotalTargetPlayers(posCounts);
+    const clubs = context.clubs.map((club) => {
+      const clubPicks = picks.filter(
+        (p) => p.clubId === club.clubId && p.playerId !== null,
+      );
+      const remainingPositions: Record<PositionCategory, number> = {
+        GK: posCounts.goalkeepers,
+        DEF: posCounts.defenders,
+        MID: posCounts.midfielders,
+        FWD: posCounts.forwards,
+      };
+      const remainingOverallRules: Record<string, number> = {};
+      for (const rule of configSnapshot.overallRules) {
+        remainingOverallRules[rule.id] = rule.quantity;
+      }
+      for (const pick of clubPicks) {
+        const pl = pick.playerId ? playerById.get(pick.playerId) : undefined;
+        if (!pl) continue;
+        const cat = resolveDraftPositionCategory(pl.registeredPosition);
+        if (cat) {
+          remainingPositions[cat] = Math.max(0, remainingPositions[cat] - 1);
+        }
+        for (const rule of configSnapshot.overallRules) {
+          if (pl.overall >= rule.range.min && pl.overall <= rule.range.max) {
+            remainingOverallRules[rule.id] = Math.max(
+              0,
+              (remainingOverallRules[rule.id] ?? 0) - 1,
+            );
+          }
+        }
+      }
+      return {
+        clubId: club.clubId,
+        remainingPositions,
+        remainingOverallRules,
+        remainingSlots: Math.max(0, targetPerClub - clubPicks.length),
+        initialBudget: bigIntToSafeMonetaryNumber(club.availableBalance),
+      };
+    });
+
+    const { policy } = resolveRoomOpeningBidPolicy(configSnapshot);
+    return checkOpeningAuctionFinancialFeasibility({
+      availablePool,
+      clubs,
+      overallRules: configSnapshot.overallRules,
+      pricingPolicy: policy,
+    });
+  }
+
   buildWireResponse(params: {
     context: DraftFederationContext;
     session: DraftSession | null;
@@ -1229,6 +1365,31 @@ export class DraftStateAssemblerService {
       viewerClubId: params.viewerClubId,
     });
 
+    const canControlRoom = canUserControlDraftRoom(params.viewerRole);
+    const shouldComputeLobbyFeasibility =
+      params.roomState.status === 'lobby' &&
+      (params.roomState.config.draftMode === 'opening_auction' ||
+        canControlRoom);
+
+    // Regra: FIN-AUT-01 — só expõe diagnóstico detalhado por clube com déficits quando
+    // estamos em opening_auction ou viewer tem permissão de controle da sala.
+    let openingAuctionFeasibility: OpeningAuctionFinancialFeasibilityResult | null =
+      null;
+    if (shouldComputeLobbyFeasibility) {
+      openingAuctionFeasibility = this.evaluateOpeningAuctionFeasibility({
+        context: params.context,
+        configSnapshot: params.roomState.config,
+        picks: params.roomState.picks.map((pick) => ({
+          clubId: pick.clubId,
+          playerId: pick.playerId,
+        })),
+      });
+    }
+
+    const clubDrawPending =
+      params.context.federation.clubAssignmentMode === 'club_draw' &&
+      params.context.hasLockedClubDrawSession === false;
+
     return {
       sessionId: params.session?.id ?? null,
       federationId: params.context.federation.id,
@@ -1236,12 +1397,19 @@ export class DraftStateAssemblerService {
       seasonStatus: params.context.season.status,
       allowVacantClubs: params.session?.allowVacantClubs ?? false,
       vacantClubs,
+      clubAssignmentMode: params.context.federation.clubAssignmentMode,
+      clubDrawPending,
+      serverNonce:
+        wireRoomState.config.seed === ''
+          ? null
+          : (params.session?.serverNonce ?? null),
+      openingAuctionFeasibility,
       serverNowMs: params.serverNowMs,
       viewer: {
         userId: params.viewerUserId,
         role: params.viewerRole,
         clubId: params.viewerClubId,
-        canControlRoom: canUserControlDraftRoom(params.viewerRole),
+        canControlRoom,
       },
       roomState: wireRoomState,
     };

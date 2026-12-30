@@ -305,4 +305,105 @@ describe('DraftSession & Draft Permissions (DRF-CFG-01, DRF-AUT-01)', () => {
     expect(withNonce.serverNonce).toBe('nonce-hex-abc');
     expect(makeLobbySession().serverNonce).toBeNull();
   });
+
+  it('DRF-CFG-01 / T01-05 / A14-02 / A14-05 / A14-14: updateLobbyConfig só no lobby, pause bloqueado em balanced_auto e applyBalancedReroll atualiza serverNonce + clubOrder', () => {
+    const lobby = makeLobbySession();
+    const updatedSeq = lobby.updateLobbyConfig({
+      configSnapshot: {
+        ...makeConfigSnapshot(),
+        fixedOpeningBid: 2_000_000,
+      },
+      snapshotFingerprint: 'fp-updated',
+      updatedAt: NOW,
+    });
+    expect(updatedSeq).toBe(2);
+    expect(lobby.configVersion).toBe(2);
+    expect(lobby.configSnapshot.fixedOpeningBid).toBe(2_000_000);
+
+    // balanced_auto live: proíbe pause() e exige serverNonce em applyBalancedReroll atualizando clubOrder
+    const balanced = makeLobbySession();
+    balanced.changeLobbyMode({
+      mode: 'balanced_auto',
+      configSnapshot: { ...makeConfigSnapshot(), draftMode: 'balanced_auto' },
+      snapshotFingerprint: 'fp-bal-1',
+      schedule: [],
+      updatedAt: NOW,
+    });
+    balanced.start({
+      allowVacantClubs: false,
+      configSnapshot: balanced.configSnapshot,
+      snapshotFingerprint: 'fp-bal-1',
+      serverNonce: 'nonce-init-1234',
+      clubOrder: ['club-1', 'club-2'],
+      schedule: [],
+      currentSlotIndex: 0,
+      turnStartedAt: null,
+      turnEndsAt: null,
+      balancedPreview: null,
+      startedAt: NOW,
+    });
+    expect(balanced.serverNonce).toBe('nonce-init-1234');
+
+    // A14-14: pause em balanced_auto lança DRAFT_PAUSE_UNSUPPORTED_MODE
+    expect(() =>
+      balanced.pause({ remainingMs: 10_000, pausedAt: NOW }),
+    ).toThrow(DomainError);
+
+    // A14-02: updateLobbyConfig após start() é bloqueado
+    expect(() =>
+      balanced.updateLobbyConfig({
+        configSnapshot: balanced.configSnapshot,
+        snapshotFingerprint: 'fp-nope',
+        updatedAt: NOW,
+      }),
+    ).toThrow(DomainError);
+
+    // A14-05 + T01-05: applyBalancedReroll atualiza serverNonce e clubOrder com orderedClubIds
+    const rerollSeq = balanced.applyBalancedReroll({
+      nextSeed: 'BAL-ABCDEF',
+      nextFingerprint: 'fp-bal-2',
+      serverNonce: 'nonce-reroll-5678',
+      preview: {
+        engineVersion: '1.0.0',
+        configVersion: 3,
+        isDryRun: true,
+        snapshotFingerprint: 'fp-bal-2',
+        seed: 'BAL-ABCDEF',
+        orderedClubIds: ['club-2', 'club-1'],
+        clubResults: [],
+        surplusPlayers: [],
+        metrics: {
+          overallAverageOvr: 80,
+          highestClubAvgOvr: 80,
+          lowestClubAvgOvr: 80,
+          ovrSpread: 0,
+          totalAssignedPlayers: 0,
+          totalPreAllocatedUsed: 0,
+          totalDrawnPlayers: 0,
+          surplusCount: 0,
+          duplicatePlayersCount: 0,
+          swapsPerformed: 0,
+          clubsMeetingAllRules: 2,
+          totalClubs: 2,
+        },
+        ruleAudits: [],
+        isFullyCompliant: true,
+        hasHardRuleFailures: false,
+      },
+      updatedAt: NOW,
+    });
+    expect(rerollSeq).toBe(4);
+    expect(balanced.serverNonce).toBe('nonce-reroll-5678');
+    expect(balanced.clubOrder).toEqual(['club-2', 'club-1']);
+
+    // A14-14: complete() com schedule=[] avança sequence em apenas +1 (sem gap)
+    const completeSeq = balanced.complete({
+      schedule: [],
+      currentSlotIndex: 0,
+      completedAt: NOW,
+    });
+    expect(completeSeq).toBe(5);
+    expect(balanced.status).toBe('completed');
+    expect(balanced.schedule).toEqual([]);
+  });
 });

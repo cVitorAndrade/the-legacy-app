@@ -1,3 +1,4 @@
+import type { FederationStatus, FederationVisibility } from '@repo/contracts';
 import { SharedClubAssignmentMode } from 'src/shared/domain/federation/federation-visibility.policy';
 import {
   Pes6Attributes99,
@@ -33,7 +34,8 @@ export interface DraftFederationPlayerContext {
   overall: number;
   nationality: string;
   originalClubName: string | null;
-  attributes99: Pes6Attributes99;
+  /** Carregado exclusivamente quando `includeFinalizationData: true` (A14-13). */
+  attributes99?: Pes6Attributes99;
 }
 
 export interface DraftExistingClubPlayerContext {
@@ -57,6 +59,8 @@ export interface DraftFederationContext {
     currencySymbol: string;
     optSnapshotId: string | null;
     ownerName: string;
+    visibility?: FederationVisibility;
+    status?: FederationStatus;
     clubAssignmentMode: SharedClubAssignmentMode;
     hidePreDrawnRoster: boolean;
   };
@@ -72,6 +76,8 @@ export interface DraftFederationContext {
     createdAt: Date;
     updatedAt: Date;
   };
+  /** Indica se ao menos 1 rodada de `club_draw_sessions` já foi travada nesta temporada (A13-12, A14-11). */
+  hasLockedClubDrawSession?: boolean;
   clubs: DraftFederationClubContext[];
   players: DraftFederationPlayerContext[];
   existingClubPlayers: DraftExistingClubPlayerContext[];
@@ -90,6 +96,21 @@ export interface AssignDraftedClubPlayerInput {
   createdAt: Date;
 }
 
+export interface DraftLockedClubFinancialBalance {
+  clubId: string;
+  availableBalance: bigint;
+  escrowReserved: bigint;
+}
+
+export interface UpdateLobbyAuctionSettingsInput {
+  federationId: string;
+  seasonId: string;
+  nextDraftConfig: JsonObject;
+  nextFinancesConfig: JsonObject;
+  clubInitialBudgets: Array<{ clubId: string; initialBudget: bigint }>;
+  updatedAt: Date;
+}
+
 export abstract class DraftFederationContextPort {
   abstract resolveActiveSeasonId(params: {
     federationId: string;
@@ -99,7 +120,19 @@ export abstract class DraftFederationContextPort {
   abstract loadFederationDraftContext(params: {
     federationId: string;
     seasonId?: string;
+    /** Carrega `attributes99` e `formationsJson` apenas na finalização (A14-13). */
+    includeFinalizationData?: boolean;
   }): Promise<DraftFederationContext | null>;
+
+  /**
+   * Regra: consistencia-e-concorrencia / FIN-LED-05 (A14-02) — adquire lock pessimista
+   * (`SELECT ... FOR UPDATE`) em `club_financial_accounts` em ordem lexicográfica estrita
+   * de `clubId` antes de calcular diffs de orçamento no Lobby (anti-TOCTOU / anti-deadlock).
+   */
+  abstract lockClubFinancialBalancesForUpdate(params: {
+    federationId: string;
+    clubIds: string[];
+  }): Promise<Map<string, DraftLockedClubFinancialBalance>>;
 
   abstract assignDraftedPlayerToClub(
     input: AssignDraftedClubPlayerInput,
@@ -107,6 +140,10 @@ export abstract class DraftFederationContextPort {
 
   abstract assignDraftedPlayersBatch(
     entries: AssignDraftedClubPlayerInput[],
+  ): Promise<void>;
+
+  abstract updateLobbyAuctionSettings(
+    input: UpdateLobbyAuctionSettingsInput,
   ): Promise<void>;
 
   abstract activateSeasonIfDraft(params: {

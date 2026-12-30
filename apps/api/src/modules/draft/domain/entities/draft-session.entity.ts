@@ -136,6 +136,21 @@ export class DraftSession {
           range: { ...r.range },
           quantity: r.quantity,
         })),
+        ...(props.configSnapshot.ovrReferenceValueTiers
+          ? {
+              ovrReferenceValueTiers:
+                props.configSnapshot.ovrReferenceValueTiers.map((tier) => ({
+                  ...tier,
+                })),
+            }
+          : {}),
+        ...(props.configSnapshot.ovrSalaryTiers
+          ? {
+              ovrSalaryTiers: props.configSnapshot.ovrSalaryTiers.map(
+                (tier) => ({ ...tier }),
+              ),
+            }
+          : {}),
       },
     };
   }
@@ -176,6 +191,21 @@ export class DraftSession {
         ...rule,
         range: { ...rule.range },
       })),
+      ...(this.props.configSnapshot.ovrReferenceValueTiers
+        ? {
+            ovrReferenceValueTiers:
+              this.props.configSnapshot.ovrReferenceValueTiers.map((tier) => ({
+                ...tier,
+              })),
+          }
+        : {}),
+      ...(this.props.configSnapshot.ovrSalaryTiers
+        ? {
+            ovrSalaryTiers: this.props.configSnapshot.ovrSalaryTiers.map(
+              (tier) => ({ ...tier }),
+            ),
+          }
+        : {}),
     };
   }
 
@@ -275,10 +305,45 @@ export class DraftSession {
     return this.props.sequence;
   }
 
+  // Regra: DRF-CFG-01 / DRF-FIN-01 (A14-02) — permite ajustes de leilão apenas no Lobby
+  updateLobbyConfig(params: {
+    configSnapshot: DraftRoomConfigSnapshot;
+    snapshotFingerprint: string;
+    clubOrder?: string[];
+    schedule?: DraftTurnSlot[];
+    updatedAt: Date;
+  }): number {
+    if (this.props.status !== 'lobby') {
+      throw new DomainError(
+        'Não é possível ajustar parâmetros do leilão após a sala ter sido iniciada.',
+        { code: 'DRAFT_CONFIG_IMMUTABLE', kind: 'CONFLICT' },
+      );
+    }
+
+    this.props.configVersion += 1;
+    this.props.configSnapshot = {
+      ...params.configSnapshot,
+      configVersion: this.props.configVersion,
+      draftMode: this.props.mode,
+    };
+    this.props.snapshotFingerprint = params.snapshotFingerprint;
+    if (params.clubOrder) {
+      this.props.clubOrder = [...params.clubOrder];
+    }
+    if (params.schedule) {
+      this.props.schedule = params.schedule.map((s) => ({ ...s }));
+    }
+    this.props.sequence += 1;
+    this.props.version += 1;
+    this.props.updatedAt = params.updatedAt;
+    return this.props.sequence;
+  }
+
   start(params: {
     allowVacantClubs: boolean;
     configSnapshot: DraftRoomConfigSnapshot;
     snapshotFingerprint: string;
+    serverNonce?: string | null;
     clubOrder: string[];
     schedule: DraftTurnSlot[];
     currentSlotIndex: number;
@@ -293,11 +358,25 @@ export class DraftSession {
         { code: 'DRAFT_ALREADY_STARTED', kind: 'CONFLICT' },
       );
     }
+    if (
+      params.serverNonce !== undefined &&
+      params.serverNonce !== null &&
+      params.serverNonce.trim().length === 0
+    ) {
+      throw new DomainError(
+        'serverNonce não pode ser vazio quando informado.',
+        { code: 'INVALID_DRAFT_SERVER_NONCE' },
+      );
+    }
 
     this.props.status = 'live';
     this.props.allowVacantClubs = params.allowVacantClubs;
     this.props.configSnapshot = params.configSnapshot;
     this.props.snapshotFingerprint = params.snapshotFingerprint;
+    this.props.serverNonce =
+      params.serverNonce !== undefined && params.serverNonce !== null
+        ? params.serverNonce.trim()
+        : null;
     this.props.clubOrder = [...params.clubOrder];
     this.props.schedule = params.schedule.map((s) => ({ ...s }));
     this.props.currentSlotIndex = params.currentSlotIndex;
@@ -313,6 +392,13 @@ export class DraftSession {
   }
 
   pause(params: { remainingMs: number; pausedAt: Date }): number {
+    // Regra: DRF-CFG-01 (A14-14) — balanced_auto não possui relógio de turno
+    if (this.props.mode === 'balanced_auto') {
+      throw new DomainError(
+        'O modo Sorteio Balanceado não possui relógio e não pode ser pausado.',
+        { code: 'DRAFT_PAUSE_UNSUPPORTED_MODE', kind: 'CONFLICT' },
+      );
+    }
     if (this.props.status !== 'live') {
       throw new DomainError(
         'Somente uma sala de draft ao vivo pode ser pausada.',
@@ -385,6 +471,7 @@ export class DraftSession {
   applyBalancedReroll(params: {
     nextSeed: string;
     nextFingerprint: string;
+    serverNonce: string;
     preview: DraftSimulationResult;
     updatedAt: Date;
   }): number {
@@ -392,6 +479,13 @@ export class DraftSession {
       throw new DomainError(
         'Re-sorteio só é permitido em modo Sorteio Balanceado ao vivo.',
         { code: 'DRAFT_REROLL_UNSUPPORTED', kind: 'CONFLICT' },
+      );
+    }
+    const trimmedNonce = params.serverNonce.trim();
+    if (!trimmedNonce) {
+      throw new DomainError(
+        'serverNonce é obrigatório ao re-sortear em modo Sorteio Balanceado.',
+        { code: 'INVALID_DRAFT_SERVER_NONCE' },
       );
     }
 
@@ -404,6 +498,9 @@ export class DraftSession {
       snapshotFingerprint: params.nextFingerprint,
     };
     this.props.snapshotFingerprint = params.nextFingerprint;
+    this.props.serverNonce = trimmedNonce;
+    // Regra: T01-05 — mantém clubOrder sincronizado à ordem sorteada no re-sorteio (ex.: random_seed)
+    this.props.clubOrder = [...params.preview.orderedClubIds];
     this.props.balancedPreview = params.preview;
     this.props.sequence += 1;
     this.props.version += 1;

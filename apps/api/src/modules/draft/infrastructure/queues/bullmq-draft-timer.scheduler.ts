@@ -15,6 +15,17 @@ import { Clock } from 'src/shared/domain/protocols/clock.protocol';
 import { EnvConfig } from 'src/shared/infrastructure/env/protocols/env-config.protocol';
 
 const DRAFT_TIMERS_QUEUE_NAME = 'draft-timers';
+const ACTIVE_SESSION_JOBS_KEY_PREFIX = 'draft-timers:active-jobs:';
+const ACTIVE_SESSION_JOBS_TTL_SECONDS = 86_400;
+const FALLBACK_DELAYED_SCAN_PAGE_SIZE = 200;
+
+interface RedisSetClientLike {
+  sadd?(key: string, ...members: string[]): Promise<unknown>;
+  srem?(key: string, ...members: string[]): Promise<unknown>;
+  smembers?(key: string): Promise<string[]>;
+  expire?(key: string, seconds: number): Promise<unknown>;
+  del?(key: string): Promise<unknown>;
+}
 
 type DraftTimerJobData =
   | {
@@ -66,6 +77,8 @@ export class BullMqDraftTimerScheduler
   private handler: DraftTimerJobHandler | null = null;
   private queue: Queue<DraftTimerJobData> | null = null;
   private worker: Worker<DraftTimerJobData> | null = null;
+  // Regra: DRF-TMO-01 / AUC-LIQ-01 (A14-10) — índice determinístico de activeJobIds por sessão
+  private readonly activeJobIdsBySession = new Map<string, Set<string>>();
 
   constructor(
     private readonly envConfig: EnvConfig,
@@ -97,8 +110,34 @@ export class BullMqDraftTimerScheduler
       this.worker = new Worker<DraftTimerJobData>(
         DRAFT_TIMERS_QUEUE_NAME,
         async (job: Job<DraftTimerJobData>) => {
-          if (!this.handler) return;
-          await this.handler(job.data);
+          let shouldUntrack = false;
+          try {
+            if (!this.handler) {
+              shouldUntrack = true;
+              return;
+            }
+            await this.handler(job.data);
+            shouldUntrack = true;
+          } catch (error) {
+            const maxAttempts =
+              typeof job.opts?.attempts === 'number' && job.opts.attempts > 0
+                ? job.opts.attempts
+                : 1;
+            const attemptsMade =
+              typeof job.attemptsMade === 'number' ? job.attemptsMade : 0;
+            // Só remove do índice ativo se esgotou todas as tentativas; em retry backoff mantém rastreado!
+            if (attemptsMade + 1 >= maxAttempts) {
+              shouldUntrack = true;
+            }
+            throw error;
+          } finally {
+            if (shouldUntrack && job.id && job.data?.sessionId) {
+              await this.untrackActiveJobId(
+                job.data.sessionId,
+                String(job.id),
+              ).catch(() => undefined);
+            }
+          }
         },
         { connection, concurrency: 4 },
       );
@@ -121,6 +160,77 @@ export class BullMqDraftTimerScheduler
     this.handler = handler;
   }
 
+  private async getRedisSetClient(): Promise<RedisSetClientLike | null> {
+    if (!this.queue) return null;
+    const rawClient = (this.queue as { client?: Promise<unknown> }).client;
+    if (!rawClient) return null;
+    try {
+      const resolved = await rawClient;
+      if (resolved && typeof resolved === 'object') {
+        return resolved as RedisSetClientLike;
+      }
+    } catch {
+      return null;
+    }
+    return null;
+  }
+
+  private async trackActiveJobId(
+    sessionId: string,
+    jobId: string,
+  ): Promise<void> {
+    let set = this.activeJobIdsBySession.get(sessionId);
+    if (!set) {
+      set = new Set<string>();
+      this.activeJobIdsBySession.set(sessionId, set);
+    }
+    set.add(jobId);
+
+    const redisClient = await this.getRedisSetClient();
+    const key = `${ACTIVE_SESSION_JOBS_KEY_PREFIX}${sessionId}`;
+    if (redisClient?.sadd) {
+      await redisClient.sadd(key, jobId).catch(() => undefined);
+    }
+    if (redisClient?.expire) {
+      await redisClient
+        .expire(key, ACTIVE_SESSION_JOBS_TTL_SECONDS)
+        .catch(() => undefined);
+    }
+  }
+
+  private async untrackActiveJobId(
+    sessionId: string,
+    jobId: string,
+  ): Promise<void> {
+    const set = this.activeJobIdsBySession.get(sessionId);
+    if (set) {
+      set.delete(jobId);
+      if (set.size === 0) {
+        this.activeJobIdsBySession.delete(sessionId);
+      }
+    }
+
+    const redisClient = await this.getRedisSetClient();
+    const key = `${ACTIVE_SESSION_JOBS_KEY_PREFIX}${sessionId}`;
+    if (redisClient?.srem) {
+      await redisClient.srem(key, jobId).catch(() => undefined);
+    }
+  }
+
+  private async removeJobById(jobId: string): Promise<void> {
+    if (!this.queue) return;
+    if (typeof this.queue.remove === 'function') {
+      await this.queue.remove(jobId).catch(() => undefined);
+      return;
+    }
+    if (typeof this.queue.getJob === 'function') {
+      const job = await this.queue.getJob(jobId).catch(() => null);
+      if (job) {
+        await job.remove().catch(() => undefined);
+      }
+    }
+  }
+
   async scheduleTurnTimeout(input: ScheduleTurnTimeoutJobInput): Promise<void> {
     if (!this.queue) return;
     const jobId = `draft-turn_${input.sessionId}_${input.slotIndex}_${input.runAt.getTime()}`;
@@ -137,6 +247,7 @@ export class BullMqDraftTimerScheduler
       },
       { jobId, delay },
     );
+    await this.trackActiveJobId(input.sessionId, jobId);
   }
 
   async scheduleAuctionLotClose(
@@ -157,18 +268,82 @@ export class BullMqDraftTimerScheduler
       },
       { jobId, delay },
     );
+    await this.trackActiveJobId(input.sessionId, jobId);
   }
 
   /**
-   * Cancela jobs delayed pendentes da sessão consultando diretamente o Redis (funciona entre réplicas e restarts).
+   * Regra: DRF-TMO-01 / AUC-LIQ-01 (A14-10) — cancela jobs pendentes da sessão via índice
+   * determinístico de `activeJobIds` (Redis Set + mapa local), com fallback paginado completo
+   * quando o índice Redis não está disponível (eliminando o teto frágil `getDelayed(0, 500)`).
    */
   async cancelSessionTimers(sessionId: string): Promise<void> {
     if (!this.queue) return;
     try {
-      const delayedJobs = await this.queue.getDelayed(0, 500);
-      for (const job of delayedJobs) {
-        if (job.data?.sessionId === sessionId) {
-          await job.remove().catch(() => undefined);
+      const trackedIds = new Set<string>(
+        this.activeJobIdsBySession.get(sessionId) ?? [],
+      );
+      const redisClient = await this.getRedisSetClient();
+      const key = `${ACTIVE_SESSION_JOBS_KEY_PREFIX}${sessionId}`;
+      let hasRedisIndex = false;
+
+      if (redisClient?.smembers) {
+        const redisMembers = await redisClient
+          .smembers(key)
+          .catch(() => [] as string[]);
+        if (redisMembers.length > 0) {
+          hasRedisIndex = true;
+          for (const id of redisMembers) {
+            trackedIds.add(id);
+          }
+        }
+      }
+
+      if (trackedIds.size > 0) {
+        for (const jobId of trackedIds) {
+          await this.removeJobById(jobId);
+        }
+        this.activeJobIdsBySession.delete(sessionId);
+        if (redisClient?.del) {
+          await redisClient.del(key).catch(() => undefined);
+        }
+      }
+
+      // Fallback paginado completo (sem teto de 500) apenas se não havia índice rastreado
+      if (
+        !hasRedisIndex &&
+        trackedIds.size === 0 &&
+        typeof this.queue.getDelayed === 'function'
+      ) {
+        let start = 0;
+        const failedRemovalJobIds = new Set<string>();
+        const MAX_FALLBACK_PAGES = 1_000;
+        for (let page = 0; page < MAX_FALLBACK_PAGES; page += 1) {
+          const end = start + FALLBACK_DELAYED_SCAN_PAGE_SIZE - 1;
+          const batch = await this.queue.getDelayed(start, end);
+          if (batch.length === 0) break;
+          let removedInBatch = 0;
+          for (const job of batch) {
+            const jobKey = job.id !== undefined ? String(job.id) : '';
+            if (
+              job.data?.sessionId === sessionId &&
+              (jobKey === '' || !failedRemovalJobIds.has(jobKey))
+            ) {
+              try {
+                await job.remove();
+                removedInBatch += 1;
+              } catch {
+                if (jobKey !== '') {
+                  failedRemovalJobIds.add(jobKey);
+                }
+              }
+            }
+          }
+          if (batch.length < FALLBACK_DELAYED_SCAN_PAGE_SIZE) break;
+          // Se todos os jobs da página foram removidos, o restante deslocou para `start` (evita pular índice 0).
+          const retainedInBatch = batch.length - removedInBatch;
+          if (retainedInBatch > 0) {
+            start += retainedInBatch;
+          }
         }
       }
     } catch (error) {
@@ -181,6 +356,7 @@ export class BullMqDraftTimerScheduler
   }
 
   async onModuleDestroy(): Promise<void> {
+    this.activeJobIdsBySession.clear();
     if (this.worker) {
       await this.worker.close().catch(() => undefined);
       this.worker = null;

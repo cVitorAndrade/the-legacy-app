@@ -291,4 +291,57 @@ describe('PrismaDraftRoomRepository (AUC-CON-01, PLT-TEN-01)', () => {
     >;
     expect(updateCalls[0]?.[0]?.data.serverNonce).toBeNull();
   });
+
+  it('DRF-TMO-01 / AUC-LIQ-01 (A14-10): findExpiredLiveSessionsAndLots retorna lotes e sessões expiradas ordenados por dueAt ASC', async () => {
+    const t1 = new Date('2026-12-15T15:58:00.000Z');
+    const t2 = new Date('2026-12-15T15:59:00.000Z');
+    const lotFindMany = jest.fn().mockResolvedValue([
+      {
+        id: 'lot-exp-1',
+        federationId: 'fed-1',
+        sessionId: 'sess-lot',
+        endsAt: t2,
+        session: { seasonId: 'season-1' },
+      },
+    ]);
+    const sessionFindMany = jest.fn().mockResolvedValue([
+      {
+        id: 'sess-turn',
+        federationId: 'fed-2',
+        seasonId: 'season-2',
+        currentSlotIndex: 4,
+        turnEndsAt: t1,
+      },
+    ]);
+
+    const prismaStub = {
+      draftAuctionLot: { findMany: lotFindMany },
+      draftSession: { findMany: sessionFindMany },
+    } as unknown as PrismaService;
+
+    const repo = new PrismaDraftRoomRepository(prismaStub);
+    const expired = await repo.findExpiredLiveSessionsAndLots({
+      now: NOW,
+      limit: 25,
+    });
+
+    expect(expired).toEqual([
+      {
+        kind: 'turn_timeout',
+        federationId: 'fed-2',
+        seasonId: 'season-2',
+        sessionId: 'sess-turn',
+        slotIndex: 4,
+        dueAt: t1,
+      },
+      {
+        kind: 'auction_lot_close',
+        federationId: 'fed-1',
+        seasonId: 'season-1',
+        sessionId: 'sess-lot',
+        lotId: 'lot-exp-1',
+        dueAt: t2,
+      },
+    ]);
+  });
 });

@@ -22,6 +22,19 @@ export type FederationVisibility = (typeof FEDERATION_VISIBILITIES)[number];
 export const FEDERATION_STATUSES = ["open", "request", "closed"] as const;
 export type FederationStatus = (typeof FEDERATION_STATUSES)[number];
 
+// Regra: FED-CAD-01 / T05-09 — deriva status canônico diretamente da visibilidade da federação
+export function deriveFederationStatus(
+  visibility: FederationVisibility,
+): FederationStatus {
+  if (visibility === "private") {
+    return "closed";
+  }
+  if (visibility === "request") {
+    return "request";
+  }
+  return "open";
+}
+
 export const FEDERATION_PLAN_TIERS = ["free", "pro", "club"] as const;
 export type FederationPlanTier = (typeof FEDERATION_PLAN_TIERS)[number];
 

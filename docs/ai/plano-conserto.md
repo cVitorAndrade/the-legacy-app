@@ -99,7 +99,7 @@ _\* `7D` é um checkpoint puramente operacional (zero código novo — apenas pr
 | #19  | **`5B`**   |  O5  | Backend `/finances`: `FED-MEM-02`, `FIN-AUT-01`, estorno unilateral, folha por divisão & SQL paging     |    —     | **`SIM`**  | `concluido` |
 | #20  | **`5C`**   |  O5  | Frontend Tesouraria (`/finances`: contrato vigente, OVR desligada, Simulador `half_up`, CSV UTF-8)      |    —     | **`SIM`**  | `concluido` |
 | #21  | **`6A`**   |  O6  | Migração M8 (`idempotencyKey` por tenant, `serverNonce`), `FED-MEM-02`, `DraftStateAssembler` & WS      |    M8    | **`SIM`**  | `concluido` |
-| #22  | **`6B`**   |  O6  | Backend `DraftRoomOrchestrator`: `DRF-FIN-01` Lobby, anti-cherry-picking, BullMQ sweeper & deltas       |    —     | **`SIM`**  | `pendente`  |
+| #22  | **`6B`**   |  O6  | Backend `DraftRoomOrchestrator`: `DRF-FIN-01` Lobby, anti-cherry-picking, BullMQ sweeper & deltas       |    —     | **`SIM`**  | `concluido` |
 | #23  | **`6C`**   |  O6  | Frontend Sala de Draft (`/draft`: ajustes Lobby, `openingBidOverride`, Livre/Escrow, `"Top 11"`)        |    —     | **`SIM`**  | `pendente`  |
 | #24  | **`7A`**   |  O7  | Migração M9 (`<= 32` SQL, drop `releaseClause`) + Backend & Frontend `/squad`, `club` e `season`        |    M9    |   `NÃO`    | `pendente`  |
 | #25  | **`7B`**   |  O7  | Backend & Frontend Shell Global, Dashboard (`/app`), `/my-federations` & Catálogo (`/federations`)      |    —     |   `NÃO`    | `pendente`  |

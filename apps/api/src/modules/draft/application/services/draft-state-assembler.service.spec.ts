@@ -911,4 +911,62 @@ describe('DraftStateAssemblerService (DRF-FIN-01, SQD-ELE-01, FIN-AUT-01)', () =
       ),
     ).toBe(true);
   });
+
+  it('FIN-CAP-01 / DRF-FIN-01 / A13-12 (A14-02, A14-11): propaga salaryCap/ovrSalaryTiers no configSnapshot, clubDrawPending e openingAuctionFeasibility no wire', () => {
+    const ctx = makeContext({
+      draftMode: 'opening_auction',
+      clubAssignmentMode: 'club_draw',
+      seasonStatus: 'draft',
+    });
+    ctx.hasLockedClubDrawSession = false;
+    ctx.season.financesConfig = {
+      ...ctx.season.financesConfig,
+      salariesEnabled: true,
+      salaryCapEnabled: true,
+      salaryCapAmount: 1_500_000,
+      salaryCapExceedAction: 'block_signings',
+      ovrReferenceValueEnabled: false,
+      ovrReferenceValueTiers: [],
+    };
+    ctx.season.draftConfig = {
+      ...ctx.season.draftConfig,
+      fixedOpeningBid: 10_000_000,
+      minReservePerRemainingSlot: 10_000_000,
+    };
+
+    const parsed = assembler.parseSeasonDraftSetup(ctx);
+    expect(parsed.salaryCapEnabled).toBe(true);
+    expect(parsed.salaryCapAmount).toBe(1_500_000);
+    expect(parsed.salaryCapExceedAction).toBe('block_signings');
+    expect(parsed.ovrSalaryTiers.length).toBeGreaterThan(0);
+
+    const core = assembler.assembleCoreState({
+      context: ctx,
+      session: null,
+      picks: [],
+      openLot: null,
+      openLotBids: [],
+      shortlists: [],
+      events: [],
+      viewerClubId: null,
+      includeAllShortlists: false,
+    });
+    const wire = assembler.buildWireResponse({
+      context: ctx,
+      session: null,
+      roomState: core,
+      viewerUserId: 'owner-1',
+      viewerRole: FederationMemberRole.OWNER,
+      viewerClubId: null,
+      serverNowMs: NOW.getTime(),
+    });
+
+    expect(wire.clubAssignmentMode).toBe('club_draw');
+    expect(wire.clubDrawPending).toBe(true);
+    expect(wire.openingAuctionFeasibility).not.toBeNull();
+    expect(wire.openingAuctionFeasibility?.feasible).toBe(false);
+    expect(wire.roomState.config.salaryCapEnabled).toBe(true);
+    expect(wire.roomState.config.salaryCapAmount).toBe(1_500_000);
+    expect(wire.roomState.config.salaryCapExceedAction).toBe('block_signings');
+  });
 });
