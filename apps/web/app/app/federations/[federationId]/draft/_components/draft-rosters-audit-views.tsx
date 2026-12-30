@@ -3,11 +3,16 @@
 import {
   CheckCircle2,
   Clock,
+  EyeOff,
   Fingerprint,
   History,
   Lock,
   ShieldCheck,
 } from "lucide-react";
+import {
+  DEFAULT_FEDERATION_TIMEZONE,
+  type SalaryCapExceedAction,
+} from "@repo/contracts";
 import { ScrollArea } from "@repo/ui/components/ui/scroll-area";
 import { cn } from "@repo/ui/lib/utils";
 import {
@@ -23,9 +28,18 @@ import {
   formatDraftCurrency,
   formatOvrAverage,
   formatOvrSpread,
+  resolveRoomOpeningBidPolicy,
   type ClubDraftRoomSummary,
   type DraftRoomState,
 } from "@repo/draft-core";
+
+const SALARY_CAP_EXCEED_ACTION_LABELS: Readonly<
+  Record<SalaryCapExceedAction, string>
+> = {
+  block_signings: "Bloqueia contratações",
+  fine: "Multa por rodada",
+  points_deduction: "Dedução de pontos",
+};
 
 interface DraftRostersViewProps {
   roomState: DraftRoomState;
@@ -36,7 +50,10 @@ export function DraftRostersView({
   roomState,
   clubSummaries,
 }: DraftRostersViewProps) {
-  const isAuctionMode = roomState.config.draftMode === "opening_auction";
+  const showAuctionTableBalances =
+    roomState.config.draftMode === "opening_auction" &&
+    roomState.status !== "completed";
+  const symbol = roomState.config.currencySymbol;
 
   return (
     <section
@@ -48,6 +65,8 @@ export function DraftRostersView({
         const sortedPicks = [...summary.picks].sort(
           (a, b) => b.overall - a.overall,
         );
+        const freeBalance = club.availableBalance ?? club.remainingBudget;
+        const escrowReserved = club.escrowReserved ?? 0;
 
         return (
           <article
@@ -79,78 +98,112 @@ export function DraftRostersView({
 
               <div className="text-right tabular-nums">
                 <span className="block font-heading text-lg font-black leading-none text-primary">
-                  {summary.averageOvr > 0
-                    ? formatOvrAverage(summary.averageOvr)
-                    : "—"}
+                  {club.isRosterMasked
+                    ? "—"
+                    : summary.averageOvr > 0
+                      ? formatOvrAverage(summary.averageOvr)
+                      : "—"}
                 </span>
                 <span className="font-mono text-[10px] text-muted-foreground">
-                  {summary.totalPlayers}/{summary.targetPlayers} atletas
+                  {club.isRosterMasked
+                    ? "Elenco oculto"
+                    : `${summary.totalPlayers}/${summary.targetPlayers} atletas${
+                        summary.startingElevenAvgOvr > 0
+                          ? ` • Top 11: ${formatOvrAverage(summary.startingElevenAvgOvr)}`
+                          : ""
+                      }`}
                 </span>
               </div>
             </div>
 
             <div className="space-y-3 p-4">
               {/* Cotas rápidas */}
-              <div className="grid grid-cols-4 gap-1.5 tabular-nums">
-                {POSITION_CATEGORY_ORDER.map((cat) => {
-                  const done =
-                    summary.positionCounts[cat] >= summary.positionTargets[cat];
-                  return (
-                    <div
-                      key={cat}
+              {!club.isRosterMasked && (
+                <div className="grid grid-cols-4 gap-1.5 tabular-nums">
+                  {POSITION_CATEGORY_ORDER.map((cat) => {
+                    const done =
+                      summary.positionCounts[cat] >=
+                      summary.positionTargets[cat];
+                    return (
+                      <div
+                        key={cat}
+                        className={cn(
+                          "rounded-md border px-2 py-1 text-center font-mono text-[10px] font-bold",
+                          done
+                            ? "border-primary/40 bg-primary/10 text-primary"
+                            : "border-border/70 bg-background/60 text-muted-foreground",
+                        )}
+                      >
+                        {cat} {summary.positionCounts[cat]}/
+                        {summary.positionTargets[cat]}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+
+              {/* Regra: FIN-AUT-01 / FIN-ESC-01 (A14-08, A14-15) — Livre vs Em Escrow apenas durante o leilão ativo */}
+              {showAuctionTableBalances && (
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-background/60 px-3 py-1.5 font-mono text-[11px] tabular-nums">
+                  <span className="text-muted-foreground">
+                    Livre:{" "}
+                    <strong className="text-primary">
+                      {formatDraftCurrency(freeBalance, symbol)}
+                    </strong>
+                  </span>
+                  <span className="text-muted-foreground">
+                    Em Escrow:{" "}
+                    <strong
                       className={cn(
-                        "rounded-md border px-2 py-1 text-center font-mono text-[10px] font-bold",
-                        done
-                          ? "border-primary/40 bg-primary/10 text-primary"
-                          : "border-border/70 bg-background/60 text-muted-foreground",
+                        escrowReserved > 0
+                          ? "text-secondary"
+                          : "text-muted-foreground",
                       )}
                     >
-                      {cat} {summary.positionCounts[cat]}/
-                      {summary.positionTargets[cat]}
-                    </div>
-                  );
-                })}
-              </div>
-
-              {isAuctionMode && (
-                <div className="flex items-center justify-between rounded-lg border border-border/70 bg-background/60 px-3 py-1.5 font-mono text-[11px] tabular-nums">
-                  <span className="text-muted-foreground">Saldo restante</span>
-                  <span className="font-bold text-primary">
-                    {formatDraftCurrency(
-                      club.remainingBudget,
-                      roomState.config.currencySymbol,
-                    )}
+                      {formatDraftCurrency(escrowReserved, symbol)}
+                    </strong>
                   </span>
                 </div>
               )}
 
               {/* Status das faixas de OVR */}
-              {summary.overallRuleCompliance.length > 0 && (
-                <div className="flex flex-wrap gap-1.5 tabular-nums">
-                  {summary.overallRuleCompliance.map((rule) => (
-                    <span
-                      key={rule.ruleId}
-                      className={cn(
-                        "inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-semibold",
-                        rule.satisfied
-                          ? "border-primary/40 bg-primary/10 text-primary"
-                          : "border-border/75 bg-background/60 text-muted-foreground",
-                      )}
-                    >
-                      {rule.satisfied && (
-                        <CheckCircle2 className="size-2.5" aria-hidden="true" />
-                      )}
-                      <span>
-                        {rule.min}–{rule.max}: {rule.actual}/{rule.required}
+              {!club.isRosterMasked &&
+                summary.overallRuleCompliance.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 tabular-nums">
+                    {summary.overallRuleCompliance.map((rule) => (
+                      <span
+                        key={rule.ruleId}
+                        className={cn(
+                          "inline-flex items-center gap-1 rounded-sm border px-1.5 py-0.5 font-mono text-[10px] font-semibold",
+                          rule.satisfied
+                            ? "border-primary/40 bg-primary/10 text-primary"
+                            : "border-border/75 bg-background/60 text-muted-foreground",
+                        )}
+                      >
+                        {rule.satisfied && (
+                          <CheckCircle2
+                            className="size-2.5"
+                            aria-hidden="true"
+                          />
+                        )}
+                        <span>
+                          {rule.min}–{rule.max}: {rule.actual}/{rule.required}
+                        </span>
                       </span>
-                    </span>
-                  ))}
-                </div>
-              )}
+                    ))}
+                  </div>
+                )}
 
               {/* Lista de atletas escolhidos */}
               <div className="border-t border-border/60 pt-2">
-                {sortedPicks.length === 0 ? (
+                {club.isRosterMasked ? (
+                  <div className="flex items-center justify-center gap-2 py-4 text-center font-sans text-xs text-muted-foreground">
+                    <EyeOff className="size-3.5 shrink-0" aria-hidden="true" />
+                    <span>
+                      Elenco pré-sorteado protegido até a definição do técnico.
+                    </span>
+                  </div>
+                ) : sortedPicks.length === 0 ? (
                   <p className="py-3 text-center font-sans text-xs text-muted-foreground">
                     Sem escolhas confirmadas ainda.
                   </p>
@@ -204,22 +257,64 @@ export function DraftRostersView({
   );
 }
 
-function formatAuditTime(timestampMs: number): string {
+/**
+ * Regra: PLT-TIM-01 (A14-17) — formata data + hora da trilha de auditoria no fuso
+ * configurado em `Federation.timezone` (IANA, fallback `America/Sao_Paulo`).
+ */
+export function formatDraftAuditTimestamp(
+  timestampMs: number,
+  timeZone: string = DEFAULT_FEDERATION_TIMEZONE,
+): string {
   const date = new Date(timestampMs);
   if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleTimeString("pt-BR", {
-    hour: "2-digit",
-    minute: "2-digit",
-    second: "2-digit",
-  });
+
+  const resolvedTz = timeZone?.trim() || DEFAULT_FEDERATION_TIMEZONE;
+  const formatWithTz = (tz: string) => {
+    const parts = new Intl.DateTimeFormat("pt-BR", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      second: "2-digit",
+      hourCycle: "h23",
+      timeZone: tz,
+    }).formatToParts(date);
+
+    const day = parts.find((p) => p.type === "day")?.value ?? "00";
+    const month = parts.find((p) => p.type === "month")?.value ?? "00";
+    const year = parts.find((p) => p.type === "year")?.value ?? "00";
+    const hour = parts.find((p) => p.type === "hour")?.value ?? "00";
+    const minute = parts.find((p) => p.type === "minute")?.value ?? "00";
+    const second = parts.find((p) => p.type === "second")?.value ?? "00";
+    return `${day}/${month}/${year} ${hour}:${minute}:${second}`;
+  };
+
+  try {
+    return formatWithTz(resolvedTz);
+  } catch {
+    return formatWithTz(DEFAULT_FEDERATION_TIMEZONE);
+  }
 }
 
 interface DraftAuditViewProps {
   roomState: DraftRoomState;
+  federationTimezone?: string;
+  serverNonce?: string | null;
 }
 
-export function DraftAuditView({ roomState }: DraftAuditViewProps) {
+export function DraftAuditView({
+  roomState,
+  federationTimezone = DEFAULT_FEDERATION_TIMEZONE,
+  serverNonce = null,
+}: DraftAuditViewProps) {
   const { config } = roomState;
+  const isAuctionMode = config.draftMode === "opening_auction";
+  const isBalancedAuto = config.draftMode === "balanced_auto";
+  const symbol = config.currencySymbol;
+  const resolvedBidPolicy = resolveRoomOpeningBidPolicy(config);
+  const resolvedTimezone =
+    federationTimezone?.trim() || DEFAULT_FEDERATION_TIMEZONE;
 
   return (
     <div className="grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,0.9fr)_minmax(0,1.4fr)] xl:group-data-[state=expanded]/sidebar-wrapper:grid-cols-1 2xl:group-data-[state=expanded]/sidebar-wrapper:grid-cols-[minmax(0,0.9fr)_minmax(0,1.4fr)]">
@@ -248,15 +343,25 @@ export function DraftAuditView({ roomState }: DraftAuditViewProps) {
           <div className="flex items-center justify-between gap-2 py-2.5">
             <dt className="shrink-0 text-muted-foreground">Fingerprint</dt>
             <dd className="min-w-0 break-all text-right font-mono font-bold text-primary">
-              {config.snapshotFingerprint}
+              {config.snapshotFingerprint || "Protegido até vínculo"}
             </dd>
           </div>
           <div className="flex items-center justify-between gap-2 py-2.5">
             <dt className="text-muted-foreground">Seed Reproduzível</dt>
             <dd className="font-mono font-bold text-foreground">
-              {config.seed}
+              {config.seed || "Protegida até vínculo"}
             </dd>
           </div>
+          {serverNonce && (
+            <div className="flex items-center justify-between gap-2 py-2.5">
+              <dt className="shrink-0 text-muted-foreground">
+                Entropia CSPRNG (Nonce)
+              </dt>
+              <dd className="min-w-0 break-all text-right font-mono font-bold text-secondary">
+                {serverNonce}
+              </dd>
+            </div>
+          )}
           <div className="flex items-center justify-between gap-2 py-2.5">
             <dt className="text-muted-foreground">Formato do Draft</dt>
             <dd className="font-heading font-bold uppercase text-foreground">
@@ -269,13 +374,64 @@ export function DraftAuditView({ roomState }: DraftAuditViewProps) {
               {DRAFT_CLUB_ORDER_LABELS[config.clubOrderMode]}
             </dd>
           </div>
-          <div className="flex items-center justify-between gap-2 py-2.5">
-            <dt className="text-muted-foreground">Relógio / Timeout</dt>
-            <dd className="font-mono text-foreground tabular-nums">
-              {config.pickTimerSeconds}s •{" "}
-              {DRAFT_TIMEOUT_LABELS[config.timeoutPolicy]}
-            </dd>
-          </div>
+
+          {/* Regra: A14-17 — oculta Relógio / Timeout em balanced_auto */}
+          {!isBalancedAuto && (
+            <div className="flex items-center justify-between gap-2 py-2.5">
+              <dt className="text-muted-foreground">Relógio / Timeout</dt>
+              <dd className="font-mono text-foreground tabular-nums">
+                {config.pickTimerSeconds}s •{" "}
+                {DRAFT_TIMEOUT_LABELS[config.timeoutPolicy]}
+              </dd>
+            </div>
+          )}
+
+          {/* Regra: A14-17 / FIN-VAL-01 — parâmetros oficiais do Leilão de Abertura */}
+          {isAuctionMode && (
+            <>
+              <div className="flex items-center justify-between gap-2 py-2.5">
+                <dt className="text-muted-foreground">
+                  Precificação Lance Inicial
+                </dt>
+                <dd className="text-right font-mono text-foreground tabular-nums">
+                  {resolvedBidPolicy.useOvrReferencePricing
+                    ? `${resolvedBidPolicy.policy.openingBidOvrPercent ?? 50}% da Tabela OVR (piso ≥ ${formatDraftCurrency(1, symbol)})`
+                    : `Piso fixo ${formatDraftCurrency(resolvedBidPolicy.policy.fixedOpeningBid, symbol)}`}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-2 py-2.5">
+                <dt className="text-muted-foreground">Incremento Mínimo</dt>
+                <dd className="font-mono text-foreground tabular-nums">
+                  +{formatDraftCurrency(config.minBidIncrement, symbol)}
+                </dd>
+              </div>
+              <div className="flex items-center justify-between gap-2 py-2.5">
+                <dt className="text-muted-foreground">
+                  Timer do Lote / Anti-Sniping
+                </dt>
+                <dd className="text-right font-mono text-foreground tabular-nums">
+                  {config.auctionLotTimerSeconds}s • janela{" "}
+                  {config.auctionAntiSnipingWindowSec}s (+
+                  {config.auctionAntiSnipingExtensionSec}s)
+                </dd>
+              </div>
+              {config.salaryCapEnabled && config.salaryCapAmount && (
+                <div className="flex items-center justify-between gap-2 py-2.5">
+                  <dt className="text-muted-foreground">Teto Salarial</dt>
+                  <dd className="text-right font-mono text-foreground tabular-nums">
+                    {formatDraftCurrency(config.salaryCapAmount, symbol)} (
+                    {config.salaryCapExceedAction
+                      ? SALARY_CAP_EXCEED_ACTION_LABELS[
+                          config.salaryCapExceedAction
+                        ]
+                      : SALARY_CAP_EXCEED_ACTION_LABELS.fine}
+                    )
+                  </dd>
+                </div>
+              )}
+            </>
+          )}
+
           <div className="flex items-center justify-between gap-2 py-2.5">
             <dt className="text-muted-foreground">Equilíbrio OVR</dt>
             <dd className="font-mono text-foreground tabular-nums">
@@ -290,6 +446,10 @@ export function DraftAuditView({ roomState }: DraftAuditViewProps) {
               {DRAFT_SURPLUS_LABELS[config.surplusPolicy]}
             </dd>
           </div>
+          <div className="flex items-center justify-between gap-2 py-2.5">
+            <dt className="text-muted-foreground">Fuso Horário Oficial</dt>
+            <dd className="font-mono text-foreground">{resolvedTimezone}</dd>
+          </div>
         </dl>
       </section>
 
@@ -303,7 +463,8 @@ export function DraftAuditView({ roomState }: DraftAuditViewProps) {
             </h2>
           </div>
           <span className="font-mono text-[10px] font-bold text-muted-foreground tabular-nums">
-            {roomState.auditLog.length} evento(s) • seq #{roomState.sequence}
+            {roomState.auditLog.length} evento(s) • seq #{roomState.sequence} •{" "}
+            {resolvedTimezone}
           </span>
         </div>
 
@@ -336,7 +497,12 @@ export function DraftAuditView({ roomState }: DraftAuditViewProps) {
 
                     <span className="inline-flex items-center gap-1 font-mono text-[10px] text-muted-foreground tabular-nums">
                       <Clock className="size-3" aria-hidden="true" />
-                      <span>{formatAuditTime(entry.timestampMs)}</span>
+                      <span>
+                        {formatDraftAuditTimestamp(
+                          entry.timestampMs,
+                          resolvedTimezone,
+                        )}
+                      </span>
                     </span>
                   </div>
 

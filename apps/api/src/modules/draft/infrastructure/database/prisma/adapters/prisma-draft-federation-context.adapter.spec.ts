@@ -211,6 +211,7 @@ describe('PrismaDraftFederationContextAdapter (SQD-ELE-01, SQD-ELE-02, CMP-TEM-0
           slug: 'liga-pes-6',
           patchUsed: 'PES 6 Vanilla',
           currencySymbol: '€',
+          timezone: 'America/Manaus',
           optSnapshotId: null,
           clubAssignmentMode: 'self_pick',
           clubAssignmentPolicy: { hidePreDrawnRoster: true },
@@ -281,6 +282,7 @@ describe('PrismaDraftFederationContextAdapter (SQD-ELE-01, SQD-ELE-02, CMP-TEM-0
             overall: 93,
             nationality: 'France',
             originalClubName: 'Arsenal',
+            growthType: 51,
             attributes99: {},
           },
         ]),
@@ -298,6 +300,8 @@ describe('PrismaDraftFederationContextAdapter (SQD-ELE-01, SQD-ELE-02, CMP-TEM-0
     expect(loaded).not.toBeNull();
     expect(loaded!.federation.clubAssignmentMode).toBe('self_pick');
     expect(loaded!.federation.hidePreDrawnRoster).toBe(true);
+    expect(loaded!.federation.timezone).toBe('America/Manaus');
+    expect(loaded!.players[0]?.growthType).toBe(51);
     expect(loaded!.season.operationsConfig).toEqual({
       windowRegime: 'fixed_windows',
     });

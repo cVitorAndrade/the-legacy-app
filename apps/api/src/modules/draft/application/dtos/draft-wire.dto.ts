@@ -65,6 +65,8 @@ export interface DraftRoomResponseDto {
   federationId: string;
   seasonId: string;
   seasonStatus: 'draft' | 'active' | 'finished';
+  /** Fuso IANA de referência da federação para exibição de datas/auditoria (PLT-TIM-01, A14-17). */
+  timezone: string;
   allowVacantClubs: boolean;
   vacantClubs: DraftVacantClubWireDto[];
   clubAssignmentMode: SharedClubAssignmentMode;

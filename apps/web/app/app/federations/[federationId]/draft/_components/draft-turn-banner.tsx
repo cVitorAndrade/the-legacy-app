@@ -10,7 +10,9 @@ import {
   Shield,
   Shirt,
   SkipForward,
+  SlidersHorizontal,
   Sparkles,
+  UserCheck,
   Zap,
 } from "lucide-react";
 import {
@@ -27,9 +29,11 @@ import { getSafeImageUrl } from "../../../_components/federation-types";
 import {
   DRAFT_MODE_LABELS,
   POSITION_CATEGORY_LABELS,
+  formatDraftCurrency,
   type DraftMode,
   type DraftRoomKpiSummary,
   type DraftRoomState,
+  type OpeningAuctionFinancialFeasibilityResult,
 } from "./draft-room-engine";
 import { DraftTurnCountdown } from "./draft-turn-countdown";
 import type { PendingDraftAction } from "./use-federation-draft-room";
@@ -48,12 +52,15 @@ interface DraftTurnBannerProps {
   isUsersTurn: boolean;
   isOperatingVacantClub: boolean;
   canControlRoom: boolean;
+  clubDrawPending?: boolean;
+  openingAuctionFeasibility?: OpeningAuctionFinancialFeasibilityResult | null;
   vacantClubs: DraftVacantClubApi[];
   allowVacantClubsDraft: boolean;
   onToggleAllowVacantClubs: (allow: boolean) => void;
   serverOffsetMs: number;
   pendingAction: PendingDraftAction | null;
   onChangeLobbyMode: (mode: DraftMode) => void;
+  onOpenLobbyAuctionConfig?: () => void;
   onStartDraft: () => void;
   onPauseDraft: () => void;
   onResumeDraft: () => void;
@@ -68,12 +75,15 @@ export function DraftTurnBanner({
   isUsersTurn,
   isOperatingVacantClub,
   canControlRoom,
+  clubDrawPending = false,
+  openingAuctionFeasibility = null,
   vacantClubs,
   allowVacantClubsDraft,
   onToggleAllowVacantClubs,
   serverOffsetMs,
   pendingAction,
   onChangeLobbyMode,
+  onOpenLobbyAuctionConfig,
   onStartDraft,
   onPauseDraft,
   onResumeDraft,
@@ -128,7 +138,19 @@ export function DraftTurnBanner({
   // 2. Estado Lobby (antes do snapshot travar)
   if (roomState.status === "lobby") {
     const hasVacantClubs = vacantClubs.length > 0;
+    const isAuctionMode = roomState.config.draftMode === "opening_auction";
+    const isAuctionInfeasible =
+      isAuctionMode &&
+      openingAuctionFeasibility !== null &&
+      !openingAuctionFeasibility.feasible;
     const startBlockedByVacant = hasVacantClubs && !allowVacantClubsDraft;
+    const startBlockedByClubDraw = clubDrawPending && !allowVacantClubsDraft;
+    const startBlocked =
+      startBlockedByVacant || startBlockedByClubDraw || isAuctionInfeasible;
+    const clubNameById = new Map(
+      roomState.clubs.map((club) => [club.id, club]),
+    );
+    const symbol = roomState.config.currencySymbol;
 
     return (
       <section className="rounded-2xl border border-secondary/45 bg-bento-card p-5 shadow-lg">
@@ -159,9 +181,27 @@ export function DraftTurnBanner({
 
           {canControlRoom && (
             <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {isAuctionMode && onOpenLobbyAuctionConfig && (
+                <Button
+                  type="button"
+                  variant={isAuctionInfeasible ? "default" : "outline"}
+                  disabled={isBusy}
+                  onClick={onOpenLobbyAuctionConfig}
+                  className={cn(
+                    "h-10 cursor-pointer gap-2 px-4 font-heading text-[11px] font-black uppercase tracking-widest",
+                    isAuctionInfeasible
+                      ? "bg-quaternary text-quaternary-foreground hover:bg-quaternary/90 hover:text-quaternary-foreground"
+                      : "border-border/80 bg-card text-foreground hover:border-primary/50 hover:text-primary",
+                  )}
+                >
+                  <SlidersHorizontal className="size-3.5" aria-hidden="true" />
+                  <span>Ajustar Leilão / Orçamentos</span>
+                </Button>
+              )}
+
               <Button
                 type="button"
-                disabled={isBusy || startBlockedByVacant}
+                disabled={isBusy || startBlocked}
                 onClick={onStartDraft}
                 className="h-10 cursor-pointer gap-2 bg-primary px-5 font-heading text-xs font-black uppercase tracking-widest text-primary-foreground shadow-[0_0_18px_color-mix(in_srgb,var(--primary)_28%,transparent)] hover:bg-primary/90 hover:text-primary-foreground disabled:cursor-not-allowed"
               >
@@ -176,7 +216,123 @@ export function DraftTurnBanner({
           )}
         </div>
 
-        {/* Regra: FED-MEM-08 — escolha explícita sobre clubes sem técnico vinculado */}
+        {/* Regra: DRF-FIN-01 (A14-02) — diagnóstico de déficit por clube no Leilão de Abertura */}
+        {isAuctionInfeasible && openingAuctionFeasibility && (
+          <div
+            role="alert"
+            className="mt-4 flex flex-col gap-3 rounded-xl border border-tertiary/55 bg-tertiary/10 p-3.5"
+          >
+            <div className="flex flex-col gap-2 sm:flex-row sm:items-start sm:justify-between">
+              <div className="flex items-start gap-2.5 text-xs">
+                <AlertTriangle
+                  className="mt-0.5 size-4 shrink-0 text-tertiary"
+                  aria-hidden="true"
+                />
+                <div>
+                  <p className="font-heading text-[11px] font-black uppercase tracking-wider text-tertiary">
+                    Leilão de Abertura Inviável Financeiramente (DRF-FIN-01)
+                  </p>
+                  <p className="mt-0.5 font-sans text-[11px] text-foreground/90">
+                    {openingAuctionFeasibility.clubDeficits.length > 0
+                      ? `${openingAuctionFeasibility.clubDeficits.length} clube(s) não possuem caixa suficiente para preencher as cotas mínimas com o piso atual (${formatDraftCurrency(openingAuctionFeasibility.effectiveFloorPerSlot, symbol)}/vaga).`
+                      : "A combinação atual de orçamentos, piso de lance e tabela OVR impede fechar todos os elencos da sala."}
+                  </p>
+                </div>
+              </div>
+
+              {canControlRoom && onOpenLobbyAuctionConfig && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={isBusy}
+                  onClick={onOpenLobbyAuctionConfig}
+                  className="h-8 shrink-0 cursor-pointer gap-1.5 bg-tertiary px-3 font-heading text-[10px] font-black uppercase tracking-wider text-tertiary-foreground hover:bg-tertiary/90 hover:text-tertiary-foreground"
+                >
+                  <SlidersHorizontal className="size-3" aria-hidden="true" />
+                  <span>Corrigir no Lobby</span>
+                </Button>
+              )}
+            </div>
+
+            {openingAuctionFeasibility.clubDeficits.length > 0 && (
+              <ul className="grid grid-cols-1 gap-1.5 sm:grid-cols-2 lg:grid-cols-3 tabular-nums">
+                {openingAuctionFeasibility.clubDeficits.map((item) => {
+                  const club = clubNameById.get(item.clubId);
+                  return (
+                    <li
+                      key={item.clubId}
+                      className="flex items-center justify-between gap-2 rounded-lg border border-tertiary/35 bg-background/70 px-2.5 py-1.5 text-[11px]"
+                    >
+                      <span className="truncate font-heading font-bold uppercase text-foreground">
+                        {club?.name ?? item.clubId}
+                      </span>
+                      <span className="shrink-0 font-mono text-[10px] text-tertiary">
+                        -{formatDraftCurrency(item.deficit, symbol)} (mín.{" "}
+                        {formatDraftCurrency(item.minRequiredBudget, symbol)})
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        )}
+
+        {/* Regra: FED-MEM-05 / FED-MEM-08 (A13-12, A14-11) — alerta de sorteio de clubes pendente */}
+        {clubDrawPending && (
+          <div className="mt-4 flex flex-col gap-3 rounded-xl border border-tertiary/45 bg-tertiary/10 p-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div className="flex items-start gap-2.5 text-xs">
+              <AlertTriangle
+                className="mt-0.5 size-4 shrink-0 text-tertiary"
+                aria-hidden="true"
+              />
+              <div>
+                <p className="font-heading text-[11px] font-black uppercase tracking-wider text-foreground">
+                  Sorteio de Clubes (club_draw) Ainda Não Travado
+                </p>
+                <p className="mt-0.5 font-sans text-[11px] text-muted-foreground">
+                  Esta federação usa sorteio de clubes por potes. Trave ao menos
+                  1 rodada no Onboarding antes de abrir a Sala de Draft
+                  {canControlRoom
+                    ? " — ou habilite explicitamente a opção de iniciar com clubes vagos."
+                    : "."}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <Button
+                asChild
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1.5 border-primary/50 bg-primary/10 px-3 font-heading text-[10px] font-bold uppercase tracking-wider text-primary hover:bg-primary/20 hover:text-primary"
+              >
+                <Link href={`/app/federations/${federationId}/onboarding`}>
+                  <UserCheck className="size-3.5" aria-hidden="true" />
+                  <span>Ir para Onboarding</span>
+                </Link>
+              </Button>
+
+              {canControlRoom && !hasVacantClubs && (
+                <div className="flex items-center gap-2.5 rounded-lg border border-border/80 bg-background/70 px-3 py-1.5 text-xs text-foreground">
+                  <Switch
+                    id="draft-allow-vacant-clubs"
+                    checked={allowVacantClubsDraft}
+                    onCheckedChange={onToggleAllowVacantClubs}
+                  />
+                  <label
+                    htmlFor="draft-allow-vacant-clubs"
+                    className="cursor-pointer font-sans font-medium"
+                  >
+                    Incluir clubes vagos
+                  </label>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Regra: FED-MEM-08 (A14-17) — escolha explícita sobre clubes sem técnico + atalho /onboarding */}
         {hasVacantClubs && (
           <div className="mt-4 flex flex-col gap-3 rounded-xl border border-quaternary/45 bg-quaternary/10 p-3.5 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-start gap-2.5 text-xs">
@@ -191,27 +347,41 @@ export function DraftTurnBanner({
                 <p className="mt-0.5 font-sans text-[11px] text-muted-foreground">
                   {vacantClubs.map((c) => c.name).join(", ")}.{" "}
                   {canControlRoom
-                    ? "Você pode aguardar os vínculos ou habilitar a abertura com clubes vagos (admin ou auto-pick escolhem por eles)."
-                    : "O organizador pode aguardar todos os vínculos ou abrir o draft incluindo clubes vagos."}
+                    ? "Você pode aguardar os vínculos no Onboarding ou habilitar a abertura com clubes vagos (admin ou auto-pick escolhem por eles)."
+                    : "O organizador pode aguardar todos os vínculos no Onboarding ou abrir o draft incluindo clubes vagos."}
                 </p>
               </div>
             </div>
 
-            {canControlRoom && (
-              <div className="flex shrink-0 items-center gap-2.5 rounded-lg border border-border/80 bg-background/70 px-3 py-2 text-xs text-foreground">
-                <Switch
-                  id="draft-allow-vacant-clubs"
-                  checked={allowVacantClubsDraft}
-                  onCheckedChange={onToggleAllowVacantClubs}
-                />
-                <label
-                  htmlFor="draft-allow-vacant-clubs"
-                  className="cursor-pointer font-sans font-medium"
-                >
-                  Incluir clubes vagos
-                </label>
-              </div>
-            )}
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              <Button
+                asChild
+                variant="outline"
+                size="sm"
+                className="h-8 gap-1.5 border-border/80 bg-background/70 px-3 font-heading text-[10px] font-bold uppercase tracking-wider text-foreground hover:border-secondary/50 hover:text-secondary"
+              >
+                <Link href={`/app/federations/${federationId}/onboarding`}>
+                  <UserCheck className="size-3.5" aria-hidden="true" />
+                  <span>Onboarding</span>
+                </Link>
+              </Button>
+
+              {canControlRoom && (
+                <div className="flex items-center gap-2.5 rounded-lg border border-border/80 bg-background/70 px-3 py-1.5 text-xs text-foreground">
+                  <Switch
+                    id="draft-allow-vacant-clubs"
+                    checked={allowVacantClubsDraft}
+                    onCheckedChange={onToggleAllowVacantClubs}
+                  />
+                  <label
+                    htmlFor="draft-allow-vacant-clubs"
+                    className="cursor-pointer font-sans font-medium"
+                  >
+                    Incluir clubes vagos
+                  </label>
+                </div>
+              )}
+            </div>
           </div>
         )}
 

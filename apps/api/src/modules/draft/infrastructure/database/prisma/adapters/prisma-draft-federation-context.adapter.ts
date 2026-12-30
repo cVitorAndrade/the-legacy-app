@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import {
+  DEFAULT_FEDERATION_TIMEZONE,
   FEDERATION_STATUSES,
   FEDERATION_VISIBILITIES,
   MAX_OVR,
@@ -236,6 +237,7 @@ export class PrismaDraftFederationContextAdapter
         slug: true,
         patchUsed: true,
         currencySymbol: true,
+        timezone: true,
         optSnapshotId: true,
         visibility: true,
         status: true,
@@ -312,6 +314,7 @@ export class PrismaDraftFederationContextAdapter
           overall: true,
           nationality: true,
           originalClubName: true,
+          growthType: true,
           ...(includeFinalizationData ? { attributes99: true } : {}),
         },
       }),
@@ -374,6 +377,11 @@ export class PrismaDraftFederationContextAdapter
         slug: federation.slug,
         patchUsed: federation.patchUsed,
         currencySymbol: federation.currencySymbol,
+        timezone:
+          typeof federation.timezone === 'string' &&
+          federation.timezone.trim().length > 0
+            ? federation.timezone.trim()
+            : DEFAULT_FEDERATION_TIMEZONE,
         optSnapshotId: federation.optSnapshotId,
         ownerName: federation.owner.name,
         visibility,
@@ -439,6 +447,7 @@ export class PrismaDraftFederationContextAdapter
           overall: p.overall,
           nationality: p.nationality,
           originalClubName: p.originalClubName,
+          growthType: typeof p.growthType === 'number' ? p.growthType : null,
           ...(includeFinalizationData
             ? {
                 attributes99: parseAttributes99(

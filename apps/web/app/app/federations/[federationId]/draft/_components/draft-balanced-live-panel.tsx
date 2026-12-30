@@ -18,6 +18,7 @@ import {
   getRatingTextColor,
 } from "../../../../../../lib/utils";
 import {
+  DRAFT_SURPLUS_LABELS,
   MAX_DRAFT_SEED_LENGTH,
   formatOvrAverage,
   formatOvrSpread,
@@ -27,20 +28,22 @@ import type { PendingDraftAction } from "./use-federation-draft-room";
 
 interface DraftBalancedLivePanelProps {
   roomState: DraftRoomState;
+  serverNonce?: string | null;
   canControlRoom: boolean;
   pendingAction: PendingDraftAction | null;
-  onReroll: (customSeed?: string) => void;
+  onReroll: (seedTag?: string) => void;
   onFinalize: () => void;
 }
 
 export function DraftBalancedLivePanel({
   roomState,
+  serverNonce = null,
   canControlRoom,
   pendingAction,
   onReroll,
   onFinalize,
 }: DraftBalancedLivePanelProps) {
-  const [customSeedInput, setCustomSeedInput] = useState("");
+  const [seedTagInput, setSeedTagInput] = useState("");
   const simulation = roomState.balancedSimulation;
   const isBusy = pendingAction !== null;
 
@@ -86,6 +89,14 @@ export function DraftBalancedLivePanel({
               <span className="rounded-sm border border-border/80 bg-background/70 px-2 py-0.5 font-mono text-[10px] font-bold text-foreground">
                 Seed: {simulation.seed}
               </span>
+              {serverNonce && (
+                <span
+                  title={`Entropia CSPRNG do servidor: ${serverNonce}`}
+                  className="rounded-sm border border-secondary/40 bg-secondary/10 px-2 py-0.5 font-mono text-[10px] text-secondary"
+                >
+                  Nonce: {serverNonce.slice(0, 10)}…
+                </span>
+              )}
               <span className="rounded-sm border border-border/80 bg-background/70 px-2 py-0.5 font-mono text-[10px] text-muted-foreground tabular-nums">
                 Re-sorteios: {roomState.rerollsUsed}/
                 {roomState.config.maxPostDeployRerolls}
@@ -104,8 +115,14 @@ export function DraftBalancedLivePanel({
                 ±{formatOvrAverage(simulation.metrics.ovrSpread)}
               </strong>{" "}
               (meta ≤ {formatOvrSpread(roomState.config.maxOvrSpreadTenths)}) •{" "}
-              {simulation.metrics.surplusCount} atletas sobressalentes para o
-              mercado.
+              {simulation.metrics.surplusCount} excedentes →{" "}
+              {DRAFT_SURPLUS_LABELS[roomState.config.surplusPolicy]}.
+            </p>
+            <p className="font-sans text-[11px] text-muted-foreground">
+              Fair-play anti-cherry-picking: cada re-sorteio gera um{" "}
+              <span className="font-mono text-foreground">serverNonce</span>{" "}
+              criptográfico (CSPRNG) no servidor combinado à tag opcional via
+              SHA-256.
             </p>
           </div>
 
@@ -115,17 +132,17 @@ export function DraftBalancedLivePanel({
                 onSubmit={(e) => {
                   e.preventDefault();
                   if (!canReroll) return;
-                  onReroll(customSeedInput.trim() || undefined);
-                  setCustomSeedInput("");
+                  onReroll(seedTagInput.trim() || undefined);
+                  setSeedTagInput("");
                 }}
                 className="flex flex-wrap items-center gap-2"
               >
                 <Input
-                  value={customSeedInput}
-                  onChange={(e) => setCustomSeedInput(e.target.value)}
+                  value={seedTagInput}
+                  onChange={(e) => setSeedTagInput(e.target.value)}
                   maxLength={MAX_DRAFT_SEED_LENGTH}
-                  placeholder="Seed opcional..."
-                  aria-label="Seed personalizada para re-sorteio"
+                  placeholder="Tag opcional..."
+                  aria-label="Tag opcional de auditoria combinada ao serverNonce"
                   disabled={!canReroll}
                   className="h-9 w-40 border-border/80 bg-background/80 font-mono text-xs"
                 />
@@ -240,8 +257,9 @@ export function DraftBalancedLivePanel({
                       </span>
                     )}
                   </div>
+                  {/* Regra: SQD-OVR-01 / T01-07 — rótulo padronizado "Top 11" em 1 casa decimal */}
                   <p className="font-mono text-[10px] text-muted-foreground tabular-nums">
-                    {clubResult.players.length} atletas • XI Inicial:{" "}
+                    {clubResult.players.length} atletas • Top 11:{" "}
                     {formatOvrAverage(clubResult.startingElevenAvgOvr)}
                   </p>
                 </div>

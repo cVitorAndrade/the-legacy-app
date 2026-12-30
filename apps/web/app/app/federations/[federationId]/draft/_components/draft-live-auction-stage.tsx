@@ -3,13 +3,15 @@
 import { useEffect, useRef, useState } from "react";
 import {
   AlertCircle,
+  AlertTriangle,
   CheckCircle2,
   Gavel,
   Hammer,
+  Lock,
   ShieldAlert,
 } from "lucide-react";
 import { Button } from "@repo/ui/components/ui/button";
-import { Input } from "@repo/ui/components/ui/input";
+import { MonetaryInput } from "@repo/ui/components/ui/monetary-input";
 import { ScrollArea } from "@repo/ui/components/ui/scroll-area";
 import { cn } from "@repo/ui/lib/utils";
 import {
@@ -25,10 +27,6 @@ import {
 } from "./draft-room-engine";
 import { DraftTurnCountdown } from "./draft-turn-countdown";
 import type { PendingDraftAction } from "./use-federation-draft-room";
-
-const integerNumberFormat = new Intl.NumberFormat("pt-BR", {
-  maximumFractionDigits: 0,
-});
 
 interface DraftLiveAuctionStageProps {
   roomState: DraftRoomState;
@@ -54,6 +52,8 @@ export function DraftLiveAuctionStage({
   const lot = roomState.activeAuction;
   const minNextBid = lot ? lot.currentBid + lot.minIncrement : 0;
   const [bidAmount, setBidAmount] = useState<number>(minNextBid);
+  // Regra: A14-15 — marca lote expirado localmente ao atingir 00:00 (reinicia se anti-sniping estender endsAtMs)
+  const [expiredLotKey, setExpiredLotKey] = useState<string | null>(null);
   const lastLotIdRef = useRef<string | null>(lot?.id ?? null);
 
   useEffect(() => {
@@ -69,8 +69,10 @@ export function DraftLiveAuctionStage({
 
   if (!lot) return null;
 
+  const lotDeadlineKey = `${lot.id}:${lot.endsAtMs}`;
   const isBusy = pendingAction !== null;
   const isPaused = roomState.status === "paused";
+  const isLotExpired = !isPaused && expiredLotKey === lotDeadlineKey;
   const leadingClub = roomState.clubs.find((c) => c.id === lot.leadingClubId);
   const isUserLeading =
     userClubSummary !== null && lot.leadingClubId === userClubSummary.club.id;
@@ -78,20 +80,12 @@ export function DraftLiveAuctionStage({
   const symbol = roomState.config.currencySymbol;
   const dryRun = userClubSummary ? validateUserBidDryRun(bidAmount) : null;
   const hasBidErrors = Boolean(dryRun && !dryRun.valid && !isUserLeading);
-  const formattedInputValue =
-    bidAmount > 0 ? integerNumberFormat.format(bidAmount) : "";
-
-  const handleIntegerBidInputChange = (raw: string) => {
-    const digitsOnly = raw.replace(/\D/g, "");
-    if (!digitsOnly) {
-      setBidAmount(0);
-      return;
-    }
-    const parsed = Number.parseInt(digitsOnly, 10);
-    if (Number.isSafeInteger(parsed)) {
-      setBidAmount(parsed);
-    }
-  };
+  const bidWarnings = dryRun?.warnings ?? [];
+  const freeBalance = userClubSummary
+    ? (userClubSummary.club.availableBalance ??
+      userClubSummary.club.remainingBudget)
+    : 0;
+  const escrowReserved = userClubSummary?.club.escrowReserved ?? 0;
 
   return (
     <section
@@ -151,7 +145,7 @@ export function DraftLiveAuctionStage({
               </div>
             </div>
 
-            {/* Exibição visual isolada (expiração centralizada em DraftTurnBanner para não disparar duplicado) */}
+            {/* Exibição visual isolada; `onExpired` desabilita apenas o botão local (AUC-AUT-01) */}
             <div className="rounded-xl border border-border/80 bg-background/80 px-3.5 py-2 text-right">
               <span className="block font-heading text-[9px] font-bold uppercase tracking-widest text-muted-foreground">
                 Martelo em
@@ -162,6 +156,7 @@ export function DraftLiveAuctionStage({
                 isPaused={isPaused}
                 pausedRemainingMs={roomState.pausedRemainingMs}
                 urgentThresholdSec={roomState.config.auctionAntiSnipingWindowSec}
+                onExpired={() => setExpiredLotKey(lotDeadlineKey)}
                 className="text-xl"
               />
             </div>
@@ -202,7 +197,7 @@ export function DraftLiveAuctionStage({
             </div>
           </div>
 
-          {/* Controles de Lance do Usuário (valor estritamente inteiro com moeda dinâmica) */}
+          {/* Controles de Lance do Usuário (estritamente inteiro via MonetaryInput + moeda dinâmica) */}
           {userClubSummary && !isPaused && (
             <form
               onSubmit={(e) => {
@@ -210,6 +205,7 @@ export function DraftLiveAuctionStage({
                 if (
                   isBusy ||
                   isUserLeading ||
+                  isLotExpired ||
                   (dryRun !== null && !dryRun.valid)
                 ) {
                   return;
@@ -218,6 +214,31 @@ export function DraftLiveAuctionStage({
               }}
               className="space-y-3 rounded-xl border border-border/75 bg-background/65 p-4"
             >
+              {/* Regra: FIN-AUT-01 / FIN-ESC-01 (A14-08, A14-15) — Saldo Livre vs Em Escrow na mesa */}
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 bg-card/60 px-3 py-2 font-mono text-[11px] tabular-nums">
+                <span className="text-muted-foreground">
+                  Saldo Livre:{" "}
+                  <strong className="text-foreground">
+                    {formatDraftCurrency(freeBalance, symbol)}
+                  </strong>
+                </span>
+                <span className="inline-flex items-center gap-1 text-muted-foreground">
+                  <Lock className="size-3 text-secondary" aria-hidden="true" />
+                  <span>
+                    Em Escrow:{" "}
+                    <strong
+                      className={cn(
+                        escrowReserved > 0
+                          ? "text-secondary"
+                          : "text-muted-foreground",
+                      )}
+                    >
+                      {formatDraftCurrency(escrowReserved, symbol)}
+                    </strong>
+                  </span>
+                </span>
+              </div>
+
               <div className="flex flex-col gap-2.5 sm:flex-row sm:items-end">
                 <div className="min-w-0 flex-1 space-y-1.5">
                   <label
@@ -227,30 +248,17 @@ export function DraftLiveAuctionStage({
                     Seu Lance Inteiro (teto seguro:{" "}
                     {formatDraftCurrency(userClubSummary.maxAllowedBid, symbol)})
                   </label>
-                  <div className="relative w-full">
-                    <span
-                      aria-hidden="true"
-                      className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 font-heading text-xs font-black text-primary"
-                    >
-                      {symbol}
-                    </span>
-                    <Input
-                      id="draft-auction-bid-input"
-                      type="text"
-                      inputMode="numeric"
-                      value={formattedInputValue}
-                      onChange={(e) =>
-                        handleIntegerBidInputChange(e.target.value)
-                      }
-                      disabled={isBusy || isUserLeading}
-                      aria-invalid={hasBidErrors || undefined}
-                      aria-describedby={
-                        hasBidErrors ? "draft-auction-bid-errors" : undefined
-                      }
-                      placeholder={integerNumberFormat.format(minNextBid)}
-                      className="h-10 border-border/80 bg-card pl-10 font-mono text-sm font-bold tabular-nums text-foreground"
-                    />
-                  </div>
+                  <MonetaryInput
+                    id="draft-auction-bid-input"
+                    currencySymbol={symbol}
+                    value={bidAmount}
+                    onChange={setBidAmount}
+                    disabled={isBusy || isUserLeading || isLotExpired}
+                    invalid={hasBidErrors}
+                    aria-describedby={
+                      hasBidErrors ? "draft-auction-bid-errors" : undefined
+                    }
+                  />
                 </div>
 
                 <Button
@@ -258,36 +266,41 @@ export function DraftLiveAuctionStage({
                   disabled={
                     isBusy ||
                     isUserLeading ||
+                    isLotExpired ||
                     (dryRun !== null && !dryRun.valid)
                   }
-                  className="h-10 cursor-pointer gap-2 bg-primary px-5 font-heading text-xs font-black uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+                  className="h-10 cursor-pointer gap-2 bg-primary px-5 font-heading text-xs font-black uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground disabled:cursor-not-allowed"
                 >
                   <Gavel className="size-4" aria-hidden="true" />
                   <span>
                     {pendingAction?.kind === "bid"
                       ? "Confirmando Lance..."
-                      : isUserLeading
-                        ? "Você Lidera"
-                        : "Dar Lance"}
+                      : isLotExpired
+                        ? "Aguardando Liquidação..."
+                        : isUserLeading
+                          ? "Você Lidera"
+                          : "Dar Lance"}
                   </span>
                 </Button>
               </div>
 
-              {/* Atalhos rápidos de incremento */}
+              {/* Atalhos rápidos de incremento (desabilitados acima de maxAllowedBid ou em 00:00 — A14-15) */}
               {!isUserLeading && (
                 <div className="flex flex-wrap items-center gap-1.5">
                   {[1, 2, 4].map((multiplier) => {
                     const target =
                       lot.currentBid + lot.minIncrement * multiplier;
+                    const exceedsMaxAllowed =
+                      target > userClubSummary.maxAllowedBid;
                     return (
                       <Button
                         key={multiplier}
                         type="button"
                         variant="outline"
                         size="sm"
-                        disabled={isBusy}
+                        disabled={isBusy || isLotExpired || exceedsMaxAllowed}
                         onClick={() => setBidAmount(target)}
-                        className="h-7 cursor-pointer border-border/80 bg-card px-2.5 font-mono text-[10px] font-bold tabular-nums text-foreground hover:border-primary/50 hover:text-primary"
+                        className="h-7 cursor-pointer border-border/80 bg-card px-2.5 font-mono text-[10px] font-bold tabular-nums text-foreground hover:border-primary/50 hover:text-primary disabled:cursor-not-allowed"
                       >
                         +
                         {formatDraftCurrency(
@@ -321,6 +334,32 @@ export function DraftLiveAuctionStage({
                         />
                         <span>
                           <strong className="font-semibold">
+                            {msg.title}:
+                          </strong>{" "}
+                          {msg.detail}
+                        </span>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
+
+              {/* Avisos informativos no lance (ex.: DRAFT_OVR_BALANCE_ADVISORY — T01-10) */}
+              {!isUserLeading && bidWarnings.length > 0 && (
+                <ul className="space-y-1 rounded-lg border border-quaternary/40 bg-quaternary/10 p-2.5">
+                  {bidWarnings.map((warning, idx) => {
+                    const msg = formatDraftRuleViolation(warning);
+                    return (
+                      <li
+                        key={`${warning.code}-${warning.path ?? idx}`}
+                        className="flex items-start gap-2 text-[11px] text-foreground"
+                      >
+                        <AlertTriangle
+                          className="mt-0.5 size-3.5 shrink-0 text-quaternary"
+                          aria-hidden="true"
+                        />
+                        <span>
+                          <strong className="text-quaternary">
                             {msg.title}:
                           </strong>{" "}
                           {msg.detail}

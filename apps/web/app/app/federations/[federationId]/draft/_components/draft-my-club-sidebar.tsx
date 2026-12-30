@@ -6,10 +6,12 @@ import {
   ArrowUp,
   CheckCircle2,
   Coins,
+  Lock,
   Shield,
   Star,
   Trash2,
   UserCheck,
+  Wallet,
 } from "lucide-react";
 import { Button } from "@repo/ui/components/ui/button";
 import { ScrollArea } from "@repo/ui/components/ui/scroll-area";
@@ -20,6 +22,7 @@ import {
 } from "../../../../../../lib/utils";
 import {
   POSITION_CATEGORY_ORDER,
+  computeClubProjectedDraftPayroll,
   formatDraftCurrency,
   formatOvrAverage,
   type ClubDraftRoomSummary,
@@ -87,6 +90,26 @@ export function DraftMyClubSidebar({
 
   const { club } = userClubSummary;
   const isAuctionMode = roomState.config.draftMode === "opening_auction";
+  const symbol = roomState.config.currencySymbol;
+  const freeBalance = club.availableBalance ?? club.remainingBudget;
+  const escrowReserved = club.escrowReserved ?? 0;
+  const showPayroll =
+    roomState.config.salariesEnabled !== false &&
+    (roomState.config.ovrSalaryTiers?.length ?? 0) > 0;
+  const projectedPayroll = showPayroll
+    ? computeClubProjectedDraftPayroll(userClubSummary.picks, roomState.config)
+    : 0;
+  const salaryCapAmount =
+    roomState.config.salaryCapEnabled === true &&
+    typeof roomState.config.salaryCapAmount === "number" &&
+    roomState.config.salaryCapAmount > 0
+      ? roomState.config.salaryCapAmount
+      : null;
+  const isBlockingSalaryCap =
+    salaryCapAmount !== null &&
+    roomState.config.salaryCapExceedAction === "block_signings";
+  const isPayrollOverCap =
+    salaryCapAmount !== null && projectedPayroll > salaryCapAmount;
 
   return (
     <aside
@@ -120,30 +143,81 @@ export function DraftMyClubSidebar({
 
         <div className="space-y-4 p-4">
           {isAuctionMode && (
-            <div className="flex items-center justify-between rounded-xl border border-primary/35 bg-primary/10 px-3 py-2.5 tabular-nums">
-              <div>
-                <p className="font-heading text-[9px] font-bold uppercase tracking-widest text-primary">
-                  Caixa p/ Leilão
-                </p>
-                <p className="font-heading text-lg font-black text-foreground">
-                  {formatDraftCurrency(
-                    club.remainingBudget,
-                    roomState.config.currencySymbol,
-                  )}
-                </p>
+            <div className="space-y-2.5 rounded-xl border border-primary/35 bg-primary/10 p-3 tabular-nums">
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <p className="font-heading text-[9px] font-bold uppercase tracking-widest text-primary">
+                    Saldo Livre
+                  </p>
+                  <p className="font-heading text-base font-black text-foreground">
+                    {formatDraftCurrency(freeBalance, symbol)}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <p className="flex items-center justify-end gap-1 font-heading text-[9px] font-bold uppercase tracking-widest text-muted-foreground">
+                    <Lock className="size-2.5 text-secondary" aria-hidden="true" />
+                    <span>Em Escrow</span>
+                  </p>
+                  <p
+                    className={cn(
+                      "font-heading text-base font-black",
+                      escrowReserved > 0
+                        ? "text-secondary"
+                        : "text-muted-foreground",
+                    )}
+                  >
+                    {formatDraftCurrency(escrowReserved, symbol)}
+                  </p>
+                </div>
               </div>
-              <div className="text-right">
-                <p className="flex items-center justify-end gap-1 font-heading text-[9px] font-bold uppercase tracking-widest text-muted-foreground">
+
+              <div className="flex items-center justify-between border-t border-primary/25 pt-2">
+                <span className="flex items-center gap-1 font-heading text-[9px] font-bold uppercase tracking-widest text-muted-foreground">
                   <Coins className="size-3 text-quaternary" aria-hidden="true" />
                   <span>Lance Máx. Seguro</span>
+                </span>
+                <span className="font-mono text-xs font-bold text-quaternary">
+                  {formatDraftCurrency(userClubSummary.maxAllowedBid, symbol)}
+                </span>
+              </div>
+            </div>
+          )}
+
+          {/* Regra: DRF-FIN-01 / FIN-CAP-01 (A14-02) — folha projetada por rodada e teto salarial */}
+          {showPayroll && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-border/75 bg-background/65 px-3 py-2.5 tabular-nums">
+              <div>
+                <p className="flex items-center gap-1 font-heading text-[9px] font-bold uppercase tracking-widest text-muted-foreground">
+                  <Wallet
+                    className="size-3 text-secondary"
+                    aria-hidden="true"
+                  />
+                  <span>Folha Projetada / Rodada</span>
                 </p>
-                <p className="font-mono text-xs font-bold text-quaternary">
-                  {formatDraftCurrency(
-                    userClubSummary.maxAllowedBid,
-                    roomState.config.currencySymbol,
+                <p
+                  className={cn(
+                    "font-heading text-sm font-black",
+                    isPayrollOverCap ? "text-tertiary" : "text-foreground",
                   )}
+                >
+                  {formatDraftCurrency(projectedPayroll, symbol)}
                 </p>
               </div>
+              {salaryCapAmount !== null && (
+                <div className="text-right">
+                  <p className="font-heading text-[9px] font-bold uppercase tracking-widest text-muted-foreground">
+                    Teto Salarial
+                  </p>
+                  <p className="font-mono text-xs font-bold text-foreground">
+                    {formatDraftCurrency(salaryCapAmount, symbol)}
+                  </p>
+                  {isBlockingSalaryCap && (
+                    <span className="mt-0.5 inline-block rounded bg-tertiary/15 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase text-tertiary">
+                      Bloqueia excedente
+                    </span>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
