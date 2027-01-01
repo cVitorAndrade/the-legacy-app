@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import type { Pes6Attributes } from "../../../../federations/[federationId]/training/_components/training-engine";
+import type { Pes6Attributes } from "../../../../../../types/pes6";
 import {
   buildDefaultMarketPolicy,
   computeMarketKpiSummary,

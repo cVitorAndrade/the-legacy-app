@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { getCatalogOnboardingScenarioById } from "../../onboarding/_components/onboarding-mock-data";
+import type { OnboardingClub } from "../../../_shared/club-assignment";
 import {
   PES6_ATTRIBUTE_CAP,
   PES6_SPECIAL_SKILLS_CATALOG,
@@ -26,12 +26,30 @@ import {
 const NOW_ISO = "2026-12-04T19:00:00.000Z";
 
 function getTestClub(federationId: string) {
-  const scenario = getCatalogOnboardingScenarioById(federationId);
-  assert.ok(scenario, `Expected scenario ${federationId}`);
-  const club =
-    scenario.clubs.find((c) => c.id === scenario.initialMemberClubId) ??
-    scenario.clubs[0];
-  assert.ok(club, `Expected club for scenario ${federationId}`);
+  const club: OnboardingClub = {
+    id: "rma",
+    name: "Real Madrid",
+    abbreviation: "RMA",
+    logoUrl: "",
+    divisionId: "div-a",
+    divisionName: "Série A Elite",
+    divisionLevel: 1,
+    budget: 150_000_000,
+    currencySymbol: "€",
+    averageOvr: 84.5,
+    squadCount: 20,
+    highlightPlayers: [],
+    standing: null,
+    isEconomyFrozen: false,
+    managerId: "mgr-1",
+    managerName: "Técnico Real",
+    managerUsername: "tecreal",
+    version: 1,
+  };
+  const scenario = {
+    federationId,
+    patchLabel: federationId === "2" ? "PES 6 Vanilla" : "PES 6 Firebird",
+  };
   return { scenario, club };
 }
 

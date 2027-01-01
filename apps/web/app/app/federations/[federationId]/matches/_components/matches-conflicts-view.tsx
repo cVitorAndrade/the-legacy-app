@@ -19,8 +19,10 @@ import { Button } from "@repo/ui/components/ui/button";
 import { Input } from "@repo/ui/components/ui/input";
 import { Label } from "@repo/ui/components/ui/label";
 import { cn } from "@repo/ui/lib/utils";
-import { formatAuditTimestamp } from "../../../../_components/active-federation-dashboard-utils";
-import { getSafeImageUrl } from "../../../_components/federation-types";
+import {
+  formatAuditTimestamp,
+  getSafeImageUrl,
+} from "../../../../../../lib/formatters";
 import {
   MATCH_OUTCOME_LABELS,
   REGISTRATION_METHOD_LABELS,

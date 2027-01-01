@@ -28,7 +28,7 @@ import { cn } from "@repo/ui/lib/utils";
 import {
   getFederationInitials,
   getSafeImageUrl,
-} from "../../federations/_components/federation-types";
+} from "../../../../lib/formatters";
 import {
   MARKET_STATUS_SHORT_LABELS,
   MEMBERSHIP_ROLE_LABELS,

@@ -20,7 +20,7 @@ import {
 } from "@repo/ui/components/ui/avatar";
 import { Input } from "@repo/ui/components/ui/input";
 import { cn } from "@repo/ui/lib/utils";
-import { getSafeImageUrl } from "../../../_components/federation-types";
+import { getSafeImageUrl } from "../../../../../../lib/formatters";
 import {
   RecentFormBadges,
   RecentFormTooltipProvider,

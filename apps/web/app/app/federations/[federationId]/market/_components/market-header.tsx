@@ -28,8 +28,9 @@ import { useActiveFederation } from "../../../../../../components/active-federat
 import {
   getFederationInitials,
   getSafeImageUrl,
-} from "../../../../federations/_components/federation-types";
-import type { OnboardingClub } from "../../../../federations/_shared/club-assignment";
+} from "../../../../../../lib/formatters";
+import type { MarketConnectionState } from "../../../../../../types/market";
+import type { OnboardingClub } from "../../../_shared/club-assignment";
 import { AuctionCountdown } from "./auction-countdown";
 import {
   formatMarketCompactCurrency,
@@ -38,7 +39,6 @@ import {
   type MarketPolicy,
   type MarketViewTab,
 } from "./market-engine";
-import type { MarketConnectionState } from "./use-federation-market";
 
 const TAB_ICONS: Record<MarketViewTab, LucideIcon> = {
   open: Gavel,

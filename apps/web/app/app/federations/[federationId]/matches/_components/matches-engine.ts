@@ -3,6 +3,79 @@ import type {
   OnboardingDivision,
 } from "../../../_shared/club-assignment";
 import type { UserFederationRole } from "../../../_shared/user-memberships";
+import type {
+  CompetitionOption,
+  OnboardingCup,
+} from "../../../../../../types/competitions";
+import type {
+  ConflictResolverRole,
+  ConflictVerdict,
+  FederationMatchPolicy,
+  MatchActionActor,
+  MatchActionResult,
+  MatchAuditEntry,
+  MatchConflictRecord,
+  MatchConflictResolution,
+  MatchDomainErrorCode,
+  MatchEvent,
+  MatchEventType,
+  MatchEvidence,
+  MatchFixture,
+  MatchGoalStyle,
+  MatchMotm,
+  MatchOutcomeKind,
+  MatchRegistrationMethod,
+  MatchReportSubmission,
+  MatchRosterPlayer,
+  MatchRoundGroup,
+  MatchScheduleProposal,
+  MatchScheduleStatus,
+  MatchStatus,
+  MatchStatusFilter,
+  MatchTechnicalStats,
+  MatchValidationIssue,
+  MatchesKpiSummary,
+  MatchesViewTab,
+  ResultApprovalMode,
+  ResultDetailLevel,
+  ResultRegisterMode,
+} from "../../../../../../types/matches";
+import type { CupStandingsView } from "../../../../../../types/standings";
+
+export type {
+  CompetitionOption,
+  ConflictResolverRole,
+  ConflictVerdict,
+  FederationMatchPolicy,
+  MatchActionActor,
+  MatchActionResult,
+  MatchAuditEntry,
+  MatchConflictRecord,
+  MatchConflictResolution,
+  MatchDomainErrorCode,
+  MatchEvent,
+  MatchEventType,
+  MatchEvidence,
+  MatchFixture,
+  MatchGoalStyle,
+  MatchMotm,
+  MatchOutcomeKind,
+  MatchRegistrationMethod,
+  MatchReportSubmission,
+  MatchRosterPlayer,
+  MatchRoundGroup,
+  MatchScheduleProposal,
+  MatchScheduleStatus,
+  MatchStatus,
+  MatchStatusFilter,
+  MatchTechnicalStats,
+  MatchValidationIssue,
+  MatchesKpiSummary,
+  MatchesViewTab,
+  ResultApprovalMode,
+  ResultDetailLevel,
+  ResultRegisterMode,
+};
 
 const PROTOTYPE_KICKOFF_SLOTS = [
   "Hoje • 21:00",
@@ -22,271 +95,6 @@ function deriveKickoffLabelForMatch(
     "Hoje • 21:00"
   );
 }
-import type {
-  ConflictResolverRole,
-  ResultApprovalMode,
-  ResultDetailLevel,
-  ResultRegisterMode,
-} from "../../../new/market/_components/operations-types";
-import type { OnboardingCup } from "../../onboarding/_components/onboarding-mock-data";
-import {
-  buildCupStandingsView,
-  type CompetitionOption,
-} from "../../standings/_components/cup-engine";
-
-export type MatchStatus =
-  | "scheduled"
-  | "pending_approval"
-  | "confirmed"
-  | "conflict";
-
-export type MatchRegistrationMethod = "manual" | "ai_text" | "ai_image";
-
-export type MatchEventType =
-  | "goal"
-  | "assist"
-  | "yellow"
-  | "red"
-  | "own_goal";
-
-export type MatchGoalStyle = "normal" | "penalty" | "free_kick";
-
-export type MatchOutcomeKind =
-  | "normal"
-  | "extra_time"
-  | "penalties"
-  | "wo_home"
-  | "wo_away"
-  | "wo_double"
-  | "not_played";
-
-export type MatchScheduleStatus = "unscheduled" | "proposed" | "agreed";
-
-export type MatchesViewTab =
-  | "my_agenda"
-  | "calendar"
-  | "approvals"
-  | "conflicts";
-
-export type MatchStatusFilter = "all" | MatchStatus;
-
-export type ConflictVerdict =
-  | "accept_home"
-  | "accept_away"
-  | "custom_score"
-  | "wo_home"
-  | "wo_away"
-  | "wo_double";
-
-export interface MatchRosterPlayer {
-  id: string;
-  name: string;
-  position: string;
-  overall: number;
-  yellowCardsAccumulated: number;
-  isSuspended: boolean;
-  isAtCardRisk: boolean;
-}
-
-export interface MatchEvent {
-  id: string;
-  clubId: string;
-  playerName: string;
-  playerPosition?: string;
-  type: MatchEventType;
-  minute: number;
-  relatedPlayerName?: string;
-  goalStyle?: MatchGoalStyle;
-}
-
-export interface MatchEvidence {
-  screenshotName: string | null;
-  screenshotDataUrl?: string | null;
-  note: string;
-}
-
-export interface MatchReportSubmission {
-  reportedByClubId: string | null;
-  reportedByName: string;
-  reportedAtIso: string;
-  homeScore: number;
-  awayScore: number;
-  penaltiesHome: number | null;
-  penaltiesAway: number | null;
-  events: MatchEvent[];
-  method: MatchRegistrationMethod;
-  evidence: MatchEvidence;
-  isWalkoverRequest?: boolean;
-  walkoverWinnerSide?: "home" | "away" | null;
-}
-
-export interface MatchConflictResolution {
-  verdict: ConflictVerdict;
-  officialHomeScore: number;
-  officialAwayScore: number;
-  outcomeKind: MatchOutcomeKind;
-  resolvedBy: string;
-  resolvedAtIso: string;
-  justification: string;
-}
-
-export interface MatchConflictRecord {
-  id: string;
-  status: "open" | "resolved" | "dismissed";
-  openedAtIso: string;
-  openedByClubId: string | null;
-  openedByName: string;
-  reason: string;
-  homeReport: MatchReportSubmission;
-  awayReport: MatchReportSubmission;
-  discrepancies: string[];
-  resolution: MatchConflictResolution | null;
-}
-
-export interface MatchScheduleProposal {
-  status: MatchScheduleStatus;
-  proposedByClubId: string | null;
-  dateLabel: string;
-  timeLabel: string;
-  serverRoom: string;
-  note: string;
-}
-
-export interface MatchAuditEntry {
-  id: string;
-  action:
-    | "match_scheduled"
-    | "schedule_updated"
-    | "report_submitted"
-    | "report_confirmed"
-    | "conflict_opened"
-    | "conflict_resolved"
-    | "wo_requested"
-    | "wo_applied";
-  actorName: string;
-  summary: string;
-  timestampIso: string;
-}
-
-export interface MatchTechnicalStats {
-  possessionHome: number;
-  shotsHome: number;
-  shotsAway: number;
-  shotsOnTargetHome: number;
-  shotsOnTargetAway: number;
-  foulsHome: number;
-  foulsAway: number;
-}
-
-export interface MatchMotm {
-  clubId: string;
-  playerName: string;
-  position: string;
-  rating: number;
-}
-
-export interface MatchFixture {
-  id: string;
-  federationId: string;
-  competitionId: string;
-  competitionKind: "league" | "cup";
-  competitionName: string;
-  competitionAcronym: string;
-  roundNumber: number;
-  roundId: string;
-  roundLabel: string;
-  roundShortLabel: string;
-  stageLabel: string;
-  legNumber: 1 | 2 | null;
-  isKnockoutDecider: boolean;
-  homeClub: OnboardingClub;
-  awayClub: OnboardingClub;
-  status: MatchStatus;
-  homeScore: number | null;
-  awayScore: number | null;
-  penaltiesHome: number | null;
-  penaltiesAway: number | null;
-  outcomeKind: MatchOutcomeKind;
-  kickoffLabel: string;
-  deadlineLabel: string;
-  autoApprovalLabel: string | null;
-  isDeadlineUrgent: boolean;
-  isDeadlineExpired: boolean;
-  schedule: MatchScheduleProposal;
-  primaryReport: MatchReportSubmission | null;
-  conflict: MatchConflictRecord | null;
-  events: MatchEvent[];
-  stats: MatchTechnicalStats | null;
-  motm: MatchMotm | null;
-  auditLog: MatchAuditEntry[];
-  version: number;
-}
-
-export interface FederationMatchPolicy {
-  registerMode: ResultRegisterMode;
-  autoConfirmMatchingScore: boolean;
-  resultDetailLevel: ResultDetailLevel;
-  requireScoreScreenshot: boolean;
-  approvalMode: ResultApprovalMode;
-  autoApprovalHours: number;
-  conflictResolver: ConflictResolverRole;
-  woDefaultWinnerGoals: number;
-  woFineEnabled: boolean;
-  woFineAmount: number;
-  currencySymbol: string;
-}
-
-export interface MatchRoundGroup {
-  roundId: string;
-  roundNumber: number;
-  label: string;
-  shortLabel: string;
-  competitionId: string;
-  competitionKind: "league" | "cup";
-  isCurrent: boolean;
-  confirmedCount: number;
-  totalCount: number;
-  deadlineLabel: string;
-}
-
-export interface MatchesKpiSummary {
-  totalMatches: number;
-  confirmedCount: number;
-  scheduledCount: number;
-  pendingApprovalCount: number;
-  openConflictsCount: number;
-  urgentDeadlinesCount: number;
-  userPendingActionsCount: number;
-  currentRoundLabel: string;
-  currentRoundStatusLabel: string;
-  currentRoundProgressPercent: number;
-}
-
-export interface MatchActionActor {
-  clubId: string | null;
-  displayName: string;
-  role: UserFederationRole;
-}
-
-export type MatchDomainErrorCode =
-  | "INVALID_SCORE"
-  | "GOAL_COUNT_MISMATCH"
-  | "PENALTIES_REQUIRED_FOR_TIE"
-  | "PENALTIES_INVALID"
-  | "SCREENSHOT_REQUIRED"
-  | "FORBIDDEN_ROLE"
-  | "INVALID_STATUS_TRANSITION"
-  | "JUSTIFICATION_REQUIRED"
-  | "SCHEDULE_FIELDS_REQUIRED";
-
-export interface MatchValidationIssue {
-  code: MatchDomainErrorCode;
-  message: string;
-}
-
-export type MatchActionResult =
-  | { ok: true; match: MatchFixture; message: string }
-  | { ok: false; code: MatchDomainErrorCode; message: string };
 
 export const MATCH_STATUS_LABELS: Record<MatchStatus, string> = {
   scheduled: "Agendado",
@@ -953,6 +761,7 @@ export function buildFederationMatchesDataset(params: {
   federationId: string;
   divisions: readonly OnboardingDivision[];
   cups: readonly OnboardingCup[];
+  cupViews?: readonly CupStandingsView[];
   clubs: readonly OnboardingClub[];
   userClubId: string | null;
   isLiveDraftPending: boolean;
@@ -962,6 +771,7 @@ export function buildFederationMatchesDataset(params: {
     federationId,
     divisions,
     cups,
+    cupViews = [],
     clubs,
     userClubId,
     isLiveDraftPending,
@@ -1459,17 +1269,11 @@ export function buildFederationMatchesDataset(params: {
     }
   }
 
-  // 2. Jogos das Copas (sincronizados diretamente com cup-engine.ts!)
+  // 2. Jogos das Copas (injetados por `cupViews`, eliminando acoplamento cruzado com standings/_components)
+  const cupViewById = new Map(cupViews.map((view) => [view.cup.id, view]));
   for (const cup of cups) {
-    const cupView = buildCupStandingsView({
-      federationId,
-      cup,
-      allCups: cups,
-      clubs,
-      userClubId,
-      isLiveDraftPending,
-      includeRankings: false,
-    });
+    const cupView = cupViewById.get(cup.id);
+    if (!cupView) continue;
 
     if (cupView.hasStarted) hasAnyPlayedMatch = true;
 

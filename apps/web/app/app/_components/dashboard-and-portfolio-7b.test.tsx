@@ -15,7 +15,7 @@ import type {
   UserFederationMembership,
   UserPendingJoinRequest,
 } from "../federations/_shared/user-memberships";
-import type { FederationOnboardingScenario } from "../federations/[federationId]/onboarding/_components/onboarding-mock-data";
+import type { FederationOnboardingScenario } from "../../../types/federation-dashboard";
 
 const routerReplacements: string[] = [];
 let currentSearchParams = new URLSearchParams();

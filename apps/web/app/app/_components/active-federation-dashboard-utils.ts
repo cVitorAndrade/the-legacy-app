@@ -1,3 +1,4 @@
+import { formatAuditTimestamp } from "../../../lib/formatters";
 import type {
   DashboardClubFinanceState,
   DashboardDivisionSummary,
@@ -6,6 +7,8 @@ import type {
 } from "../../../types/federation-dashboard";
 import type { ClubStandingSnapshot } from "../federations/_shared/club-assignment";
 import type { UserFederationClubSummary } from "../federations/_shared/user-memberships";
+
+export { formatAuditTimestamp };
 
 export type {
   DashboardClubFinanceState,
@@ -128,39 +131,4 @@ export function computeClubWinRate(
   if (!standing || standing.played <= 0) return null;
   const maxPoints = standing.played * 3;
   return Math.round((standing.points / maxPoints) * 100);
-}
-
-// Regra: PLT-TIM-01 (A02-19) — formata timestamp no fuso da federação (ou fuso local se omitido/inválido)
-export function formatAuditTimestamp(iso: string, timeZone?: string): string {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return "—";
-
-  const formatOptions: Intl.DateTimeFormatOptions = {
-    day: "2-digit",
-    month: "2-digit",
-    hour: "2-digit",
-    minute: "2-digit",
-    hourCycle: "h23",
-  };
-
-  let formatter: Intl.DateTimeFormat;
-  if (timeZone?.trim()) {
-    try {
-      formatter = new Intl.DateTimeFormat("pt-BR", {
-        ...formatOptions,
-        timeZone: timeZone.trim(),
-      });
-    } catch {
-      formatter = new Intl.DateTimeFormat("pt-BR", formatOptions);
-    }
-  } else {
-    formatter = new Intl.DateTimeFormat("pt-BR", formatOptions);
-  }
-
-  const parts = formatter.formatToParts(date);
-  const day = parts.find((part) => part.type === "day")?.value ?? "00";
-  const month = parts.find((part) => part.type === "month")?.value ?? "00";
-  const hour = parts.find((part) => part.type === "hour")?.value ?? "00";
-  const minute = parts.find((part) => part.type === "minute")?.value ?? "00";
-  return `${day}/${month} ${hour}:${minute}`;
 }

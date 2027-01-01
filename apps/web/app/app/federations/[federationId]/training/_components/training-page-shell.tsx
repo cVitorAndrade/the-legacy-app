@@ -1,273 +1,302 @@
 "use client";
 
-import type { ReactNode } from "react";
 import Link from "next/link";
+import { notFound } from "next/navigation";
 import {
-  AlertTriangle,
   ArrowLeft,
   CalendarDays,
-  CheckCircle2,
   Dices,
+  Dumbbell,
+  Gamepad2,
+  Landmark,
+  LayoutDashboard,
   Lock,
-  Shield,
+  Shirt,
   Trophy,
   UserCheck,
-  X,
 } from "lucide-react";
+import {
+  Avatar,
+  AvatarFallback,
+  AvatarImage,
+} from "@repo/ui/components/ui/avatar";
 import { Button } from "@repo/ui/components/ui/button";
 import { cn } from "@repo/ui/lib/utils";
-import type { FederationOnboardingScenario } from "../../onboarding/_components/onboarding-mock-data";
-import { TrainingBoardView } from "./training-board-view";
-import { TrainingDeployDialog } from "./training-deploy-dialog";
-import { TrainingHeader } from "./training-header";
-import { TrainingPitchCanvas } from "./training-pitch-canvas";
-import { TrainingSessionSheet } from "./training-session-sheet";
-import { TrainingSquadSidebar } from "./training-squad-sidebar";
+import { useActiveFederation } from "../../../../../../components/active-federation-provider";
+import {
+  FederationBridgeNoticeCard,
+  FederationRouteErrorCard,
+} from "../../../../../../components/federation-route-feedback";
+import {
+  TRAINING_MULTIPLIER_LABELS,
+  TRAINING_PROGRESS_LABELS,
+  getFederationInitials,
+  getSafeImageUrl,
+} from "../../../../../../lib/formatters";
+import FederationTrainingLoading from "../loading";
 import { useFederationTraining } from "./use-federation-training";
-
-interface TrainingStateNoticeProps {
-  tone: "primary" | "secondary" | "tertiary";
-  eyebrow: string;
-  title: string;
-  description: ReactNode;
-  icon: ReactNode;
-  actions: ReactNode;
-}
-
-function TrainingStateNotice({
-  tone,
-  eyebrow,
-  title,
-  description,
-  icon,
-  actions,
-}: TrainingStateNoticeProps) {
-  const borderTone =
-    tone === "secondary"
-      ? "border-secondary/45"
-      : tone === "tertiary"
-        ? "border-tertiary/45"
-        : "border-border/85";
-  const iconTone =
-    tone === "secondary"
-      ? "border-secondary/45 bg-secondary/12 text-secondary"
-      : tone === "tertiary"
-        ? "border-tertiary/45 bg-tertiary/12 text-tertiary"
-        : "border-primary/45 bg-primary/12 text-primary";
-  const eyebrowTone =
-    tone === "secondary"
-      ? "text-secondary"
-      : tone === "tertiary"
-        ? "text-tertiary"
-        : "text-primary";
-
-  return (
-    <section className={cn("rounded-2xl border bg-bento-card p-6 sm:p-8", borderTone)}>
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <div className="flex items-start gap-4">
-          <div
-            className={cn(
-              "flex size-12 shrink-0 items-center justify-center rounded-xl border",
-              iconTone,
-            )}
-          >
-            {icon}
-          </div>
-          <div className="space-y-1.5">
-            <span
-              className={cn(
-                "font-heading text-[10px] font-bold uppercase tracking-widest",
-                eyebrowTone,
-              )}
-            >
-              {eyebrow}
-            </span>
-            <h2 className="font-heading text-xl font-black uppercase tracking-tight text-foreground">
-              {title}
-            </h2>
-            <p className="max-w-2xl font-sans text-xs leading-relaxed text-muted-foreground">
-              {description}
-            </p>
-          </div>
-        </div>
-
-        <div className="flex shrink-0 flex-wrap items-center gap-2">
-          {actions}
-        </div>
-      </div>
-    </section>
-  );
-}
 
 interface TrainingPageShellProps {
   federationId: string;
-  initialScenario: FederationOnboardingScenario | null;
-  initialTab?: string | null;
 }
 
-export function TrainingPageShell({
-  federationId,
-  initialScenario,
-  initialTab = null,
-}: TrainingPageShellProps) {
+export function TrainingPageShell({ federationId }: TrainingPageShellProps) {
+  const { selectFederation } = useActiveFederation();
   const {
-    isHydrated,
+    isLoading,
+    isNotFound,
+    loadError,
+    retry,
     scenario,
     policy,
     activeClub,
-    canManageTraining,
     isMemberOfFederation,
+    hasActiveSeason,
     isDraftLocked,
-    trainingState,
-    activeSessions,
-    kpiSummary,
-    activeTab,
-    setActiveTab,
-    armedPlayerId,
-    armedPlayer,
-    toggleArmPlayer,
-    clearArmedPlayer,
-    draggingPlayerId,
-    setDraggingPlayerId,
-    searchQuery,
-    setSearchQuery,
-    positionFilter,
-    setPositionFilter,
-    availabilityFilter,
-    setAvailabilityFilter,
-    filteredRosterPlayers,
-    deployModal,
-    openDeployModal,
-    closeDeployModal,
-    inspectedSession,
-    inspectedPlayer,
-    openSessionInspector,
-    closeSessionInspector,
-    feedback,
-    dismissFeedback,
-    handleStartSession,
-    handleAccelerateSession,
-    handleCancelSession,
-    handleCompleteSession,
-    handleAdvanceCycle,
-    handleAutoAssign,
-  } = useFederationTraining({
-    federationId,
-    initialScenario,
-    initialTab,
-  });
+    isSeasonFinished,
+  } = useFederationTraining({ federationId });
 
-  if (!scenario && !isHydrated) {
+  if (isLoading) {
+    return <FederationTrainingLoading />;
+  }
+
+  if (isNotFound) {
+    notFound();
+  }
+
+  if (loadError || !scenario) {
     return (
-      <div
-        aria-busy="true"
-        aria-label="Carregando Centro de Treinos"
-        className="flex flex-col gap-5 pb-10 pt-4"
-      >
-        <div className="h-44 rounded-2xl border border-border/60 bg-bento-card/80 motion-safe:animate-pulse" />
-        <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
-          <div className="h-[920px] flex-1 rounded-2xl border border-border/60 bg-bento-card/80 motion-safe:animate-pulse" />
-          <div className="h-[640px] w-full shrink-0 rounded-2xl border border-border/60 bg-bento-card/80 motion-safe:animate-pulse lg:w-72 xl:w-88 2xl:w-92" />
-        </div>
-      </div>
+      <FederationRouteErrorCard
+        title="Não Foi Possível Carregar o Centro de Treinos"
+        description={
+          loadError?.message ??
+          "Não foi possível obter as regras do Centro de Treinos desta federação."
+        }
+        errorCode={loadError?.code}
+        onRetry={retry}
+      />
     );
   }
 
-  if (!scenario) {
-    return (
-      <div className="mx-auto mt-8 flex max-w-lg flex-col items-center justify-center rounded-xl border border-dashed border-border bg-bento-card px-6 py-14 text-center">
-        <Shield
-          className="mb-3 size-10 text-muted-foreground/70"
-          aria-hidden="true"
-        />
-        <h1 className="font-heading text-2xl font-black uppercase tracking-tight text-foreground">
-          Federação Não Encontrada
-        </h1>
-        <p className="mt-2 font-sans text-xs leading-relaxed text-muted-foreground">
-          Não localizamos o Centro de Treinos desta federação nesta sessão.
-          Volte ao catálogo ou escolha uma federação ativa na sidebar.
-        </p>
-        <Button
-          asChild
-          variant="default"
-          className="mt-5 h-10 bg-primary font-heading text-xs font-bold uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
-        >
-          <Link href="/app/federations">
-            <ArrowLeft className="size-4" aria-hidden="true" />
-            <span>Voltar para Federações</span>
-          </Link>
-        </Button>
-      </div>
-    );
-  }
+  const safeAvatarUrl = getSafeImageUrl(activeClub?.logoUrl || scenario.logo);
+  const avatarFallback = activeClub
+    ? activeClub.abbreviation
+    : getFederationInitials(scenario.federationName);
+
+  const enabledPillars: string[] = [];
+  if (policy.allowStats) enabledPillars.push("Atributos 1–99 & 1–8");
+  if (policy.allowSpecialSkills) enabledPillars.push("23 ★ Estrelas");
+  if (policy.allowPositions) enabledPillars.push("Posições PES 6");
+  const scopeLabel =
+    enabledPillars.length > 0 ? enabledPillars.join(" • ") : "Bloqueado";
+
+  const statusBadge = !hasActiveSeason
+    ? {
+        label: "Entre Temporadas",
+        badgeClass: "border-border/80 bg-background/75 text-muted-foreground",
+        dotClass: "bg-muted-foreground",
+      }
+    : isDraftLocked
+      ? {
+          label: "Pré-Temporada • Aguardando Draft",
+          badgeClass: "border-secondary/45 bg-secondary/12 text-secondary",
+          dotClass: "bg-secondary motion-safe:animate-pulse",
+        }
+      : !policy.trainingEnabled
+        ? {
+            label: "Treinos Desativados",
+            badgeClass: "border-tertiary/45 bg-tertiary/12 text-tertiary",
+            dotClass: "bg-tertiary",
+          }
+        : isSeasonFinished
+          ? {
+              label: "Temporada Encerrada",
+              badgeClass:
+                "border-border/80 bg-background/75 text-muted-foreground",
+              dotClass: "bg-muted-foreground",
+            }
+          : {
+              label: "Pré-Temporada • Fase 6 em Implantação",
+              badgeClass: "border-primary/40 bg-primary/12 text-primary",
+              dotClass: "bg-primary motion-safe:animate-pulse",
+            };
 
   return (
     <div className="flex flex-col gap-5 pb-12 pt-4">
-      <TrainingHeader
-        scenario={scenario}
-        activeClub={activeClub}
-        policy={policy}
-        kpiSummary={kpiSummary}
-        currentCycleNumber={trainingState?.currentCycleNumber ?? null}
-        activeTab={activeTab}
-        onSelectTab={setActiveTab}
-        isMemberOfFederation={isMemberOfFederation}
-        isDraftLocked={isDraftLocked}
-        canManageTraining={canManageTraining}
-        onAdvanceCycle={handleAdvanceCycle}
-      />
-
-      {/* Feedback reativo de ações (aria-live) */}
-      <div role="status" aria-live="polite" aria-atomic="true">
-        {feedback && (
-          <div
-            className={cn(
-              "flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-xs",
-              feedback.tone === "primary"
-                ? "border-primary/45 bg-primary/12 text-foreground"
-                : feedback.tone === "secondary"
-                  ? "border-secondary/45 bg-secondary/12 text-foreground"
-                  : feedback.tone === "quaternary"
-                    ? "border-quaternary/45 bg-quaternary/12 text-foreground"
-                    : "border-tertiary/50 bg-tertiary/12 text-foreground",
-            )}
+      <nav
+        aria-label="Navegação da federação"
+        className="flex flex-wrap items-center justify-between gap-3"
+      >
+        <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+          <Link
+            href="/app/federations"
+            className="inline-flex items-center gap-1.5 font-heading font-bold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           >
-            <div className="flex items-center gap-2.5">
-              {feedback.tone === "tertiary" ? (
-                <AlertTriangle
-                  className="size-4 shrink-0 text-tertiary"
-                  aria-hidden="true"
-                />
-              ) : (
-                <CheckCircle2
-                  className={cn(
-                    "size-4 shrink-0",
-                    feedback.tone === "primary"
-                      ? "text-primary"
-                      : feedback.tone === "secondary"
-                        ? "text-secondary"
-                        : "text-quaternary",
-                  )}
-                  aria-hidden="true"
-                />
-              )}
-              <p className="font-sans font-medium">{feedback.message}</p>
-            </div>
+            <ArrowLeft className="size-3.5" aria-hidden="true" />
+            <span>Federações</span>
+          </Link>
+          <span aria-hidden="true">/</span>
+          {isMemberOfFederation ? (
             <button
               type="button"
-              aria-label="Fechar aviso"
-              onClick={dismissFeedback}
-              className="flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              onClick={() =>
+                selectFederation(federationId, { navigateTo: "dashboard" })
+              }
+              className="cursor-pointer font-heading font-bold uppercase tracking-wider text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
             >
-              <X className="size-3.5" aria-hidden="true" />
+              {scenario.federationName}
             </button>
-          </div>
-        )}
-      </div>
+          ) : (
+            <span className="font-heading font-bold uppercase tracking-wider text-muted-foreground">
+              {scenario.federationName}
+            </span>
+          )}
+          <span aria-hidden="true">/</span>
+          <span
+            aria-current="page"
+            className="font-heading font-bold uppercase tracking-wider text-primary"
+          >
+            Centro de Treinos
+          </span>
+        </div>
 
-      {/* Estado 1: Draft Pendente */}
-      {isDraftLocked ? (
-        <TrainingStateNotice
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            asChild
+            variant="outline"
+            size="sm"
+            className="h-8 gap-1.5 border-border/80 bg-bento-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:bg-card hover:text-secondary"
+          >
+            <Link href={`/app/federations/${federationId}/squad`}>
+              <Shirt className="size-3.5 text-secondary" aria-hidden="true" />
+              <span>Elenco</span>
+            </Link>
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() =>
+              selectFederation(federationId, { navigateTo: "dashboard" })
+            }
+            className="h-8 cursor-pointer gap-1.5 border-border/80 bg-bento-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-primary/45 hover:bg-card hover:text-primary"
+          >
+            <LayoutDashboard
+              className="size-3.5 text-primary"
+              aria-hidden="true"
+            />
+            <span>Painel</span>
+          </Button>
+        </div>
+      </nav>
+
+      <header className="relative overflow-hidden rounded-2xl border border-border/85 bg-bento-card shadow-2xl">
+        <div
+          aria-hidden="true"
+          className="h-1 w-full bg-linear-to-r from-primary via-secondary to-quaternary/70"
+        />
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -right-14 -top-14 size-64 rounded-full bg-primary/10 blur-3xl"
+        />
+
+        <div className="relative z-10 flex flex-col gap-4 p-5 sm:p-6">
+          <div className="flex flex-col gap-4 lg:flex-row lg:items-start lg:justify-between">
+            <div className="flex min-w-0 items-start gap-3.5 sm:gap-4">
+              <Avatar className="size-14 shrink-0 rounded-xl border border-primary/40 bg-card shadow-lg sm:size-16">
+                {safeAvatarUrl && (
+                  <AvatarImage
+                    src={safeAvatarUrl}
+                    alt={
+                      activeClub
+                        ? `Escudo de ${activeClub.name}`
+                        : `Escudo de ${scenario.federationName}`
+                    }
+                    className={
+                      activeClub ? "object-contain p-1.5" : "object-cover"
+                    }
+                  />
+                )}
+                <AvatarFallback className="rounded-xl bg-primary/12 font-heading text-base font-black uppercase text-primary">
+                  {avatarFallback}
+                </AvatarFallback>
+              </Avatar>
+
+              <div className="min-w-0 space-y-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span
+                    className={cn(
+                      "inline-flex items-center gap-1.5 rounded-sm border px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest",
+                      statusBadge.badgeClass,
+                    )}
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn("size-1.5 rounded-full", statusBadge.dotClass)}
+                    />
+                    <span>{statusBadge.label}</span>
+                  </span>
+
+                  <span className="rounded-sm border border-border/80 bg-background/75 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground">
+                    {scenario.seasonLabel}
+                  </span>
+
+                  <span className="inline-flex items-center gap-1 rounded-sm border border-border/80 bg-background/75 px-2 py-0.5 font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                    <Gamepad2
+                      className="size-3 text-primary"
+                      aria-hidden="true"
+                    />
+                    <span>{scenario.patchLabel}</span>
+                  </span>
+                </div>
+
+                <h1 className="font-heading text-2xl font-black uppercase tracking-tighter text-foreground sm:text-3xl">
+                  Centro de{" "}
+                  <span className="text-accent-foreground drop-shadow-[0_0_8px_color-mix(in_srgb,var(--primary)_55%,transparent)]">
+                    Treinamento
+                  </span>
+                </h1>
+                <p className="max-w-2xl font-sans text-xs leading-relaxed text-muted-foreground">
+                  {activeClub
+                    ? `Instalações e regras oficiais de evolução de ${activeClub.name} na federação ${scenario.federationName}.`
+                    : `Política oficial de evolução de atletas configurada para ${scenario.federationName}.`}
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </header>
+
+      {!hasActiveSeason ? (
+        <FederationBridgeNoticeCard
+          tone="secondary"
+          eyebrow="Entre Temporadas"
+          title="Nenhuma Temporada Ativa Nesta Federação"
+          icon={<Dumbbell className="size-6" aria-hidden="true" />}
+          description={
+            <>
+              A federação{" "}
+              <strong className="text-foreground">
+                {scenario.federationName}
+              </strong>{" "}
+              está entre temporadas. As instalações e o regulamento de treinos
+              serão exibidos quando a próxima temporada for iniciada.
+            </>
+          }
+          actions={
+            <Button
+              asChild
+              className="h-9 gap-1.5 bg-primary px-4 font-heading text-[11px] font-black uppercase tracking-widest text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground"
+            >
+              <Link href="/app">
+                <LayoutDashboard className="size-3.5" aria-hidden="true" />
+                <span>Voltar ao Painel</span>
+              </Link>
+            </Button>
+          }
+        />
+      ) : isDraftLocked ? (
+        <FederationBridgeNoticeCard
           tone="secondary"
           eyebrow="Pré-Temporada • Aguardando Sala de Draft"
           title="Centro de Treinos Liberado Após o Draft"
@@ -278,8 +307,8 @@ export function TrainingPageShell({
               <strong className="text-foreground">
                 {scenario.federationName}
               </strong>{" "}
-              for finalizada, o gramado do CT abrirá com todas as estações
-              disponíveis para evolução do seu elenco.
+              for finalizada na Sala de Draft, o CT respeitará o regulamento
+              oficial desta temporada.
             </>
           }
           actions={
@@ -307,8 +336,7 @@ export function TrainingPageShell({
           }
         />
       ) : !policy.trainingEnabled ? (
-        /* Estado 2: Treinos Desativados pelo Regulamento (ex.: PES 6 Vanilla) */
-        <TrainingStateNotice
+        <FederationBridgeNoticeCard
           tone="tertiary"
           eyebrow="Regulamento Oficial da Federação"
           title="Treinos Desativados Nesta Temporada"
@@ -342,22 +370,20 @@ export function TrainingPageShell({
             </>
           }
         />
-      ) : !activeClub || !trainingState || !kpiSummary ? (
-        /* Estado 3: Usuário sem clube vinculado nesta federação */
-        <TrainingStateNotice
+      ) : !activeClub ? (
+        <FederationBridgeNoticeCard
           tone="primary"
           eyebrow="Vínculo Necessário"
           title="Assuma um Clube para Comandar o CT"
           icon={<UserCheck className="size-6" aria-hidden="true" />}
           description={
             <>
-              O Centro de Treinos é exclusivo para técnicos com clube vinculado
-              em{" "}
+              O Centro de Treinos é vinculado ao clube sob seu comando em{" "}
               <strong className="text-foreground">
                 {scenario.federationName}
               </strong>
-              . Conclua seu vínculo no lobby para escalar jogadores nas estações
-              do gramado.
+              . Conclua seu vínculo no lobby ou acompanhe o regulamento da
+              temporada.
             </>
           }
           actions={
@@ -373,87 +399,96 @@ export function TrainingPageShell({
           }
         />
       ) : (
-        /* Estado 4: Centro de Treinamento Ativo */
-        <div
-          id={`training-tabpanel-${activeTab}`}
-          role="tabpanel"
-          aria-labelledby={`training-tab-${activeTab}`}
+        <FederationBridgeNoticeCard
+          tone="primary"
+          eyebrow="Centro de Treinamento & Evolução • Fase 6 em Implantação"
+          title={`CT de ${activeClub.name} Sincronizado ao Regulamento`}
+          icon={<Dumbbell className="size-6" aria-hidden="true" />}
+          description={
+            <>
+              O motor de sessões de treino, histórico append-only de atributos e
+              curva etária PES 6 será ativado na Fase 6 acoplado ao fechamento
+              real de rodadas. Nenhum atributo ou ciclo simulado é alterado
+              localmente antes da integração oficial do servidor.
+            </>
+          }
+          actions={
+            <>
+              <Button
+                asChild
+                variant="outline"
+                className="h-9 gap-1.5 border-border/80 bg-card px-4 font-heading text-[11px] font-bold uppercase tracking-widest text-foreground hover:border-primary/50 hover:text-primary"
+              >
+                <Link href={`/app/federations/${federationId}/squad`}>
+                  <Shirt className="size-3.5" aria-hidden="true" />
+                  <span>Gerir Elenco ({activeClub.squadCount})</span>
+                </Link>
+              </Button>
+              <Button
+                asChild
+                variant="outline"
+                className="h-9 gap-1.5 border-border/80 bg-card px-4 font-heading text-[11px] font-bold uppercase tracking-widest text-foreground hover:border-secondary/50 hover:text-secondary"
+              >
+                <Link href={`/app/federations/${federationId}/finances`}>
+                  <Landmark className="size-3.5" aria-hidden="true" />
+                  <span>Tesouraria</span>
+                </Link>
+              </Button>
+            </>
+          }
         >
-          {activeTab === "pitch" ? (
-            <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
-              <div className="min-w-0 flex-1">
-                <TrainingPitchCanvas
-                  trainingState={trainingState}
-                  policy={policy}
-                  kpiSummary={kpiSummary}
-                  canManage={canManageTraining}
-                  armedPlayer={armedPlayer}
-                  draggingPlayerId={draggingPlayerId}
-                  onClearArmedPlayer={clearArmedPlayer}
-                  onOpenDeployModal={openDeployModal}
-                  onInspectSession={openSessionInspector}
-                  onCompleteSession={handleCompleteSession}
-                  onAutoAssign={handleAutoAssign}
-                  onEndDrag={() => setDraggingPlayerId(null)}
-                />
-              </div>
-
-              <div className="w-full shrink-0 lg:sticky lg:top-4 lg:w-72 xl:w-88 2xl:w-92">
-                <TrainingSquadSidebar
-                  trainingState={trainingState}
-                  filteredPlayers={filteredRosterPlayers}
-                  kpiSummary={kpiSummary}
-                  canManage={canManageTraining}
-                  armedPlayerId={armedPlayerId}
-                  draggingPlayerId={draggingPlayerId}
-                  searchQuery={searchQuery}
-                  positionFilter={positionFilter}
-                  availabilityFilter={availabilityFilter}
-                  onSearchChange={setSearchQuery}
-                  onPositionFilterChange={setPositionFilter}
-                  onAvailabilityFilterChange={setAvailabilityFilter}
-                  onToggleArmPlayer={toggleArmPlayer}
-                  onDragStartPlayer={setDraggingPlayerId}
-                  onDragEndPlayer={() => setDraggingPlayerId(null)}
-                  onQuickDeployPlayer={openDeployModal}
-                  onInspectSession={openSessionInspector}
-                />
-              </div>
+          <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="rounded-xl border border-border/75 bg-background/60 p-4">
+              <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                Estações Simultâneas
+              </dt>
+              <dd className="mt-1 font-heading text-base font-black uppercase tabular-nums text-primary">
+                Até {policy.clubSlotLimit ?? 6} atletas
+              </dd>
+              <p className="mt-1 font-sans text-[11px] text-muted-foreground">
+                Limite configurado por clube no CT
+              </p>
             </div>
-          ) : (
-            <TrainingBoardView
-              trainingState={trainingState}
-              activeSessions={activeSessions}
-              policy={policy}
-              canManage={canManageTraining}
-              onInspectSession={openSessionInspector}
-              onCompleteSession={handleCompleteSession}
-              onJumpToPitch={() => setActiveTab("pitch")}
-            />
-          )}
-        </div>
+
+            <div className="rounded-xl border border-border/75 bg-background/60 p-4">
+              <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                Cadência &amp; Ritmo
+              </dt>
+              <dd className="mt-1 font-heading text-xs font-black uppercase text-foreground">
+                {TRAINING_PROGRESS_LABELS[policy.progressBy]}
+              </dd>
+              <p className="mt-1 font-sans text-[11px] text-muted-foreground">
+                Multiplicador:{" "}
+                {TRAINING_MULTIPLIER_LABELS[policy.durationMultiplier]}
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-border/75 bg-background/60 p-4">
+              <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                Teto de Evolução
+              </dt>
+              <dd className="mt-1 font-heading text-base font-black uppercase tabular-nums text-secondary">
+                Cap {policy.maxAttributeCap}
+              </dd>
+              <p className="mt-1 font-sans text-[11px] text-muted-foreground">
+                Sem corte retroativo acima do teto
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-border/75 bg-background/60 p-4">
+              <dt className="font-heading text-[10px] font-bold uppercase tracking-widest text-muted-foreground">
+                Modalidades Liberadas
+              </dt>
+              <dd className="mt-1 font-heading text-xs font-black uppercase text-foreground">
+                {scopeLabel}
+              </dd>
+              <p className="mt-1 font-sans text-[11px] text-muted-foreground">
+                Elegibilidade global GK ↔ Linha
+              </p>
+            </div>
+          </dl>
+        </FederationBridgeNoticeCard>
       )}
-
-      {/* Modal de Alocação em Estação no Gramado */}
-      <TrainingDeployDialog
-        deployModal={deployModal}
-        trainingState={trainingState}
-        policy={policy}
-        onClose={closeDeployModal}
-        onConfirmDeploy={handleStartSession}
-      />
-
-      {/* Drawer Lateral de Ficha PES 6 & Gerenciamento da Sessão */}
-      <TrainingSessionSheet
-        session={inspectedSession}
-        player={inspectedPlayer}
-        policy={policy}
-        canManage={canManageTraining}
-        onClose={closeSessionInspector}
-        onAccelerate={handleAccelerateSession}
-        onCancel={handleCancelSession}
-        onComplete={handleCompleteSession}
-      />
     </div>
   );
 }

@@ -27,12 +27,12 @@ import { Button } from "@repo/ui/components/ui/button";
 import { cn } from "@repo/ui/lib/utils";
 import { useActiveFederation } from "../../../../../../components/active-federation-provider";
 import {
+  RESULT_DETAIL_LABELS,
   getFederationInitials,
   getSafeImageUrl,
-} from "../../../_components/federation-types";
-import { RESULT_DETAIL_LABELS } from "../../../new/market/_components/operations-types";
-import type { FederationOnboardingScenario } from "../../onboarding/_components/onboarding-mock-data";
-import type { CompetitionOption } from "../../standings/_components/cup-engine";
+} from "../../../../../../lib/formatters";
+import type { CompetitionOption } from "../../../../../../types/competitions";
+import type { FederationOnboardingScenario } from "../../../../../../types/federation-dashboard";
 import {
   MATCHES_VIEW_DESCRIPTORS,
   type FederationMatchPolicy,

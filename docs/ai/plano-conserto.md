@@ -103,7 +103,7 @@ _\* `7D` é um checkpoint puramente operacional (zero código novo — apenas pr
 | #23  | **`6C`**   |  O6  | Frontend Sala de Draft (`/draft`: ajustes Lobby, `openingBidOverride`, Livre/Escrow, `"Top 11"`)        |    —     | **`SIM`**  | `concluido` |
 | #24  | **`7A`**   |  O7  | Migração M9 (`<= 32` SQL, drop `releaseClause`) + Backend & Frontend `/squad`, `club` e `season`        |    M9    |   `NÃO`    | `concluido` |
 | #25  | **`7B`**   |  O7  | Backend & Frontend Shell Global, Dashboard (`/app`), `/my-federations` & Catálogo (`/federations`)      |    —     |   `NÃO`    | `concluido` |
-| #26  | **`7C`**   |  O7  | Desacoplamento & Ponte Segura das Rotas Protótipo + Limpeza Stores Mortos                               |    —     |   `NÃO`    | `pendente`  |
+| #26  | **`7C`**   |  O7  | Desacoplamento & Ponte Segura das Rotas Protótipo + Limpeza Stores Mortos                               |    —     |   `NÃO`    | `concluido` |
 | #27  | **`7C-2`** |  O7  | Hardening Wizard Passo 02/06 & Deploy: Contingência Explícita `CMP-QLF-02` e Calendário de Jogo Único   |    —     |   `NÃO`    | `pendente`  |
 | #28  | **`7D`**   |  O7  | **Checkpoint Operacional (Zero Código):** Ativação & Smoke Test Real (Oracle + DuckDNS + B2 → **Beta**) |    —     |   `NÃO`    | `pendente`  |
 | #29  | **`8A`**   |  O8  | Migração M10 (Fase 5: Tabelas, Copas, `competition_rounds`, Partidas, Provas, Notas & Disciplina)       |   M10    |   `NÃO`    | `pendente`  |

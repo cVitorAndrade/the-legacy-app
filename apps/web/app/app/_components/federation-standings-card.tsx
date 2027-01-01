@@ -9,7 +9,7 @@ import {
 } from "@repo/ui/components/ui/avatar";
 import { cn } from "@repo/ui/lib/utils";
 import type { DashboardDivisionSummary } from "../../../types/federation-dashboard";
-import { getSafeImageUrl } from "../federations/_components/federation-types";
+import { getSafeImageUrl } from "../../../lib/formatters";
 import type { UserFederationClubSummary } from "../federations/_shared/user-memberships";
 import { resolveDashboardStandingRowZone } from "./active-federation-dashboard-utils";
 

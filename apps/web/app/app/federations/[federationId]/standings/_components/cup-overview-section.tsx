@@ -24,7 +24,7 @@ import {
 } from "@repo/ui/components/ui/avatar";
 import { cn } from "@repo/ui/lib/utils";
 import { getRatingTextColor } from "../../../../../../lib/utils";
-import { getSafeImageUrl } from "../../../_components/federation-types";
+import { getSafeImageUrl } from "../../../../../../lib/formatters";
 import {
   CUP_FORMAT_SHORT_LABELS,
   KNOCKOUT_LEGS_LABELS,

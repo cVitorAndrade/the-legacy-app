@@ -800,10 +800,264 @@ describe('GetFederationDashboardUseCase (A02-01..16, T05-08)', () => {
       userId: 'u-owner',
     });
     expect(finishedRes.season?.isPreDrawnRoster).toBe(false);
+    expect(finishedRes.season?.operationsSummary.trainingEnabled).toBe(true);
+    expect(finishedRes.season?.operationsSummary.economyEnabled).toBe(true);
     expect(finishedRes.viewerClubFinance).toBeNull();
     expect(finishedRes.membership.adminPendingActionsCount).toBe(2);
     expect(countPendingPrefs).not.toHaveBeenCalled();
     expect(countPendingChanges).not.toHaveBeenCalled();
     expect(listSquadPayroll).not.toHaveBeenCalled();
+  });
+
+  it('MAT-RPT-01 / MAT-DIS-01 / MAT-WO-01 / MAT-AUT-01 / TRN-EVO-01 / MKT-TRF-01 / MKT-TRF-02 / MKT-LOA-01 / FIN-ESC-01 (A17-01, A18-01, A19-01): expõe operationsSummary sincronizado às regras reais sem vazar JSON bruto para MEMBER', async () => {
+    const fed = new Federation(
+      {
+        ownerId: 'u-owner',
+        name: 'Liga Real 7C',
+        slug: 'liga-real-7c',
+        visibility: 'public',
+        status: 'open',
+        timezone: 'America/Sao_Paulo',
+        patchUsed: 'PES 6 Vanilla',
+        currencySymbol: 'R$',
+        currencyPreset: 'BRL',
+        clubAssignmentMode: 'self_pick',
+        clubAssignmentPolicy: {
+          mode: 'self_pick',
+          allowPreferenceList: true,
+          hidePreDrawnRoster: false,
+          respectDivisionsOnDraw: false,
+          allowWaitlistWhenFull: true,
+          allowSpectatorOrAdminWithoutClub: true,
+        },
+      },
+      'fed-7c',
+    );
+    findFedWithOwner.mockResolvedValueOnce({
+      federation: fed,
+      ownerName: 'Owner',
+    });
+    findMembers.mockResolvedValueOnce([
+      {
+        member: new FederationMember(
+          {
+            federationId: 'fed-7c',
+            userId: 'u-member',
+            clubId: null,
+            role: FederationMemberRole.MEMBER,
+            status: 'spectator',
+          },
+          'mem-member',
+        ),
+        userName: 'Member',
+        username: 'member',
+      },
+    ]);
+    findSeason.mockResolvedValueOnce({
+      id: 'season-7c',
+      federationId: 'fed-7c',
+      number: 1,
+      name: 'Temporada 01',
+      status: 'active',
+      launchMode: 'active_season',
+      rulesVersion: 1,
+      setupConfig: {},
+      financesConfig: {
+        economyEnabled: true,
+        salariesEnabled: false,
+        reserveBalanceOnBid: false,
+      },
+      operationsConfig: {
+        resultDetailLevel: 'score_and_scorers',
+        registerMode: 'winner',
+        approvalMode: 'manual',
+        requireScoreScreenshot: false,
+        conflictResolver: 'admin',
+        woFineEnabled: true,
+        woFineAmount: 250_000,
+        trainingEnabled: false,
+        windowRegime: 'fixed_windows',
+        loansEnabled: true,
+        allowPlayerSwaps: true,
+        directProposalsEnabled: false,
+        auctionOpenerRole: 'admin_only',
+      },
+      draftConfig: {
+        draftMode: 'balanced_auto',
+        executionTiming: 'pre_deploy',
+        serverNonce: 'secret-nonce',
+      },
+      createdAt: new Date(),
+    } as SeasonSummaryDto);
+    listClubAccounts.mockResolvedValueOnce(new Map());
+    listAuditLogs.mockResolvedValueOnce([]);
+    listComps.mockResolvedValueOnce([]);
+    listClubs.mockResolvedValueOnce([]);
+    getRosterStats.mockResolvedValueOnce(new Map());
+
+    const res = await useCase.execute({
+      federationId: 'fed-7c',
+      userId: 'u-member',
+    });
+
+    expect(res.season?.operationsSummary).toMatchObject({
+      matchReporting: {
+        resultDetailLevel: 'score_and_scorers',
+        registerMode: 'winner',
+        approvalMode: 'manual',
+        requireScoreScreenshot: false,
+        autoConfirmMatchingScore: false,
+        playerRatingsMode: 'off',
+      },
+      conflictResolver: 'admin',
+      woFineEnabled: true,
+      woFineAmount: 250_000,
+      yellowCardSuspensionEnabled: false,
+      redCardSuspensionEnabled: false,
+      trainingEnabled: false,
+      trainingAllowStats: false,
+      windowRegime: 'fixed_windows',
+      directProposalsEnabled: false,
+      allowPlayerSwaps: false,
+      loansEnabled: false,
+      auctionOpenerRole: 'admin_only',
+      reserveBalanceOnBid: false,
+      economyEnabled: true,
+    });
+    expect(res.season).not.toHaveProperty('operationsConfig');
+    expect(res.season).not.toHaveProperty('financesConfig');
+    expect(res.season).not.toHaveProperty('draftConfig');
+  });
+
+  it('FIN-LED-03 / FIN-ESC-01 / FIN-SAL-01 (A19-01): economyEnabled=false fecha marketStatus, desativa woFine/escrow/salários e não consulta folha salarial; season=null retorna null', async () => {
+    const fed = new Federation(
+      {
+        ownerId: 'u-owner',
+        name: 'Liga Sem Economia',
+        slug: 'liga-sem-economia',
+        visibility: 'public',
+        status: 'open',
+        timezone: 'America/Sao_Paulo',
+        patchUsed: 'PES 6 Vanilla',
+        currencySymbol: '€',
+        currencyPreset: 'EUR',
+        clubAssignmentMode: 'self_pick',
+        clubAssignmentPolicy: {
+          mode: 'self_pick',
+          allowPreferenceList: true,
+          hidePreDrawnRoster: false,
+          respectDivisionsOnDraw: false,
+          allowWaitlistWhenFull: true,
+          allowSpectatorOrAdminWithoutClub: true,
+        },
+      },
+      'fed-no-eco',
+    );
+    findFedWithOwner.mockResolvedValueOnce({
+      federation: fed,
+      ownerName: 'Owner',
+    });
+    findMembers.mockResolvedValueOnce([
+      {
+        member: new FederationMember(
+          {
+            federationId: 'fed-no-eco',
+            userId: 'u-owner',
+            clubId: 'club-1',
+            role: FederationMemberRole.OWNER,
+            status: 'bound',
+          },
+          'mem-owner',
+        ),
+        userName: 'Owner',
+        username: 'owner',
+      },
+    ]);
+    findSeason.mockResolvedValueOnce({
+      id: 'season-no-eco',
+      federationId: 'fed-no-eco',
+      number: 1,
+      name: 'Temporada 01',
+      status: 'active',
+      launchMode: 'active_season',
+      rulesVersion: 1,
+      setupConfig: {},
+      financesConfig: {
+        economyEnabled: false,
+        salariesEnabled: true,
+        reserveBalanceOnBid: true,
+      },
+      operationsConfig: {
+        woFineEnabled: true,
+        woFineAmount: 500_000,
+        windowRegime: 'always_open',
+      },
+      draftConfig: {
+        draftMode: 'balanced_auto',
+        executionTiming: 'pre_deploy',
+      },
+      createdAt: new Date(),
+    } as SeasonSummaryDto);
+    listClubAccounts.mockResolvedValueOnce(new Map());
+    listAuditLogs.mockResolvedValueOnce([]);
+    listComps.mockResolvedValueOnce([]);
+    listClubs.mockResolvedValueOnce([
+      {
+        id: 'club-1',
+        name: 'Milan',
+        abbreviation: 'MIL',
+        logoUrl: null,
+        divisionCompetitionId: null,
+        initialBudget: 0n,
+        isEconomyFrozen: false,
+        version: 1,
+      },
+    ]);
+    getRosterStats.mockResolvedValueOnce(new Map());
+
+    const noEcoRes = await useCase.execute({
+      federationId: 'fed-no-eco',
+      userId: 'u-owner',
+    });
+
+    expect(noEcoRes.season?.marketStatus).toBe('closed');
+    expect(noEcoRes.season?.operationsSummary.economyEnabled).toBe(false);
+    expect(noEcoRes.season?.operationsSummary.woFineEnabled).toBe(false);
+    expect(noEcoRes.season?.operationsSummary.woFineAmount).toBe(0);
+    expect(noEcoRes.season?.operationsSummary.reserveBalanceOnBid).toBe(false);
+    expect(noEcoRes.viewerClubFinance?.salariesEnabled).toBe(false);
+    expect(listSquadPayroll).not.toHaveBeenCalled();
+
+    // Entre temporadas: season === null
+    findFedWithOwner.mockResolvedValueOnce({
+      federation: fed,
+      ownerName: 'Owner',
+    });
+    findMembers.mockResolvedValueOnce([
+      {
+        member: new FederationMember(
+          {
+            federationId: 'fed-no-eco',
+            userId: 'u-owner',
+            clubId: null,
+            role: FederationMemberRole.OWNER,
+            status: 'staff',
+          },
+          'mem-owner',
+        ),
+        userName: 'Owner',
+        username: 'owner',
+      },
+    ]);
+    findSeason.mockResolvedValueOnce(null);
+    listClubAccounts.mockResolvedValueOnce(new Map());
+    listAuditLogs.mockResolvedValueOnce([]);
+
+    const noSeasonRes = await useCase.execute({
+      federationId: 'fed-no-eco',
+      userId: 'u-owner',
+    });
+    expect(noSeasonRes.season).toBeNull();
+    expect(noSeasonRes.viewerClubFinance).toBeNull();
   });
 });

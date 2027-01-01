@@ -8,7 +8,7 @@ import {
   PopoverTrigger,
 } from "@repo/ui/components/ui/popover";
 import { cn } from "@repo/ui/lib/utils";
-import type { CompetitionOption } from "./cup-engine";
+import type { CompetitionOption } from "../../../../../../types/competitions";
 
 interface StandingsCompetitionSwitcherProps {
   competitions: readonly CompetitionOption[];

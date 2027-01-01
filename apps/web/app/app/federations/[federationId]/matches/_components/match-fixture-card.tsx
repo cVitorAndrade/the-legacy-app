@@ -19,7 +19,7 @@ import {
 } from "@repo/ui/components/ui/avatar";
 import { Button } from "@repo/ui/components/ui/button";
 import { cn } from "@repo/ui/lib/utils";
-import { getSafeImageUrl } from "../../../_components/federation-types";
+import { getSafeImageUrl } from "../../../../../../lib/formatters";
 import {
   MATCH_OUTCOME_LABELS,
   MATCH_STATUS_LABELS,

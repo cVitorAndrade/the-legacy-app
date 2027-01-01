@@ -1,4 +1,68 @@
-import type { FederationCompetitionPreview } from "./federation-catalog";
+import type { SeasonOperationsPublicSummary } from "@repo/contracts";
+import type {
+  ClubAssignmentPolicy,
+  ClubBindingAuditEntry,
+  ClubDrawParticipant,
+  ClubPreferenceRequest,
+  OnboardingClub,
+  OnboardingDivision,
+  WaitlistEntry,
+} from "../app/app/federations/_shared/club-assignment";
+import type { OnboardingCup } from "./competitions";
+import type {
+  FederationCompetitionPreview,
+  FederationEffectiveStatus,
+} from "./federation-catalog";
+
+export type { SeasonOperationsPublicSummary };
+
+export interface CurrentOnboardingUser {
+  id: string;
+  name: string;
+  username: string;
+}
+
+/**
+ * Regra: A12-15 / A17-11 — contrato de contexto da federação promovido de `onboarding-mock-data.ts`
+ * para `apps/web/types/federation-dashboard.ts` (sem acoplar a fixtures de mock).
+ */
+export interface FederationOnboardingScenario {
+  federationId: string;
+  federationName: string;
+  slug: string;
+  logo?: string;
+  coverImage?: string;
+  formatLabel?: string;
+  seasonLabel: string;
+  patchLabel: string;
+  organizerName: string;
+  admissionStatus: FederationEffectiveStatus;
+  isMidSeason: boolean;
+  isPreDrawnRoster: boolean;
+  isLiveDraftPending: boolean;
+  hasActiveDraftSession?: boolean;
+  currencySymbol: string;
+  timezone?: string;
+  policy: ClubAssignmentPolicy;
+  divisions: OnboardingDivision[];
+  cups?: OnboardingCup[];
+  clubs: OnboardingClub[];
+  drawSeed: string;
+  drawParticipants: ClubDrawParticipant[];
+  preferenceRequests: ClubPreferenceRequest[];
+  waitlist: WaitlistEntry[];
+  auditLog: ClubBindingAuditEntry[];
+  currentUser: CurrentOnboardingUser;
+  initialMemberClubId: string | null;
+  initialBindingOrigin?:
+    | "self_pick"
+    | "admin_assign"
+    | "club_draw"
+    | "club_invite"
+    | null;
+  initialUserRole?: "owner" | "admin" | "commissioner" | "member";
+  initialEnteredWithoutClub: boolean;
+}
 
 export interface FederationOccupancySummary {
   totalClubs: number;

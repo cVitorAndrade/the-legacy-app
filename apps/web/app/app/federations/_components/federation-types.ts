@@ -1,3 +1,7 @@
+import {
+  getFederationInitials,
+  getSafeImageUrl,
+} from "../../../../lib/formatters";
 import type {
   Federation,
   FederationBanner,
@@ -13,6 +17,8 @@ import type {
   FederationStatus,
 } from "../../../../types/federation-catalog";
 import { CLUB_ASSIGNMENT_MODE_SHORT_LABELS } from "../_shared/club-assignment";
+
+export { getFederationInitials, getSafeImageUrl };
 
 export type {
   Federation,
@@ -54,24 +60,6 @@ export interface FederationOccupancy {
 }
 
 const ALMOST_FULL_THRESHOLD_PCT = 85;
-const IGNORED_INITIAL_WORDS = new Set([
-  "a",
-  "as",
-  "da",
-  "das",
-  "de",
-  "do",
-  "dos",
-  "e",
-  "em",
-  "na",
-  "nas",
-  "no",
-  "nos",
-  "o",
-  "os",
-  "para",
-]);
 
 function normalizeNonNegativeInt(value: number): number {
   if (!Number.isFinite(value)) {
@@ -115,84 +103,6 @@ export function getEffectiveFederationStatus(
   }
 
   return federation.status;
-}
-
-export function getFederationInitials(name: string): string {
-  const trimmed = name.trim();
-  if (!trimmed) {
-    return "FD";
-  }
-
-  const acronymMatch = trimmed.match(/\(([A-Za-z0-9]{2,4})\)/);
-  if (acronymMatch?.[1]) {
-    return acronymMatch[1].toUpperCase();
-  }
-
-  const words = trimmed
-    .replace(/\([^)]*\)/g, " ")
-    .split(/[\s-]+/)
-    .map((word) => word.replace(/[^A-Za-zÀ-ÿ0-9]/g, ""))
-    .filter(Boolean);
-
-  const significantWords = words.filter(
-    (word) => !IGNORED_INITIAL_WORDS.has(word.toLowerCase()),
-  );
-  const sourceWords = significantWords.length > 0 ? significantWords : words;
-
-  if (sourceWords.length === 0) {
-    return "FD";
-  }
-
-  if (sourceWords.length === 1) {
-    return sourceWords[0]!.slice(0, 3).toUpperCase();
-  }
-
-  return sourceWords
-    .slice(0, 3)
-    .map((word) => word[0] ?? "")
-    .join("")
-    .toUpperCase();
-}
-
-const LOCAL_DEV_HTTP_URL_PATTERN =
-  /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d{1,5})?(?:\/|$)/i;
-
-function isLocalDevApiEnvironment(): boolean {
-  const configuredApiUrl = process.env.NEXT_PUBLIC_API_URL?.trim();
-  if (!configuredApiUrl) {
-    return true;
-  }
-  return LOCAL_DEV_HTTP_URL_PATTERN.test(configuredApiUrl);
-}
-
-// Regra: seguranca-de-aplicacao, A02-19 — bloqueia javascript:, //, aspas/espaços e libera http://localhost apenas em ambiente local
-export function getSafeImageUrl(url?: string): string | null {
-  if (!url) {
-    return null;
-  }
-
-  const trimmed = url.trim();
-  if (!trimmed) {
-    return null;
-  }
-
-  if (/['"()\s\\]/.test(trimmed)) {
-    return null;
-  }
-
-  if (trimmed.startsWith("https://")) {
-    return trimmed;
-  }
-
-  if (isLocalDevApiEnvironment() && LOCAL_DEV_HTTP_URL_PATTERN.test(trimmed)) {
-    return trimmed;
-  }
-
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
-    return trimmed;
-  }
-
-  return null;
 }
 
 export function getFederationSpecs(

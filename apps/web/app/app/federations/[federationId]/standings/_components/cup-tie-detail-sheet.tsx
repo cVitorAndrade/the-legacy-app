@@ -15,7 +15,7 @@ import {
   SheetTitle,
 } from "@repo/ui/components/ui/sheet";
 import { cn } from "@repo/ui/lib/utils";
-import { getSafeImageUrl } from "../../../_components/federation-types";
+import { getSafeImageUrl } from "../../../../../../lib/formatters";
 import type { CupKnockoutTie } from "./cup-engine";
 import type { StandingNavKey } from "./standings-engine";
 

@@ -23,7 +23,8 @@ import {
 } from "@repo/ui/components/ui/drawer";
 import { ScrollArea } from "@repo/ui/components/ui/scroll-area";
 import { cn } from "@repo/ui/lib/utils";
-import { CurrencyAmountInput } from "../../../../federations/new/_shared/currency-amount-input";
+import { CurrencyAmountInput } from "../../../../../../components/currency-amount-input";
+import type { MarketConnectionState } from "../../../../../../types/market";
 import { AuctionCountdown } from "./auction-countdown";
 import { AuctionPlayerDetails } from "./auction-player-details";
 import { BidHistory } from "./bid-history";
@@ -40,7 +41,6 @@ import {
 } from "./market-engine";
 import { PlayerAttributes } from "./player-attributes";
 import { PlayerSkillStars } from "./player-skill-stars";
-import type { MarketConnectionState } from "./use-federation-market";
 
 interface AuctionLotDrawerProps {
   lot: MarketAuctionLot | null;

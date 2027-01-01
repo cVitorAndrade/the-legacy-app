@@ -18,6 +18,7 @@ import {
   FEDERATION_STATUSES,
   MAX_PUBLIC_FEDERATIONS_PAGE_SIZE,
   extractMatchReportingPublicSummary,
+  extractSeasonOperationsPublicSummary,
   normalizeCatalogSearchText,
   FINANCE_MAX_ROUND_NUMBER,
   LAUNCH_MODES,
@@ -32,6 +33,7 @@ import {
   MAX_DIVISIONS,
   MAX_LEAGUE_ROUNDS,
   MAX_MONETARY_ENTRY_AMOUNT,
+  MAX_MONETARY_ENTRY_AMOUNT_NUMBER,
   MAX_OVR,
   MAX_SQUAD_SIZE,
   MIN_CLUBS,
@@ -1720,6 +1722,16 @@ describe("@repo/contracts — Match Reporting Summary & Catálogo Público (MAT-
     assert.equal(scoreOnlyManual.expireAction, "notify_admin");
     assert.equal(scoreOnlyManual.autoApprovalHours, 24);
     assert.equal(scoreOnlyManual.postRoundGraceHours, 6);
+    // registerMode=admin também normaliza mark_not_played para notify_admin (MAT-WO-01)
+    const adminMarkNotPlayed = extractMatchReportingPublicSummary({
+      registerMode: "admin",
+      expireAction: "mark_not_played",
+      autoApprovalHours: 168,
+      postRoundGraceHours: -0,
+    });
+    assert.equal(adminMarkNotPlayed.expireAction, "notify_admin");
+    assert.equal(adminMarkNotPlayed.autoApprovalHours, 168);
+    assert.equal(Object.is(adminMarkNotPlayed.postRoundGraceHours, 0), true);
   });
 
   it("A02-10: normalizeCatalogSearchText remove acentos e normaliza caixa/espaços; constantes de catálogo têm limites canônicos", () => {
@@ -1741,5 +1753,207 @@ describe("@repo/contracts — Match Reporting Summary & Catálogo Público (MAT-
       "oldest",
       "name_asc",
     ]);
+  });
+
+  it("MAT-DIS-01 / MAT-WO-01 / MAT-AUT-01 / TRN-EVO-01 / MKT-TRF-01 / MKT-TRF-02 / MKT-LOA-01 / FIN-LED-03 / FIN-ESC-01 (A18-01, A19-01): extractSeasonOperationsPublicSummary projeta regras reais, defaults fail-closed e fronteiras", () => {
+    const defaults = extractSeasonOperationsPublicSummary(null, null);
+    assert.deepEqual(defaults, {
+      matchReporting: {
+        resultDetailLevel: "full_with_cards",
+        requireScoreScreenshot: true,
+        playerRatingsMode: "off",
+        technicalStatsEnabled: false,
+        registerMode: "any",
+        approvalMode: "auto_timed",
+        autoApprovalHours: 24,
+        autoConfirmMatchingScore: true,
+        expireAction: "notify_admin",
+        postRoundGraceHours: 6,
+      },
+      conflictResolver: "admin",
+      woDefaultWinnerGoals: 3,
+      woFineEnabled: false,
+      woFineAmount: 0,
+      yellowCardSuspensionEnabled: true,
+      yellowCardsThreshold: 3,
+      redCardSuspensionEnabled: true,
+      redCardSuspensionMatches: 1,
+      cardCountScope: "per_competition",
+      trainingEnabled: true,
+      trainingAllowStats: true,
+      trainingAllowSpecialSkills: true,
+      trainingAllowPositions: true,
+      trainingDurationMultiplier: "1",
+      trainingClubSlotLimit: 6,
+      maxAttributeCap: 99,
+      windowRegime: "fixed_windows",
+      directProposalsEnabled: true,
+      allowPlayerSwaps: true,
+      loansEnabled: true,
+      auctionOpenerRole: "members_with_approval",
+      auctionHiddenReserveEnabled: false,
+      reserveBalanceOnBid: true,
+      economyEnabled: true,
+    });
+
+    // MKT-LOA-01 / MKT-TRF-01: directProposalsEnabled=false força loansEnabled=false e allowPlayerSwaps=false mesmo se vierem true
+    const proposalsDisabled = extractSeasonOperationsPublicSummary(
+      {
+        directProposalsEnabled: false,
+        loansEnabled: true,
+        allowPlayerSwaps: true,
+        woFineEnabled: true,
+        woFineAmount: 0, // FIN-LED-03 / MAT-WO-01: valor 0 desarma woFineEnabled
+      },
+      { economyEnabled: true },
+    );
+    assert.equal(proposalsDisabled.directProposalsEnabled, false);
+    assert.equal(proposalsDisabled.loansEnabled, false);
+    assert.equal(proposalsDisabled.allowPlayerSwaps, false);
+    assert.equal(proposalsDisabled.woFineEnabled, false);
+    assert.equal(proposalsDisabled.woFineAmount, 0);
+
+    // Fallback legado A15-17 via economyModel ("Sem Economia") quando financesConfig.economyEnabled está ausente
+    const legacyNoEconomy = extractSeasonOperationsPublicSummary(
+      { woFineEnabled: true, woFineAmount: 500_000 },
+      {},
+      { economyModel: "Sem Economia (Apenas Esportivo)" },
+    );
+    assert.equal(legacyNoEconomy.economyEnabled, false);
+    assert.equal(legacyNoEconomy.woFineEnabled, false);
+    assert.equal(legacyNoEconomy.woFineAmount, 0);
+    assert.equal(legacyNoEconomy.reserveBalanceOnBid, false);
+
+    // Fronteiras exatas (min, max) válidas
+    const exactMin = extractSeasonOperationsPublicSummary({
+      woDefaultWinnerGoals: 1,
+      woFineEnabled: true,
+      woFineAmount: 1,
+      yellowCardsThreshold: 2,
+      redCardSuspensionMatches: 1,
+      trainingClubSlotLimit: 1,
+      maxAttributeCap: 85,
+      autoApprovalHours: 1,
+      postRoundGraceHours: 0,
+      conflictResolver: "admin_or_commissioner",
+      cardCountScope: "federation_wide",
+      trainingDurationMultiplier: "0.5",
+      windowRegime: "always_open",
+      auctionOpenerRole: "members_without_approval",
+    });
+    assert.equal(exactMin.woDefaultWinnerGoals, 1);
+    assert.equal(exactMin.woFineEnabled, true);
+    assert.equal(exactMin.woFineAmount, 1);
+    assert.equal(exactMin.yellowCardsThreshold, 2);
+    assert.equal(exactMin.redCardSuspensionMatches, 1);
+    assert.equal(exactMin.trainingClubSlotLimit, 1);
+    assert.equal(exactMin.maxAttributeCap, 85);
+    assert.equal(exactMin.matchReporting.autoApprovalHours, 1);
+    assert.equal(exactMin.matchReporting.postRoundGraceHours, 0);
+    assert.equal(exactMin.conflictResolver, "admin_or_commissioner");
+    assert.equal(exactMin.cardCountScope, "federation_wide");
+    assert.equal(exactMin.trainingDurationMultiplier, "0.5");
+    assert.equal(exactMin.windowRegime, "always_open");
+    assert.equal(exactMin.auctionOpenerRole, "members_without_approval");
+
+    const exactMax = extractSeasonOperationsPublicSummary({
+      woDefaultWinnerGoals: 10,
+      woFineEnabled: true,
+      woFineAmount: MAX_MONETARY_ENTRY_AMOUNT_NUMBER,
+      yellowCardsThreshold: 10,
+      redCardSuspensionMatches: 10,
+      trainingClubSlotLimit: 6,
+      maxAttributeCap: 99,
+      autoApprovalHours: 168,
+      postRoundGraceHours: 24,
+    });
+    assert.equal(exactMax.woDefaultWinnerGoals, 10);
+    assert.equal(exactMax.woFineEnabled, true);
+    assert.equal(exactMax.woFineAmount, MAX_MONETARY_ENTRY_AMOUNT_NUMBER);
+    assert.equal(exactMax.yellowCardsThreshold, 10);
+    assert.equal(exactMax.redCardSuspensionMatches, 10);
+    assert.equal(exactMax.trainingClubSlotLimit, 6);
+    assert.equal(exactMax.maxAttributeCap, 99);
+    assert.equal(exactMax.matchReporting.autoApprovalHours, 168);
+    assert.equal(exactMax.matchReporting.postRoundGraceHours, 24);
+
+    // Fronteiras inválidas (min-1, max+1, float, NaN, enums legados/inválidos) caem nos defaults seguros
+    const outOfBounds = extractSeasonOperationsPublicSummary({
+      woDefaultWinnerGoals: 11,
+      woFineEnabled: true,
+      woFineAmount: MAX_MONETARY_ENTRY_AMOUNT_NUMBER + 1,
+      yellowCardsThreshold: 1,
+      redCardSuspensionMatches: 1.5,
+      trainingClubSlotLimit: 0,
+      maxAttributeCap: 100,
+      autoApprovalHours: 169,
+      postRoundGraceHours: -1,
+      conflictResolver: "admin_or_moderator",
+      cardCountScope: "legacy_scope",
+      trainingDurationMultiplier: "3",
+      windowRegime: "invalid_regime",
+      auctionOpenerRole: "super_admin",
+    });
+    assert.equal(outOfBounds.woDefaultWinnerGoals, 3);
+    assert.equal(outOfBounds.woFineEnabled, false);
+    assert.equal(outOfBounds.woFineAmount, 0);
+    assert.equal(outOfBounds.yellowCardsThreshold, 3);
+    assert.equal(outOfBounds.redCardSuspensionMatches, 1);
+    assert.equal(outOfBounds.trainingClubSlotLimit, 6);
+    assert.equal(outOfBounds.maxAttributeCap, 99);
+    assert.equal(outOfBounds.matchReporting.autoApprovalHours, 24);
+    assert.equal(outOfBounds.matchReporting.postRoundGraceHours, 6);
+    assert.equal(outOfBounds.conflictResolver, "admin");
+    assert.equal(outOfBounds.cardCountScope, "per_competition");
+    assert.equal(outOfBounds.trainingDurationMultiplier, "1");
+    assert.equal(outOfBounds.windowRegime, "fixed_windows");
+    assert.equal(outOfBounds.auctionOpenerRole, "members_with_approval");
+
+    const restricted = extractSeasonOperationsPublicSummary(
+      {
+        resultDetailLevel: "score_only",
+        conflictResolver: "admin",
+        woDefaultWinnerGoals: 5,
+        woFineEnabled: true,
+        woFineAmount: 1_500_000,
+        yellowCardSuspensionEnabled: true,
+        redCardSuspensionEnabled: true,
+        trainingEnabled: false,
+        trainingAllowStats: true,
+        trainingClubSlotLimit: 99,
+        maxAttributeCap: 70,
+        windowRegime: "closed",
+        directProposalsEnabled: false,
+        allowPlayerSwaps: true,
+        loansEnabled: true,
+        auctionOpenerRole: "admin_only",
+        auctionHiddenReserveEnabled: true,
+      },
+      {
+        economyEnabled: false,
+        reserveBalanceOnBid: true,
+      },
+    );
+
+    assert.equal(restricted.conflictResolver, "admin");
+    assert.equal(restricted.woDefaultWinnerGoals, 5);
+    assert.equal(restricted.economyEnabled, false);
+    assert.equal(restricted.woFineEnabled, false);
+    assert.equal(restricted.woFineAmount, 0);
+    assert.equal(restricted.reserveBalanceOnBid, false);
+    assert.equal(restricted.yellowCardSuspensionEnabled, false);
+    assert.equal(restricted.redCardSuspensionEnabled, false);
+    assert.equal(restricted.trainingEnabled, false);
+    assert.equal(restricted.trainingAllowStats, false);
+    assert.equal(restricted.trainingAllowSpecialSkills, false);
+    assert.equal(restricted.trainingAllowPositions, false);
+    assert.equal(restricted.trainingClubSlotLimit, 6);
+    assert.equal(restricted.maxAttributeCap, 99);
+    assert.equal(restricted.windowRegime, "closed");
+    assert.equal(restricted.directProposalsEnabled, false);
+    assert.equal(restricted.allowPlayerSwaps, false);
+    assert.equal(restricted.loansEnabled, false);
+    assert.equal(restricted.auctionOpenerRole, "admin_only");
+    assert.equal(restricted.auctionHiddenReserveEnabled, true);
   });
 });

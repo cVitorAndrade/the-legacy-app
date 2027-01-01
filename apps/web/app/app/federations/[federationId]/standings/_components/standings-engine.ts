@@ -2,168 +2,47 @@ import type {
   OnboardingClub,
   OnboardingDivision,
 } from "../../../_shared/club-assignment";
-import type { FederationCompetitionPreview } from "../../../_components/federation-types";
-import { INITIAL_TIEBREAKERS } from "../../../new/competitions/_components/types";
+import {
+  TIEBREAKER_CRITERIA_CATALOG,
+  isStandingRankingSlug,
+} from "../../../../../../lib/competitions";
+import type { FederationCompetitionPreview } from "../../../../../../types/federation-catalog";
+import type {
+  ClubFairPlayEntry,
+  CompetitionZone,
+  CompetitionZoneKind,
+  DivisionIndividualRankings,
+  DivisionSummaryMetrics,
+  EnrichedClubStandingRow,
+  FormOutcome,
+  PlayerRankingEntry,
+  RecentFormMatch,
+  SplitRecordStats,
+  StandingNavDescriptor,
+  StandingNavKey,
+  StandingRankingSlug,
+  TableScopeFilter,
+  ZoneTone,
+} from "../../../../../../types/standings";
 
-export type StandingRankingSlug =
-  | "scorers"
-  | "assists"
-  | "goalkeepers"
-  | "ratings"
-  | "discipline";
-
-export type StandingNavKey = "table" | StandingRankingSlug;
-
-export type TableScopeFilter = "overall" | "home" | "away";
-
-export type FormOutcome = "W" | "D" | "L";
-
-export interface RecentFormMatch {
-  id: string;
-  outcome: FormOutcome;
-  roundLabel: string;
-  clubAbbreviation: string;
-  clubName: string;
-  opponentAbbreviation: string;
-  opponentName: string;
-  clubScore: number;
-  opponentScore: number;
-  isHome: boolean;
-}
-
-export type ZoneTone =
-  | "primary"
-  | "secondary"
-  | "quaternary"
-  | "violet"
-  | "orange"
-  | "tertiary";
-
-export type CompetitionZoneKind =
-  | "primary_cup"
-  | "secondary_cup"
-  | "promotion"
-  | "promotion_playoff"
-  | "relegation_playoff"
-  | "relegation";
-
-export interface CompetitionZone {
-  id: string;
-  kind: CompetitionZoneKind;
-  label: string;
-  shortLabel: string;
-  description: string;
-  fromPosition: number;
-  toPosition: number;
-  tone: ZoneTone;
-}
-
-export interface SplitRecordStats {
-  played: number;
-  wins: number;
-  draws: number;
-  losses: number;
-  goalsFor: number;
-  goalsAgainst: number;
-  goalDifference: number;
-  points: number;
-  winRate: number | null;
-  form: FormOutcome[];
-  recentMatches: RecentFormMatch[];
-}
-
-export interface EnrichedClubStandingRow {
-  club: OnboardingClub;
-  position: number;
-  previousPosition: number;
-  positionDelta: number;
-  played: number;
-  wins: number;
-  draws: number;
-  losses: number;
-  goalsFor: number;
-  goalsAgainst: number;
-  goalDifference: number;
-  points: number;
-  winRate: number | null;
-  form: FormOutcome[];
-  recentMatches: RecentFormMatch[];
-  home: SplitRecordStats;
-  away: SplitRecordStats;
-  yellowCards: number;
-  redCards: number;
-  zone: CompetitionZone | null;
-}
-
-export interface PlayerRankingEntry {
-  id: string;
-  name: string;
-  position: string;
-  overall: number;
-  clubId: string;
-  clubName: string;
-  clubAbbreviation: string;
-  clubLogoUrl: string;
-  divisionId: string;
-  matchesPlayed: number;
-  goals: number;
-  penalties: number;
-  freeKicks: number;
-  assists: number;
-  goalContributions: number;
-  goalsPerMatch: number;
-  assistsPerMatch: number;
-  keyPassesPerMatch: number;
-  cleanSheets: number;
-  goalsConceded: number;
-  goalsConcededPerMatch: number;
-  saves: number;
-  penaltiesSaved: number;
-  averageRating: number;
-  motmAwards: number;
-  yellowCards: number;
-  redCards: number;
-  foulsCommitted: number;
-  disciplinePoints: number;
-  isSuspendedNextMatch: boolean;
-  isAtCardRisk: boolean;
-}
-
-export interface ClubFairPlayEntry {
-  clubId: string;
-  clubName: string;
-  clubAbbreviation: string;
-  clubLogoUrl: string;
-  managerName: string | null;
-  positionInLeague: number;
-  played: number;
-  yellowCards: number;
-  redCards: number;
-  disciplinePoints: number;
-  cardsPerMatch: number;
-  fairPlayScore: number;
-}
-
-export interface DivisionSummaryMetrics {
-  hasSeasonStarted: boolean;
-  currentRound: number;
-  totalRounds: number;
-  seasonProgressPercent: number;
-  totalGoals: number;
-  goalsPerMatch: number;
-  bestAttack: EnrichedClubStandingRow | null;
-  bestDefense: EnrichedClubStandingRow | null;
-  bestHome: EnrichedClubStandingRow | null;
-  bestAway: EnrichedClubStandingRow | null;
-}
-
-export interface StandingNavDescriptor {
-  key: StandingNavKey;
-  slug: StandingRankingSlug | null;
-  label: string;
-  shortLabel: string;
-  description: string;
-}
+export { isStandingRankingSlug };
+export type {
+  ClubFairPlayEntry,
+  CompetitionZone,
+  CompetitionZoneKind,
+  DivisionIndividualRankings,
+  DivisionSummaryMetrics,
+  EnrichedClubStandingRow,
+  FormOutcome,
+  PlayerRankingEntry,
+  RecentFormMatch,
+  SplitRecordStats,
+  StandingNavDescriptor,
+  StandingNavKey,
+  StandingRankingSlug,
+  TableScopeFilter,
+  ZoneTone,
+};
 
 export const STANDINGS_NAV_DESCRIPTORS: readonly StandingNavDescriptor[] = [
   {
@@ -218,13 +97,10 @@ export const VALID_RANKING_SLUGS: ReadonlySet<StandingRankingSlug> = new Set([
   "discipline",
 ]);
 
-export function isStandingRankingSlug(
-  value: string,
-): value is StandingRankingSlug {
-  return VALID_RANKING_SLUGS.has(value as StandingRankingSlug);
-}
-
-export const DEFAULT_DIVISION_TIEBREAKERS = INITIAL_TIEBREAKERS.slice(0, 6);
+export const DEFAULT_DIVISION_TIEBREAKERS = TIEBREAKER_CRITERIA_CATALOG.slice(
+  0,
+  6,
+);
 
 export interface ZoneToneVisualClasses {
   barClass: string;
@@ -1236,16 +1112,6 @@ function getClubCoreRoster(club: OnboardingClub): ReadonlyArray<{
   }
 
   return list;
-}
-
-export interface DivisionIndividualRankings {
-  hasSeasonStarted: boolean;
-  topScorers: PlayerRankingEntry[];
-  topAssists: PlayerRankingEntry[];
-  topGoalkeepers: PlayerRankingEntry[];
-  topRatings: PlayerRankingEntry[];
-  disciplinePlayers: PlayerRankingEntry[];
-  clubFairPlay: ClubFairPlayEntry[];
 }
 
 /**

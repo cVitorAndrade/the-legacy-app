@@ -5,21 +5,42 @@
  */
 import {
   MAX_AUTO_APPROVAL_HOURS,
+  MAX_MAX_ATTRIBUTE_CAP,
+  MAX_MONETARY_ENTRY_AMOUNT_NUMBER,
   MAX_POST_ROUND_GRACE_HOURS,
+  MAX_RED_CARD_SUSPENSION_MATCHES,
+  MAX_TRAINING_CLUB_SLOTS,
+  MAX_WO_WINNER_GOALS,
+  MAX_YELLOW_CARDS_THRESHOLD,
   MIN_AUTO_APPROVAL_HOURS,
+  MIN_MAX_ATTRIBUTE_CAP,
   MIN_POST_ROUND_GRACE_HOURS,
+  MIN_RED_CARD_SUSPENSION_MATCHES,
+  MIN_TRAINING_CLUB_SLOTS,
+  MIN_WO_WINNER_GOALS,
+  MIN_YELLOW_CARDS_THRESHOLD,
 } from "../constants";
 import {
+  AUCTION_OPENER_ROLES,
+  CARD_COUNT_SCOPES,
+  CONFLICT_RESOLVER_ROLES,
   DEADLINE_EXPIRE_ACTIONS,
   PLAYER_RATINGS_MODES,
   RESULT_APPROVAL_MODES,
   RESULT_DETAIL_LEVELS,
   RESULT_REGISTER_MODES,
+  TRAINING_DURATION_MULTIPLIERS,
+  TRANSFER_WINDOW_REGIMES,
+  type AuctionOpenerRole,
+  type CardCountScope,
+  type ConflictResolverRole,
   type DeadlineExpireAction,
   type PlayerRatingsMode,
   type ResultApprovalMode,
   type ResultDetailLevel,
   type ResultRegisterMode,
+  type TrainingDurationMultiplier,
+  type TransferWindowRegime,
 } from "../enums";
 
 export const FEDERATION_CATALOG_STATUS_FILTERS = [
@@ -64,6 +85,15 @@ const VALID_RESULT_REGISTER_MODES = new Set<string>(RESULT_REGISTER_MODES);
 const VALID_RESULT_APPROVAL_MODES = new Set<string>(RESULT_APPROVAL_MODES);
 const VALID_DEADLINE_EXPIRE_ACTIONS = new Set<string>(DEADLINE_EXPIRE_ACTIONS);
 
+function readBoolean(
+  source: Record<string, unknown>,
+  key: string,
+  fallback: boolean,
+): boolean {
+  const value = source[key];
+  return typeof value === "boolean" ? value : fallback;
+}
+
 function readBoundedInt(
   value: unknown,
   min: number,
@@ -76,7 +106,7 @@ function readBoundedInt(
     value >= min &&
     value <= max
   ) {
-    return value;
+    return value === 0 ? 0 : value;
   }
   return fallback;
 }
@@ -195,5 +225,209 @@ export function extractMatchReportingPublicSummary(
     autoConfirmMatchingScore,
     expireAction,
     postRoundGraceHours,
+  };
+}
+
+export interface SeasonOperationsPublicSummary {
+  matchReporting: MatchReportingPublicSummary;
+  conflictResolver: ConflictResolverRole;
+  woDefaultWinnerGoals: number;
+  woFineEnabled: boolean;
+  woFineAmount: number;
+  yellowCardSuspensionEnabled: boolean;
+  yellowCardsThreshold: number;
+  redCardSuspensionEnabled: boolean;
+  redCardSuspensionMatches: number;
+  cardCountScope: CardCountScope;
+  trainingEnabled: boolean;
+  trainingAllowStats: boolean;
+  trainingAllowSpecialSkills: boolean;
+  trainingAllowPositions: boolean;
+  trainingDurationMultiplier: TrainingDurationMultiplier;
+  trainingClubSlotLimit: number;
+  maxAttributeCap: number;
+  windowRegime: TransferWindowRegime;
+  directProposalsEnabled: boolean;
+  allowPlayerSwaps: boolean;
+  loansEnabled: boolean;
+  auctionOpenerRole: AuctionOpenerRole;
+  auctionHiddenReserveEnabled: boolean;
+  reserveBalanceOnBid: boolean;
+  economyEnabled: boolean;
+}
+
+const VALID_CONFLICT_RESOLVER_ROLES = new Set<string>(CONFLICT_RESOLVER_ROLES);
+const VALID_CARD_COUNT_SCOPES = new Set<string>(CARD_COUNT_SCOPES);
+const VALID_TRAINING_MULTIPLIERS = new Set<string>(
+  TRAINING_DURATION_MULTIPLIERS,
+);
+const VALID_WINDOW_REGIMES = new Set<string>(TRANSFER_WINDOW_REGIMES);
+const VALID_AUCTION_OPENER_ROLES = new Set<string>(AUCTION_OPENER_ROLES);
+
+/**
+ * Regra: MAT-RPT-01, MAT-PRZ-01, MAT-WO-01, MAT-DIS-01, MAT-AUT-01, TRN-EVO-01,
+ * MKT-TRF-01, MKT-TRF-02, MKT-LOA-01, FIN-LED-03, FIN-ESC-01 (A17-01, A18-01, A19-01) —
+ * extrai resumo público e tipado das regras reais da temporada para consumo pelas rotas da federação.
+ */
+export function extractSeasonOperationsPublicSummary(
+  operationsConfig: Record<string, unknown> | null | undefined,
+  financesConfig?: Record<string, unknown> | null | undefined,
+  options?: { economyModel?: string | null },
+): SeasonOperationsPublicSummary {
+  const ops = operationsConfig ?? {};
+  const fin = financesConfig ?? {};
+
+  const matchReporting = extractMatchReportingPublicSummary(ops);
+
+  // Regra: MAT-AUT-01 — fail-closed: somente admin arbitra conflitos quando não configurado
+  const rawConflictResolver = ops["conflictResolver"];
+  const conflictResolver: ConflictResolverRole =
+    typeof rawConflictResolver === "string" &&
+    VALID_CONFLICT_RESOLVER_ROLES.has(rawConflictResolver)
+      ? (rawConflictResolver as ConflictResolverRole)
+      : "admin";
+
+  const woDefaultWinnerGoals = readBoundedInt(
+    ops["woDefaultWinnerGoals"],
+    MIN_WO_WINNER_GOALS,
+    MAX_WO_WINNER_GOALS,
+    3,
+  );
+
+  // Regra: A15-17 — prioriza booleano explícito `economyEnabled` antes do fallback legado por texto
+  const economyModelLabel = options?.economyModel?.trim() ?? "";
+  const economyEnabled =
+    typeof fin["economyEnabled"] === "boolean"
+      ? fin["economyEnabled"]
+      : !economyModelLabel.toLowerCase().includes("sem economia");
+
+  // Regra: FIN-LED-03, MAT-WO-01 — multa de W.O. exige economia ativa e valor inteiro >= 1
+  const rawWoFineEnabled = readBoolean(ops, "woFineEnabled", false);
+  const parsedWoFineAmount = readBoundedInt(
+    ops["woFineAmount"],
+    1,
+    MAX_MONETARY_ENTRY_AMOUNT_NUMBER,
+    0,
+  );
+  const woFineEnabled =
+    economyEnabled && rawWoFineEnabled && parsedWoFineAmount > 0;
+  const woFineAmount = woFineEnabled ? parsedWoFineAmount : 0;
+
+  const cardsCollected = matchReporting.resultDetailLevel === "full_with_cards";
+  const yellowCardSuspensionEnabled =
+    cardsCollected && readBoolean(ops, "yellowCardSuspensionEnabled", true);
+  const yellowCardsThreshold = readBoundedInt(
+    ops["yellowCardsThreshold"],
+    MIN_YELLOW_CARDS_THRESHOLD,
+    MAX_YELLOW_CARDS_THRESHOLD,
+    3,
+  );
+  const redCardSuspensionEnabled =
+    cardsCollected && readBoolean(ops, "redCardSuspensionEnabled", true);
+  const redCardSuspensionMatches = readBoundedInt(
+    ops["redCardSuspensionMatches"],
+    MIN_RED_CARD_SUSPENSION_MATCHES,
+    MAX_RED_CARD_SUSPENSION_MATCHES,
+    1,
+  );
+
+  const rawCardCountScope = ops["cardCountScope"];
+  const cardCountScope: CardCountScope =
+    typeof rawCardCountScope === "string" &&
+    VALID_CARD_COUNT_SCOPES.has(rawCardCountScope)
+      ? (rawCardCountScope as CardCountScope)
+      : "per_competition";
+
+  const trainingEnabled = readBoolean(ops, "trainingEnabled", true);
+  const trainingAllowStats =
+    trainingEnabled && readBoolean(ops, "trainingAllowStats", true);
+  const trainingAllowSpecialSkills =
+    trainingEnabled && readBoolean(ops, "trainingAllowSpecialSkills", true);
+  const trainingAllowPositions =
+    trainingEnabled && readBoolean(ops, "trainingAllowPositions", true);
+
+  const rawMultiplier = ops["trainingDurationMultiplier"];
+  const trainingDurationMultiplier: TrainingDurationMultiplier =
+    typeof rawMultiplier === "string" &&
+    VALID_TRAINING_MULTIPLIERS.has(rawMultiplier)
+      ? (rawMultiplier as TrainingDurationMultiplier)
+      : "1";
+
+  const trainingClubSlotLimit = readBoundedInt(
+    ops["trainingClubSlotLimit"],
+    MIN_TRAINING_CLUB_SLOTS,
+    MAX_TRAINING_CLUB_SLOTS,
+    MAX_TRAINING_CLUB_SLOTS,
+  );
+
+  const maxAttributeCap = readBoundedInt(
+    ops["maxAttributeCap"],
+    MIN_MAX_ATTRIBUTE_CAP,
+    MAX_MAX_ATTRIBUTE_CAP,
+    MAX_MAX_ATTRIBUTE_CAP,
+  );
+
+  // Regra: fonte-unica-de-regras — alinhado ao Wizard e /squad (`fixed_windows`)
+  const rawWindowRegime = ops["windowRegime"];
+  const windowRegime: TransferWindowRegime =
+    typeof rawWindowRegime === "string" &&
+    VALID_WINDOW_REGIMES.has(rawWindowRegime)
+      ? (rawWindowRegime as TransferWindowRegime)
+      : "fixed_windows";
+
+  // Regra: MKT-TRF-01, MKT-LOA-01 — trocas e empréstimos dependem estritamente de directProposalsEnabled
+  const directProposalsEnabled = readBoolean(
+    ops,
+    "directProposalsEnabled",
+    true,
+  );
+  const allowPlayerSwaps =
+    directProposalsEnabled && readBoolean(ops, "allowPlayerSwaps", true);
+  const loansEnabled =
+    directProposalsEnabled && readBoolean(ops, "loansEnabled", true);
+
+  const rawAuctionOpener = ops["auctionOpenerRole"];
+  const auctionOpenerRole: AuctionOpenerRole =
+    typeof rawAuctionOpener === "string" &&
+    VALID_AUCTION_OPENER_ROLES.has(rawAuctionOpener)
+      ? (rawAuctionOpener as AuctionOpenerRole)
+      : "members_with_approval";
+
+  const auctionHiddenReserveEnabled = readBoolean(
+    ops,
+    "auctionHiddenReserveEnabled",
+    false,
+  );
+
+  // Regra: FIN-ESC-01 — retenção de escrow exige economia ativa
+  const reserveBalanceOnBid =
+    economyEnabled && readBoolean(fin, "reserveBalanceOnBid", true);
+
+  return {
+    matchReporting,
+    conflictResolver,
+    woDefaultWinnerGoals,
+    woFineEnabled,
+    woFineAmount,
+    yellowCardSuspensionEnabled,
+    yellowCardsThreshold,
+    redCardSuspensionEnabled,
+    redCardSuspensionMatches,
+    cardCountScope,
+    trainingEnabled,
+    trainingAllowStats,
+    trainingAllowSpecialSkills,
+    trainingAllowPositions,
+    trainingDurationMultiplier,
+    trainingClubSlotLimit,
+    maxAttributeCap,
+    windowRegime,
+    directProposalsEnabled,
+    allowPlayerSwaps,
+    loansEnabled,
+    auctionOpenerRole,
+    auctionHiddenReserveEnabled,
+    reserveBalanceOnBid,
+    economyEnabled,
   };
 }

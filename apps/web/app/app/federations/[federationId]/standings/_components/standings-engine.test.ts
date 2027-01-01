@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { getCatalogOnboardingScenarioById } from "../../onboarding/_components/onboarding-mock-data";
-import { getPrototypeStandingsCatalogMetadata as getFederationCatalogMetadata } from "./standings-prototype-metadata";
+import type {
+  OnboardingClub,
+  OnboardingDivision,
+} from "../../../_shared/club-assignment";
+import type { FederationCompetitionPreview } from "../../../../../../types/federation-catalog";
 import {
   buildCompetitionZones,
   buildDivisionIndividualRankings,
@@ -11,6 +14,97 @@ import {
   getZoneForPosition,
   isStandingRankingSlug,
 } from "./standings-engine";
+
+function makeStandingsTestScenario(options: {
+  federationId: string;
+  playedRounds: number;
+}): {
+  federationId: string;
+  divisions: OnboardingDivision[];
+  clubs: OnboardingClub[];
+  competitions: FederationCompetitionPreview[];
+} {
+  const divisions: OnboardingDivision[] = [
+    {
+      id: "div-a",
+      name: "Série A Elite",
+      acronym: "SER-A",
+      divisionLevel: 1,
+      color: "#9cff93",
+      clubsCount: 8,
+    },
+    {
+      id: "div-b",
+      name: "Série B Acesso",
+      acronym: "SER-B",
+      divisionLevel: 2,
+      color: "#00e3fd",
+      clubsCount: 8,
+    },
+  ];
+
+  const clubNames = [
+    ["Real Madrid", "RMA"],
+    ["Barcelona", "BAR"],
+    ["AC Milan", "MIL"],
+    ["Inter Milan", "INT"],
+    ["Juventus", "JUV"],
+    ["Liverpool", "LIV"],
+    ["Arsenal", "ARS"],
+    ["Chelsea", "CHE"],
+  ] as const;
+
+  const clubs: OnboardingClub[] = clubNames.map(([name, abbr], idx) => {
+    const wins =
+      options.playedRounds > 0
+        ? Math.max(0, options.playedRounds - idx - 2)
+        : 0;
+    const draws = options.playedRounds > 0 ? Math.min(2, options.playedRounds - wins) : 0;
+    const losses = Math.max(0, options.playedRounds - wins - draws);
+    return {
+      id: abbr.toLowerCase(),
+      name,
+      abbreviation: abbr,
+      logoUrl: "",
+      divisionId: "div-a",
+      divisionName: "Série A Elite",
+      divisionLevel: 1,
+      budget: 100_000_000,
+      currencySymbol: "€",
+      averageOvr: 84 - idx * 0.5,
+      squadCount: 20,
+      highlightPlayers: [],
+      standing:
+        options.playedRounds > 0
+          ? {
+              position: idx + 1,
+              played: options.playedRounds,
+              points: wins * 3 + draws,
+              wins,
+              draws,
+              losses,
+            }
+          : null,
+      isEconomyFrozen: false,
+      managerId: `mgr-${idx + 1}`,
+      managerName: `Técnico ${idx + 1}`,
+      managerUsername: `tec${idx + 1}`,
+      version: 1,
+    };
+  });
+
+  const competitions: FederationCompetitionPreview[] = [
+    { id: "cup-1", name: "Copa Legacy", type: "cup", clubsCount: 16 },
+    { id: "cup-2", name: "Copa Secundária", type: "cup", clubsCount: 16 },
+  ];
+
+  return {
+    federationId: options.federationId,
+    divisions,
+    clubs,
+    competitions,
+  };
+}
 
 describe("standings-engine", () => {
   it("validates supported ranking slugs strictly", () => {
@@ -78,9 +172,10 @@ describe("standings-engine", () => {
   });
 
   it("keeps home + away splits mathematically equal to overall standings and deterministic", () => {
-    const scenario = getCatalogOnboardingScenarioById("5");
-    assert.ok(scenario);
-    const metadata = getFederationCatalogMetadata("5");
+    const scenario = makeStandingsTestScenario({
+      federationId: "fed-standings-5",
+      playedRounds: 10,
+    });
     const division = scenario.divisions[0]!;
 
     const first = buildEnrichedDivisionTable({
@@ -88,7 +183,7 @@ describe("standings-engine", () => {
       clubs: scenario.clubs,
       division,
       allDivisions: scenario.divisions,
-      competitions: metadata.competitions,
+      competitions: scenario.competitions,
     });
 
     const second = buildEnrichedDivisionTable({
@@ -96,7 +191,7 @@ describe("standings-engine", () => {
       clubs: scenario.clubs,
       division,
       allDivisions: scenario.divisions,
-      competitions: metadata.competitions,
+      competitions: scenario.competitions,
     });
 
     assert.deepEqual(first, second);
@@ -152,9 +247,10 @@ describe("standings-engine", () => {
   });
 
   it("generates coherent individual rankings bounded by club stats and handles pre-season cleanly", () => {
-    const scenario = getCatalogOnboardingScenarioById("5");
-    assert.ok(scenario);
-    const metadata = getFederationCatalogMetadata("5");
+    const scenario = makeStandingsTestScenario({
+      federationId: "fed-standings-5",
+      playedRounds: 10,
+    });
     const division = scenario.divisions[0]!;
 
     const { rows } = buildEnrichedDivisionTable({
@@ -162,7 +258,7 @@ describe("standings-engine", () => {
       clubs: scenario.clubs,
       division,
       allDivisions: scenario.divisions,
-      competitions: metadata.competitions,
+      competitions: scenario.competitions,
     });
 
     const rankings = buildDivisionIndividualRankings({
@@ -191,17 +287,18 @@ describe("standings-engine", () => {
       assert.ok(gk.cleanSheets <= row.played);
     }
 
-    // Pré-temporada (federação 2 não está mid-season nem tem starter binding)
-    const preSeasonScenario = getCatalogOnboardingScenarioById("2");
-    assert.ok(preSeasonScenario);
-    const preMetadata = getFederationCatalogMetadata("2");
+    // Pré-temporada (0 jogos disputados)
+    const preSeasonScenario = makeStandingsTestScenario({
+      federationId: "fed-standings-pre",
+      playedRounds: 0,
+    });
     const preDiv = preSeasonScenario.divisions[0]!;
     const preTable = buildEnrichedDivisionTable({
       federationId: preSeasonScenario.federationId,
       clubs: preSeasonScenario.clubs,
       division: preDiv,
       allDivisions: preSeasonScenario.divisions,
-      competitions: preMetadata.competitions,
+      competitions: preSeasonScenario.competitions,
     });
     const preRankings = buildDivisionIndividualRankings({
       federationId: preSeasonScenario.federationId,

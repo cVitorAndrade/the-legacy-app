@@ -24,7 +24,7 @@ import {
 } from "@repo/ui/components/ui/sheet";
 import { cn } from "@repo/ui/lib/utils";
 import { getPlayerPositionStyle, getRatingTextColor } from "../../../../../../lib/utils";
-import { getSafeImageUrl } from "../../../_components/federation-types";
+import { getSafeImageUrl } from "../../../../../../lib/formatters";
 import {
   ZONE_TONE_CLASSES,
   type CompetitionZone,
@@ -55,7 +55,9 @@ export function StandingsClubXraySheet({
   if (!row) {
     return (
       <Sheet open={false} onOpenChange={(open) => !open && onClose()}>
-        <SheetContent side="right" className="w-full sm:max-w-md" />
+        <SheetContent side="right" className="w-full sm:max-w-md">
+          <SheetTitle className="sr-only">Detalhes do clube</SheetTitle>
+        </SheetContent>
       </Sheet>
     );
   }

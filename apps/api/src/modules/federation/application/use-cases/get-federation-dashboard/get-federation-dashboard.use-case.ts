@@ -1,4 +1,8 @@
 import { Injectable } from '@nestjs/common';
+import {
+  extractSeasonOperationsPublicSummary,
+  type SeasonOperationsPublicSummary,
+} from '@repo/contracts';
 import { ListFederationAuditLogsUseCase } from 'src/modules/audit/application/use-cases/list-federation-audit-logs/list-federation-audit-logs.use-case';
 import {
   GetClubsRosterStatsUseCase,
@@ -132,6 +136,7 @@ export interface FederationDashboardResponse {
     isPreDrawnRoster: boolean;
     isLiveDraftPending: boolean;
     marketStatus: MarketWindowStatus;
+    operationsSummary: SeasonOperationsPublicSummary;
   } | null;
   membership: {
     memberId: string;
@@ -281,7 +286,7 @@ function formatAuditSummary(action: string): string {
   }
 }
 
-// Regra: FED-MEM-02, FIN-LED-05, FIN-AUT-01, PLT-TEN-01, PLT-TEN-02, PLT-AUD-01, CMP-FMT-01 (A02-01..16)
+// Regra: FED-MEM-02, FIN-LED-05, FIN-AUT-01, FIN-ESC-01, PLT-TEN-01, PLT-TEN-02, PLT-AUD-01, CMP-FMT-01, MAT-RPT-01, MAT-DIS-01, MAT-WO-01, MAT-AUT-01, TRN-EVO-01, MKT-TRF-01, MKT-TRF-02, MKT-LOA-01 (A02-01..16, A17-01, A18-01, A19-01)
 @Injectable()
 export class GetFederationDashboardUseCase {
   constructor(
@@ -380,9 +385,17 @@ export class GetFederationDashboardUseCase {
 
     const viewerClubId = currentMember.member.clubId;
     const isLiveDraftPending = deriveIsLiveDraftPending(season);
-    const economyEnabled = season?.financesConfig['economyEnabled'] !== false;
+    // Regra: fonte-unica-de-regras, MAT-RPT-01, MAT-DIS-01, MAT-WO-01, TRN-EVO-01, MKT-LOA-01, FIN-ESC-01 — deriva operationsSummary uma única vez
+    const operationsSummary = season
+      ? extractSeasonOperationsPublicSummary(
+          season.operationsConfig,
+          season.financesConfig,
+          { economyModel: federation.economyModel },
+        )
+      : null;
+    const economyEnabled = operationsSummary?.economyEnabled ?? true;
     const salariesEnabled =
-      economyEnabled && season?.financesConfig['salariesEnabled'] !== false;
+      economyEnabled && season?.financesConfig?.['salariesEnabled'] !== false;
     const loanSalaryPayer = parseSharedLoanSalaryPayer(season?.financesConfig);
     const hasOpenSeasonForRequests =
       season !== null && season.status !== 'finished';
@@ -562,11 +575,13 @@ export class GetFederationDashboardUseCase {
     const currentClub = viewerClubId
       ? (clubs.find((c) => c.id === viewerClubId) ?? null)
       : null;
-    const marketStatus = deriveMarketWindowStatus(
-      season,
-      isLiveDraftPending,
-      currentClub?.isEconomyFrozen ?? false,
-    );
+    const marketStatus = !economyEnabled
+      ? 'closed'
+      : deriveMarketWindowStatus(
+          season,
+          isLiveDraftPending,
+          currentClub?.isEconomyFrozen ?? false,
+        );
 
     // Regra: FIN-LED-05, FIN-SAL-01 (A02-01) — folha real calculada via função pura compartilhada (sem 18% fictício)
     let viewerClubFinance: FederationDashboardViewerClubFinance | null = null;
@@ -668,19 +683,21 @@ export class GetFederationDashboardUseCase {
         organizerName: ownerName,
         policy: federation.clubAssignmentPolicy,
       },
-      season: season
-        ? {
-            id: season.id,
-            number: season.number,
-            name: season.name,
-            status: season.status,
-            patchLabel: federation.patchUsed,
-            currencySymbol,
-            isPreDrawnRoster,
-            isLiveDraftPending,
-            marketStatus,
-          }
-        : null,
+      season:
+        season && operationsSummary
+          ? {
+              id: season.id,
+              number: season.number,
+              name: season.name,
+              status: season.status,
+              patchLabel: federation.patchUsed,
+              currencySymbol,
+              isPreDrawnRoster,
+              isLiveDraftPending,
+              marketStatus,
+              operationsSummary,
+            }
+          : null,
       membership: {
         memberId: currentMember.member.id,
         role: currentMember.member.role,

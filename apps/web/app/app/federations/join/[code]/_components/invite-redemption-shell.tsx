@@ -67,7 +67,7 @@ import {
   isFederationStaffRole,
 } from "../../../_shared/user-memberships";
 import { saveActiveFederationId } from "../../../_shared/user-memberships-store";
-import { formatCompactCurrencyAmount } from "../../../new/finances/_components/finances-types";
+import { formatCompactCurrencyAmount } from "../../../../../../lib/formatters";
 
 interface InviteRedemptionShellProps {
   rawCode: string;

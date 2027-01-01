@@ -28,8 +28,10 @@ import {
   SheetTitle,
 } from "@repo/ui/components/ui/sheet";
 import { cn } from "@repo/ui/lib/utils";
-import { formatAuditTimestamp } from "../../../../_components/active-federation-dashboard-utils";
-import { getSafeImageUrl } from "../../../_components/federation-types";
+import {
+  formatAuditTimestamp,
+  getSafeImageUrl,
+} from "../../../../../../lib/formatters";
 import {
   MATCH_OUTCOME_LABELS,
   MATCH_STATUS_LABELS,

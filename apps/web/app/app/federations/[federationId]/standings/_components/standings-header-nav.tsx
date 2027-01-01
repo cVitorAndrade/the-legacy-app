@@ -25,9 +25,9 @@ import { useActiveFederation } from "../../../../../../components/active-federat
 import {
   getFederationInitials,
   getSafeImageUrl,
-} from "../../../_components/federation-types";
-import type { FederationOnboardingScenario } from "../../onboarding/_components/onboarding-mock-data";
-import type { CompetitionOption } from "./cup-engine";
+} from "../../../../../../lib/formatters";
+import type { CompetitionOption } from "../../../../../../types/competitions";
+import type { FederationOnboardingScenario } from "../../../../../../types/federation-dashboard";
 import { StandingsCompetitionSwitcher } from "./standings-competition-switcher";
 import {
   STANDINGS_NAV_DESCRIPTORS,
@@ -180,15 +180,18 @@ export function StandingsHeaderNav({
         </div>
 
         <Button
-          asChild
+          type="button"
           variant="outline"
           size="sm"
-          className="h-8 gap-1.5 border-border/80 bg-bento-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-primary/45 hover:bg-card hover:text-primary"
+          onClick={() =>
+            selectFederation(scenario.federationId, {
+              navigateTo: "dashboard",
+            })
+          }
+          className="h-8 cursor-pointer gap-1.5 border-border/80 bg-bento-card px-3 font-heading text-[10px] font-bold uppercase tracking-widest text-foreground hover:border-primary/45 hover:bg-card hover:text-primary"
         >
-          <Link href="/app">
-            <LayoutDashboard className="size-3.5 text-primary" aria-hidden="true" />
-            <span>Painel da Federação</span>
-          </Link>
+          <LayoutDashboard className="size-3.5 text-primary" aria-hidden="true" />
+          <span>Painel da Federação</span>
         </Button>
       </nav>
 
