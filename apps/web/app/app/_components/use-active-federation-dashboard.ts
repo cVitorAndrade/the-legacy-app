@@ -16,13 +16,13 @@ import type {
   DashboardDivisionSummary,
   FederationCatalogMetadata,
   FederationOccupancySummary,
+  FederationOnboardingScenario,
 } from "../../../types/federation-dashboard";
 import type { ClubBindingAuditEntry } from "../federations/_shared/club-assignment";
 import type {
   UserFederationClubSummary,
   UserFederationMembership,
 } from "../federations/_shared/user-memberships";
-import type { FederationOnboardingScenario } from "../federations/[federationId]/onboarding/_components/onboarding-mock-data";
 import {
   buildDivisionStandings,
   computeClubWinRate,

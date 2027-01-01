@@ -14,7 +14,7 @@ import {
 import { Input } from "@repo/ui/components/ui/input";
 import { Label } from "@repo/ui/components/ui/label";
 import { cn } from "@repo/ui/lib/utils";
-import { formatCompactCurrencyAmount } from "../../../new/finances/_components/finances-types";
+import { formatCompactCurrencyAmount } from "../../../../../../lib/formatters";
 import type {
   FederationMatchPolicy,
   MatchActionActor,

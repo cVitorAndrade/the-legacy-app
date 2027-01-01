@@ -32,12 +32,10 @@ import {
   ToggleGroupItem,
 } from "@repo/ui/components/ui/toggle-group";
 import { cn } from "@repo/ui/lib/utils";
-import { OptionalCurrencyAmountInput } from "../../../../federations/new/_shared/currency-amount-input";
+import { OptionalCurrencyAmountInput } from "../../../../../../components/currency-amount-input";
+import { PES6_SPECIAL_SKILLS_CATALOG } from "../../../../../../lib/pes6-catalog";
+import type { Pes6SpecialSkillId } from "../../../../../../types/pes6";
 import type { TacticalRoleCode } from "../../../../../../types/squad";
-import {
-  PES6_SPECIAL_SKILLS_CATALOG,
-  type Pes6SpecialSkillId,
-} from "../../../../federations/[federationId]/training/_components/training-engine";
 import {
   createDefaultMarketFilters,
   MARKET_MAX_BID_AMOUNT,

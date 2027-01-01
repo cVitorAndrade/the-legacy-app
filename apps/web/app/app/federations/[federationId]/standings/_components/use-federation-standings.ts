@@ -1,51 +1,47 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { usePathname, useRouter } from "next/navigation";
-import { useActiveFederation } from "../../../../../../components/active-federation-provider";
-import type {
-  OnboardingClub,
-  OnboardingDivision,
-} from "../../../_shared/club-assignment";
+import { useCallback, useMemo } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import type { SeasonOperationsPublicSummary } from "@repo/contracts";
 import {
-  loadStoredOnboardingPatch,
-  resolveFederationScenarioClient,
-} from "../../../_shared/federation-invites-store";
-import type { FederationCatalogMetadata } from "../../../../../../types/federation-dashboard";
-import { getPrototypeStandingsCatalogMetadata } from "./standings-prototype-metadata";
+  useFederationDashboardBridge,
+  type FederationDashboardBridgeError,
+} from "../../../../../../hooks/use-federation-dashboard-bridge";
+import {
+  EMPTY_DIVISION_RANKINGS,
+  buildDashboardCompetitionOptions,
+  buildPreSeasonDivisionTableFromDashboard,
+} from "../../../../../../lib/competitions";
+import type { CompetitionOption } from "../../../../../../types/competitions";
 import type {
+  DashboardCupSummary,
+  DashboardDivisionSummary,
+  FederationCatalogMetadata,
   FederationOnboardingScenario,
-  OnboardingCup,
-} from "../../onboarding/_components/onboarding-mock-data";
-import {
-  buildCupStandingsView,
-  buildFederationCompetitionOptions,
-  type CompetitionOption,
-  type CupStandingsView,
-} from "./cup-engine";
-import {
-  buildDivisionIndividualRankings,
-  buildDivisionSummaryMetrics,
-  buildEnrichedDivisionTable,
-  type CompetitionZone,
-  type DivisionIndividualRankings,
-  type DivisionSummaryMetrics,
-  type EnrichedClubStandingRow,
-  type StandingNavKey,
-} from "./standings-engine";
+} from "../../../../../../types/federation-dashboard";
+import type {
+  CompetitionZone,
+  DivisionIndividualRankings,
+  DivisionSummaryMetrics,
+  EnrichedClubStandingRow,
+  StandingNavKey,
+} from "../../../../../../types/standings";
 
 export interface UseFederationStandingsState {
-  isHydrated: boolean;
+  isLoading: boolean;
+  isNotFound: boolean;
+  loadError: FederationDashboardBridgeError | null;
+  retry: () => void;
   scenario: FederationOnboardingScenario | null;
   metadata: FederationCatalogMetadata;
   competitions: readonly CompetitionOption[];
   activeCompetition: CompetitionOption | null;
   selectedCompetitionId: string | null;
   setSelectedCompetitionId: (competitionId: string) => void;
-  divisions: readonly OnboardingDivision[];
-  cups: readonly OnboardingCup[];
-  activeDivision: OnboardingDivision | null;
-  activeCupView: CupStandingsView | null;
+  divisions: readonly DashboardDivisionSummary[];
+  cups: readonly DashboardCupSummary[];
+  activeDivision: DashboardDivisionSummary | null;
+  activeCupSummary: DashboardCupSummary | null;
   rows: EnrichedClubStandingRow[];
   zones: CompetitionZone[];
   summary: DivisionSummaryMetrics;
@@ -53,156 +49,91 @@ export interface UseFederationStandingsState {
   userClubId: string | null;
   userClubRow: EnrichedClubStandingRow | null;
   isMemberOfFederation: boolean;
+  hasActiveSeason: boolean;
+  isDraftLocked: boolean;
+  isSeasonFinished: boolean;
+  operationsSummary: SeasonOperationsPublicSummary;
   buildRankingHref: (target: StandingNavKey) => string;
 }
 
+const EMPTY_SUMMARY: DivisionSummaryMetrics = {
+  hasSeasonStarted: false,
+  currentRound: 0,
+  totalRounds: 0,
+  seasonProgressPercent: 0,
+  totalGoals: 0,
+  goalsPerMatch: 0,
+  bestAttack: null,
+  bestDefense: null,
+  bestHome: null,
+  bestAway: null,
+};
+
+/**
+ * Regra: PLT-TEN-01, PLT-TEN-02, A11-07, A17-01, A17-11 —
+ * conecta `/standings` e `/standings/[ranking]` diretamente ao contexto real de
+ * `GET /federations/:id/dashboard`, sem mocks, sem `sessionStorage` e sem fabricar jogos.
+ */
 export function useFederationStandings(params: {
   federationId: string;
-  initialScenario: FederationOnboardingScenario | null;
-  initialCompetitionId?: string | null;
 }): UseFederationStandingsState {
-  const {
-    federationId,
-    initialScenario,
-    initialCompetitionId = null,
-  } = params;
+  const { federationId } = params;
   const pathname = usePathname();
   const router = useRouter();
-  const { memberships, activeMembership } = useActiveFederation();
+  const searchParams = useSearchParams();
 
-  const [resolved, setResolved] = useState<{
-    federationId: string;
-    isHydrated: boolean;
-    scenario: FederationOnboardingScenario | null;
-    liveClubs: OnboardingClub[];
-  }>(() => ({
+  const bridge = useFederationDashboardBridge({
     federationId,
-    isHydrated: Boolean(initialScenario),
-    scenario: initialScenario,
-    liveClubs: initialScenario?.clubs ?? [],
-  }));
+    fallbackErrorMessage:
+      "Não foi possível carregar a classificação desta federação. Tente novamente em instantes.",
+  });
 
-  useEffect(() => {
-    const { scenario } = resolveFederationScenarioClient(
-      federationId,
-      initialScenario,
-    );
-    if (!scenario) {
-      setResolved({
-        federationId,
-        isHydrated: true,
-        scenario: null,
-        liveClubs: [],
-      });
-      return;
-    }
-
-    const patch = loadStoredOnboardingPatch(scenario.federationId);
-    const liveClubs =
-      patch && patch.clubs.length > 0 ? patch.clubs : scenario.clubs;
-
-    setResolved({
-      federationId,
-      isHydrated: true,
-      scenario,
-      liveClubs,
-    });
-  }, [federationId, initialScenario, memberships]);
-
-  const activeResolvedScenario =
-    resolved.federationId === federationId
-      ? resolved.scenario
-      : initialScenario;
-  const activeResolvedClubs = useMemo(
-    () =>
-      resolved.federationId === federationId
-        ? resolved.liveClubs
-        : (initialScenario?.clubs ?? []),
-    [resolved.federationId, resolved.liveClubs, federationId, initialScenario],
-  );
-  const activeIsHydrated =
-    resolved.federationId === federationId
-      ? resolved.isHydrated
-      : Boolean(initialScenario);
-
-  const membershipForFederation = useMemo(
-    () =>
-      memberships.find((item) => item.federationId === federationId) ??
-      (activeMembership?.federationId === federationId
-        ? activeMembership
-        : null),
-    [memberships, activeMembership, federationId],
-  );
-
-  const userClubId = membershipForFederation?.club?.id ?? null;
-  const userClubDivisionId = membershipForFederation?.club?.divisionId ?? null;
-  const isMemberOfFederation = Boolean(membershipForFederation);
-
-  const [competitionSelection, setCompetitionSelection] = useState<{
-    federationId: string;
-    competitionId: string;
-  } | null>(null);
+  const userClubId = bridge.viewerClubId;
+  const userClubDivisionId = bridge.viewerClub?.divisionId ?? null;
+  const isMemberOfFederation = bridge.dashboard !== null;
 
   const setSelectedCompetitionId = useCallback(
     (competitionId: string) => {
-      setCompetitionSelection({ federationId, competitionId });
-      const cleanPath = pathname.split(/[?#]/)[0] ?? pathname;
-      router.replace(
-        `${cleanPath}?competition=${encodeURIComponent(competitionId)}`,
-        { scroll: false },
-      );
+      const nextParams = new URLSearchParams(searchParams.toString());
+      nextParams.delete("division");
+      nextParams.set("competition", competitionId);
+      router.replace(`${pathname}?${nextParams.toString()}`, { scroll: false });
     },
-    [federationId, pathname, router],
-  );
-
-  const divisions = useMemo(
-    () => activeResolvedScenario?.divisions ?? [],
-    [activeResolvedScenario],
-  );
-
-  const cups = useMemo(
-    () => activeResolvedScenario?.cups ?? [],
-    [activeResolvedScenario],
+    [pathname, router, searchParams],
   );
 
   const competitions = useMemo(
     () =>
-      buildFederationCompetitionOptions({
-        federationId,
-        divisions,
-        cups,
-        clubs: activeResolvedClubs,
+      buildDashboardCompetitionOptions({
+        divisions: bridge.divisions,
+        cups: bridge.cups,
+        clubs: bridge.clubs,
         userClubId,
-        isLiveDraftPending: activeResolvedScenario?.isLiveDraftPending ?? false,
+        isLiveDraftPending: bridge.isDraftLocked,
+        seasonStatus: bridge.dashboard?.season?.status ?? null,
       }),
     [
-      federationId,
-      divisions,
-      cups,
-      activeResolvedClubs,
+      bridge.divisions,
+      bridge.cups,
+      bridge.clubs,
       userClubId,
-      activeResolvedScenario?.isLiveDraftPending,
+      bridge.isDraftLocked,
+      bridge.dashboard?.season?.status,
     ],
   );
+
+  // Regra: estados-de-interface — URL (`?competition=` / `?division=`) é a fonte única da seleção ativa
+  const queryCompetitionId =
+    searchParams.get("competition") ?? searchParams.get("division");
 
   const selectedCompetitionId = useMemo(() => {
     if (competitions.length === 0) return null;
 
     if (
-      initialCompetitionId &&
-      competitions.some((item) => item.id === initialCompetitionId)
+      queryCompetitionId &&
+      competitions.some((item) => item.id === queryCompetitionId)
     ) {
-      return initialCompetitionId;
-    }
-
-    if (
-      competitionSelection &&
-      competitionSelection.federationId === federationId &&
-      competitions.some(
-        (item) => item.id === competitionSelection.competitionId,
-      )
-    ) {
-      return competitionSelection.competitionId;
+      return queryCompetitionId;
     }
 
     if (
@@ -213,13 +144,7 @@ export function useFederationStandings(params: {
     }
 
     return competitions[0]?.id ?? null;
-  }, [
-    competitions,
-    initialCompetitionId,
-    competitionSelection,
-    federationId,
-    userClubDivisionId,
-  ]);
+  }, [competitions, queryCompetitionId, userClubDivisionId]);
 
   const activeCompetition = useMemo(
     () =>
@@ -229,78 +154,44 @@ export function useFederationStandings(params: {
     [competitions, selectedCompetitionId],
   );
 
-  const activeDivision =
-    activeCompetition?.kind === "league" ? activeCompetition.division : null;
-
-  const metadata = useMemo(
-    () => getPrototypeStandingsCatalogMetadata(federationId),
-    [federationId],
+  const activeDivision = useMemo(
+    () =>
+      activeCompetition?.kind === "league"
+        ? (bridge.divisions.find((div) => div.id === activeCompetition.id) ??
+          null)
+        : null,
+    [activeCompetition, bridge.divisions],
   );
 
-  const leagueTable = useMemo(() => {
-    if (!activeResolvedScenario || !activeDivision) {
+  const activeCupSummary = useMemo(
+    () =>
+      activeCompetition?.kind === "cup"
+        ? (bridge.cups.find((cup) => cup.id === activeCompetition.id) ?? null)
+        : null,
+    [activeCompetition, bridge.cups],
+  );
+
+  const leagueData = useMemo(() => {
+    if (!activeDivision) {
       return {
         rows: [] as EnrichedClubStandingRow[],
         zones: [] as CompetitionZone[],
+        summary: EMPTY_SUMMARY,
       };
     }
-    return buildEnrichedDivisionTable({
-      federationId: activeResolvedScenario.federationId,
-      clubs: activeResolvedClubs,
+
+    return buildPreSeasonDivisionTableFromDashboard({
       division: activeDivision,
-      allDivisions: activeResolvedScenario.divisions,
-      competitions: metadata.competitions,
+      clubs: bridge.clubs,
     });
-  }, [
-    activeResolvedScenario,
-    activeResolvedClubs,
-    activeDivision,
-    metadata.competitions,
-  ]);
-
-  const activeCupView = useMemo<CupStandingsView | null>(() => {
-    if (activeCompetition?.kind !== "cup" || !activeResolvedScenario) {
-      return null;
-    }
-    return buildCupStandingsView({
-      federationId: activeResolvedScenario.federationId,
-      cup: activeCompetition.cup,
-      allCups: cups,
-      clubs: activeResolvedClubs,
-      userClubId,
-      isLiveDraftPending: activeResolvedScenario.isLiveDraftPending,
-    });
-  }, [
-    activeCompetition,
-    activeResolvedScenario,
-    cups,
-    activeResolvedClubs,
-    userClubId,
-  ]);
-
-  const summary = useMemo(
-    () => buildDivisionSummaryMetrics(leagueTable.rows),
-    [leagueTable.rows],
-  );
-
-  const leagueRankings = useMemo(
-    () =>
-      buildDivisionIndividualRankings({
-        federationId,
-        rows: leagueTable.rows,
-        isLiveDraftPending: activeResolvedScenario?.isLiveDraftPending ?? false,
-      }),
-    [federationId, leagueTable.rows, activeResolvedScenario?.isLiveDraftPending],
-  );
-
-  const rankings = activeCupView ? activeCupView.rankings : leagueRankings;
+  }, [activeDivision, bridge.clubs]);
 
   const userClubRow = useMemo(
     () =>
       userClubId
-        ? (leagueTable.rows.find((row) => row.club.id === userClubId) ?? null)
+        ? (leagueData.rows.find((row) => row.club.id === userClubId) ?? null)
         : null,
-    [leagueTable.rows, userClubId],
+    [leagueData.rows, userClubId],
   );
 
   const buildRankingHref = useCallback(
@@ -319,24 +210,31 @@ export function useFederationStandings(params: {
   );
 
   return {
-    isHydrated: activeIsHydrated,
-    scenario: activeResolvedScenario,
-    metadata,
+    isLoading: bridge.isLoading,
+    isNotFound: bridge.isNotFound,
+    loadError: bridge.loadError,
+    retry: bridge.retry,
+    scenario: bridge.scenario,
+    metadata: bridge.metadata,
     competitions,
     activeCompetition,
     selectedCompetitionId,
     setSelectedCompetitionId,
-    divisions,
-    cups,
+    divisions: bridge.divisions,
+    cups: bridge.cups,
     activeDivision,
-    activeCupView,
-    rows: leagueTable.rows,
-    zones: leagueTable.zones,
-    summary,
-    rankings,
+    activeCupSummary,
+    rows: leagueData.rows,
+    zones: leagueData.zones,
+    summary: leagueData.summary,
+    rankings: EMPTY_DIVISION_RANKINGS,
     userClubId,
     userClubRow,
     isMemberOfFederation,
+    hasActiveSeason: bridge.hasActiveSeason,
+    isDraftLocked: bridge.isDraftLocked,
+    isSeasonFinished: bridge.isSeasonFinished,
+    operationsSummary: bridge.operationsSummary,
     buildRankingHref,
   };
 }

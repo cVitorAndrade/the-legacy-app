@@ -1,288 +1,79 @@
 import type { OnboardingClub } from "../../../_shared/club-assignment";
-import type { UserFederationRole } from "../../../_shared/user-memberships";
-import type {
-  TrainingDurationMultiplier,
-  TrainingProgressBy,
-} from "../../../new/market/_components/operations-types";
+import {
+  PES6_ATTRIBUTE_GROUPS,
+  PES6_ATTRIBUTE_MAP,
+  PES6_ATTRIBUTES_CATALOG,
+  PES6_SPECIAL_SKILL_MAP,
+  PES6_SPECIAL_SKILLS_CATALOG,
+  getPlayerGroupAverage,
+} from "../../../../../../lib/pes6-catalog";
 import { getPositionCategory } from "../../../../../../lib/utils";
+import type {
+  Pes6AttributeDescriptor,
+  Pes6AttributeGroupKey,
+  Pes6AttributeKey,
+  Pes6Attributes,
+  Pes6SpecialSkillDescriptor,
+  Pes6SpecialSkillId,
+  TrainingStationId,
+} from "../../../../../../types/pes6";
 import type { PositionCategory } from "../../../../../../types/players";
+import type {
+  ClubTrainingState,
+  FederationTrainingPolicy,
+  TrainingActionResult,
+  TrainingActor,
+  TrainingAuditEntry,
+  TrainingCompletionRecord,
+  TrainingDomainErrorCode,
+  TrainingDrillCategory,
+  TrainingDrillDefinition,
+  TrainingKpiSummary,
+  TrainingProgressBy,
+  TrainingRosterPlayer,
+  TrainingSession,
+  TrainingSessionStatus,
+  TrainingStatDelta,
+  TrainingStationDefinition,
+  TrainingViewTab,
+  TrainingDurationMultiplier,
+} from "../../../../../../types/training";
 
-export type TrainingStationId =
-  | "finishing"
-  | "speed_stamina"
-  | "passing_playmaking"
-  | "dribbling_wing"
-  | "defensive_block"
-  | "goalkeeping";
-
-export type TrainingDrillCategory = "stats" | "special_skill";
-
-export type TrainingSessionStatus =
-  | "in_progress"
-  | "ready_to_claim"
-  | "completed"
-  | "cancelled";
-
-export type TrainingViewTab = "pitch" | "board";
-
-export type Pes6AttributeKey =
-  | "topSpeed"
-  | "acceleration"
-  | "agility"
-  | "balance"
-  | "jump"
-  | "stamina"
-  | "condition"
-  | "attack"
-  | "shotAccuracy"
-  | "shotPower"
-  | "shotTechnique"
-  | "header"
-  | "freeKickAccuracy"
-  | "curling"
-  | "shortPassAccuracy"
-  | "shortPassSpeed"
-  | "longPassAccuracy"
-  | "longPassSpeed"
-  | "teamwork"
-  | "dribbleAccuracy"
-  | "dribbleSpeed"
-  | "technique"
-  | "weakFootFrequency"
-  | "weakFootAccuracy"
-  | "defense"
-  | "response"
-  | "aggressiveness"
-  | "mentality"
-  | "goalkeepingSkills";
-
-export type Pes6AttributeGroupKey =
-  | "pace"
-  | "shooting"
-  | "passing"
-  | "technique"
-  | "defense"
-  | "goalkeeping";
-
-export type Pes6Attributes = Record<Pes6AttributeKey, number>;
-
-export type Pes6SpecialSkillId =
-  | "drible"
-  | "drible_tatico"
-  | "posicionamento"
-  | "reacao"
-  | "criador_jogadas"
-  | "passador"
-  | "artilheiro"
-  | "matador_1x1"
-  | "pivo"
-  | "posicionamento_linha"
-  | "chute_media_distancia"
-  | "lado_campo"
-  | "centro"
-  | "penaltis"
-  | "passe_de_primeira"
-  | "chute_de_tres_dedos"
-  | "marcacao"
-  | "carrinho"
-  | "cobertura"
-  | "linha_de_impedimento"
-  | "goleiro_pegador_penalti"
-  | "goleiro_1x1"
-  | "arremesso_longo";
-
-export interface Pes6AttributeDescriptor {
-  key: Pes6AttributeKey;
-  label: string;
-  shortLabel: string;
-  group: Pes6AttributeGroupKey;
-}
-
-export interface Pes6SpecialSkillDescriptor {
-  id: Pes6SpecialSkillId;
-  label: string;
-  description: string;
-  stationId: TrainingStationId;
-  baseCycles: number;
-  idealCategories: readonly PositionCategory[];
-}
-
-export interface TrainingStatDelta {
-  key: Pes6AttributeKey;
-  delta: number;
-}
-
-export interface TrainingDrillDefinition {
-  id: string;
-  stationId: TrainingStationId;
-  category: TrainingDrillCategory;
-  name: string;
-  shortLabel: string;
-  fieldDescription: string;
-  baseCycles: number;
-  statDeltas: readonly TrainingStatDelta[];
-  unlocksSkillId: Pes6SpecialSkillId | null;
-  idealCategories: readonly PositionCategory[];
-}
-
-export interface TrainingStationDefinition {
-  id: TrainingStationId;
-  name: string;
-  shortName: string;
-  zoneLabel: string;
-  fieldPropLabel: string;
-  description: string;
-  accent: "primary" | "secondary" | "quaternary" | "tertiary";
-  idealCategories: readonly PositionCategory[];
-}
-
-export interface FederationTrainingPolicy {
-  trainingEnabled: boolean;
-  progressBy: TrainingProgressBy;
-  allowStats: boolean;
-  allowSpecialSkills: boolean;
-  durationMultiplier: TrainingDurationMultiplier;
-  clubSlotLimit: number | null;
-  maxAttributeCap: number;
-  disabledReason?: string;
-}
-
-export interface TrainingRosterPlayer {
-  id: string;
-  shirtNumber: number;
-  name: string;
-  position: string;
-  positionCategory: PositionCategory;
-  overall: number;
-  baseOverall: number;
-  age: number;
-  staminaLoad: number;
-  attributes: Pes6Attributes;
-  specialSkills: Pes6SpecialSkillId[];
-  completedDrillsCount: number;
-}
-
-export interface TrainingSession {
-  id: string;
-  federationId: string;
-  clubId: string;
-  playerId: string;
-  playerName: string;
-  playerPosition: string;
-  stationId: TrainingStationId;
-  drillId: string;
-  drillName: string;
-  drillShortLabel: string;
-  category: TrainingDrillCategory;
-  statDeltas: readonly TrainingStatDelta[];
-  unlocksSkillId: Pes6SpecialSkillId | null;
-  cyclesRequired: number;
-  cyclesCompleted: number;
-  status: TrainingSessionStatus;
-  accelerated: boolean;
-  startedAtIso: string;
-  completedAtIso: string | null;
-  startedCycleNumber: number;
-}
-
-export interface TrainingCompletionRecord {
-  id: string;
-  sessionId: string;
-  playerId: string;
-  playerName: string;
-  playerPosition: string;
-  stationId: TrainingStationId;
-  drillName: string;
-  category: TrainingDrillCategory;
-  appliedDeltas: Array<{
-    key: Pes6AttributeKey;
-    label: string;
-    before: number;
-    after: number;
-  }>;
-  unlockedSkillId: Pes6SpecialSkillId | null;
-  unlockedSkillLabel: string | null;
-  overallBefore: number;
-  overallAfter: number;
-  completedAtIso: string;
-  cycleNumber: number;
-  accelerated: boolean;
-}
-
-export interface TrainingAuditEntry {
-  id: string;
-  action:
-    | "session_started"
-    | "session_accelerated"
-    | "session_cancelled"
-    | "cycle_advanced"
-    | "evolution_applied"
-    | "auto_assigned";
-  actorName: string;
-  summary: string;
-  timestampIso: string;
-}
-
-export interface ClubTrainingState {
-  federationId: string;
-  clubId: string;
-  trainingGroundName: string;
-  currentCycleNumber: number;
-  players: TrainingRosterPlayer[];
-  sessions: TrainingSession[];
-  completedHistory: TrainingCompletionRecord[];
-  auditLog: TrainingAuditEntry[];
-  version: number;
-}
-
-export interface TrainingKpiSummary {
-  activeSessionsCount: number;
-  readyToClaimCount: number;
-  maxSlots: number;
-  slotLimitIsCustom: boolean;
-  utilizationPercent: number;
-  squadIntensityPercent: number;
-  intensityLabel: "Leve" | "Ideal" | "Intenso";
-  completedSeasonCount: number;
-  unlockedStarsSeasonCount: number;
-  totalStatPointsGained: number;
-  availablePlayersCount: number;
-}
-
-export interface TrainingActor {
-  clubId: string | null;
-  displayName: string;
-  role: UserFederationRole;
-}
-
-export type TrainingDomainErrorCode =
-  | "TRAINING_DISABLED"
-  | "FORBIDDEN_CLUB"
-  | "SLOT_LIMIT_REACHED"
-  | "STATION_OCCUPIED"
-  | "PLAYER_ALREADY_TRAINING"
-  | "PLAYER_NOT_FOUND"
-  | "DRILL_NOT_FOUND"
-  | "CATEGORY_NOT_ALLOWED"
-  | "STATS_AT_CAP"
-  | "SKILL_ALREADY_UNLOCKED"
-  | "SESSION_NOT_FOUND"
-  | "INVALID_SESSION_STATUS"
-  | "CANNOT_ACCELERATE"
-  | "NO_AUTO_ASSIGN_CANDIDATE";
-
-export type TrainingActionResult =
-  | {
-      ok: true;
-      state: ClubTrainingState;
-      message: string;
-      highlightedSessionId?: string;
-    }
-  | {
-      ok: false;
-      code: TrainingDomainErrorCode;
-      message: string;
-    };
+export {
+  PES6_ATTRIBUTE_GROUPS,
+  PES6_ATTRIBUTE_MAP,
+  PES6_ATTRIBUTES_CATALOG,
+  PES6_SPECIAL_SKILL_MAP,
+  PES6_SPECIAL_SKILLS_CATALOG,
+  getPlayerGroupAverage,
+};
+export type {
+  ClubTrainingState,
+  FederationTrainingPolicy,
+  Pes6AttributeDescriptor,
+  Pes6AttributeGroupKey,
+  Pes6AttributeKey,
+  Pes6Attributes,
+  Pes6SpecialSkillDescriptor,
+  Pes6SpecialSkillId,
+  TrainingActionResult,
+  TrainingActor,
+  TrainingAuditEntry,
+  TrainingCompletionRecord,
+  TrainingDomainErrorCode,
+  TrainingDrillCategory,
+  TrainingDrillDefinition,
+  TrainingDurationMultiplier,
+  TrainingKpiSummary,
+  TrainingProgressBy,
+  TrainingRosterPlayer,
+  TrainingSession,
+  TrainingSessionStatus,
+  TrainingStatDelta,
+  TrainingStationDefinition,
+  TrainingStationId,
+  TrainingViewTab,
+};
 
 export const MAX_PITCH_STATIONS = 6;
 export const PES6_ATTRIBUTE_CAP = 99;
@@ -307,289 +98,6 @@ export const TRAINING_VIEW_DESCRIPTORS: ReadonlyArray<{
     description: "Sessões em andamento, evoluções homologadas e log auditável",
   },
 ];
-
-export const PES6_ATTRIBUTE_GROUPS: ReadonlyArray<{
-  key: Pes6AttributeGroupKey;
-  label: string;
-}> = [
-  { key: "pace", label: "Ritmo & Físico" },
-  { key: "shooting", label: "Ataque & Finalização" },
-  { key: "passing", label: "Passe & Criação" },
-  { key: "technique", label: "Técnica & Controle" },
-  { key: "defense", label: "Defesa & Mentalidade" },
-  { key: "goalkeeping", label: "Goleiro" },
-];
-
-export const PES6_ATTRIBUTES_CATALOG: readonly Pes6AttributeDescriptor[] = [
-  { key: "topSpeed", label: "Vel. máxima", shortLabel: "VEL", group: "pace" },
-  { key: "acceleration", label: "Aceleração", shortLabel: "ACE", group: "pace" },
-  { key: "agility", label: "Agilidade", shortLabel: "AGI", group: "pace" },
-  { key: "balance", label: "Equilíbrio", shortLabel: "EQU", group: "pace" },
-  { key: "jump", label: "Salto", shortLabel: "SAL", group: "pace" },
-  { key: "stamina", label: "Resistência", shortLabel: "RES", group: "pace" },
-  { key: "condition", label: "Estabilidade", shortLabel: "EST", group: "pace" },
-
-  { key: "attack", label: "Ataque", shortLabel: "ATA", group: "shooting" },
-  { key: "shotAccuracy", label: "Precisão de chute", shortLabel: "PCH", group: "shooting" },
-  { key: "shotPower", label: "Potência de chute", shortLabel: "POT", group: "shooting" },
-  { key: "shotTechnique", label: "Téc. de chute", shortLabel: "TCH", group: "shooting" },
-  { key: "header", label: "Cabeçada", shortLabel: "CAB", group: "shooting" },
-  { key: "freeKickAccuracy", label: "Prec. tiro livre", shortLabel: "FAL", group: "shooting" },
-  { key: "curling", label: "Efeito / Curva", shortLabel: "CUR", group: "shooting" },
-
-  { key: "shortPassAccuracy", label: "Prec. passe curto", shortLabel: "PPC", group: "passing" },
-  { key: "shortPassSpeed", label: "Vel. passe curto", shortLabel: "VPC", group: "passing" },
-  { key: "longPassAccuracy", label: "Prec. passe longo", shortLabel: "PPL", group: "passing" },
-  { key: "longPassSpeed", label: "Vel. passe longo", shortLabel: "VPL", group: "passing" },
-  { key: "teamwork", label: "Trabalho em equipe", shortLabel: "EQP", group: "passing" },
-
-  { key: "dribbleAccuracy", label: "Prec. drible", shortLabel: "PDR", group: "technique" },
-  { key: "dribbleSpeed", label: "Vel. drible", shortLabel: "VDR", group: "technique" },
-  { key: "technique", label: "Técnica", shortLabel: "TEC", group: "technique" },
-  { key: "weakFootFrequency", label: "Freq. pé fraco", shortLabel: "FPF", group: "technique" },
-  { key: "weakFootAccuracy", label: "Prec. pé fraco", shortLabel: "PPF", group: "technique" },
-
-  { key: "defense", label: "Defesa", shortLabel: "DEF", group: "defense" },
-  { key: "response", label: "Resposta / Reflexo", shortLabel: "RSP", group: "defense" },
-  { key: "aggressiveness", label: "Agressividade", shortLabel: "AGR", group: "defense" },
-  { key: "mentality", label: "Mentalidade", shortLabel: "MEN", group: "defense" },
-
-  { key: "goalkeepingSkills", label: "Qualidades de goleiro", shortLabel: "GOL", group: "goalkeeping" },
-];
-
-export const PES6_ATTRIBUTE_MAP: Readonly<
-  Record<Pes6AttributeKey, Pes6AttributeDescriptor>
-> = Object.fromEntries(
-  PES6_ATTRIBUTES_CATALOG.map((item) => [item.key, item]),
-) as Record<Pes6AttributeKey, Pes6AttributeDescriptor>;
-
-export const PES6_SPECIAL_SKILLS_CATALOG: readonly Pes6SpecialSkillDescriptor[] =
-  [
-    // 1–6: Área de Finalização (6 estrelas)
-    {
-      id: "artilheiro",
-      label: "Artilheiro",
-      description:
-        "Finalizações de primeira e faro de gol letal dentro da grande área.",
-      stationId: "finishing",
-      baseCycles: 5,
-      idealCategories: ["FWD", "MID"],
-    },
-    {
-      id: "matador_1x1",
-      label: "Matador 1×1",
-      description:
-        "Frieza máxima no mano a mano para deslocar o goleiro adversário.",
-      stationId: "finishing",
-      baseCycles: 5,
-      idealCategories: ["FWD"],
-    },
-    {
-      id: "posicionamento",
-      label: "Posicionamento",
-      description:
-        "Leitura dos espaços livres na área para atacar cruzamentos e rebotes.",
-      stationId: "finishing",
-      baseCycles: 4,
-      idealCategories: ["FWD", "MID"],
-    },
-    {
-      id: "pivo",
-      label: "Pivô",
-      description:
-        "Proteção de bola de costas para a zaga e escora limpa para quem chega.",
-      stationId: "finishing",
-      baseCycles: 4,
-      idealCategories: ["FWD"],
-    },
-    {
-      id: "chute_media_distancia",
-      label: "Chute Média Distância",
-      description:
-        "Disparos colocados e bombas precisas de fora da meia-lua.",
-      stationId: "finishing",
-      baseCycles: 4,
-      idealCategories: ["FWD", "MID"],
-    },
-    {
-      id: "penaltis",
-      label: "Pênaltis",
-      description:
-        "Precisão e compostura máxima em cobranças da marca da cal.",
-      stationId: "finishing",
-      baseCycles: 3,
-      idealCategories: ["FWD", "MID", "DEF"],
-    },
-
-    // 7–10: Circuito de Drible & 1×1 (4 estrelas)
-    {
-      id: "drible",
-      label: "Drible",
-      description:
-        "Condução colada ao pé em alta velocidade superando o marcador no 1×1.",
-      stationId: "dribbling_wing",
-      baseCycles: 4,
-      idealCategories: ["FWD", "MID"],
-    },
-    {
-      id: "drible_tatico",
-      label: "Drible Tático",
-      description:
-        "Cortes curtos e controle orientado em espaços reduzidos sob marcação dupla.",
-      stationId: "dribbling_wing",
-      baseCycles: 5,
-      idealCategories: ["MID", "FWD"],
-    },
-    {
-      id: "lado_campo",
-      label: "Lado de Campo",
-      description:
-        "Amplitude constante pelo corredor lateral abrindo a linha defensiva rival.",
-      stationId: "dribbling_wing",
-      baseCycles: 4,
-      idealCategories: ["FWD", "MID", "DEF"],
-    },
-    {
-      id: "chute_de_tres_dedos",
-      label: "Chute de Três Dedos",
-      description:
-        "Finalizações e passes de trivela com efeito para fora usando o pé bom.",
-      stationId: "dribbling_wing",
-      baseCycles: 4,
-      idealCategories: ["FWD", "MID"],
-    },
-
-    // 11–14: Rondo & Armação Tática (4 estrelas)
-    {
-      id: "criador_jogadas",
-      label: "Criador de Jogadas",
-      description:
-        "Ritmo e leitura tática para comandar toda a construção ofensiva do time.",
-      stationId: "passing_playmaking",
-      baseCycles: 5,
-      idealCategories: ["MID"],
-    },
-    {
-      id: "passador",
-      label: "Passador",
-      description:
-        "Enfiadas milimétricas entre linhas e lançamentos em diagonal.",
-      stationId: "passing_playmaking",
-      baseCycles: 4,
-      idealCategories: ["MID", "DEF"],
-    },
-    {
-      id: "centro",
-      label: "Centro",
-      description:
-        "Domínio da faixa central distribuindo jogo e equilibrando as transições.",
-      stationId: "passing_playmaking",
-      baseCycles: 4,
-      idealCategories: ["MID"],
-    },
-    {
-      id: "passe_de_primeira",
-      label: "Passe de Primeira",
-      description:
-        "Tabelas rápidas em um toque no rondo sem perder precisão no passe.",
-      stationId: "passing_playmaking",
-      baseCycles: 4,
-      idealCategories: ["MID", "FWD"],
-    },
-
-    // 15–17: Pista de Explosão & Físico (3 estrelas)
-    {
-      id: "reacao",
-      label: "Reação",
-      description:
-        "Arranque instantâneo em rebotes, segundas bolas e divididas.",
-      stationId: "speed_stamina",
-      baseCycles: 4,
-      idealCategories: ["FWD", "MID", "DEF"],
-    },
-    {
-      id: "posicionamento_linha",
-      label: "Posicionamento Linha",
-      description:
-        "Ruptura explosiva no limite do impedimento aproveitando o espaço nas costas.",
-      stationId: "speed_stamina",
-      baseCycles: 4,
-      idealCategories: ["FWD", "MID"],
-    },
-    {
-      id: "arremesso_longo",
-      label: "Arremesso Longo",
-      description:
-        "Cobranças de lateral com alcance até a grande área como arma de bola parada.",
-      stationId: "speed_stamina",
-      baseCycles: 3,
-      idealCategories: ["DEF", "MID"],
-    },
-
-    // 18–21: Bloco Defensivo & Cobertura (4 estrelas)
-    {
-      id: "marcacao",
-      label: "Marcação",
-      description:
-        "Pressão colada no atacante rival reduzindo giro, recepção e passe.",
-      stationId: "defensive_block",
-      baseCycles: 4,
-      idealCategories: ["DEF", "MID"],
-    },
-    {
-      id: "carrinho",
-      label: "Carrinho",
-      description:
-        "Desarme limpo deslizando no tempo exato da bola sem cometer falta.",
-      stationId: "defensive_block",
-      baseCycles: 4,
-      idealCategories: ["DEF", "MID"],
-    },
-    {
-      id: "cobertura",
-      label: "Cobertura",
-      description:
-        "Dobra defensiva e fechamento de linhas de passe quando um companheiro sai.",
-      stationId: "defensive_block",
-      baseCycles: 4,
-      idealCategories: ["DEF", "MID"],
-    },
-    {
-      id: "linha_de_impedimento",
-      label: "Linha de Impedimento",
-      description:
-        "Coordenação da última linha defensiva para deixar atacantes em impedimento.",
-      stationId: "defensive_block",
-      baseCycles: 5,
-      idealCategories: ["DEF"],
-    },
-
-    // 22–23: Estação de Goleiros (2 estrelas)
-    {
-      id: "goleiro_pegador_penalti",
-      label: "Goleiro Pegador de Pênalti",
-      description:
-        "Leitura corporal e impulsão lateral em cobranças da marca da cal.",
-      stationId: "goalkeeping",
-      baseCycles: 4,
-      idealCategories: ["GK"],
-    },
-    {
-      id: "goleiro_1x1",
-      label: "Goleiro 1×1",
-      description:
-        "Fechamento de ângulo agressivo nas saídas nos pés do atacante.",
-      stationId: "goalkeeping",
-      baseCycles: 5,
-      idealCategories: ["GK"],
-    },
-  ];
-
-export const PES6_SPECIAL_SKILL_MAP: Readonly<
-  Record<Pes6SpecialSkillId, Pes6SpecialSkillDescriptor>
-> = Object.fromEntries(
-  PES6_SPECIAL_SKILLS_CATALOG.map((item) => [item.id, item]),
-) as Record<Pes6SpecialSkillId, Pes6SpecialSkillDescriptor>;
 
 export const TRAINING_STATIONS: readonly TrainingStationDefinition[] = [
   {
@@ -1259,16 +767,6 @@ export function recalculatePlayerOverall(
   const skillBonus = Math.min(3, Math.floor(player.specialSkills.length / 2));
   const computed = Math.round(avg + skillBonus * 0.45);
   return Math.max(player.baseOverall, Math.min(PES6_ATTRIBUTE_CAP, computed));
-}
-
-export function getPlayerGroupAverage(
-  attributes: Pes6Attributes,
-  group: Pes6AttributeGroupKey,
-): number {
-  const items = PES6_ATTRIBUTES_CATALOG.filter((item) => item.group === group);
-  if (items.length === 0) return 0;
-  const sum = items.reduce((acc, item) => acc + attributes[item.key], 0);
-  return Math.round(sum / items.length);
 }
 
 export function getPlayerTopAttributes(

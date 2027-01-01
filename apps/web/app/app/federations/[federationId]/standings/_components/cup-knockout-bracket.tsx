@@ -8,7 +8,7 @@ import {
   AvatarImage,
 } from "@repo/ui/components/ui/avatar";
 import { cn } from "@repo/ui/lib/utils";
-import { getSafeImageUrl } from "../../../_components/federation-types";
+import { getSafeImageUrl } from "../../../../../../lib/formatters";
 import {
   KNOCKOUT_LEGS_LABELS,
   type CupKnockoutRound,

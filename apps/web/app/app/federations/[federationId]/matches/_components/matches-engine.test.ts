@@ -1,6 +1,11 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { getCatalogOnboardingScenarioById } from "../../onboarding/_components/onboarding-mock-data";
+import type {
+  OnboardingClub,
+  OnboardingDivision,
+} from "../../../_shared/club-assignment";
+import type { OnboardingCup } from "../../../../../../types/competitions";
+import type { CupStandingsView } from "../../../../../../types/standings";
 import {
   applyOrRequestWalkover,
   buildFederationMatchesDataset,
@@ -18,14 +23,185 @@ import {
   type MatchActionActor,
   type MatchReportSubmission,
 } from "./matches-engine";
-import { buildCupStandingsView } from "../../standings/_components/cup-engine";
 
 const NOW_ISO = "2026-12-04T20:00:00.000Z";
 
+function makeMatchesTestScenario() {
+  const divisions: OnboardingDivision[] = [
+    {
+      id: "div-a",
+      name: "Série A Elite",
+      acronym: "SER-A",
+      divisionLevel: 1,
+      color: "#9cff93",
+      clubsCount: 8,
+    },
+  ];
+  const clubSpecs = [
+    ["pal", "Palmeiras", "PAL"],
+    ["rma", "Real Madrid", "RMA"],
+    ["bar", "Barcelona", "BAR"],
+    ["mil", "AC Milan", "MIL"],
+    ["int", "Inter Milan", "INT"],
+    ["juv", "Juventus", "JUV"],
+    ["liv", "Liverpool", "LIV"],
+    ["ars", "Arsenal", "ARS"],
+  ] as const;
+
+  const clubs: OnboardingClub[] = clubSpecs.map(([id, name, abbr], idx) => ({
+    id,
+    name,
+    abbreviation: abbr,
+    logoUrl: "",
+    divisionId: "div-a",
+    divisionName: "Série A Elite",
+    divisionLevel: 1,
+    budget: 100_000_000,
+    currencySymbol: "€",
+    averageOvr: 84 - idx * 0.4,
+    squadCount: 20,
+    highlightPlayers: [],
+    standing: {
+      position: idx + 1,
+      played: 6,
+      points: Math.max(3, 18 - idx * 2),
+      wins: Math.max(1, 5 - Math.floor(idx / 2)),
+      draws: 1,
+      losses: Math.max(0, 6 - Math.max(1, 5 - Math.floor(idx / 2)) - 1),
+    },
+    isEconomyFrozen: false,
+    managerId: `mgr-${idx + 1}`,
+    managerName: `Técnico ${idx + 1}`,
+    managerUsername: `tec${idx + 1}`,
+    version: 1,
+  }));
+
+  const cup: OnboardingCup = {
+    id: "cup-1",
+    name: "Copa Legacy",
+    acronym: "CPL",
+    category: "main",
+    cupFormat: "knockout",
+    totalSlots: 4,
+    groupsCount: 0,
+    advancePerGroup: 0,
+    knockoutLegs: "two_legs",
+    finalLegs: "single_leg",
+    knockoutTiebreak: "extra_time_penalties",
+    awayGoalsRule: false,
+    thirdPlaceMatch: false,
+    qualificationSummary: "Top 4 da Série A",
+  };
+
+  const cupView: CupStandingsView = {
+    cup,
+    format: "knockout",
+    hasStarted: true,
+    currentStageLabel: "Semifinais",
+    participatingClubs: clubs.slice(0, 4),
+    groups: [],
+    groupZones: [],
+    leaguePhaseRows: [],
+    leaguePhaseZones: [],
+    rounds: [
+      {
+        id: "sf",
+        name: "Semifinais",
+        shortName: "Semi",
+        stageOrder: 1,
+        legsFormat: "two_legs",
+        ties: [
+          {
+            id: "tie-sf-1",
+            roundId: "sf",
+            roundName: "Semifinais",
+            tieCode: "SF1",
+            status: "finished",
+            homeClub: clubs[0]!,
+            awayClub: clubs[1]!,
+            homeSeedLabel: "1º",
+            awaySeedLabel: "4º",
+            legs: [
+              {
+                legNumber: 1,
+                label: "Ida",
+                homeClubId: clubs[0]!.id,
+                awayClubId: clubs[1]!.id,
+                homeScore: 1,
+                awayScore: 1,
+                status: "finished",
+                scorersHome: [],
+                scorersAway: [],
+              },
+              {
+                legNumber: 2,
+                label: "Volta",
+                homeClubId: clubs[1]!.id,
+                awayClubId: clubs[0]!.id,
+                homeScore: 1,
+                awayScore: 1,
+                status: "finished",
+                scorersHome: [],
+                scorersAway: [],
+              },
+            ],
+            aggregateHome: 2,
+            aggregateAway: 2,
+            penaltiesHome: 5,
+            penaltiesAway: 4,
+            decidedBy: "penalties",
+            winnerClubId: clubs[0]!.id,
+            loserClubId: clubs[1]!.id,
+            nextRoundTieLabel: "Final",
+          },
+        ],
+      },
+    ],
+    championClub: null,
+    userClubStatus: {
+      kind: "alive_knockout",
+      club: clubs[0]!,
+      stageLabel: "Semifinais",
+      headline: "Na disputa",
+      detail: "Classificado",
+      tone: "primary",
+      activeTieId: "tie-sf-1",
+    },
+    summary: {
+      hasStarted: true,
+      currentStageLabel: "Semifinais",
+      totalClubs: 4,
+      clubsRemaining: 2,
+      totalMatchesPlayed: 2,
+      totalGoals: 4,
+      goalsPerMatch: 2,
+      topAttackClub: { club: clubs[0]!, goalsFor: 2 },
+    },
+    rankings: {
+      hasSeasonStarted: true,
+      topScorers: [],
+      topAssists: [],
+      topGoalkeepers: [],
+      topRatings: [],
+      disciplinePlayers: [],
+      clubFairPlay: [],
+    },
+  };
+
+  return {
+    federationId: "5",
+    currencySymbol: "€",
+    divisions,
+    cups: [cup],
+    cupViews: [cupView],
+    clubs,
+    initialMemberClubId: clubs[0]!.id,
+  };
+}
+
 describe("matches-engine", () => {
   it("generates balanced Berger round-robin rounds without duplicate clubs per round", () => {
-    const scenario = getCatalogOnboardingScenarioById("5");
-    assert.ok(scenario);
+    const scenario = makeMatchesTestScenario();
     const div1Clubs = scenario.clubs.filter(
       (club) => club.divisionId === scenario.divisions[0]!.id,
     );
@@ -49,13 +225,13 @@ describe("matches-engine", () => {
   });
 
   it("builds deterministic league + cup matches and handles live-draft lock cleanly", () => {
-    const scenario = getCatalogOnboardingScenarioById("5");
-    assert.ok(scenario);
+    const scenario = makeMatchesTestScenario();
 
     const first = buildFederationMatchesDataset({
       federationId: scenario.federationId,
       divisions: scenario.divisions,
-      cups: scenario.cups ?? [],
+      cups: scenario.cups,
+      cupViews: scenario.cupViews,
       clubs: scenario.clubs,
       userClubId: scenario.initialMemberClubId,
       isLiveDraftPending: false,
@@ -65,7 +241,8 @@ describe("matches-engine", () => {
     const second = buildFederationMatchesDataset({
       federationId: scenario.federationId,
       divisions: scenario.divisions,
-      cups: scenario.cups ?? [],
+      cups: scenario.cups,
+      cupViews: scenario.cupViews,
       clubs: scenario.clubs,
       userClubId: scenario.initialMemberClubId,
       isLiveDraftPending: false,
@@ -76,6 +253,7 @@ describe("matches-engine", () => {
     assert.equal(first.hasSeasonStarted, true);
     assert.equal(first.isDraftLocked, false);
     assert.ok(first.matches.some((m) => m.competitionKind === "league"));
+    assert.ok(first.matches.some((m) => m.competitionKind === "cup"));
     assert.ok(first.matches.some((m) => m.status === "pending_approval"));
     assert.ok(first.matches.some((m) => m.status === "conflict"));
     assert.ok(first.matches.some((m) => m.status === "scheduled"));
@@ -84,7 +262,8 @@ describe("matches-engine", () => {
     const locked = buildFederationMatchesDataset({
       federationId: scenario.federationId,
       divisions: scenario.divisions,
-      cups: scenario.cups ?? [],
+      cups: scenario.cups,
+      cupViews: scenario.cupViews,
       clubs: scenario.clubs,
       userClubId: scenario.initialMemberClubId,
       isLiveDraftPending: true,
@@ -94,8 +273,7 @@ describe("matches-engine", () => {
   });
 
   it("validates goal counts vs scoreboard, required screenshots, and transitions scheduled -> pending -> confirmed", () => {
-    const scenario = getCatalogOnboardingScenarioById("5");
-    assert.ok(scenario);
+    const scenario = makeMatchesTestScenario();
     const dataset = buildFederationMatchesDataset({
       federationId: scenario.federationId,
       divisions: scenario.divisions,
@@ -228,12 +406,12 @@ describe("matches-engine", () => {
   });
 
   it("opens conflict with discrepancies when opponent diverges and allows only authorized staff to resolve", () => {
-    const scenario = getCatalogOnboardingScenarioById("5");
-    assert.ok(scenario);
+    const scenario = makeMatchesTestScenario();
     const dataset = buildFederationMatchesDataset({
       federationId: scenario.federationId,
       divisions: scenario.divisions,
-      cups: scenario.cups ?? [],
+      cups: scenario.cups,
+      cupViews: scenario.cupViews,
       clubs: scenario.clubs,
       userClubId: scenario.initialMemberClubId,
       isLiveDraftPending: false,
@@ -332,12 +510,12 @@ describe("matches-engine", () => {
   });
 
   it("applies walkover cleanly with zero individual goal events and supports schedule coordination + quick text parser", () => {
-    const scenario = getCatalogOnboardingScenarioById("5");
-    assert.ok(scenario);
+    const scenario = makeMatchesTestScenario();
     const dataset = buildFederationMatchesDataset({
       federationId: scenario.federationId,
       divisions: scenario.divisions,
-      cups: scenario.cups ?? [],
+      cups: scenario.cups,
+      cupViews: scenario.cupViews,
       clubs: scenario.clubs,
       userClubId: scenario.initialMemberClubId,
       isLiveDraftPending: false,
@@ -421,40 +599,31 @@ describe("matches-engine", () => {
   });
 
   it("maps inverted leg-2 cup penalties accurately, prevents staff-without-club conflict side corruption, and parses extra-time minutes", () => {
-    const scenario = getCatalogOnboardingScenarioById("5");
-    assert.ok(scenario);
+    const scenario = makeMatchesTestScenario();
     const dataset = buildFederationMatchesDataset({
       federationId: scenario.federationId,
       divisions: scenario.divisions,
-      cups: scenario.cups ?? [],
+      cups: scenario.cups,
+      cupViews: scenario.cupViews,
       clubs: scenario.clubs,
       userClubId: scenario.initialMemberClubId,
       isLiveDraftPending: false,
     });
 
     // 1. Verifica mapeamento de pênaltis invertidos na volta da Copa
-    for (const cup of scenario.cups ?? []) {
-      const cupView = buildCupStandingsView({
-        federationId: scenario.federationId,
-        cup,
-        allCups: scenario.cups ?? [],
-        clubs: scenario.clubs,
-        userClubId: scenario.initialMemberClubId,
-        isLiveDraftPending: false,
-        includeRankings: false,
-      });
-
+    for (const cupView of scenario.cupViews) {
       for (const round of cupView.rounds) {
         for (const tie of round.ties) {
           if (tie.penaltiesHome === null || tie.penaltiesAway === null) continue;
           const deciderMatch = dataset.matches.find(
             (m) =>
-              m.competitionId === cup.id &&
+              m.competitionId === cupView.cup.id &&
               m.id.includes(tie.id) &&
               m.penaltiesHome !== null &&
               m.penaltiesAway !== null,
           );
-          if (!deciderMatch || !tie.homeClub) continue;
+          assert.ok(deciderMatch);
+          if (!tie.homeClub) continue;
           if (deciderMatch.homeClub.id === tie.homeClub.id) {
             assert.equal(deciderMatch.penaltiesHome, tie.penaltiesHome);
             assert.equal(deciderMatch.penaltiesAway, tie.penaltiesAway);

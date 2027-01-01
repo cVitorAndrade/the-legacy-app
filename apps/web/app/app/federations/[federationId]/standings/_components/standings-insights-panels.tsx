@@ -23,7 +23,7 @@ import {
 } from "@repo/ui/components/ui/avatar";
 import { cn } from "@repo/ui/lib/utils";
 import { getRatingTextColor } from "../../../../../../lib/utils";
-import { getSafeImageUrl } from "../../../_components/federation-types";
+import { getSafeImageUrl } from "../../../../../../lib/formatters";
 import {
   DEFAULT_DIVISION_TIEBREAKERS,
   ZONE_TONE_CLASSES,

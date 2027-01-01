@@ -53,7 +53,7 @@ import {
   type UserFederationRole,
 } from "../../../_shared/user-memberships";
 import { saveActiveFederationId } from "../../../_shared/user-memberships-store";
-import type { FederationOnboardingScenario } from "./onboarding-mock-data";
+import type { FederationOnboardingScenario } from "../../../../../../types/federation-dashboard";
 
 export type OnboardingPerspective = "member" | "admin";
 

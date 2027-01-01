@@ -1,41 +1,179 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { getCatalogOnboardingScenarioById } from "../../onboarding/_components/onboarding-mock-data";
+import type {
+  OnboardingClub,
+  OnboardingDivision,
+} from "../../../_shared/club-assignment";
+import type { OnboardingCup } from "../../../../../../types/competitions";
 import {
   buildCupStandingsView,
   buildFederationCompetitionOptions,
 } from "./cup-engine";
 
+function makeCupTestScenario(options: {
+  federationId: string;
+  playedRounds: number;
+  cups: OnboardingCup[];
+}): {
+  federationId: string;
+  divisions: OnboardingDivision[];
+  cups: OnboardingCup[];
+  clubs: OnboardingClub[];
+  initialMemberClubId: string;
+} {
+  const divisions: OnboardingDivision[] = [
+    {
+      id: "div-a",
+      name: "Série A Elite",
+      acronym: "SER-A",
+      divisionLevel: 1,
+      color: "#9cff93",
+      clubsCount: 8,
+    },
+    {
+      id: "div-b",
+      name: "Série B Acesso",
+      acronym: "SER-B",
+      divisionLevel: 2,
+      color: "#00e3fd",
+      clubsCount: 8,
+    },
+  ];
+
+  const clubs: OnboardingClub[] = Array.from({ length: 16 }, (_, idx) => {
+    const div = idx < 8 ? divisions[0]! : divisions[1]!;
+    const abbr = `C${String(idx + 1).padStart(2, "0")}`;
+    return {
+      id: `club-${idx + 1}`,
+      name: `Clube ${idx + 1}`,
+      abbreviation: abbr,
+      logoUrl: "",
+      divisionId: div.id,
+      divisionName: div.name,
+      divisionLevel: div.divisionLevel,
+      budget: 100_000_000,
+      currencySymbol: "€",
+      averageOvr: 85 - idx * 0.4,
+      squadCount: 20,
+      highlightPlayers: [
+        {
+          id: `p-${idx + 1}-gk`,
+          name: `Goleiro ${idx + 1}`,
+          position: "GK",
+          overall: 84,
+        },
+        {
+          id: `p-${idx + 1}-mid`,
+          name: `Meia ${idx + 1}`,
+          position: "AMF",
+          overall: 86,
+        },
+        {
+          id: `p-${idx + 1}-fwd`,
+          name: `Atacante ${idx + 1}`,
+          position: "CF",
+          overall: 88,
+        },
+      ],
+      standing:
+        options.playedRounds > 0
+          ? {
+              position: (idx % 8) + 1,
+              played: options.playedRounds,
+              points: Math.max(3, 24 - (idx % 8) * 3),
+              wins: Math.max(1, 8 - (idx % 8)),
+              draws: 1,
+              losses: Math.max(0, options.playedRounds - Math.max(1, 8 - (idx % 8)) - 1),
+            }
+          : null,
+      isEconomyFrozen: false,
+      managerId: `mgr-${idx + 1}`,
+      managerName: `Técnico ${idx + 1}`,
+      managerUsername: `tec${idx + 1}`,
+      version: 1,
+    };
+  });
+
+  return {
+    federationId: options.federationId,
+    divisions,
+    cups: options.cups,
+    clubs,
+    initialMemberClubId: clubs[0]!.id,
+  };
+}
+
+const SAMPLE_CUPS: OnboardingCup[] = [
+  {
+    id: "cup-champions",
+    name: "Champions Legacy",
+    acronym: "CHL",
+    category: "main",
+    cupFormat: "groups_knockout",
+    totalSlots: 16,
+    groupsCount: 4,
+    advancePerGroup: 2,
+    knockoutLegs: "two_legs",
+    finalLegs: "single_leg",
+    knockoutTiebreak: "extra_time_penalties",
+    awayGoalsRule: false,
+    thirdPlaceMatch: false,
+    qualificationSummary: "Top 16 clubes da federação",
+  },
+  {
+    id: "cup-secondary",
+    name: "Copa Secundária",
+    acronym: "CSC",
+    category: "secondary",
+    cupFormat: "knockout",
+    totalSlots: 16,
+    groupsCount: 0,
+    advancePerGroup: 0,
+    knockoutLegs: "two_legs",
+    finalLegs: "single_leg",
+    knockoutTiebreak: "penalties_direct",
+    awayGoalsRule: false,
+    thirdPlaceMatch: false,
+    qualificationSummary: "Todos os clubes da federação",
+  },
+];
+
 describe("cup-engine", () => {
   it("lists both league divisions and cups in unified competition options", () => {
-    const scenario = getCatalogOnboardingScenarioById("5");
-    assert.ok(scenario);
+    const scenario = makeCupTestScenario({
+      federationId: "fed-cup-5",
+      playedRounds: 10,
+      cups: SAMPLE_CUPS,
+    });
     assert.ok(scenario.divisions.length >= 2);
-    assert.ok((scenario.cups?.length ?? 0) >= 2);
+    assert.ok(scenario.cups.length >= 2);
 
     const options = buildFederationCompetitionOptions({
       federationId: scenario.federationId,
       divisions: scenario.divisions,
-      cups: scenario.cups ?? [],
+      cups: scenario.cups,
       clubs: scenario.clubs,
       userClubId: scenario.initialMemberClubId,
-      isLiveDraftPending: scenario.isLiveDraftPending,
+      isLiveDraftPending: false,
     });
 
     const leagues = options.filter((o) => o.kind === "league");
     const cups = options.filter((o) => o.kind === "cup");
 
     assert.equal(leagues.length, scenario.divisions.length);
-    assert.equal(cups.length, scenario.cups!.length);
+    assert.equal(cups.length, scenario.cups.length);
     assert.equal(leagues[0]?.hasUserClub, true);
     assert.equal(leagues[1]?.hasUserClub, false);
     assert.equal(cups[0]?.hasUserClub, true);
   });
 
   it("builds deterministic groups + knockout cup with balanced group goal totals and valid bracket progression", () => {
-    const scenario = getCatalogOnboardingScenarioById("5");
-    assert.ok(scenario);
-    const championsCup = scenario.cups?.find(
+    const scenario = makeCupTestScenario({
+      federationId: "fed-cup-5",
+      playedRounds: 10,
+      cups: SAMPLE_CUPS,
+    });
+    const championsCup = scenario.cups.find(
       (c) => c.cupFormat === "groups_knockout",
     );
     assert.ok(championsCup);
@@ -43,7 +181,7 @@ describe("cup-engine", () => {
     const first = buildCupStandingsView({
       federationId: scenario.federationId,
       cup: championsCup,
-      allCups: scenario.cups ?? [],
+      allCups: scenario.cups,
       clubs: scenario.clubs,
       userClubId: scenario.initialMemberClubId,
     });
@@ -51,7 +189,7 @@ describe("cup-engine", () => {
     const second = buildCupStandingsView({
       federationId: scenario.federationId,
       cup: championsCup,
-      allCups: scenario.cups ?? [],
+      allCups: scenario.cups,
       clubs: scenario.clubs,
       userClubId: scenario.initialMemberClubId,
     });
@@ -102,15 +240,18 @@ describe("cup-engine", () => {
   });
 
   it("builds direct knockout cup and handles pre-season cleanly", () => {
-    const scenario3 = getCatalogOnboardingScenarioById("3");
-    assert.ok(scenario3);
-    const knockoutCup = scenario3.cups?.find((c) => c.cupFormat === "knockout");
+    const scenario3 = makeCupTestScenario({
+      federationId: "fed-cup-3",
+      playedRounds: 10,
+      cups: [SAMPLE_CUPS[1]!],
+    });
+    const knockoutCup = scenario3.cups.find((c) => c.cupFormat === "knockout");
     assert.ok(knockoutCup);
 
     const view = buildCupStandingsView({
       federationId: scenario3.federationId,
       cup: knockoutCup,
-      allCups: scenario3.cups ?? [],
+      allCups: scenario3.cups,
       clubs: scenario3.clubs,
       userClubId: scenario3.initialMemberClubId,
     });
@@ -123,16 +264,19 @@ describe("cup-engine", () => {
       view.rounds[0]?.ties.every((tie) => tie.status === "finished" && tie.winnerClubId !== null),
     );
 
-    // Pré-temporada (federação 2)
-    const preScenario = getCatalogOnboardingScenarioById("2");
-    assert.ok(preScenario);
-    const preCup = preScenario.cups?.[0];
+    // Pré-temporada (0 jogos)
+    const preScenario = makeCupTestScenario({
+      federationId: "fed-cup-pre",
+      playedRounds: 0,
+      cups: [SAMPLE_CUPS[1]!],
+    });
+    const preCup = preScenario.cups[0];
     assert.ok(preCup);
 
     const preView = buildCupStandingsView({
       federationId: preScenario.federationId,
       cup: preCup,
-      allCups: preScenario.cups ?? [],
+      allCups: preScenario.cups,
       clubs: preScenario.clubs,
       userClubId: null,
     });
@@ -143,9 +287,12 @@ describe("cup-engine", () => {
   });
 
   it("handles 12-club groups_knockout without dropping any group and keeps league_knockout splits & eliminations exact", () => {
-    const scenario = getCatalogOnboardingScenarioById("5");
-    assert.ok(scenario);
-    const baseCup = scenario.cups?.[0];
+    const scenario = makeCupTestScenario({
+      federationId: "fed-cup-5",
+      playedRounds: 10,
+      cups: SAMPLE_CUPS,
+    });
+    const baseCup = scenario.cups[0];
     assert.ok(baseCup);
 
     // 12 clubes em groups_knockout -> 4 grupos de 3, 8 classificados nas Quartas

@@ -14,12 +14,14 @@ import {
 } from "../../../../../../lib/utils";
 import type { PositionCategory } from "../../../../../../types/players";
 import {
-  getPlayerGroupAverage,
   PES6_ATTRIBUTE_GROUPS,
   PES6_ATTRIBUTES_CATALOG,
-  type Pes6AttributeGroupKey,
-  type Pes6Attributes,
-} from "../../../../federations/[federationId]/training/_components/training-engine";
+  getPlayerGroupAverage,
+} from "../../../../../../lib/pes6-catalog";
+import type {
+  Pes6AttributeGroupKey,
+  Pes6Attributes,
+} from "../../../../../../types/pes6";
 
 interface PlayerAttributesProps {
   attributes: Pes6Attributes;

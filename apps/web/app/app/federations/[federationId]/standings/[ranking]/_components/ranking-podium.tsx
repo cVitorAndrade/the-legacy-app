@@ -17,7 +17,7 @@ import {
   getPlayerPositionStyle,
   getRatingTextColor,
 } from "../../../../../../../lib/utils";
-import { getSafeImageUrl } from "../../../../_components/federation-types";
+import { getSafeImageUrl } from "../../../../../../../lib/formatters";
 import type {
   ClubFairPlayEntry,
   PlayerRankingEntry,

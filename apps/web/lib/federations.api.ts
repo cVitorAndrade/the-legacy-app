@@ -4,14 +4,17 @@ import {
   MAX_PATCH_LABEL_LENGTH,
   type FederationCatalogSortOption,
   type FederationCatalogStatusFilter,
+  type SeasonOperationsPublicSummary,
 } from "@repo/contracts";
 import { api } from "./api";
+import { mapDashboardCupToOnboardingCup } from "./competitions";
 import type { PublicFederationsCatalogApiResponse } from "../types/federation-catalog";
 import type {
   DashboardClubFinanceState,
   DashboardCupSummary,
   DashboardDivisionSummary,
   FederationCatalogMetadata,
+  FederationOnboardingScenario,
 } from "../types/federation-dashboard";
 import {
   normalizeClubAssignmentPolicyForContext,
@@ -43,7 +46,6 @@ import type {
   UserFederationRole,
   UserPendingJoinRequest,
 } from "../app/app/federations/_shared/user-memberships";
-import type { FederationOnboardingScenario } from "../app/app/federations/[federationId]/onboarding/_components/onboarding-mock-data";
 import type {
   DeployedFederationReceipt,
   FederationDeployManifest,
@@ -101,6 +103,7 @@ export interface FederationDashboardApiResponse {
     isPreDrawnRoster: boolean;
     isLiveDraftPending: boolean;
     marketStatus: FederationMarketWindowStatus;
+    operationsSummary?: SeasonOperationsPublicSummary;
   } | null;
   membership: {
     memberId: string;
@@ -1080,8 +1083,10 @@ export function mapDashboardApiToScenarioAndMetadata(
     isPreDrawnRoster: dashboard.season?.isPreDrawnRoster ?? false,
     isLiveDraftPending: dashboard.season?.isLiveDraftPending ?? false,
     currencySymbol: dashboard.season?.currencySymbol ?? "€",
+    timezone: dashboard.federation.timezone,
     policy: dashboard.federation.policy,
     divisions: dashboard.divisions,
+    cups: dashboard.cups.map(mapDashboardCupToOnboardingCup),
     clubs: normalizedClubs,
     // Regra: A02-04 — Dashboard não expõe seed do draft
     drawSeed: "",

@@ -25,15 +25,13 @@ import { Button } from "@repo/ui/components/ui/button";
 import { cn } from "@repo/ui/lib/utils";
 import { useActiveFederation } from "../../../../../../components/active-federation-provider";
 import {
-  getFederationInitials,
-  getSafeImageUrl,
-} from "../../../_components/federation-types";
-import type { OnboardingClub } from "../../../_shared/club-assignment";
-import {
   TRAINING_MULTIPLIER_LABELS,
   TRAINING_PROGRESS_LABELS,
-} from "../../../new/market/_components/operations-types";
-import type { FederationOnboardingScenario } from "../../onboarding/_components/onboarding-mock-data";
+  getFederationInitials,
+  getSafeImageUrl,
+} from "../../../../../../lib/formatters";
+import type { FederationOnboardingScenario } from "../../../../../../types/federation-dashboard";
+import type { OnboardingClub } from "../../../_shared/club-assignment";
 import {
   getEffectiveMaxSlots,
   TRAINING_VIEW_DESCRIPTORS,

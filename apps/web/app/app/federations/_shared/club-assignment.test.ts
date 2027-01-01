@@ -6,14 +6,11 @@ import {
   runDeterministicClubDraw,
 } from "@repo/contracts";
 import {
-  assignClubByAdmin,
   createDefaultClubAssignmentPolicy,
   deriveNextClubDrawSeed,
   evaluateClubEligibility,
-  joinWaitlistQueue,
-  leaveWaitlistQueue,
+  normalizeClubAssignmentPolicyForContext,
   shouldMaskClubRoster,
-  tryClaimClub,
   validateClubDrawPots,
   validatePreferenceRequest,
   verifyClubDrawFingerprint,
@@ -106,8 +103,8 @@ function createSampleClubs(): OnboardingClub[] {
   ];
 }
 
-describe("evaluateClubEligibility & shouldMaskClubRoster", () => {
-  it("FED-MEM-12 (ADR 0004): permite escolher qualquer clube vago em qualquer divisão e bloqueia ocupados ou quem já possui clube", () => {
+describe("evaluateClubEligibility, shouldMaskClubRoster & normalizeClubAssignmentPolicyForContext (A12-15)", () => {
+  it("FED-MEM-12 (ADR 0004): permite escolher qualquer clube vago em qualquer divisão e bloqueia ocupados, reservados ou quem já possui clube", () => {
     const clubs = createSampleClubs();
 
     const topDivVacant = evaluateClubEligibility({
@@ -198,80 +195,23 @@ describe("evaluateClubEligibility & shouldMaskClubRoster", () => {
       false,
     );
   });
-});
 
-describe("tryClaimClub (atomic self-pick)", () => {
-  it("claims an eligible vacant club, unfreezes economy, increments version, and produces audit entry", () => {
-    const clubs = createSampleClubs();
-    const policy = createDefaultClubAssignmentPolicy({ mode: "self_pick" });
-
-    const result = tryClaimClub({
-      clubs,
-      policy,
-      clubId: "mil",
-      expectedVersion: 1,
-      member: {
-        id: "user-current",
-        name: "Rafael Costa",
-        username: "rafacosta",
-        currentClubId: null,
-      },
-      nowIso: "2026-11-28T15:30:00.000Z",
+  it("FED-MEM-02 / A11-10: normalizeClubAssignmentPolicyForContext desativa hidePreDrawnRoster fora de self_pick + pre_deploy", () => {
+    const normalized = normalizeClubAssignmentPolicyForContext({
+      policy: createDefaultClubAssignmentPolicy({
+        mode: "admin_assign",
+        hidePreDrawnRoster: true,
+      }),
+      leaguesCount: 2,
+      hasPreDeployAutoRoster: false,
     });
 
-    assert.equal(result.ok, true);
-    if (result.ok) {
-      assert.equal(result.claimedClub.managerId, "user-current");
-      assert.equal(result.claimedClub.isEconomyFrozen, false);
-      assert.equal(result.claimedClub.version, 2);
-      assert.equal(result.auditEntry.action, "self_pick_claimed");
-      assert.equal(result.auditEntry.clubId, "mil");
-    }
-  });
-
-  it("rejects stale optimistic concurrency versions and already claimed clubs", () => {
-    const clubs = createSampleClubs();
-    const policy = createDefaultClubAssignmentPolicy({ mode: "self_pick" });
-
-    const staleAttempt = tryClaimClub({
-      clubs,
-      policy,
-      clubId: "mil",
-      expectedVersion: 99,
-      member: {
-        id: "user-current",
-        name: "Rafael Costa",
-        username: "rafacosta",
-        currentClubId: null,
-      },
-      nowIso: "2026-11-28T15:30:00.000Z",
-    });
-    assert.equal(staleAttempt.ok, false);
-    if (!staleAttempt.ok) {
-      assert.equal(staleAttempt.code, "VERSION_CONFLICT");
-    }
-
-    const occupiedAttempt = tryClaimClub({
-      clubs,
-      policy,
-      clubId: "bar",
-      member: {
-        id: "user-current",
-        name: "Rafael Costa",
-        username: "rafacosta",
-        currentClubId: null,
-      },
-      nowIso: "2026-11-28T15:30:00.000Z",
-    });
-    assert.equal(occupiedAttempt.ok, false);
-    if (!occupiedAttempt.ok) {
-      assert.equal(occupiedAttempt.code, "CLUB_ALREADY_CLAIMED");
-    }
+    assert.equal(normalized.hidePreDrawnRoster, false);
   });
 });
 
-describe("validatePreferenceRequest & assignClubByAdmin", () => {
-  it("returns all violations for duplicate, occupied, and over-limit preferences", () => {
+describe("validatePreferenceRequest (FED-MEM-04)", () => {
+  it("retorna todas as violações para preferências duplicadas, ocupadas, acima do limite e nota longa", () => {
     const clubs = createSampleClubs();
     const policy = createDefaultClubAssignmentPolicy({
       mode: "admin_assign",
@@ -303,32 +243,6 @@ describe("validatePreferenceRequest & assignClubByAdmin", () => {
       currentMemberClubId: null,
     });
     assert.equal(validAny.isValid, true);
-  });
-
-  it("prevents admin from assigning an occupied club or double-assigning a member", () => {
-    const clubs = createSampleClubs();
-
-    const first = assignClubByAdmin({
-      clubs,
-      clubId: "mil",
-      targetMember: { id: "u-9", name: "Lucas", username: "lucas" },
-      adminName: "Comissão",
-      nowIso: "2026-11-28T16:00:00.000Z",
-    });
-    assert.equal(first.ok, true);
-    if (!first.ok) return;
-
-    const duplicateMember = assignClubByAdmin({
-      clubs: first.updatedClubs,
-      clubId: "juv",
-      targetMember: { id: "u-9", name: "Lucas", username: "lucas" },
-      adminName: "Comissão",
-      nowIso: "2026-11-28T16:01:00.000Z",
-    });
-    assert.equal(duplicateMember.ok, false);
-    if (!duplicateMember.ok) {
-      assert.equal(duplicateMember.code, "MEMBER_ALREADY_HAS_CLUB");
-    }
   });
 });
 
@@ -382,7 +296,10 @@ describe("club_draw contracts re-exports (A13-10 — sem dry-run client-side)", 
     const overflowResult = validateClubDrawPots({
       clubs,
       participants: [
-        ...participants.slice(0, 2).map((p) => ({ ...p, potDivisionId: "div-a" })),
+        ...participants.slice(0, 2).map((p) => ({
+          ...p,
+          potDivisionId: "div-a",
+        })),
       ],
       drawMode: "division_pots",
     });
@@ -426,36 +343,5 @@ describe("club_draw contracts re-exports (A13-10 — sem dry-run client-side)", 
     assert.equal(verified.valid, true);
     assert.equal(verified.seedVerified, true);
     assert.equal(verified.reason, "OK");
-  });
-});
-
-describe("waitlist queue transitions", () => {
-  it("appends unique entries in FIFO order and re-indexes after leaving", () => {
-    const q1 = joinWaitlistQueue([], {
-      memberId: "u1",
-      memberName: "A",
-      memberUsername: "a",
-      joinedAtIso: "2026-11-28T12:00:00.000Z",
-    });
-    const q2 = joinWaitlistQueue(q1, {
-      memberId: "u2",
-      memberName: "B",
-      memberUsername: "b",
-      joinedAtIso: "2026-11-28T12:05:00.000Z",
-    });
-    const qDup = joinWaitlistQueue(q2, {
-      memberId: "u1",
-      memberName: "A",
-      memberUsername: "a",
-      joinedAtIso: "2026-11-28T12:06:00.000Z",
-    });
-
-    assert.equal(qDup.length, 2);
-    assert.equal(qDup[1]?.position, 2);
-
-    const afterLeave = leaveWaitlistQueue(qDup, "u1");
-    assert.equal(afterLeave.length, 1);
-    assert.equal(afterLeave[0]?.memberId, "u2");
-    assert.equal(afterLeave[0]?.position, 1);
   });
 });

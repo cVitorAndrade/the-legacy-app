@@ -32,7 +32,7 @@ import {
   type UserFederationClubSummary,
   type UserFederationMembership,
 } from "../federations/_shared/user-memberships";
-import type { FederationOnboardingScenario } from "../federations/[federationId]/onboarding/_components/onboarding-mock-data";
+import type { FederationOnboardingScenario } from "../../../types/federation-dashboard";
 import {
   computeDivisionOccupancy,
   formatAuditTimestamp,

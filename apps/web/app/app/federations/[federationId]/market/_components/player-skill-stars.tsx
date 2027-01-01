@@ -1,9 +1,7 @@
 import { Star } from "lucide-react";
 import { Badge } from "@repo/ui/components/ui/badge";
-import {
-  PES6_SPECIAL_SKILL_MAP,
-  type Pes6SpecialSkillId,
-} from "../../../../federations/[federationId]/training/_components/training-engine";
+import { PES6_SPECIAL_SKILL_MAP } from "../../../../../../lib/pes6-catalog";
+import type { Pes6SpecialSkillId } from "../../../../../../types/pes6";
 
 interface PlayerSkillStarsProps {
   skills: readonly Pes6SpecialSkillId[];

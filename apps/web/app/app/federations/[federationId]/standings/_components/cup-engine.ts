@@ -2,181 +2,55 @@ import type {
   OnboardingClub,
   OnboardingDivision,
 } from "../../../_shared/club-assignment";
+import {
+  CUP_FORMAT_SHORT_LABELS,
+  KNOCKOUT_LEGS_LABELS,
+  KNOCKOUT_TIEBREAK_LABELS,
+} from "../../../../../../lib/competitions";
 import type {
-  CupFormat,
+  CompetitionOption,
   KnockoutLegs,
   KnockoutTiebreak,
-} from "../../../new/competitions/_components/types";
-import type { OnboardingCup } from "../../onboarding/_components/onboarding-mock-data";
-import {
-  buildDivisionIndividualRankings,
-  type CompetitionZone,
-  type DivisionIndividualRankings,
-  type EnrichedClubStandingRow,
-  type FormOutcome,
-  type RecentFormMatch,
-  type ZoneTone,
-} from "./standings-engine";
+  OnboardingCup,
+} from "../../../../../../types/competitions";
+import type {
+  CompetitionZone,
+  CupDecidedBy,
+  CupGroupRow,
+  CupGroupStanding,
+  CupKnockoutRound,
+  CupKnockoutTie,
+  CupMatchLeg,
+  CupStandingsView,
+  CupSummaryMetrics,
+  CupTieStatus,
+  CupUserClubStateKind,
+  CupUserClubStatus,
+  DivisionIndividualRankings,
+  EnrichedClubStandingRow,
+  FormOutcome,
+  RecentFormMatch,
+} from "../../../../../../types/standings";
+import { buildDivisionIndividualRankings } from "./standings-engine";
 
-export type CompetitionOption =
-  | {
-      kind: "league";
-      id: string;
-      name: string;
-      acronym: string;
-      division: OnboardingDivision;
-      clubsCount: number;
-      hasUserClub: boolean;
-      statusLabel: string;
-      subtitle: string;
-    }
-  | {
-      kind: "cup";
-      id: string;
-      name: string;
-      acronym: string;
-      cup: OnboardingCup;
-      clubsCount: number;
-      hasUserClub: boolean;
-      statusLabel: string;
-      subtitle: string;
-    };
-
-export type CupTieStatus = "finished" | "in_progress" | "scheduled" | "tbd";
-
-export type CupDecidedBy =
-  | "regular"
-  | "extra_time"
-  | "penalties"
-  | "away_goals"
-  | null;
-
-export interface CupMatchLeg {
-  legNumber: 1 | 2;
-  label: string;
-  homeClubId: string | null;
-  awayClubId: string | null;
-  homeScore: number | null;
-  awayScore: number | null;
-  status: "finished" | "scheduled" | "tbd";
-  scorersHome: string[];
-  scorersAway: string[];
-}
-
-export interface CupKnockoutTie {
-  id: string;
-  roundId: string;
-  roundName: string;
-  tieCode: string;
-  status: CupTieStatus;
-  homeClub: OnboardingClub | null;
-  awayClub: OnboardingClub | null;
-  homeSeedLabel: string;
-  awaySeedLabel: string;
-  legs: CupMatchLeg[];
-  aggregateHome: number | null;
-  aggregateAway: number | null;
-  penaltiesHome: number | null;
-  penaltiesAway: number | null;
-  decidedBy: CupDecidedBy;
-  winnerClubId: string | null;
-  loserClubId: string | null;
-  nextRoundTieLabel: string | null;
-}
-
-export interface CupKnockoutRound {
-  id: string;
-  name: string;
-  shortName: string;
-  stageOrder: number;
-  legsFormat: KnockoutLegs;
-  ties: CupKnockoutTie[];
-}
-
-export interface CupGroupRow {
-  club: OnboardingClub;
-  position: number;
-  played: number;
-  wins: number;
-  draws: number;
-  losses: number;
-  goalsFor: number;
-  goalsAgainst: number;
-  goalDifference: number;
-  points: number;
-  form: FormOutcome[];
-  recentMatches: RecentFormMatch[];
-  zone: CompetitionZone | null;
-}
-
-export interface CupGroupStanding {
-  id: string;
-  name: string;
-  shortName: string;
-  rows: CupGroupRow[];
-}
-
-export type CupUserClubStateKind =
-  | "champion"
-  | "alive_knockout"
-  | "alive_groups"
-  | "eliminated_knockout"
-  | "eliminated_groups"
-  | "not_participating"
-  | "pre_season";
-
-export interface CupUserClubStatus {
-  kind: CupUserClubStateKind;
-  club: OnboardingClub | null;
-  stageLabel: string;
-  headline: string;
-  detail: string;
-  tone: ZoneTone;
-  activeTieId: string | null;
-}
-
-export interface CupSummaryMetrics {
-  hasStarted: boolean;
-  currentStageLabel: string;
-  totalClubs: number;
-  clubsRemaining: number;
-  totalMatchesPlayed: number;
-  totalGoals: number;
-  goalsPerMatch: number;
-  topAttackClub: { club: OnboardingClub; goalsFor: number } | null;
-}
-
-export interface CupStandingsView {
-  cup: OnboardingCup;
-  format: CupFormat;
-  hasStarted: boolean;
-  currentStageLabel: string;
-  participatingClubs: OnboardingClub[];
-  groups: CupGroupStanding[];
-  groupZones: CompetitionZone[];
-  leaguePhaseRows: EnrichedClubStandingRow[];
-  leaguePhaseZones: CompetitionZone[];
-  rounds: CupKnockoutRound[];
-  championClub: OnboardingClub | null;
-  userClubStatus: CupUserClubStatus;
-  summary: CupSummaryMetrics;
-  rankings: DivisionIndividualRankings;
-}
-
-export const CUP_FORMAT_SHORT_LABELS: Record<CupFormat, string> = {
-  knockout: "Mata-Mata Direto",
-  groups_knockout: "Grupos + Mata-Mata",
-  league_knockout: "Liga + Mata-Mata",
+export {
+  CUP_FORMAT_SHORT_LABELS,
+  KNOCKOUT_LEGS_LABELS,
+  KNOCKOUT_TIEBREAK_LABELS,
 };
-
-export const KNOCKOUT_LEGS_LABELS: Record<KnockoutLegs, string> = {
-  single_leg: "Jogo Único",
-  two_legs: "Ida e Volta",
-};
-
-export const KNOCKOUT_TIEBREAK_LABELS: Record<KnockoutTiebreak, string> = {
-  extra_time_penalties: "Prorrogação + Pênaltis",
-  penalties_direct: "Pênaltis Direto",
+export type {
+  CompetitionOption,
+  CupDecidedBy,
+  CupGroupRow,
+  CupGroupStanding,
+  CupKnockoutRound,
+  CupKnockoutTie,
+  CupMatchLeg,
+  CupStandingsView,
+  CupSummaryMetrics,
+  CupTieStatus,
+  CupUserClubStateKind,
+  CupUserClubStatus,
 };
 
 function fnv1a32(input: string, initialSeed = 0x811c9dc5): number {

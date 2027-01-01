@@ -29,7 +29,7 @@ import type {
 import {
   getFederationInitials,
   getSafeImageUrl,
-} from "../federations/_components/federation-types";
+} from "../../../lib/formatters";
 import { CLUB_ASSIGNMENT_MODE_SHORT_LABELS } from "../federations/_shared/club-assignment";
 import {
   MARKET_STATUS_LABELS,
@@ -39,7 +39,7 @@ import {
   type UserFederationClubSummary,
   type UserFederationMembership,
 } from "../federations/_shared/user-memberships";
-import type { FederationOnboardingScenario } from "../federations/[federationId]/onboarding/_components/onboarding-mock-data";
+import type { FederationOnboardingScenario } from "../../../types/federation-dashboard";
 
 interface FederationHeroBannerProps {
   membership: UserFederationMembership;
