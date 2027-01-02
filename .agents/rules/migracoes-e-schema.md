@@ -9,6 +9,8 @@ Complementa `database-prisma.md` e a regra do ledger.
 
 ## Princípios
 
+- **Proibido criar migrações manualmente (regra inviolável):** toda migração nova deve ser criada **exclusivamente pela CLI oficial do Prisma** (`pnpm --filter @repo/database exec dotenv -e ../../.env -- prisma migrate dev --create-only --name <nome>`). Nunca crie pastas/timestamps via `mkdir` nem gere arquivos de migração manualmente com `prisma migrate diff`.
+- **Bloqueio por ambiente não-interativo / TTY:** se `prisma migrate dev --create-only` falhar por exigir confirmação interativa de `⚠️ Warnings` em terminal sem TTY (ex.: novos `@@unique` em tabelas existentes ou detecção de ambiente de agente pelo Prisma), **pare imediatamente**, **não** improvise criação manual nem mascare variáveis de ambiente do agente — informe o comando exato para o desenvolvedor executar no terminal interativo e só edite o `migration.sql` (para `CHECK`s, triggers e índices parciais) depois que a CLI oficial gerar o arquivo.
 - Nunca edite migração já aplicada; nunca use `prisma db push` em ambiente compartilhado. Toda mudança de schema é uma migração nova e versionada.
 - **Revise o SQL gerado** em `migration.sql` antes de commitar: drops, recriação de coluna e perda de dados aparecem ali, não no `schema.prisma`.
 - Uma migração = uma intenção. Não misture refatoração de schema com feature.

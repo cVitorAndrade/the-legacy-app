@@ -27,9 +27,12 @@ Procedimento para evoluir o schema do banco de dados PostgreSQL no pacote `packa
    - Use `onDelete: Cascade` em tabelas filhas dependentes quando apropriado.
 2. **Gere o Prisma Client:**
    - Execute `pnpm --filter @repo/database generate` (o script usa `dotenv -e ../../.env -- prisma generate`).
-3. **Sincronize ou Crie Migration:**
-   - Em desenvolvimento prototipado: `pnpm --filter @repo/database push`
-   - Para migration versionada: `pnpm --filter @repo/database migrate`
+3. **Crie e Aplique a Migration (sempre pela CLI oficial do Prisma):**
+   - **Proibido criar pastas/arquivos de migration manualmente** (`mkdir` / `prisma migrate diff`). Toda migration versionada nasce exclusivamente pela CLI:
+     `pnpm --filter @repo/database exec dotenv -e ../../.env -- prisma migrate dev --create-only --name <nome>`
+   - Se o comando exigir confirmação interativa (`⚠️ Warnings`) e o ambiente do agente recusar por ser não-interativo (mesmo via TTY), **pare e peça ao desenvolvedor para rodar o comando no terminal interativo**. Nunca contorne criando a pasta manualmente nem mascarando variáveis de ambiente do agente.
+   - Depois que a CLI gerar o `migration.sql`, revise-o, adicione `CHECK`s/índices parciais/triggers SQL quando aplicável (`.agents/rules/migracoes-e-schema.md`) e aplique com `pnpm --filter @repo/database exec dotenv -e ../../.env -- prisma migrate deploy`.
+   - Em desenvolvimento prototipado descartável: `pnpm --filter @repo/database push`.
 4. **Atualize a Camada de Infraestrutura em `apps/api`:**
    - Crie ou atualize a Entidade de Domínio (`domain/entities/<name>.entity.ts`).
    - Crie ou atualize o Mapper (`infrastructure/database/prisma/mappers/prisma-<name>.mapper.ts`) convertendo `toPersistence` e `toDomain`.

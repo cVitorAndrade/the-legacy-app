@@ -9,14 +9,63 @@ import {
   CLUB_DRAW_FINGERPRINT_PATTERN,
   CLUB_DRAW_SESSION_STATUSES,
   CLUB_MARKET_VALUE_BASES,
+  COMPETITION_PARTICIPANT_ORIGIN_TYPES,
+  COMPETITION_ROUND_STATUSES,
   DEFAULT_AGING_POLICY_CONFIG,
   DEFAULT_CLUB_DRAW_SEED,
   DEFAULT_PUBLIC_FEDERATIONS_PAGE_SIZE,
+  FAIR_PLAY_RED_POINTS,
+  FAIR_PLAY_SECOND_YELLOW_POINTS,
+  FAIR_PLAY_YELLOW_POINTS,
   FEDERATION_CATALOG_SORT_OPTIONS,
   FEDERATION_CATALOG_STATUS_FILTERS,
   FEDERATION_MEMBER_STATUSES,
   FEDERATION_STATUSES,
+  KNOCKOUT_DECIDED_BY_VALUES,
+  KNOCKOUT_ROUND_TYPES,
+  KNOCKOUT_TIE_SLOTS,
+  KNOCKOUT_TIE_STATUSES,
+  MATCH_ATTACHMENT_STATUSES,
+  MATCH_CLASSIFICATION_SOURCES,
+  MATCH_CONFLICT_EVIDENCE_REQUEST_STATUSES,
+  MATCH_CONFLICT_EVIDENCE_TARGET_SIDES,
+  MATCH_CONFLICT_SCOPES,
+  MATCH_CONFLICT_STATUSES,
+  MATCH_CONFLICT_VERDICTS,
+  MATCH_EVENT_TYPES,
+  MATCH_GOAL_STYLES,
+  MATCH_OUTCOME_KINDS,
+  MATCH_PROOF_MAX_BYTES,
+  MATCH_PROOF_MIME_TYPES,
+  MATCH_PROOF_ORPHAN_TTL_HOURS,
+  MATCH_PROOF_SCREEN_TYPES,
+  MATCH_REGISTRATION_METHODS,
+  MATCH_REPORT_ROLES,
+  MATCH_SCHEDULE_STATUSES,
+  MATCH_STATUSES,
+  MATCH_WALKOVER_SIDES,
+  MAX_CONFLICT_EVIDENCE_MESSAGE_LENGTH,
+  MAX_CONFLICT_JUSTIFICATION_LENGTH,
+  MAX_MATCH_EVENT_MINUTE,
+  MAX_MATCH_PENALTIES_SCORE,
+  MAX_MATCH_SCORE,
+  MAX_PLAYER_MATCH_RATING,
+  MAX_PLAYER_SUSPENSION_MATCHES,
   MAX_PUBLIC_FEDERATIONS_PAGE_SIZE,
+  MIN_CONFLICT_EVIDENCE_MESSAGE_LENGTH,
+  MIN_CONFLICT_JUSTIFICATION_LENGTH,
+  MIN_MATCH_EVENT_MINUTE,
+  MIN_MATCH_PENALTIES_SCORE,
+  MIN_MATCH_SCORE,
+  MIN_PLAYER_MATCH_RATING,
+  MIN_PLAYER_SUSPENSION_MATCHES,
+  PLAYER_SUSPENSION_REASONS,
+  PLAYER_SUSPENSION_RESET_RULES,
+  PLAYER_SUSPENSION_STATUSES,
+  SECOND_YELLOW_SUSPENSION_MATCHES,
+  TROPHY_CATEGORIES,
+  USUAL_MAX_PLAYER_MATCH_RATING,
+  USUAL_MIN_PLAYER_MATCH_RATING,
   extractMatchReportingPublicSummary,
   extractSeasonOperationsPublicSummary,
   normalizeCatalogSearchText,
@@ -2347,5 +2396,178 @@ describe("@repo/contracts — evaluateCupMissingOrigins & Total de Ciclos (CMP-Q
       cycleB,
     ]);
     assert.equal(evalCycle.hasPendingOrigins, true);
+  });
+});
+
+describe("@repo/contracts — Contratos Canônicos da Fase 5 (M10 — Standings, Matches, Provas & Disciplina)", () => {
+  it("CMP-FMT-01 / CMP-QLF-01 / GAM-TRF-01 / A17-12: espelha exatamente os conjuntos canônicos de copas, participantes e troféus", () => {
+    assert.deepEqual(KNOCKOUT_ROUND_TYPES, [
+      "preliminary",
+      "regular",
+      "third_place",
+      "final",
+    ]);
+    assert.deepEqual(KNOCKOUT_TIE_STATUSES, [
+      "tbd",
+      "scheduled",
+      "in_progress",
+      "finished",
+    ]);
+    assert.deepEqual(KNOCKOUT_TIE_SLOTS, ["home", "away"]);
+    assert.deepEqual(KNOCKOUT_DECIDED_BY_VALUES, [
+      "regular",
+      "extra_time",
+      "penalties",
+      "away_goals",
+      "walkover",
+      "admin_decision",
+      "bye",
+    ]);
+    assert.deepEqual(COMPETITION_PARTICIPANT_ORIGIN_TYPES, [
+      "division_member",
+      "qualification_rule",
+      "manual_invite",
+      "contingency_manual",
+      "contingency_random",
+      "duplicate_fallback",
+    ]);
+    assert.deepEqual(TROPHY_CATEGORIES, [
+      "champion",
+      "runner_up",
+      "top_scorer",
+      "top_assister",
+      "best_goalkeeper",
+      "mvp",
+      "highest_avg_rating",
+      "fair_play",
+      "mission",
+      "custom",
+    ]);
+  });
+
+  it("MAT-PRZ-01 / MAT-RPT-01 / MAT-EVT-01 / MAT-DIS-01 / MAT-AUT-01 / A09-06 / A18-12: espelha exatamente rodadas, partidas, 7 telas PES 6, conflitos, disciplina e limites", () => {
+    assert.deepEqual(COMPETITION_ROUND_STATUSES, [
+      "pending",
+      "open",
+      "grace",
+      "extended",
+      "closed",
+    ]);
+    assert.deepEqual(MATCH_STATUSES, [
+      "scheduled",
+      "pending_approval",
+      "confirmed",
+      "conflict",
+    ]);
+    assert.deepEqual(MATCH_OUTCOME_KINDS, [
+      "normal",
+      "extra_time",
+      "penalties",
+      "wo_home",
+      "wo_away",
+      "wo_double",
+      "not_played",
+    ]);
+    assert.deepEqual(MATCH_REGISTRATION_METHODS, [
+      "ai_image",
+      "ai_text",
+      "manual",
+    ]);
+    assert.deepEqual(MATCH_SCHEDULE_STATUSES, [
+      "unscheduled",
+      "proposed",
+      "agreed",
+    ]);
+    assert.deepEqual(MATCH_REPORT_ROLES, ["primary", "counter", "complement"]);
+    assert.deepEqual(MATCH_WALKOVER_SIDES, ["home", "away"]);
+    assert.deepEqual(MATCH_ATTACHMENT_STATUSES, ["pending", "linked"]);
+    assert.deepEqual(MATCH_PROOF_SCREEN_TYPES, [
+      "match_details",
+      "assists",
+      "individual_ratings_home",
+      "individual_ratings_away",
+      "match_stats",
+      "own_goal_events",
+      "motm_highlight",
+    ]);
+    assert.deepEqual(MATCH_CLASSIFICATION_SOURCES, ["ai", "manual"]);
+    assert.deepEqual(MATCH_PROOF_MIME_TYPES, [
+      "image/webp",
+      "image/jpeg",
+      "image/png",
+    ]);
+    assert.deepEqual(MATCH_EVENT_TYPES, [
+      "goal",
+      "assist",
+      "yellow",
+      "second_yellow",
+      "red",
+      "own_goal",
+    ]);
+    assert.deepEqual(MATCH_GOAL_STYLES, ["normal", "penalty", "free_kick"]);
+    assert.deepEqual(MATCH_CONFLICT_SCOPES, ["layer1", "layer2"]);
+    assert.deepEqual(MATCH_CONFLICT_STATUSES, [
+      "open",
+      "resolved",
+      "dismissed",
+    ]);
+    assert.deepEqual(MATCH_CONFLICT_VERDICTS, [
+      "accept_home",
+      "accept_away",
+      "custom_score",
+      "wo_home",
+      "wo_away",
+      "wo_double",
+      "homologate_without_complement",
+    ]);
+    assert.deepEqual(MATCH_CONFLICT_EVIDENCE_TARGET_SIDES, [
+      "home",
+      "away",
+      "both",
+    ]);
+    assert.deepEqual(MATCH_CONFLICT_EVIDENCE_REQUEST_STATUSES, [
+      "pending",
+      "fulfilled",
+      "cancelled",
+    ]);
+    assert.deepEqual(PLAYER_SUSPENSION_REASONS, [
+      "yellow_accumulation",
+      "second_yellow",
+      "direct_red",
+      "admin_discipline",
+    ]);
+    assert.deepEqual(PLAYER_SUSPENSION_STATUSES, [
+      "active",
+      "served",
+      "reset",
+      "revoked",
+    ]);
+    assert.deepEqual(PLAYER_SUSPENSION_RESET_RULES, [
+      "season_rollover",
+      "admin_override",
+    ]);
+
+    assert.equal(MIN_MATCH_SCORE, 0);
+    assert.equal(MAX_MATCH_SCORE, 30);
+    assert.equal(MIN_MATCH_PENALTIES_SCORE, 0);
+    assert.equal(MAX_MATCH_PENALTIES_SCORE, 50);
+    assert.equal(MIN_MATCH_EVENT_MINUTE, 1);
+    assert.equal(MAX_MATCH_EVENT_MINUTE, 120);
+    assert.equal(MIN_PLAYER_MATCH_RATING, 1.0);
+    assert.equal(MAX_PLAYER_MATCH_RATING, 10.0);
+    assert.equal(USUAL_MIN_PLAYER_MATCH_RATING, 5.0);
+    assert.equal(USUAL_MAX_PLAYER_MATCH_RATING, 9.0);
+    assert.equal(MATCH_PROOF_MAX_BYTES, 10 * 1024 * 1024);
+    assert.equal(MATCH_PROOF_ORPHAN_TTL_HOURS, 24);
+    assert.equal(MIN_CONFLICT_JUSTIFICATION_LENGTH, 3);
+    assert.equal(MAX_CONFLICT_JUSTIFICATION_LENGTH, 1000);
+    assert.equal(MIN_CONFLICT_EVIDENCE_MESSAGE_LENGTH, 3);
+    assert.equal(MAX_CONFLICT_EVIDENCE_MESSAGE_LENGTH, 1000);
+    assert.equal(MIN_PLAYER_SUSPENSION_MATCHES, 1);
+    assert.equal(MAX_PLAYER_SUSPENSION_MATCHES, 20);
+    assert.equal(SECOND_YELLOW_SUSPENSION_MATCHES, 1);
+    assert.equal(FAIR_PLAY_YELLOW_POINTS, 1);
+    assert.equal(FAIR_PLAY_SECOND_YELLOW_POINTS, 3);
+    assert.equal(FAIR_PLAY_RED_POINTS, 4);
   });
 });

@@ -615,3 +615,222 @@ export function isAllowedAdminAdjustmentDirection(
     direction,
   );
 }
+
+// =============================================================================
+// Fase 5 — Competições Vivas, Copas, Rodadas, Partidas, Provas, Conflitos,
+// Disciplina, Telemetria IA e Sala de Troféus (ADR 0005, A17-12, A18-12, A06-07, A07-11, A09-06)
+// =============================================================================
+
+// Regra: CMP-FMT-01, A17-12
+export const KNOCKOUT_ROUND_TYPES = [
+  "preliminary",
+  "regular",
+  "third_place",
+  "final",
+] as const;
+export type KnockoutRoundType = (typeof KNOCKOUT_ROUND_TYPES)[number];
+
+export const KNOCKOUT_TIE_STATUSES = [
+  "tbd",
+  "scheduled",
+  "in_progress",
+  "finished",
+] as const;
+export type KnockoutTieStatus = (typeof KNOCKOUT_TIE_STATUSES)[number];
+
+export const KNOCKOUT_TIE_SLOTS = ["home", "away"] as const;
+export type KnockoutTieSlot = (typeof KNOCKOUT_TIE_SLOTS)[number];
+
+// Regra: CMP-FMT-01, MAT-WO-01, A17-12
+export const KNOCKOUT_DECIDED_BY_VALUES = [
+  "regular",
+  "extra_time",
+  "penalties",
+  "away_goals",
+  "walkover",
+  "admin_decision",
+  "bye",
+] as const;
+export type KnockoutDecidedBy = (typeof KNOCKOUT_DECIDED_BY_VALUES)[number];
+
+// Regra: CMP-QLF-01, CMP-QLF-02, CMP-QLF-03, A06-07, A17-12
+export const COMPETITION_PARTICIPANT_ORIGIN_TYPES = [
+  "division_member",
+  "qualification_rule",
+  "manual_invite",
+  "contingency_manual",
+  "contingency_random",
+  "duplicate_fallback",
+] as const;
+export type CompetitionParticipantOriginType =
+  (typeof COMPETITION_PARTICIPANT_ORIGIN_TYPES)[number];
+
+// Regra: GAM-TRF-01, ADR 0005, A17-12
+export const TROPHY_CATEGORIES = [
+  "champion",
+  "runner_up",
+  "top_scorer",
+  "top_assister",
+  "best_goalkeeper",
+  "mvp",
+  "highest_avg_rating",
+  "fair_play",
+  "mission",
+  "custom",
+] as const;
+export type TrophyCategory = (typeof TROPHY_CATEGORIES)[number];
+
+// Regra: MAT-PRZ-01, A07-11, A18-12
+export const COMPETITION_ROUND_STATUSES = [
+  "pending",
+  "open",
+  "grace",
+  "extended",
+  "closed",
+] as const;
+export type CompetitionRoundStatus =
+  (typeof COMPETITION_ROUND_STATUSES)[number];
+
+// Regra: MAT-RPT-01, MAT-WO-01, A18-12
+export const MATCH_STATUSES = [
+  "scheduled",
+  "pending_approval",
+  "confirmed",
+  "conflict",
+] as const;
+export type ContractMatchStatus = (typeof MATCH_STATUSES)[number];
+
+export const MATCH_OUTCOME_KINDS = [
+  "normal",
+  "extra_time",
+  "penalties",
+  "wo_home",
+  "wo_away",
+  "wo_double",
+  "not_played",
+] as const;
+export type ContractMatchOutcomeKind = (typeof MATCH_OUTCOME_KINDS)[number];
+
+export const MATCH_REGISTRATION_METHODS = [
+  "ai_image",
+  "ai_text",
+  "manual",
+] as const;
+export type ContractMatchRegistrationMethod =
+  (typeof MATCH_REGISTRATION_METHODS)[number];
+
+export const MATCH_SCHEDULE_STATUSES = [
+  "unscheduled",
+  "proposed",
+  "agreed",
+] as const;
+export type ContractMatchScheduleStatus =
+  (typeof MATCH_SCHEDULE_STATUSES)[number];
+
+export const MATCH_REPORT_ROLES = ["primary", "counter", "complement"] as const;
+export type MatchReportRole = (typeof MATCH_REPORT_ROLES)[number];
+
+export const MATCH_WALKOVER_SIDES = ["home", "away"] as const;
+export type MatchWalkoverSide = (typeof MATCH_WALKOVER_SIDES)[number];
+
+// Regra: MAT-RPT-01, 8A, 8C-2
+export const MATCH_ATTACHMENT_STATUSES = ["pending", "linked"] as const;
+export type MatchAttachmentStatus = (typeof MATCH_ATTACHMENT_STATUSES)[number];
+
+export const MATCH_PROOF_SCREEN_TYPES = [
+  "match_details",
+  "assists",
+  "individual_ratings_home",
+  "individual_ratings_away",
+  "match_stats",
+  "own_goal_events",
+  "motm_highlight",
+] as const;
+export type MatchProofScreenType = (typeof MATCH_PROOF_SCREEN_TYPES)[number];
+
+export const MATCH_CLASSIFICATION_SOURCES = ["ai", "manual"] as const;
+export type MatchClassificationSource =
+  (typeof MATCH_CLASSIFICATION_SOURCES)[number];
+
+export const MATCH_PROOF_MIME_TYPES = [
+  "image/webp",
+  "image/jpeg",
+  "image/png",
+] as const;
+export type MatchProofMimeType = (typeof MATCH_PROOF_MIME_TYPES)[number];
+
+// Regra: MAT-EVT-01, A09-06, A18-12
+export const MATCH_EVENT_TYPES = [
+  "goal",
+  "assist",
+  "yellow",
+  "second_yellow",
+  "red",
+  "own_goal",
+] as const;
+export type ContractMatchEventType = (typeof MATCH_EVENT_TYPES)[number];
+
+export const MATCH_GOAL_STYLES = ["normal", "penalty", "free_kick"] as const;
+export type ContractMatchGoalStyle = (typeof MATCH_GOAL_STYLES)[number];
+
+// Regra: MAT-RPT-01, MAT-AUT-01, ADR 0005, A18-12
+export const MATCH_CONFLICT_SCOPES = ["layer1", "layer2"] as const;
+export type MatchConflictScope = (typeof MATCH_CONFLICT_SCOPES)[number];
+
+export const MATCH_CONFLICT_STATUSES = [
+  "open",
+  "resolved",
+  "dismissed",
+] as const;
+export type MatchConflictStatus = (typeof MATCH_CONFLICT_STATUSES)[number];
+
+export const MATCH_CONFLICT_VERDICTS = [
+  "accept_home",
+  "accept_away",
+  "custom_score",
+  "wo_home",
+  "wo_away",
+  "wo_double",
+  "homologate_without_complement",
+] as const;
+export type MatchConflictVerdict = (typeof MATCH_CONFLICT_VERDICTS)[number];
+
+export const MATCH_CONFLICT_EVIDENCE_TARGET_SIDES = [
+  "home",
+  "away",
+  "both",
+] as const;
+export type MatchConflictEvidenceTargetSide =
+  (typeof MATCH_CONFLICT_EVIDENCE_TARGET_SIDES)[number];
+
+export const MATCH_CONFLICT_EVIDENCE_REQUEST_STATUSES = [
+  "pending",
+  "fulfilled",
+  "cancelled",
+] as const;
+export type MatchConflictEvidenceRequestStatus =
+  (typeof MATCH_CONFLICT_EVIDENCE_REQUEST_STATUSES)[number];
+
+// Regra: MAT-DIS-01, A09-06, A18-12
+export const PLAYER_SUSPENSION_REASONS = [
+  "yellow_accumulation",
+  "second_yellow",
+  "direct_red",
+  "admin_discipline",
+] as const;
+export type PlayerSuspensionReason = (typeof PLAYER_SUSPENSION_REASONS)[number];
+
+export const PLAYER_SUSPENSION_STATUSES = [
+  "active",
+  "served",
+  "reset",
+  "revoked",
+] as const;
+export type PlayerSuspensionStatus = (typeof PLAYER_SUSPENSION_STATUSES)[number];
+
+export const PLAYER_SUSPENSION_RESET_RULES = [
+  "season_rollover",
+  "admin_override",
+] as const;
+export type PlayerSuspensionResetRule =
+  (typeof PLAYER_SUSPENSION_RESET_RULES)[number];
