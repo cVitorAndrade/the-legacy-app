@@ -144,6 +144,32 @@ export abstract class CompetitionStandingsRepository {
 
   abstract createManyKnockoutTies(ties: KnockoutTie[]): Promise<void>;
 
+  abstract findKnockoutTieById(
+    federationId: string,
+    tieId: string,
+  ): Promise<KnockoutTie | null>;
+
+  /** Regra: consistencia-e-concorrencia, PLT-TEN-01 — trava `knockout_ties` em ordem determinística de `id` (`FOR UPDATE`). */
+  abstract lockKnockoutTiesForUpdate(
+    federationId: string,
+    tieIds: readonly string[],
+  ): Promise<KnockoutTie[]>;
+
+  abstract updateKnockoutTie(
+    tie: KnockoutTie,
+    expectedVersion?: number,
+  ): Promise<boolean>;
+
+  abstract findMatchesByKnockoutTie(
+    federationId: string,
+    tieId: string,
+  ): Promise<CompetitionMatchReadRecord[]>;
+
+  abstract deleteScheduledMatchesByKnockoutTie(
+    federationId: string,
+    tieId: string,
+  ): Promise<void>;
+
   abstract findRoundsByStage(
     federationId: string,
     stageId: string,

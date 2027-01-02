@@ -405,6 +405,121 @@ export class PrismaCompetitionStandingsRepository
     }
   }
 
+  async findKnockoutTieById(
+    federationId: string,
+    tieId: string,
+  ): Promise<KnockoutTie | null> {
+    const row = await this.prismaService.knockoutTie.findFirst({
+      where: { federationId, id: tieId },
+    });
+    return row
+      ? PrismaCompetitionStandingsMapper.toKnockoutTieDomain(row)
+      : null;
+  }
+
+  async lockKnockoutTiesForUpdate(
+    federationId: string,
+    tieIds: readonly string[],
+  ): Promise<KnockoutTie[]> {
+    const sortedIds = Array.from(new Set(tieIds)).sort();
+    if (sortedIds.length === 0) return [];
+    // Regra: consistencia-e-concorrencia, PLT-TEN-01 — lock pessimista em ordem determinística sem deadlock
+    await this.prismaService.$queryRaw<Array<{ id: string }>>(
+      Prisma.sql`SELECT "id" FROM "knockout_ties" WHERE "federationId" = ${federationId} AND "id" IN (${Prisma.join(sortedIds)}) ORDER BY "id" ASC FOR UPDATE`,
+    );
+    const rows = await this.prismaService.knockoutTie.findMany({
+      where: { federationId, id: { in: sortedIds } },
+      orderBy: { id: 'asc' },
+    });
+    return rows.map((row) =>
+      PrismaCompetitionStandingsMapper.toKnockoutTieDomain(row),
+    );
+  }
+
+  async updateKnockoutTie(
+    tie: KnockoutTie,
+    expectedVersion?: number,
+  ): Promise<boolean> {
+    try {
+      const data =
+        PrismaCompetitionStandingsMapper.toKnockoutTiePersistence(tie);
+      const result = await this.prismaService.knockoutTie.updateMany({
+        where: {
+          id: tie.id,
+          federationId: tie.federationId,
+          ...(expectedVersion !== undefined
+            ? { version: expectedVersion }
+            : {}),
+        },
+        data: {
+          status: data.status,
+          homeClubId: data.homeClubId,
+          awayClubId: data.awayClubId,
+          aggregateHome: data.aggregateHome,
+          aggregateAway: data.aggregateAway,
+          penaltiesHome: data.penaltiesHome,
+          penaltiesAway: data.penaltiesAway,
+          winnerClubId: data.winnerClubId,
+          loserClubId: data.loserClubId,
+          decidedBy: data.decidedBy,
+          version: data.version,
+          updatedAt: data.updatedAt,
+        },
+      });
+      return result.count > 0;
+    } catch (error: unknown) {
+      translatePrismaConflict(error, 'confronto eliminatório');
+      return false;
+    }
+  }
+
+  async findMatchesByKnockoutTie(
+    federationId: string,
+    tieId: string,
+  ): Promise<CompetitionMatchReadRecord[]> {
+    const rows = await this.prismaService.match.findMany({
+      where: { federationId, knockoutTieId: tieId },
+      select: {
+        id: true,
+        stageId: true,
+        competitionRoundId: true,
+        groupId: true,
+        knockoutTieId: true,
+        legNumber: true,
+        roundNumber: true,
+        homeClubId: true,
+        awayClubId: true,
+        homeScore: true,
+        awayScore: true,
+        penaltiesHome: true,
+        penaltiesAway: true,
+        outcomeKind: true,
+        status: true,
+        motmPlayerId: true,
+        confirmedAt: true,
+      },
+      orderBy: [{ legNumber: 'asc' }, { id: 'asc' }],
+    });
+    return rows.map((r) => ({
+      ...r,
+      outcomeKind: r.outcomeKind as ContractMatchOutcomeKind,
+      status: r.status as ContractMatchStatus,
+    }));
+  }
+
+  async deleteScheduledMatchesByKnockoutTie(
+    federationId: string,
+    tieId: string,
+  ): Promise<void> {
+    await this.prismaService.match.deleteMany({
+      where: {
+        federationId,
+        knockoutTieId: tieId,
+        status: 'scheduled',
+      },
+    });
+  }
+
   async findRoundsByStage(
     federationId: string,
     stageId: string,

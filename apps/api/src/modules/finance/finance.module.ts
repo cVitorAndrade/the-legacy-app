@@ -15,6 +15,10 @@ import { GetClubFinanceLedgerUseCase } from './application/use-cases/get-club-fi
 import { GetFederationFinancesOverviewUseCase } from './application/use-cases/get-federation-finances-overview/get-federation-finances-overview.use-case';
 import { InitializeClubFinancialAccountsUseCase } from './application/use-cases/initialize-club-financial-accounts/initialize-club-financial-accounts.use-case';
 import { ListFederationClubAccountsUseCase } from './application/use-cases/list-federation-club-accounts/list-federation-club-accounts.use-case';
+import {
+  ReverseMatchFinancialsUseCase,
+  SettleMatchFinancialsUseCase,
+} from './application/use-cases/match-financial-settlement/match-financial-settlement.use-case';
 import { PostAdminAdjustmentUseCase } from './application/use-cases/post-admin-adjustment/post-admin-adjustment.use-case';
 import { PostLedgerEntriesUseCase } from './application/use-cases/post-ledger-entries/post-ledger-entries.use-case';
 import { ReconcileClubAccountUseCase } from './application/use-cases/reconcile-club-account/reconcile-club-account.use-case';
@@ -51,6 +55,8 @@ import { FederationFinancesController } from './infrastructure/http/controllers/
     PostAdminAdjustmentUseCase,
     ReverseLedgerEntryUseCase,
     BillPayrollRoundUseCase,
+    SettleMatchFinancialsUseCase,
+    ReverseMatchFinancialsUseCase,
     ReconcileClubAccountUseCase,
     GetFederationFinancesOverviewUseCase,
     GetClubFinanceLedgerUseCase,
@@ -64,6 +70,8 @@ import { FederationFinancesController } from './infrastructure/http/controllers/
     ReleaseEscrowUseCase,
     TransferFundsUseCase,
     BillPayrollRoundUseCase,
+    SettleMatchFinancialsUseCase,
+    ReverseMatchFinancialsUseCase,
     ReconcileClubAccountUseCase,
   ],
 })

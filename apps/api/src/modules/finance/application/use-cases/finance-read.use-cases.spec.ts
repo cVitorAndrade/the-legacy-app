@@ -227,6 +227,7 @@ function createInMemoryReadLedgerRepo(
       },
     ),
     getRunningBalanceAtSequence: jest.fn(),
+    findActiveEntriesByCauseRef: jest.fn().mockResolvedValue([]),
     aggregateClubTotals: jest.fn(),
     acquireCommandIdempotencyLock: jest.fn().mockResolvedValue(undefined),
     findCommandIdempotency: jest.fn(),

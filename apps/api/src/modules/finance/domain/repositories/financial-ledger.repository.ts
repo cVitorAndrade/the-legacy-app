@@ -115,6 +115,15 @@ export abstract class FinancialLedgerRepository {
     originalEntryId: string,
   ): Promise<FinancialLedgerEntry | null>;
 
+  /**
+   * Regra: MAT-RET-01, FIN-LED-02, PLT-TEN-01 — retorna lançamentos não-estorno ainda ativos
+   * (sem lançamento compensatório vinculado) de um mesmo `causeRef` (ex.: `match:<matchId>`).
+   */
+  abstract findActiveEntriesByCauseRef(
+    federationId: string,
+    causeRef: string,
+  ): Promise<FinancialLedgerEntry[]>;
+
   abstract listByClub(
     params: ListClubLedgerEntriesParams,
   ): Promise<FinancialLedgerEntry[]>;

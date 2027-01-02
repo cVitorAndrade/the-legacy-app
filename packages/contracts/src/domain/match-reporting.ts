@@ -5,20 +5,28 @@
  */
 import {
   MAX_AUTO_APPROVAL_HOURS,
+  MAX_EARLY_WARNING_HOURS,
+  MAX_EXPIRE_EXTEND_HOURS,
   MAX_MAX_ATTRIBUTE_CAP,
   MAX_MONETARY_ENTRY_AMOUNT_NUMBER,
   MAX_POST_ROUND_GRACE_HOURS,
   MAX_RED_CARD_SUSPENSION_MATCHES,
   MAX_TRAINING_CLUB_SLOTS,
+  MAX_WO_SEASON_LIMIT,
   MAX_WO_WINNER_GOALS,
   MAX_YELLOW_CARDS_THRESHOLD,
+  MAX_YELLOW_CARD_RESET_ROUNDS,
   MIN_AUTO_APPROVAL_HOURS,
+  MIN_EARLY_WARNING_HOURS,
+  MIN_EXPIRE_EXTEND_HOURS,
   MIN_MAX_ATTRIBUTE_CAP,
   MIN_POST_ROUND_GRACE_HOURS,
   MIN_RED_CARD_SUSPENSION_MATCHES,
   MIN_TRAINING_CLUB_SLOTS,
+  MIN_WO_SEASON_LIMIT,
   MIN_WO_WINNER_GOALS,
   MIN_YELLOW_CARDS_THRESHOLD,
+  MIN_YELLOW_CARD_RESET_ROUNDS,
 } from "../constants";
 import {
   AUCTION_OPENER_ROLES,
@@ -31,6 +39,7 @@ import {
   RESULT_REGISTER_MODES,
   TRAINING_DURATION_MULTIPLIERS,
   TRANSFER_WINDOW_REGIMES,
+  YELLOW_CARD_RESET_MODES,
   type AuctionOpenerRole,
   type CardCountScope,
   type ConflictResolverRole,
@@ -41,6 +50,7 @@ import {
   type ResultRegisterMode,
   type TrainingDurationMultiplier,
   type TransferWindowRegime,
+  type YellowCardResetMode,
 } from "../enums";
 
 export const FEDERATION_CATALOG_STATUS_FILTERS = [
@@ -429,5 +439,129 @@ export function extractSeasonOperationsPublicSummary(
     auctionHiddenReserveEnabled,
     reserveBalanceOnBid,
     economyEnabled,
+  };
+}
+
+const VALID_YELLOW_CARD_RESET_MODES = new Set<string>(YELLOW_CARD_RESET_MODES);
+
+/**
+ * Regra: MAT-RPT-01, MAT-PRZ-01, MAT-WO-01, MAT-DIS-01, MAT-AUT-01 (A18-01, A07, A09)
+ * Contrato completo e normalizado da política efetiva de partidas, prazos, W.O. e disciplina
+ * derivada de `Season.operationsConfig` + `Season.financesConfig`.
+ */
+export interface FullMatchPolicy {
+  readonly resultDetailLevel: ResultDetailLevel;
+  readonly requireScoreScreenshot: boolean;
+  readonly playerRatingsMode: PlayerRatingsMode;
+  readonly technicalStatsEnabled: boolean;
+  readonly registerMode: ResultRegisterMode;
+  readonly approvalMode: ResultApprovalMode;
+  readonly autoApprovalHours: number;
+  readonly autoConfirmMatchingScore: boolean;
+  readonly conflictResolver: ConflictResolverRole;
+  readonly postRoundGraceHours: number;
+  readonly expireAction: DeadlineExpireAction;
+  readonly expireExtendHours: number;
+  readonly earlyWarningEnabled: boolean;
+  readonly earlyWarningHours: number;
+  readonly woDefaultWinnerGoals: number;
+  readonly woFineEnabled: boolean;
+  readonly woFineAmount: number;
+  readonly woSeasonLimitEnabled: boolean;
+  readonly woSeasonLimitCount: number;
+  readonly cardCountScope: CardCountScope;
+  readonly yellowCardSuspensionEnabled: boolean;
+  readonly yellowCardsThreshold: number;
+  readonly yellowCardResetMode: YellowCardResetMode;
+  readonly yellowCardResetRounds: number;
+  readonly redCardSuspensionEnabled: boolean;
+  readonly redCardSuspensionMatches: number;
+  readonly economyEnabled: boolean;
+}
+
+export function extractFullMatchPolicy(
+  operationsConfig: Record<string, unknown> | null | undefined,
+  financesConfig?: Record<string, unknown> | null | undefined,
+  options?: { economyModel?: string | null },
+): FullMatchPolicy {
+  const ops = operationsConfig ?? {};
+  const summary = extractSeasonOperationsPublicSummary(
+    ops,
+    financesConfig,
+    options,
+  );
+  const { matchReporting } = summary;
+
+  const expireExtendHours = readBoundedInt(
+    ops["expireExtendHours"],
+    MIN_EXPIRE_EXTEND_HOURS,
+    MAX_EXPIRE_EXTEND_HOURS,
+    24,
+  );
+
+  const earlyWarningEnabled = readBoolean(ops, "earlyWarningEnabled", true);
+  const earlyWarningHours = readBoundedInt(
+    ops["earlyWarningHours"],
+    MIN_EARLY_WARNING_HOURS,
+    MAX_EARLY_WARNING_HOURS,
+    12,
+  );
+
+  const woSeasonLimitEnabled = readBoolean(ops, "woSeasonLimitEnabled", false);
+  const woSeasonLimitCount = readBoundedInt(
+    ops["woSeasonLimitCount"],
+    MIN_WO_SEASON_LIMIT,
+    MAX_WO_SEASON_LIMIT,
+    3,
+  );
+
+  const rawResetMode = ops["yellowCardResetMode"];
+  const parsedResetMode: YellowCardResetMode =
+    typeof rawResetMode === "string" &&
+    VALID_YELLOW_CARD_RESET_MODES.has(rawResetMode)
+      ? (rawResetMode as YellowCardResetMode)
+      : "never";
+  // Regra: MAT-DIS-01 (A09-07) — `each_knockout_phase` é exclusivo de `per_competition`
+  const yellowCardResetMode: YellowCardResetMode =
+    summary.cardCountScope === "federation_wide" &&
+    parsedResetMode === "each_knockout_phase"
+      ? "never"
+      : parsedResetMode;
+
+  const yellowCardResetRounds = readBoundedInt(
+    ops["yellowCardResetRounds"],
+    MIN_YELLOW_CARD_RESET_ROUNDS,
+    MAX_YELLOW_CARD_RESET_ROUNDS,
+    10,
+  );
+
+  return {
+    resultDetailLevel: matchReporting.resultDetailLevel,
+    requireScoreScreenshot: matchReporting.requireScoreScreenshot,
+    playerRatingsMode: matchReporting.playerRatingsMode,
+    technicalStatsEnabled: matchReporting.technicalStatsEnabled,
+    registerMode: matchReporting.registerMode,
+    approvalMode: matchReporting.approvalMode,
+    autoApprovalHours: matchReporting.autoApprovalHours,
+    autoConfirmMatchingScore: matchReporting.autoConfirmMatchingScore,
+    conflictResolver: summary.conflictResolver,
+    postRoundGraceHours: matchReporting.postRoundGraceHours,
+    expireAction: matchReporting.expireAction,
+    expireExtendHours,
+    earlyWarningEnabled,
+    earlyWarningHours,
+    woDefaultWinnerGoals: summary.woDefaultWinnerGoals,
+    woFineEnabled: summary.woFineEnabled,
+    woFineAmount: summary.woFineAmount,
+    woSeasonLimitEnabled,
+    woSeasonLimitCount,
+    cardCountScope: summary.cardCountScope,
+    yellowCardSuspensionEnabled: summary.yellowCardSuspensionEnabled,
+    yellowCardsThreshold: summary.yellowCardsThreshold,
+    yellowCardResetMode,
+    yellowCardResetRounds,
+    redCardSuspensionEnabled: summary.redCardSuspensionEnabled,
+    redCardSuspensionMatches: summary.redCardSuspensionMatches,
+    economyEnabled: summary.economyEnabled,
   };
 }

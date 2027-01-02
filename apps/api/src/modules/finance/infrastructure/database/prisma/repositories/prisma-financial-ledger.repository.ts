@@ -335,6 +335,22 @@ export class PrismaFinancialLedgerRepository
     return raw ? PrismaFinanceMapper.entryToDomain(raw) : null;
   }
 
+  async findActiveEntriesByCauseRef(
+    federationId: string,
+    causeRef: string,
+  ): Promise<FinancialLedgerEntry[]> {
+    const rows = await this.prismaService.financialLedgerEntry.findMany({
+      where: {
+        federationId,
+        causeRef,
+        category: { not: 'reversal' },
+        reversals: { none: {} },
+      },
+      orderBy: [{ clubId: 'asc' }, { sequence: 'asc' }],
+    });
+    return rows.map((row) => PrismaFinanceMapper.entryToDomain(row));
+  }
+
   async listByClub(
     params: ListClubLedgerEntriesParams,
   ): Promise<FinancialLedgerEntry[]> {

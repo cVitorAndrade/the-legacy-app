@@ -163,6 +163,25 @@ function createInMemoryFinanceHarness() {
         ) ?? null,
       ),
     ),
+    findActiveEntriesByCauseRef: jest.fn((fedId: string, causeRef: string) => {
+      const reversedIds = new Set(
+        entries
+          .filter(
+            (item) =>
+              item.federationId === fedId && item.reversedEntryId !== null,
+          )
+          .map((item) => item.reversedEntryId as string),
+      );
+      return Promise.resolve(
+        entries.filter(
+          (item) =>
+            item.federationId === fedId &&
+            item.causeRef === causeRef &&
+            item.category !== 'reversal' &&
+            !reversedIds.has(item.id),
+        ),
+      );
+    }),
     listByClub: jest.fn(({ federationId, clubId, seasonId }) =>
       Promise.resolve(
         entries
