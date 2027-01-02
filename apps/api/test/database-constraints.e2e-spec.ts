@@ -49,9 +49,12 @@ async function cleanupSyntheticFederation(
   await prisma.$transaction(async (tx) => {
     // Em ambiente de teste (requer role superuser ou GRANT SET ON PARAMETER session_replication_role no PG 15+),
     // session_replication_role='replica' fica ativo ESTRITAMENTE para remover registros sintéticos das
-    // 2 tabelas append-only (ledger e audit_logs), restaurando 'origin' logo em seguida para preservar
-    // integridade integral das FKs (ON DELETE CASCADE / ON DELETE RESTRICT) nas demais tabelas.
+    // 3 tabelas append-only (ledger, audit_logs e match_ai_extraction_telemetry), restaurando 'origin'
+    // logo em seguida para preservar integridade integral das FKs nas demais tabelas.
     await tx.$executeRaw`SET LOCAL session_replication_role = 'replica'`;
+    await tx.matchAiExtractionTelemetry.deleteMany({
+      where: { federationId: params.federationId },
+    });
     await tx.financialLedgerEntry.deleteMany({
       where: { federationId: params.federationId },
     });
@@ -59,6 +62,64 @@ async function cleanupSyntheticFederation(
       where: { federationId: params.federationId },
     });
     await tx.$executeRaw`SET LOCAL session_replication_role = 'origin'`;
+
+    await tx.playerSuspension.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.matchConflictAttachment.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.matchConflictEvidenceRequest.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.matchConflict.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.matchPlayerAppearance.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.matchEvent.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.matchReportAttachment.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.matchReport.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.match.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.competitionRound.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.trophy.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.competitionParticipant.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.knockoutTie.updateMany({
+      where: { federationId: params.federationId },
+      data: {
+        nextTieId: null,
+        nextTieSlot: null,
+        loserNextTieId: null,
+        loserNextTieSlot: null,
+      },
+    });
+    await tx.knockoutTie.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.knockoutRound.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.stageStanding.deleteMany({
+      where: { federationId: params.federationId },
+    });
+    await tx.stageGroup.deleteMany({
+      where: { federationId: params.federationId },
+    });
 
     await tx.outboxEvent.deleteMany({
       where: { federationId: params.federationId },
@@ -8101,6 +8162,2575 @@ describe('PostgreSQL Foundation Constraints & Partial Unique Indexes (Integratio
       await cleanupSyntheticFederation(prisma, {
         federationId: m9FedId,
         userIds: [m9OwnerId],
+      });
+    }
+  });
+
+  it('CMP-STG-01 / CMP-STG-02 / CMP-FMT-01 / CMP-QLF-01 / FIN-CAP-01 / GAM-TRF-01 / IDN-DEL-01 (M10 / A17-12, A06-07): impõe integridade de stage_groups, stage_standings, knockout_rounds, knockout_ties, competition_participants e trophies', async () => {
+    const s = randomUUID().slice(0, 8);
+    const t0 = new Date('2027-01-02T12:00:00.000Z');
+    const ownerA = `test-m10a-owner-${s}`;
+    const ownerB = `test-m10a-ownerb-${s}`;
+    const trophyHolder = `test-m10a-trfuser-${s}`;
+    const fedA = `test-fed-m10a-${s}`;
+    const fedB = `test-fed-m10b-${s}`;
+    const seasonA = `test-m10a-season-${s}`;
+    const seasonB = `test-m10b-season-${s}`;
+    const clubA1 = `test-m10a-c1-${s}`;
+    const clubA2 = `test-m10a-c2-${s}`;
+    const clubA3 = `test-m10a-c3-${s}`;
+    const clubB1 = `test-m10b-c1-${s}`;
+    const memberA = `test-m10a-mem-${s}`;
+    const playerA1 = `test-m10a-p1-${s}`;
+    const playerB1 = `test-m10b-p1-${s}`;
+    const leagueSeriesA = `test-m10a-ls-${s}`;
+    const cupSeriesA = `test-m10a-cs-${s}`;
+    const leagueCompA = `test-m10a-lc-${s}`;
+    const cupCompA = `test-m10a-cc-${s}`;
+    const leagueStageA = `test-m10a-stg-l-${s}`;
+    const groupStageA = `test-m10a-stg-g-${s}`;
+    const koStageA = `test-m10a-stg-k-${s}`;
+    const qRuleA = `test-m10a-qrule-${s}`;
+
+    try {
+      await prisma.user.createMany({
+        data: [
+          {
+            id: ownerA,
+            name: 'M10A Owner',
+            email: `m10a-${s}@constraints.test`,
+            username: `m10a_${s}`,
+            role: 'USER',
+            status: 'ACTIVE',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: ownerB,
+            name: 'M10B Owner',
+            email: `m10b-${s}@constraints.test`,
+            username: `m10b_${s}`,
+            role: 'USER',
+            status: 'ACTIVE',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: trophyHolder,
+            name: 'M10 Trophy Holder Only',
+            email: `m10trf-${s}@constraints.test`,
+            username: `m10trf_${s}`,
+            role: 'USER',
+            status: 'ACTIVE',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      await prisma.federation.createMany({
+        data: [
+          {
+            id: fedA,
+            ownerId: ownerA,
+            name: `Fed M10A ${s}`,
+            slug: `fed-m10a-${s}`,
+            visibility: 'private',
+            isPublic: false,
+            status: 'closed',
+            clubAssignmentMode: 'self_pick',
+            clubAssignmentPolicy: {},
+            patchUsed: 'PES 6 Vanilla',
+            currencySymbol: '€',
+            currencyPreset: 'EUR',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: fedB,
+            ownerId: ownerB,
+            name: `Fed M10B ${s}`,
+            slug: `fed-m10b-${s}`,
+            visibility: 'private',
+            isPublic: false,
+            status: 'closed',
+            clubAssignmentMode: 'self_pick',
+            clubAssignmentPolicy: {},
+            patchUsed: 'PES 6 Vanilla',
+            currencySymbol: '€',
+            currencyPreset: 'EUR',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      await prisma.season.createMany({
+        data: [
+          {
+            id: seasonA,
+            federationId: fedA,
+            number: 1,
+            name: 'Temporada 01',
+            status: 'active',
+            launchMode: 'active_season',
+            rulesVersion: 1,
+            setupConfig: {},
+            financesConfig: {},
+            operationsConfig: {},
+            draftConfig: {},
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: seasonB,
+            federationId: fedB,
+            number: 1,
+            name: 'Temporada 01',
+            status: 'active',
+            launchMode: 'active_season',
+            rulesVersion: 1,
+            setupConfig: {},
+            financesConfig: {},
+            operationsConfig: {},
+            draftConfig: {},
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      await prisma.club.createMany({
+        data: [
+          {
+            id: clubA1,
+            federationId: fedA,
+            name: 'M10 Alpha',
+            abbreviation: 'ALP',
+            isEconomyFrozen: false,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: clubA2,
+            federationId: fedA,
+            name: 'M10 Beta',
+            abbreviation: 'BET',
+            isEconomyFrozen: false,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: clubA3,
+            federationId: fedA,
+            name: 'M10 Gamma',
+            abbreviation: 'GAM',
+            isEconomyFrozen: false,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: clubB1,
+            federationId: fedB,
+            name: 'M10 Other Tenant',
+            abbreviation: 'OTH',
+            isEconomyFrozen: false,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      await prisma.federationMember.create({
+        data: {
+          id: memberA,
+          federationId: fedA,
+          userId: ownerA,
+          role: 'owner',
+          status: 'bound',
+          clubId: clubA1,
+          joinedAt: t0,
+          updatedAt: t0,
+        },
+      });
+
+      await prisma.player.createMany({
+        data: [
+          {
+            id: playerA1,
+            federationId: fedA,
+            optPlayerId: 501,
+            name: 'M10 Striker A',
+            shirtName: 'STRIKA',
+            nationality: 'Brazil',
+            nationalityCode: 45,
+            age: 24,
+            preferredFoot: 'R',
+            favouredSide: 'S',
+            injuryTolerance: 'B',
+            registeredPosition: 'CF',
+            playablePositions: ['CF'],
+            basePlayablePositions: ['CF'],
+            overall: 82,
+            baseOverall: 82,
+            attributes99: {},
+            baseAttributes99: {},
+            attributes8: {},
+            baseAttributes8: {},
+            specialSkills: [],
+            baseSpecialSkills: [],
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: playerB1,
+            federationId: fedB,
+            optPlayerId: 502,
+            name: 'M10 Striker B',
+            shirtName: 'STRIKB',
+            nationality: 'Brazil',
+            nationalityCode: 45,
+            age: 24,
+            preferredFoot: 'R',
+            favouredSide: 'S',
+            injuryTolerance: 'B',
+            registeredPosition: 'CF',
+            playablePositions: ['CF'],
+            basePlayablePositions: ['CF'],
+            overall: 80,
+            baseOverall: 80,
+            attributes99: {},
+            baseAttributes99: {},
+            attributes8: {},
+            baseAttributes8: {},
+            specialSkills: [],
+            baseSpecialSkills: [],
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      await prisma.competitionSeries.createMany({
+        data: [
+          {
+            id: leagueSeriesA,
+            federationId: fedA,
+            kind: 'league',
+            name: 'Série A',
+            acronym: 'SA',
+            color: '#9cff93',
+            divisionLevel: 1,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: cupSeriesA,
+            federationId: fedA,
+            kind: 'cup',
+            category: 'main',
+            name: 'Copa Legacy',
+            acronym: 'CLG',
+            color: '#60a5fa',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      await prisma.competition.createMany({
+        data: [
+          {
+            id: leagueCompA,
+            federationId: fedA,
+            seasonId: seasonA,
+            seriesId: leagueSeriesA,
+            kind: 'league',
+            name: 'Série A',
+            acronym: 'SA',
+            color: '#9cff93',
+            divisionLevel: 1,
+            clubsCount: 4,
+            format: 'points',
+            scheduleConfig: {},
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: cupCompA,
+            federationId: fedA,
+            seasonId: seasonA,
+            seriesId: cupSeriesA,
+            kind: 'cup',
+            category: 'main',
+            name: 'Copa Legacy',
+            acronym: 'CLG',
+            color: '#60a5fa',
+            clubsCount: 4,
+            format: 'groups_knockout',
+            scheduleConfig: {},
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      await prisma.competitionStage.createMany({
+        data: [
+          {
+            id: leagueStageA,
+            federationId: fedA,
+            competitionId: leagueCompA,
+            order: 1,
+            name: 'Turno Único',
+            type: 'LEAGUE',
+            status: 'active',
+            config: {},
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: groupStageA,
+            federationId: fedA,
+            competitionId: cupCompA,
+            order: 1,
+            name: 'Fase de Grupos',
+            type: 'GROUP_STAGE',
+            status: 'active',
+            config: {},
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: koStageA,
+            federationId: fedA,
+            competitionId: cupCompA,
+            order: 2,
+            name: 'Mata-Mata',
+            type: 'KNOCKOUT',
+            status: 'pending',
+            config: {},
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      await prisma.competitionQualificationRule.create({
+        data: {
+          id: qRuleA,
+          federationId: fedA,
+          targetCompetitionId: cupCompA,
+          sourceCompetitionId: leagueCompA,
+          sourceSeriesId: leagueSeriesA,
+          sourceType: 'league_positions',
+          positionFrom: 1,
+          slotsCount: 4,
+          entryStage: 'initial',
+          targetStageOrder: 1,
+          priority: 0,
+          createdAt: t0,
+        },
+      });
+
+      // 1. stage_groups: válido em GROUP_STAGE, proibido em LEAGUE/KNOCKOUT (CMP-STG-01)
+      const groupAId = `test-m10a-grp-a-${s}`;
+      await prisma.stageGroup.create({
+        data: {
+          id: groupAId,
+          federationId: fedA,
+          seasonId: seasonA,
+          competitionId: cupCompA,
+          stageId: groupStageA,
+          name: 'Grupo A',
+          shortName: 'A',
+          order: 1,
+          createdAt: t0,
+          updatedAt: t0,
+        },
+      });
+
+      await expect(
+        prisma.stageGroup.create({
+          data: {
+            id: `test-m10a-grp-bad-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: leagueCompA,
+            stageId: leagueStageA,
+            name: 'Grupo Inválido',
+            shortName: 'X',
+            order: 1,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/CMP-STG-01/);
+
+      await expect(
+        prisma.stageGroup.create({
+          data: {
+            id: `test-m10a-grp-ord-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cupCompA,
+            stageId: groupStageA,
+            name: 'Grupo Zero',
+            shortName: 'Z',
+            order: 0,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/stage_groups_order_positive_check/);
+
+      // 2. stage_standings: CMP-STG-01 (groupId null em LEAGUE, not null em GROUP_STAGE, proibido em KNOCKOUT)
+      // + splits aritméticos + pointsDeduction (FIN-CAP-01) + isolamento cross-tenant
+      await prisma.stageStanding.create({
+        data: {
+          id: `test-m10a-st-league-${s}`,
+          federationId: fedA,
+          seasonId: seasonA,
+          competitionId: leagueCompA,
+          stageId: leagueStageA,
+          groupId: null,
+          clubId: clubA1,
+          position: 1,
+          previousRank: 2,
+          played: 2,
+          won: 1,
+          drawn: 0,
+          lost: 1,
+          goalsFor: 3,
+          goalsAgainst: 2,
+          goalDifference: 1,
+          points: -1, // 3 pts ganhos - 4 de dedução por teto salarial (FIN-CAP-01)
+          pointsDeduction: 4,
+          yellowCards: 2,
+          secondYellowCards: 1,
+          redCards: 0,
+          homePlayed: 1,
+          homeWon: 1,
+          homeDrawn: 0,
+          homeLost: 0,
+          homeGoalsFor: 2,
+          homeGoalsAgainst: 0,
+          homePoints: 3,
+          awayPlayed: 1,
+          awayWon: 0,
+          awayDrawn: 0,
+          awayLost: 1,
+          awayGoalsFor: 1,
+          awayGoalsAgainst: 2,
+          awayPoints: 0,
+          createdAt: t0,
+          updatedAt: t0,
+        },
+      });
+
+      await prisma.stageStanding.create({
+        data: {
+          id: `test-m10a-st-group-${s}`,
+          federationId: fedA,
+          seasonId: seasonA,
+          competitionId: cupCompA,
+          stageId: groupStageA,
+          groupId: groupAId,
+          clubId: clubA1,
+          position: 1,
+          createdAt: t0,
+          updatedAt: t0,
+        },
+      });
+
+      // GROUP_STAGE sem groupId -> bloqueado por CMP-STG-01
+      await expect(
+        prisma.stageStanding.create({
+          data: {
+            id: `test-m10a-st-grp-null-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cupCompA,
+            stageId: groupStageA,
+            groupId: null,
+            clubId: clubA2,
+            position: 2,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/CMP-STG-01/);
+
+      // KNOCKOUT em stage_standings -> bloqueado por CMP-STG-01
+      await expect(
+        prisma.stageStanding.create({
+          data: {
+            id: `test-m10a-st-ko-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cupCompA,
+            stageId: koStageA,
+            groupId: null,
+            clubId: clubA2,
+            position: 1,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/CMP-STG-01/);
+
+      // Aritmética de splits inconsistente -> bloqueada (incluindo points != homePoints + awayPoints - pointsDeduction)
+      await expect(
+        prisma.stageStanding.create({
+          data: {
+            id: `test-m10a-st-math-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: leagueCompA,
+            stageId: leagueStageA,
+            groupId: null,
+            clubId: clubA2,
+            position: 2,
+            played: 2,
+            won: 1,
+            drawn: 0,
+            lost: 0,
+            homePlayed: 1,
+            homeWon: 1,
+            homePoints: 3,
+            points: 3,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/stage_standings_splits_math_check/);
+
+      await expect(
+        prisma.stageStanding.create({
+          data: {
+            id: `test-m10a-st-pts-drift-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: leagueCompA,
+            stageId: leagueStageA,
+            groupId: null,
+            clubId: clubA2,
+            position: 2,
+            played: 1,
+            won: 1,
+            drawn: 0,
+            lost: 0,
+            homePlayed: 1,
+            homeWon: 1,
+            homePoints: 3,
+            pointsDeduction: 0,
+            points: 1, // 3 - 0 != 1 -> bloqueado!
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/stage_standings_splits_math_check/);
+
+      // Mutação de competition_stages.type com filhos existentes -> bloqueada por trg_comp_stages_no_type_mutation
+      await expect(
+        prisma.competitionStage.update({
+          where: { id: leagueStageA },
+          data: { type: 'GROUP_STAGE' },
+        }),
+      ).rejects.toThrow(/CMP-STG-01/);
+
+      // Cross-tenant clubId -> rejeitado por FK composta multi-tenant (PLT-TEN-01)
+      await expect(
+        prisma.stageStanding.create({
+          data: {
+            id: `test-m10a-st-xten-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: leagueCompA,
+            stageId: leagueStageA,
+            groupId: null,
+            clubId: clubB1,
+            position: 3,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/stage_standings_tenant_club_fkey/);
+
+      // 3. knockout_rounds & knockout_ties (CMP-FMT-01, MAT-WO-01)
+      const sfRoundId = `test-m10a-kr-sf-${s}`;
+      const thirdRoundId = `test-m10a-kr-3rd-${s}`;
+      const finalRoundId = `test-m10a-kr-fin-${s}`;
+
+      await prisma.knockoutRound.createMany({
+        data: [
+          {
+            id: sfRoundId,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cupCompA,
+            stageId: koStageA,
+            name: 'Semifinais',
+            shortName: 'SF',
+            roundOrder: 1,
+            roundType: 'regular',
+            legsFormat: 'two_legs',
+            isThirdPlace: false,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: thirdRoundId,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cupCompA,
+            stageId: koStageA,
+            name: 'Disputa de 3º Lugar',
+            shortName: '3º',
+            roundOrder: 2,
+            roundType: 'third_place',
+            legsFormat: 'single_leg',
+            isThirdPlace: true,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: finalRoundId,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cupCompA,
+            stageId: koStageA,
+            name: 'Final',
+            shortName: 'FIN',
+            roundOrder: 3,
+            roundType: 'final',
+            legsFormat: 'single_leg',
+            isThirdPlace: false,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      // knockout_round em LEAGUE -> bloqueado
+      await expect(
+        prisma.knockoutRound.create({
+          data: {
+            id: `test-m10a-kr-badstg-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: leagueCompA,
+            stageId: leagueStageA,
+            name: 'Final Inválida',
+            shortName: 'FIN',
+            roundOrder: 1,
+            roundType: 'final',
+            legsFormat: 'single_leg',
+            isThirdPlace: false,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/CMP-FMT-01/);
+
+      // 2ª Final no mesmo stage -> bloqueada por ko_rounds_single_final_key
+      await expect(
+        prisma.knockoutRound.create({
+          data: {
+            id: `test-m10a-kr-fin2-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cupCompA,
+            stageId: koStageA,
+            name: 'Final Duplicada',
+            shortName: 'FIN2',
+            roundOrder: 4,
+            roundType: 'final',
+            legsFormat: 'single_leg',
+            isThirdPlace: false,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      // isThirdPlace inconsistente -> bloqueado
+      await expect(
+        prisma.knockoutRound.create({
+          data: {
+            id: `test-m10a-kr-3bad-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cupCompA,
+            stageId: koStageA,
+            name: 'Regular Falso 3º',
+            shortName: 'REG',
+            roundOrder: 5,
+            roundType: 'regular',
+            legsFormat: 'single_leg',
+            isThirdPlace: true,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/ko_rounds_third_place_sync_check/);
+
+      // knockout_ties: final, 3rd place, semi com nextTie + loserNextTie + admin_decision + BYE
+      const finalTieId = `test-m10a-tie-fin-${s}`;
+      const thirdTieId = `test-m10a-tie-3rd-${s}`;
+      const sf1TieId = `test-m10a-tie-sf1-${s}`;
+      const byeTieId = `test-m10a-tie-bye-${s}`;
+
+      await prisma.knockoutTie.createMany({
+        data: [
+          {
+            id: finalTieId,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cupCompA,
+            stageId: koStageA,
+            roundId: finalRoundId,
+            tieCode: 'FIN',
+            slotOrder: 1,
+            status: 'tbd',
+            homeSeedLabel: 'Vencedor SF1',
+            awaySeedLabel: 'Vencedor SF2',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: thirdTieId,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cupCompA,
+            stageId: koStageA,
+            roundId: thirdRoundId,
+            tieCode: '3RD',
+            slotOrder: 1,
+            status: 'tbd',
+            homeSeedLabel: 'Perdedor SF1',
+            awaySeedLabel: 'Perdedor SF2',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: sf1TieId,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cupCompA,
+            stageId: koStageA,
+            roundId: sfRoundId,
+            tieCode: 'SF1',
+            slotOrder: 1,
+            status: 'finished',
+            homeClubId: clubA1,
+            awayClubId: clubA2,
+            homeSeedLabel: '1º A',
+            awaySeedLabel: '2º B',
+            nextTieId: finalTieId,
+            nextTieSlot: 'home',
+            loserNextTieId: thirdTieId,
+            loserNextTieSlot: 'home',
+            winnerClubId: clubA1,
+            loserClubId: clubA2,
+            decidedBy: 'admin_decision',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: byeTieId,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cupCompA,
+            stageId: koStageA,
+            roundId: sfRoundId,
+            tieCode: 'SF2',
+            slotOrder: 2,
+            status: 'finished',
+            isBye: true,
+            homeClubId: clubA3,
+            awayClubId: null,
+            homeSeedLabel: 'Seed #1',
+            awaySeedLabel: 'BYE',
+            nextTieId: finalTieId,
+            nextTieSlot: 'away',
+            winnerClubId: clubA3,
+            loserClubId: null,
+            decidedBy: 'bye',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      // Prova de 3VL SQL: BYE com awayClubId=NULL não pode aceitar winnerClubId estranho (clubA2 != clubA3)!
+      await expect(
+        prisma.knockoutTie.create({
+          data: {
+            id: `test-m10a-tie-3vl-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cupCompA,
+            stageId: koStageA,
+            roundId: sfRoundId,
+            tieCode: 'SF3',
+            slotOrder: 3,
+            status: 'finished',
+            isBye: true,
+            homeClubId: clubA3,
+            awayClubId: null,
+            homeSeedLabel: 'Seed #2',
+            awaySeedLabel: 'BYE',
+            winnerClubId: clubA2,
+            decidedBy: 'bye',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/ko_ties_outcome_clubs_member_check/);
+
+      // Empate nos pênaltis em knockout_ties -> rejeitado
+      await expect(
+        prisma.knockoutTie.create({
+          data: {
+            id: `test-m10a-tie-pen-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cupCompA,
+            stageId: koStageA,
+            roundId: sfRoundId,
+            tieCode: 'SF4',
+            slotOrder: 4,
+            status: 'finished',
+            homeClubId: clubA1,
+            awayClubId: clubA2,
+            homeSeedLabel: '1º A',
+            awaySeedLabel: '2º B',
+            penaltiesHome: 4,
+            penaltiesAway: 4,
+            winnerClubId: clubA1,
+            loserClubId: clubA2,
+            decidedBy: 'penalties',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/ko_ties_scores_bounds_check/);
+
+      // decidedBy = 'penalties' sem placar de pênaltis -> rejeitado
+      await expect(
+        prisma.knockoutTie.create({
+          data: {
+            id: `test-m10a-tie-pen-null-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cupCompA,
+            stageId: koStageA,
+            roundId: sfRoundId,
+            tieCode: 'SF5',
+            slotOrder: 5,
+            status: 'finished',
+            homeClubId: clubA1,
+            awayClubId: clubA2,
+            homeSeedLabel: '1º A',
+            awaySeedLabel: '2º B',
+            penaltiesHome: null,
+            penaltiesAway: null,
+            winnerClubId: clubA1,
+            loserClubId: clubA2,
+            decidedBy: 'penalties',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/ko_ties_scores_bounds_check/);
+
+      // 4. competition_participants + PG 15+ ON DELETE SET NULL ("qualificationRuleId")
+      const part1Id = `test-m10a-part1-${s}`;
+      const part2Id = `test-m10a-part2-${s}`;
+      await prisma.competitionParticipant.createMany({
+        data: [
+          {
+            id: part1Id,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cupCompA,
+            clubId: clubA1,
+            qualificationRuleId: qRuleA,
+            originType: 'qualification_rule',
+            originPosition: 1,
+            manualOrder: 1,
+            seedRank: 1,
+            entryStage: 'initial',
+            confirmedByUserId: ownerA,
+            confirmedAt: t0,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: part2Id,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cupCompA,
+            clubId: clubA2,
+            originType: 'contingency_random',
+            manualOrder: null,
+            seedRank: null,
+            entryStage: 'knockout_bye',
+            drawSeed: 'seed-audit-01',
+            confirmedAt: t0,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      // Duplicidade de manualOrder não-nulo -> P2002 (comp_part_manual_order_key)
+      await expect(
+        prisma.competitionParticipant.create({
+          data: {
+            id: `test-m10a-part-dupord-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cupCompA,
+            clubId: clubA3,
+            originType: 'manual_invite',
+            manualOrder: 1,
+            entryStage: 'initial',
+            confirmedAt: t0,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      // Deletar a regra de qualificação seta apenas qualificationRuleId=NULL mantendo federationId/competitionId intactos!
+      await prisma.competitionQualificationRule.delete({
+        where: { id: qRuleA },
+      });
+      const partAfterRuleDelete =
+        await prisma.competitionParticipant.findUniqueOrThrow({
+          where: { id: part1Id },
+        });
+      expect(partAfterRuleDelete.qualificationRuleId).toBeNull();
+      expect(partAfterRuleDelete.federationId).toBe(fedA);
+
+      // 5. trophies (GAM-TRF-01, IDN-DEL-01) — usa usuário dedicado para isolar exatamente trophies_userId_fkey
+      await prisma.trophy.create({
+        data: {
+          id: `test-m10a-trf-1-${s}`,
+          federationId: fedA,
+          seasonId: seasonA,
+          competitionSeriesId: cupSeriesA,
+          competitionId: cupCompA,
+          clubId: clubA1,
+          managerMemberId: memberA,
+          userId: trophyHolder,
+          playerId: playerA1,
+          category: 'highest_avg_rating',
+          title: 'Maior Nota Média — Copa Legacy T1',
+          snapshotMeta: { avgRating: 8.15 },
+          awardedAt: t0,
+          createdAt: t0,
+        },
+      });
+
+      // Troféu sem nenhum destinatário -> bloqueado
+      await expect(
+        prisma.trophy.create({
+          data: {
+            id: `test-m10a-trf-norec-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            category: 'champion',
+            title: 'Sem Destinatário',
+            awardedAt: t0,
+            createdAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/trophies_recipient_present_check/);
+
+      // Troféu com playerId de outra federação -> bloqueado por PLT-TEN-01
+      await expect(
+        prisma.trophy.create({
+          data: {
+            id: `test-m10a-trf-xten-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            playerId: playerB1,
+            category: 'mvp',
+            title: 'Cross Tenant MVP',
+            awardedAt: t0,
+            createdAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/trophies_tenant_player_fkey/);
+
+      // IDN-DEL-01: User referenciado exclusivamente em trophies não pode sofrer DELETE físico (trophies_userId_fkey)
+      await expect(
+        prisma.user.delete({ where: { id: trophyHolder } }),
+      ).rejects.toThrow(/trophies_userId_fkey/);
+    } finally {
+      await cleanupSyntheticFederation(prisma, {
+        federationId: fedA,
+        userIds: [],
+      });
+      await cleanupSyntheticFederation(prisma, {
+        federationId: fedB,
+        userIds: [ownerA, ownerB, trophyHolder],
+      });
+    }
+  });
+
+  it('MAT-PRZ-01 / CMP-STG-02 / MAT-RPT-01 / MAT-EVT-01 / MAT-WO-01 / MAT-DIS-01 / MAT-AUT-01 / PLT-TEN-01 (M10 / A07-11, A09-06, A18-12): impõe constraints, índices parciais, FKs multi-tenant e triggers append-only em rodadas, partidas, provas, eventos, notas, conflitos, suspensões e telemetria IA', async () => {
+    const s = randomUUID().slice(0, 8);
+    const t0 = new Date('2027-01-02T14:00:00.000Z');
+    const t1 = new Date('2027-01-03T14:00:00.000Z');
+    const t2 = new Date('2027-01-03T20:00:00.000Z');
+    const t3 = new Date('2027-01-04T20:00:00.000Z');
+    const shaA = 'a'.repeat(64);
+    const shaB = 'b'.repeat(64);
+
+    const ownerA = `test-m10b-owner-${s}`;
+    const ownerB = `test-m10b-ownerb-${s}`;
+    const fedA = `test-fed-m10r-a-${s}`;
+    const fedB = `test-fed-m10r-b-${s}`;
+    const seasonA = `test-m10r-s-a-${s}`;
+    const seasonB = `test-m10r-s-b-${s}`;
+    const clubA1 = `test-m10r-ca1-${s}`;
+    const clubA2 = `test-m10r-ca2-${s}`;
+    const clubB1 = `test-m10r-cb1-${s}`;
+    const clubB2 = `test-m10r-cb2-${s}`;
+    const playerA1 = `test-m10r-pa1-${s}`;
+    const playerA2 = `test-m10r-pa2-${s}`;
+    const playerB1 = `test-m10r-pb1-${s}`;
+    const lSeriesA = `test-m10r-lsa-${s}`;
+    const cSeriesA = `test-m10r-csa-${s}`;
+    const lSeriesB = `test-m10r-lsb-${s}`;
+    const lCompA = `test-m10r-lca-${s}`;
+    const cCompA = `test-m10r-cca-${s}`;
+    const lCompB = `test-m10r-lcb-${s}`;
+    const lStageA = `test-m10r-stgl-a-${s}`;
+    const kStageA = `test-m10r-stgk-a-${s}`;
+    const lStageB = `test-m10r-stgl-b-${s}`;
+    const koRoundA = `test-m10r-kor-${s}`;
+    const koTieA = `test-m10r-kot-${s}`;
+
+    try {
+      await prisma.user.createMany({
+        data: [
+          {
+            id: ownerA,
+            name: 'M10 Match Owner A',
+            email: `m10r-a-${s}@constraints.test`,
+            username: `m10ra_${s}`,
+            role: 'USER',
+            status: 'ACTIVE',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: ownerB,
+            name: 'M10 Match Owner B',
+            email: `m10r-b-${s}@constraints.test`,
+            username: `m10rb_${s}`,
+            role: 'USER',
+            status: 'ACTIVE',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      await prisma.federation.createMany({
+        data: [
+          {
+            id: fedA,
+            ownerId: ownerA,
+            name: `Fed M10R A ${s}`,
+            slug: `fed-m10r-a-${s}`,
+            visibility: 'private',
+            isPublic: false,
+            status: 'closed',
+            clubAssignmentMode: 'self_pick',
+            clubAssignmentPolicy: {},
+            patchUsed: 'PES 6 Vanilla',
+            currencySymbol: '€',
+            currencyPreset: 'EUR',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: fedB,
+            ownerId: ownerB,
+            name: `Fed M10R B ${s}`,
+            slug: `fed-m10r-b-${s}`,
+            visibility: 'private',
+            isPublic: false,
+            status: 'closed',
+            clubAssignmentMode: 'self_pick',
+            clubAssignmentPolicy: {},
+            patchUsed: 'PES 6 Vanilla',
+            currencySymbol: '€',
+            currencyPreset: 'EUR',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      await prisma.season.createMany({
+        data: [
+          {
+            id: seasonA,
+            federationId: fedA,
+            number: 1,
+            name: 'Temporada 01',
+            status: 'active',
+            launchMode: 'active_season',
+            rulesVersion: 1,
+            setupConfig: {},
+            financesConfig: {},
+            operationsConfig: {},
+            draftConfig: {},
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: seasonB,
+            federationId: fedB,
+            number: 1,
+            name: 'Temporada 01',
+            status: 'active',
+            launchMode: 'active_season',
+            rulesVersion: 1,
+            setupConfig: {},
+            financesConfig: {},
+            operationsConfig: {},
+            draftConfig: {},
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      await prisma.club.createMany({
+        data: [
+          {
+            id: clubA1,
+            federationId: fedA,
+            name: 'Home A',
+            abbreviation: 'HMA',
+            isEconomyFrozen: false,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: clubA2,
+            federationId: fedA,
+            name: 'Away A',
+            abbreviation: 'AWA',
+            isEconomyFrozen: false,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: clubB1,
+            federationId: fedB,
+            name: 'Home B',
+            abbreviation: 'HMB',
+            isEconomyFrozen: false,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: clubB2,
+            federationId: fedB,
+            name: 'Away B',
+            abbreviation: 'AWB',
+            isEconomyFrozen: false,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      await prisma.player.createMany({
+        data: [
+          {
+            id: playerA1,
+            federationId: fedA,
+            optPlayerId: 601,
+            name: 'Scorer A1',
+            shirtName: 'SCOR1',
+            nationality: 'Brazil',
+            nationalityCode: 45,
+            age: 25,
+            preferredFoot: 'R',
+            favouredSide: 'S',
+            injuryTolerance: 'B',
+            registeredPosition: 'CF',
+            playablePositions: ['CF'],
+            basePlayablePositions: ['CF'],
+            overall: 85,
+            baseOverall: 85,
+            attributes99: {},
+            baseAttributes99: {},
+            attributes8: {},
+            baseAttributes8: {},
+            specialSkills: [],
+            baseSpecialSkills: [],
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: playerA2,
+            federationId: fedA,
+            optPlayerId: 602,
+            name: 'Assist A2',
+            shirtName: 'ASST2',
+            nationality: 'Brazil',
+            nationalityCode: 45,
+            age: 22,
+            preferredFoot: 'L',
+            favouredSide: 'S',
+            injuryTolerance: 'A',
+            registeredPosition: 'AM',
+            playablePositions: ['AM'],
+            basePlayablePositions: ['AM'],
+            overall: 81,
+            baseOverall: 81,
+            attributes99: {},
+            baseAttributes99: {},
+            attributes8: {},
+            baseAttributes8: {},
+            specialSkills: [],
+            baseSpecialSkills: [],
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: playerB1,
+            federationId: fedB,
+            optPlayerId: 603,
+            name: 'Tenant B Player',
+            shirtName: 'TENB1',
+            nationality: 'Brazil',
+            nationalityCode: 45,
+            age: 23,
+            preferredFoot: 'R',
+            favouredSide: 'S',
+            injuryTolerance: 'B',
+            registeredPosition: 'CF',
+            playablePositions: ['CF'],
+            basePlayablePositions: ['CF'],
+            overall: 79,
+            baseOverall: 79,
+            attributes99: {},
+            baseAttributes99: {},
+            attributes8: {},
+            baseAttributes8: {},
+            specialSkills: [],
+            baseSpecialSkills: [],
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      await prisma.competitionSeries.createMany({
+        data: [
+          {
+            id: lSeriesA,
+            federationId: fedA,
+            kind: 'league',
+            name: 'Série A',
+            acronym: 'SA',
+            color: '#9cff93',
+            divisionLevel: 1,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: cSeriesA,
+            federationId: fedA,
+            kind: 'cup',
+            category: 'supercup',
+            name: 'Supercopa',
+            acronym: 'SUP',
+            color: '#f59e0b',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: lSeriesB,
+            federationId: fedB,
+            kind: 'league',
+            name: 'Série A B',
+            acronym: 'SB',
+            color: '#9cff93',
+            divisionLevel: 1,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      await prisma.competition.createMany({
+        data: [
+          {
+            id: lCompA,
+            federationId: fedA,
+            seasonId: seasonA,
+            seriesId: lSeriesA,
+            kind: 'league',
+            name: 'Série A',
+            acronym: 'SA',
+            color: '#9cff93',
+            divisionLevel: 1,
+            clubsCount: 4,
+            format: 'points',
+            scheduleConfig: {},
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: cCompA,
+            federationId: fedA,
+            seasonId: seasonA,
+            seriesId: cSeriesA,
+            kind: 'cup',
+            category: 'supercup',
+            name: 'Supercopa',
+            acronym: 'SUP',
+            color: '#f59e0b',
+            clubsCount: 2,
+            format: 'knockout',
+            scheduleConfig: {},
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: lCompB,
+            federationId: fedB,
+            seasonId: seasonB,
+            seriesId: lSeriesB,
+            kind: 'league',
+            name: 'Série A B',
+            acronym: 'SB',
+            color: '#9cff93',
+            divisionLevel: 1,
+            clubsCount: 4,
+            format: 'points',
+            scheduleConfig: {},
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      await prisma.competitionStage.createMany({
+        data: [
+          {
+            id: lStageA,
+            federationId: fedA,
+            competitionId: lCompA,
+            order: 1,
+            name: 'Pontos Corridos',
+            type: 'LEAGUE',
+            status: 'active',
+            config: {},
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: kStageA,
+            federationId: fedA,
+            competitionId: cCompA,
+            order: 1,
+            name: 'Final Única',
+            type: 'KNOCKOUT',
+            status: 'active',
+            config: {},
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: lStageB,
+            federationId: fedB,
+            competitionId: lCompB,
+            order: 1,
+            name: 'Pontos Corridos B',
+            type: 'LEAGUE',
+            status: 'active',
+            config: {},
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      await prisma.knockoutRound.create({
+        data: {
+          id: koRoundA,
+          federationId: fedA,
+          seasonId: seasonA,
+          competitionId: cCompA,
+          stageId: kStageA,
+          name: 'Final',
+          shortName: 'FIN',
+          roundOrder: 1,
+          roundType: 'final',
+          legsFormat: 'single_leg',
+          isThirdPlace: false,
+          createdAt: t0,
+          updatedAt: t0,
+        },
+      });
+
+      await prisma.knockoutTie.create({
+        data: {
+          id: koTieA,
+          federationId: fedA,
+          seasonId: seasonA,
+          competitionId: cCompA,
+          stageId: kStageA,
+          roundId: koRoundA,
+          tieCode: 'FIN',
+          slotOrder: 1,
+          status: 'scheduled',
+          homeClubId: clubA1,
+          awayClubId: clubA2,
+          homeSeedLabel: 'Campeão Liga',
+          awaySeedLabel: 'Campeão Copa',
+          createdAt: t0,
+          updatedAt: t0,
+        },
+      });
+
+      // 1. competition_rounds (MAT-PRZ-01): timeline válida + rejeições de borda
+      const round1Id = `test-m10r-rnd1-${s}`;
+      const round2Id = `test-m10r-rnd2-${s}`;
+      await prisma.competitionRound.createMany({
+        data: [
+          {
+            id: round1Id,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: lCompA,
+            stageId: lStageA,
+            roundNumber: 1,
+            label: 'Rodada 1',
+            opensAt: t0,
+            closesAt: t1,
+            graceEndsAt: t2,
+            extendedClosesAt: t3,
+            status: 'extended',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: round2Id,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: lCompA,
+            stageId: lStageA,
+            roundNumber: 2,
+            label: 'Rodada 2 (Manual)',
+            opensAt: t0,
+            closesAt: null,
+            status: 'open',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      await expect(
+        prisma.competitionRound.create({
+          data: {
+            id: `test-m10r-rnd-badext-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: lCompA,
+            stageId: lStageA,
+            roundNumber: 3,
+            label: 'Rodada 3',
+            opensAt: t0,
+            closesAt: t1,
+            status: 'extended',
+            extendedClosesAt: null,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/comp_rounds_timeline_check/);
+
+      await expect(
+        prisma.competitionRound.create({
+          data: {
+            id: `test-m10r-rnd-badclose-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: lCompA,
+            stageId: lStageA,
+            roundNumber: 4,
+            label: 'Rodada 4',
+            opensAt: t1,
+            closesAt: t0,
+            status: 'open',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/comp_rounds_timeline_check/);
+
+      // status = 'grace' exige closesAt e graceEndsAt preenchidos (MAT-PRZ-01)
+      await expect(
+        prisma.competitionRound.create({
+          data: {
+            id: `test-m10r-rnd-badgrace-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: lCompA,
+            stageId: lStageA,
+            roundNumber: 5,
+            label: 'Rodada 5',
+            opensAt: t0,
+            closesAt: null,
+            graceEndsAt: null,
+            status: 'grace',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/comp_rounds_timeline_check/);
+
+      // 2. matches (CMP-STG-02, MAT-WO-01): liga + mata-mata + validações + PG 15+ SET NULL round
+      const leagueMatchA = `test-m10r-ml-a-${s}`;
+      const koMatchA = `test-m10r-mk-a-${s}`;
+      const leagueMatchB = `test-m10r-ml-b-${s}`;
+
+      await prisma.match.createMany({
+        data: [
+          {
+            id: leagueMatchA,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: lCompA,
+            stageId: lStageA,
+            competitionRoundId: round2Id,
+            roundNumber: 2,
+            homeClubId: clubA1,
+            awayClubId: clubA2,
+            homeScore: 2,
+            awayScore: 1,
+            outcomeKind: 'normal',
+            status: 'confirmed',
+            registrationMethod: 'ai_image',
+            scheduleStatus: 'agreed',
+            scheduledAt: t1,
+            proposedByClubId: clubA1,
+            confirmedAt: t1,
+            motmPlayerId: playerA1,
+            technicalStatsJson: { possessionHome: 55, cornersHome: 6 },
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: koMatchA,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cCompA,
+            stageId: kStageA,
+            knockoutTieId: koTieA,
+            legNumber: 1,
+            homeClubId: clubA1,
+            awayClubId: clubA2,
+            homeScore: 1,
+            awayScore: 1,
+            penaltiesHome: 5,
+            penaltiesAway: 4,
+            outcomeKind: 'penalties',
+            status: 'confirmed',
+            confirmedAt: t1,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: leagueMatchB,
+            federationId: fedB,
+            seasonId: seasonB,
+            competitionId: lCompB,
+            stageId: lStageB,
+            roundNumber: 1,
+            homeClubId: clubB1,
+            awayClubId: clubB2,
+            status: 'scheduled',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      // Deletar round2Id preserva leagueMatchA com competitionRoundId=NULL (PG 15+ ON DELETE SET NULL)
+      await prisma.competitionRound.delete({ where: { id: round2Id } });
+      const matchAfterRoundDelete = await prisma.match.findUniqueOrThrow({
+        where: { id: leagueMatchA },
+      });
+      expect(matchAfterRoundDelete.competitionRoundId).toBeNull();
+      expect(matchAfterRoundDelete.federationId).toBe(fedA);
+
+      // homeClubId = awayClubId -> rejeitado
+      await expect(
+        prisma.match.create({
+          data: {
+            id: `test-m10r-m-same-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: lCompA,
+            stageId: lStageA,
+            homeClubId: clubA1,
+            awayClubId: clubA1,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/matches_distinct_clubs_check/);
+
+      // MAT-WO-01: wo_double proibido em KNOCKOUT
+      await expect(
+        prisma.match.create({
+          data: {
+            id: `test-m10r-m-kowod-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cCompA,
+            stageId: kStageA,
+            knockoutTieId: koTieA,
+            legNumber: 2,
+            homeClubId: clubA2,
+            awayClubId: clubA1,
+            outcomeKind: 'wo_double',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/matches_no_ko_wo_double_check|MAT-WO-01/);
+
+      // CMP-STG-02: partida em KNOCKOUT sem knockoutTieId -> bloqueada pelo trigger
+      await expect(
+        prisma.match.create({
+          data: {
+            id: `test-m10r-m-kotienull-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cCompA,
+            stageId: kStageA,
+            knockoutTieId: null,
+            homeClubId: clubA1,
+            awayClubId: clubA2,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/CMP-STG-02/);
+
+      // CMP-STG-02 [3VL SQL]: knockoutTieId preenchido com legNumber = NULL -> bloqueado por matches_stage_context_check
+      await expect(
+        prisma.match.create({
+          data: {
+            id: `test-m10r-m-kolegnull-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cCompA,
+            stageId: kStageA,
+            knockoutTieId: koTieA,
+            legNumber: null,
+            homeClubId: clubA1,
+            awayClubId: clubA2,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/matches_stage_context_check/);
+
+      // A18-08: extra_time/penalties proibidos fora de KNOCKOUT (em LEAGUE)
+      await expect(
+        prisma.match.create({
+          data: {
+            id: `test-m10r-m-lpen-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: lCompA,
+            stageId: lStageA,
+            homeClubId: clubA1,
+            awayClubId: clubA2,
+            homeScore: 1,
+            awayScore: 1,
+            penaltiesHome: 5,
+            penaltiesAway: 4,
+            outcomeKind: 'penalties',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/matches_scores_bounds_check/);
+
+      // confirmedAt preenchido em status != 'confirmed' -> bloqueado por matches_confirmed_lifecycle_check
+      await expect(
+        prisma.match.create({
+          data: {
+            id: `test-m10r-m-badconf-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: lCompA,
+            stageId: lStageA,
+            homeClubId: clubA1,
+            awayClubId: clubA2,
+            status: 'scheduled',
+            confirmedAt: t1,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/matches_confirmed_lifecycle_check/);
+
+      // Parcial unique (knockoutTieId, legNumber=1) duplicado -> P2002
+      await expect(
+        prisma.match.create({
+          data: {
+            id: `test-m10r-m-dupleg-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: cCompA,
+            stageId: kStageA,
+            knockoutTieId: koTieA,
+            legNumber: 1,
+            homeClubId: clubA1,
+            awayClubId: clubA2,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      // Placar fora de 0..30 -> rejeitado
+      await expect(
+        prisma.match.create({
+          data: {
+            id: `test-m10r-m-score31-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: lCompA,
+            stageId: lStageA,
+            homeClubId: clubA1,
+            awayClubId: clubA2,
+            homeScore: 31,
+            awayScore: 0,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/matches_scores_bounds_check/);
+
+      // 3. match_reports: idempotencyKey escopada por tenant (PLT-TEN-01) + 1 complement por partida (MAT-RPT-01)
+      const sharedIdempKey = `idem-match-report-${s}`;
+      const repHomeA = `test-m10r-reph-a-${s}`;
+      const repAwayA = `test-m10r-repa-a-${s}`;
+      const repCompA = `test-m10r-repc-a-${s}`;
+
+      await prisma.matchReport.createMany({
+        data: [
+          {
+            id: repHomeA,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: leagueMatchA,
+            submittedByUserId: ownerA,
+            submittedByClubId: clubA1,
+            reportRole: 'primary',
+            homeScore: 2,
+            awayScore: 1,
+            method: 'ai_image',
+            idempotencyKey: sharedIdempKey,
+            submittedAt: t0,
+            createdAt: t0,
+          },
+          {
+            id: repAwayA,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: leagueMatchA,
+            submittedByUserId: ownerA,
+            submittedByClubId: clubA2,
+            reportRole: 'counter',
+            homeScore: 1,
+            awayScore: 1,
+            method: 'manual',
+            idempotencyKey: `${sharedIdempKey}-away`,
+            submittedAt: t1,
+            createdAt: t1,
+          },
+          {
+            id: repCompA,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: leagueMatchA,
+            submittedByUserId: ownerA,
+            submittedByClubId: clubA2,
+            reportRole: 'complement',
+            homeScore: 2,
+            awayScore: 1,
+            method: 'ai_image',
+            idempotencyKey: `${sharedIdempKey}-comp`,
+            submittedAt: t1,
+            createdAt: t1,
+          },
+          // Mesma idempotencyKey em OUTRA federação (fedB) -> PERMITIDO (escopo por tenant!)
+          {
+            id: `test-m10r-rep-b-${s}`,
+            federationId: fedB,
+            seasonId: seasonB,
+            matchId: leagueMatchB,
+            submittedByUserId: ownerB,
+            submittedByClubId: clubB1,
+            reportRole: 'primary',
+            homeScore: 0,
+            awayScore: 0,
+            method: 'manual',
+            idempotencyKey: sharedIdempKey,
+            submittedAt: t0,
+            createdAt: t0,
+          },
+        ],
+      });
+
+      // Mesma idempotencyKey na mesma federação (fedA) -> P2002
+      await expect(
+        prisma.matchReport.create({
+          data: {
+            id: `test-m10r-rep-dupidem-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: koMatchA,
+            submittedByUserId: ownerA,
+            reportRole: 'primary',
+            homeScore: 1,
+            awayScore: 0,
+            method: 'manual',
+            idempotencyKey: sharedIdempKey,
+            submittedAt: t0,
+            createdAt: t0,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      // 2º complement na mesma partida -> P2002 (mrep_single_complement_per_match_key)
+      await expect(
+        prisma.matchReport.create({
+          data: {
+            id: `test-m10r-rep-dupcomp-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: leagueMatchA,
+            submittedByUserId: ownerA,
+            reportRole: 'complement',
+            homeScore: 2,
+            awayScore: 1,
+            method: 'manual',
+            idempotencyKey: `${sharedIdempKey}-comp2`,
+            submittedAt: t2,
+            createdAt: t2,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      // MAT-WO-01 [3VL SQL]: isWalkoverRequest=true exige walkoverWinnerSide preenchido; false exige NULL
+      await expect(
+        prisma.matchReport.create({
+          data: {
+            id: `test-m10r-rep-wonull-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: koMatchA,
+            submittedByUserId: ownerA,
+            reportRole: 'primary',
+            homeScore: 3,
+            awayScore: 0,
+            isWalkoverRequest: true,
+            walkoverWinnerSide: null,
+            method: 'manual',
+            idempotencyKey: `${sharedIdempKey}-wonull`,
+            submittedAt: t2,
+            createdAt: t2,
+          },
+        }),
+      ).rejects.toThrow(/mrep_wo_consistency_check/);
+
+      await expect(
+        prisma.matchReport.create({
+          data: {
+            id: `test-m10r-rep-wobadside-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: koMatchA,
+            submittedByUserId: ownerA,
+            reportRole: 'primary',
+            homeScore: 3,
+            awayScore: 0,
+            isWalkoverRequest: false,
+            walkoverWinnerSide: 'home',
+            method: 'manual',
+            idempotencyKey: `${sharedIdempKey}-wobadside`,
+            submittedAt: t2,
+            createdAt: t2,
+          },
+        }),
+      ).rejects.toThrow(/mrep_wo_consistency_check/);
+
+      // 4. match_report_attachments: ciclo pending/linked + 7 telas PES 6
+      await prisma.matchReportAttachment.createMany({
+        data: [
+          {
+            id: `test-m10r-att-pend-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: leagueMatchA,
+            reportId: null,
+            uploadedByUserId: ownerA,
+            status: 'pending',
+            screenType: 'own_goal_events',
+            classifiedBy: 'ai',
+            storageKey: `proofs/${fedA}/pending.webp`,
+            mimeType: 'image/webp',
+            sizeBytes: 120_000,
+            sha256: shaA,
+            expiresAt: t1,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: `test-m10r-att-link-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: leagueMatchA,
+            reportId: repHomeA,
+            uploadedByUserId: ownerA,
+            status: 'linked',
+            screenType: 'match_details',
+            classifiedBy: 'manual',
+            storageKey: `proofs/${fedA}/linked.webp`,
+            mimeType: 'image/webp',
+            sizeBytes: 150_000,
+            sha256: shaB,
+            expiresAt: null,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      // pending sem expiresAt -> bloqueado
+      await expect(
+        prisma.matchReportAttachment.create({
+          data: {
+            id: `test-m10r-att-bad1-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: leagueMatchA,
+            reportId: null,
+            uploadedByUserId: ownerA,
+            status: 'pending',
+            screenType: 'assists',
+            classifiedBy: 'ai',
+            storageKey: 'proofs/bad.webp',
+            mimeType: 'image/webp',
+            sizeBytes: 1024,
+            sha256: shaA,
+            expiresAt: null,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/matt_status_lifecycle_check/);
+
+      // screenType='auto' (proibido em 8C-2) -> rejeitado
+      await expect(
+        prisma.matchReportAttachment.create({
+          data: {
+            id: `test-m10r-att-bad2-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: leagueMatchA,
+            reportId: repHomeA,
+            uploadedByUserId: ownerA,
+            status: 'linked',
+            screenType: 'auto',
+            classifiedBy: 'ai',
+            storageKey: 'proofs/bad2.webp',
+            mimeType: 'image/webp',
+            sizeBytes: 1024,
+            sha256: shaA,
+            expiresAt: null,
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/matt_screen_type_check/);
+
+      // 5. match_events (MAT-EVT-01, A09-06, T04-09)
+      const secondYellowEvtId = `test-m10r-evt-2y-${s}`;
+      await prisma.matchEvent.createMany({
+        data: [
+          {
+            id: `test-m10r-evt-g1-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: leagueMatchA,
+            clubId: clubA1,
+            playerId: playerA1,
+            relatedPlayerId: playerA2,
+            type: 'goal',
+            goalStyle: 'free_kick',
+            minute: 45,
+            createdAt: t0,
+          },
+          {
+            id: `test-m10r-evt-og-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: leagueMatchA,
+            clubId: clubA1,
+            playerId: null, // permitido exclusivamente em own_goal (MAT-EVT-01)
+            type: 'own_goal',
+            minute: null,
+            createdAt: t0,
+          },
+          {
+            id: secondYellowEvtId,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: leagueMatchA,
+            clubId: clubA2,
+            playerId: playerA2,
+            type: 'second_yellow',
+            minute: 88,
+            createdAt: t0,
+          },
+        ],
+      });
+
+      // playerId=null em 'goal' -> bloqueado por MAT-EVT-01
+      await expect(
+        prisma.matchEvent.create({
+          data: {
+            id: `test-m10r-evt-badnull-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: leagueMatchA,
+            clubId: clubA1,
+            playerId: null,
+            type: 'goal',
+            minute: 10,
+            createdAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/mevt_player_required_except_og_check/);
+
+      // Assistência em gol de pênalti -> bloqueada por T04-09
+      await expect(
+        prisma.matchEvent.create({
+          data: {
+            id: `test-m10r-evt-badpen-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: leagueMatchA,
+            clubId: clubA1,
+            playerId: playerA1,
+            relatedPlayerId: playerA2,
+            type: 'goal',
+            goalStyle: 'penalty',
+            minute: 55,
+            createdAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/mevt_assist_eligibility_check/);
+
+      // Minuto 121 -> fora de 1..120
+      await expect(
+        prisma.matchEvent.create({
+          data: {
+            id: `test-m10r-evt-min121-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: leagueMatchA,
+            clubId: clubA1,
+            playerId: playerA1,
+            type: 'yellow',
+            minute: 121,
+            createdAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/mevt_minute_bounds_check/);
+
+      // 6. match_player_appearances: rating 1.0..10.0 sem passo 0.5 + unicidade MOTM + 12 posições PES 6
+      await prisma.matchPlayerAppearance.createMany({
+        data: [
+          {
+            id: `test-m10r-app-1-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: leagueMatchA,
+            clubId: clubA1,
+            playerId: playerA1,
+            isStarter: true,
+            participated: true,
+            playedPosition: 'CF',
+            rating: '6.30', // passo diferente de 0.5 explicitamente permitido no banco (8A)
+            isMotm: true,
+            source: 'ai',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+          {
+            id: `test-m10r-app-2-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: leagueMatchA,
+            clubId: clubA2,
+            playerId: playerA2,
+            isStarter: false,
+            participated: true,
+            playedPosition: 'AM',
+            rating: null, // "-" aceito como NULL
+            isMotm: false,
+            source: 'manual',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        ],
+      });
+
+      // Nota 0.99 e 10.01 -> rejeitadas
+      await expect(
+        prisma.matchPlayerAppearance.create({
+          data: {
+            id: `test-m10r-app-low-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: koMatchA,
+            clubId: clubA1,
+            playerId: playerA1,
+            participated: true,
+            rating: '0.99',
+            source: 'manual',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/mapp_rating_bounds_check/);
+
+      await expect(
+        prisma.matchPlayerAppearance.create({
+          data: {
+            id: `test-m10r-app-high-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: koMatchA,
+            clubId: clubA1,
+            playerId: playerA1,
+            participated: true,
+            rating: '10.01',
+            source: 'manual',
+            createdAt: t0,
+            updatedAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/mapp_rating_bounds_check/);
+
+      // 2º MOTM na mesma partida -> P2002 (mapp_single_motm_per_match_key)
+      await expect(
+        prisma.matchPlayerAppearance.update({
+          where: { id: `test-m10r-app-2-${s}` },
+          data: { isMotm: true },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      // 7. match_conflicts + evidence_requests + conflict_attachments
+      const conflictId = `test-m10r-cnf-1-${s}`;
+      const evReqId = `test-m10r-evreq-1-${s}`;
+      const cnfAttId = `test-m10r-cnfatt-1-${s}`;
+
+      await prisma.matchConflict.create({
+        data: {
+          id: conflictId,
+          federationId: fedA,
+          seasonId: seasonA,
+          matchId: leagueMatchA,
+          scope: 'layer1',
+          homeReportId: repHomeA,
+          awayReportId: repAwayA,
+          openedByUserId: ownerA,
+          openedByClubId: clubA2,
+          reason: 'Divergência de placar',
+          discrepanciesJson: ['homeScore'],
+          status: 'open',
+          openedAt: t1,
+          createdAt: t1,
+          updatedAt: t1,
+        },
+      });
+
+      // 2º conflito aberto simultâneo na mesma partida -> P2002
+      await expect(
+        prisma.matchConflict.create({
+          data: {
+            id: `test-m10r-cnf-dup-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: leagueMatchA,
+            scope: 'layer2',
+            openedByUserId: ownerA,
+            status: 'open',
+            openedAt: t1,
+            createdAt: t1,
+            updatedAt: t1,
+          },
+        }),
+      ).rejects.toMatchObject({ code: 'P2002' });
+
+      // Veredito exclusivo de layer2 em conflito layer1 -> rejeitado
+      await expect(
+        prisma.matchConflict.update({
+          where: { id: conflictId },
+          data: {
+            status: 'resolved',
+            resolvedByUserId: ownerA,
+            resolvedAt: t2,
+            verdict: 'homologate_without_complement',
+            justification: 'Tentativa indevida em layer1',
+          },
+        }),
+      ).rejects.toThrow(/mcnf_verdict_check/);
+
+      // Conflito resolved sem justificativa válida (< 3 ou > 1000 chars) -> rejeitado por mcnf_lifecycle_check
+      await expect(
+        prisma.matchConflict.update({
+          where: { id: conflictId },
+          data: {
+            status: 'resolved',
+            resolvedByUserId: ownerA,
+            resolvedAt: t2,
+            verdict: 'accept_home',
+            justification: 'ok',
+          },
+        }),
+      ).rejects.toThrow(/mcnf_lifecycle_check/);
+
+      await expect(
+        prisma.matchConflict.update({
+          where: { id: conflictId },
+          data: {
+            status: 'resolved',
+            resolvedByUserId: ownerA,
+            resolvedAt: t2,
+            verdict: 'accept_home',
+            justification: 'x'.repeat(1001),
+          },
+        }),
+      ).rejects.toThrow(/mcnf_lifecycle_check/);
+
+      // Pedido de prova para targetSide='home' sem targetClubId -> rejeitado por mcer_target_side_check
+      await expect(
+        prisma.matchConflictEvidenceRequest.create({
+          data: {
+            id: `test-m10r-evreq-bad-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: leagueMatchA,
+            conflictId,
+            requestedByUserId: ownerA,
+            targetSide: 'home',
+            targetClubId: null,
+            message: 'Print da súmula do mandante',
+            status: 'pending',
+            createdAt: t1,
+            updatedAt: t1,
+          },
+        }),
+      ).rejects.toThrow(/mcer_target_side_check/);
+
+      await prisma.matchConflictEvidenceRequest.create({
+        data: {
+          id: evReqId,
+          federationId: fedA,
+          seasonId: seasonA,
+          matchId: leagueMatchA,
+          conflictId,
+          requestedByUserId: ownerA,
+          targetSide: 'both',
+          targetClubId: null,
+          message: 'Enviar print completo do placar final',
+          status: 'pending',
+          dueAt: t2,
+          createdAt: t1,
+          updatedAt: t1,
+        },
+      });
+
+      await prisma.matchConflictAttachment.create({
+        data: {
+          id: cnfAttId,
+          federationId: fedA,
+          seasonId: seasonA,
+          matchId: leagueMatchA,
+          conflictId,
+          evidenceRequestId: evReqId,
+          uploadedByUserId: ownerA,
+          uploadedByClubId: clubA1,
+          storageKey: `proofs/${fedA}/conflict-ev.webp`,
+          mimeType: 'image/webp',
+          sizeBytes: 98_000,
+          sha256: shaA,
+          createdAt: t1,
+        },
+      });
+
+      // PG 15+ ON DELETE SET NULL ("evidenceRequestId") preserva anexo ao remover pedido
+      await prisma.matchConflictEvidenceRequest.delete({
+        where: { id: evReqId },
+      });
+      const cnfAttAfter =
+        await prisma.matchConflictAttachment.findUniqueOrThrow({
+          where: { id: cnfAttId },
+        });
+      expect(cnfAttAfter.evidenceRequestId).toBeNull();
+      expect(cnfAttAfter.federationId).toBe(fedA);
+
+      // 8. player_suspensions (MAT-DIS-01, A09-06)
+      const secondYellowSuspId = `test-m10r-sus-2y-${s}`;
+      await prisma.playerSuspension.create({
+        data: {
+          id: secondYellowSuspId,
+          federationId: fedA,
+          seasonId: seasonA,
+          competitionId: lCompA,
+          playerId: playerA2,
+          clubId: clubA2,
+          sourceMatchId: leagueMatchA,
+          sourceEventId: secondYellowEvtId,
+          reason: 'second_yellow',
+          cardScopeApplied: 'per_competition',
+          matchesRequired: 1,
+          matchesServed: 0,
+          status: 'active',
+          createdAt: t1,
+          updatedAt: t1,
+        },
+      });
+
+      // PG 15+ ON DELETE SET NULL ("sourceEventId") preserva player_suspensions ao remover evento fonte
+      await prisma.matchEvent.delete({ where: { id: secondYellowEvtId } });
+      const suspAfterEventDelete =
+        await prisma.playerSuspension.findUniqueOrThrow({
+          where: { id: secondYellowSuspId },
+        });
+      expect(suspAfterEventDelete.sourceEventId).toBeNull();
+      expect(suspAfterEventDelete.federationId).toBe(fedA);
+
+      // status='reset' sem resetRuleApplied e status='served' com matchesServed < matchesRequired -> bloqueados
+      await expect(
+        prisma.playerSuspension.create({
+          data: {
+            id: `test-m10r-sus-resetnull-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: lCompA,
+            playerId: playerA1,
+            clubId: clubA1,
+            sourceMatchId: leagueMatchA,
+            reason: 'yellow_accumulation',
+            cardScopeApplied: 'per_competition',
+            matchesRequired: 1,
+            matchesServed: 0,
+            status: 'reset',
+            resetRuleApplied: null,
+            resolvedAt: t2,
+            createdAt: t1,
+            updatedAt: t1,
+          },
+        }),
+      ).rejects.toThrow(/psus_lifecycle_check/);
+
+      await expect(
+        prisma.playerSuspension.create({
+          data: {
+            id: `test-m10r-sus-servedinc-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: lCompA,
+            playerId: playerA1,
+            clubId: clubA1,
+            sourceMatchId: leagueMatchA,
+            reason: 'direct_red',
+            cardScopeApplied: 'per_competition',
+            matchesRequired: 2,
+            matchesServed: 1,
+            status: 'served',
+            resolvedAt: t2,
+            createdAt: t1,
+            updatedAt: t1,
+          },
+        }),
+      ).rejects.toThrow(/psus_lifecycle_check/);
+
+      // second_yellow com 2 jogos -> bloqueado (sempre 1 jogo — A09-06)
+      await expect(
+        prisma.playerSuspension.create({
+          data: {
+            id: `test-m10r-sus-bad2y-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: lCompA,
+            playerId: playerA1,
+            clubId: clubA1,
+            sourceMatchId: leagueMatchA,
+            reason: 'second_yellow',
+            cardScopeApplied: 'per_competition',
+            matchesRequired: 2,
+            matchesServed: 0,
+            status: 'active',
+            createdAt: t1,
+            updatedAt: t1,
+          },
+        }),
+      ).rejects.toThrow(/psus_matches_bounds_check/);
+
+      // matchesServed > matchesRequired -> bloqueado
+      await expect(
+        prisma.playerSuspension.create({
+          data: {
+            id: `test-m10r-sus-served-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: null,
+            playerId: playerA1,
+            clubId: clubA1,
+            sourceMatchId: leagueMatchA,
+            reason: 'direct_red',
+            cardScopeApplied: 'federation_wide',
+            matchesRequired: 2,
+            matchesServed: 3,
+            status: 'active',
+            createdAt: t1,
+            updatedAt: t1,
+          },
+        }),
+      ).rejects.toThrow(/psus_matches_bounds_check/);
+
+      // federation_wide com competitionId preenchido -> bloqueado
+      await expect(
+        prisma.playerSuspension.create({
+          data: {
+            id: `test-m10r-sus-scope-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            competitionId: lCompA,
+            playerId: playerA1,
+            clubId: clubA1,
+            sourceMatchId: leagueMatchA,
+            reason: 'yellow_accumulation',
+            cardScopeApplied: 'federation_wide',
+            matchesRequired: 1,
+            matchesServed: 0,
+            status: 'active',
+            createdAt: t1,
+            updatedAt: t1,
+          },
+        }),
+      ).rejects.toThrow(/psus_scope_comp_check/);
+
+      // 9. match_ai_extraction_telemetry — CHECKs + Triggers Append-Only (UPDATE, DELETE, TRUNCATE)
+      const telemetryId = `test-m10r-mait-1-${s}`;
+      await prisma.matchAiExtractionTelemetry.create({
+        data: {
+          id: telemetryId,
+          federationId: fedA,
+          seasonId: seasonA,
+          matchId: leagueMatchA,
+          reportId: repHomeA,
+          screenType: 'match_details',
+          promptVersion: 'v1.0',
+          model: 'gemini-2.5-flash',
+          fieldDiffsJson: { homeScore: { ai: 2, final: 2 } },
+          editRate: '0.2500',
+          createdAt: t1,
+        },
+      });
+
+      // editRate > 1.0 -> bloqueado
+      await expect(
+        prisma.matchAiExtractionTelemetry.create({
+          data: {
+            id: `test-m10r-mait-bad-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: leagueMatchA,
+            reportId: repHomeA,
+            screenType: 'match_details',
+            promptVersion: 'v1.0',
+            model: 'gemini-2.5-flash',
+            fieldDiffsJson: {},
+            editRate: '1.0001',
+            createdAt: t1,
+          },
+        }),
+      ).rejects.toThrow(/mait_metadata_check/);
+
+      // UPDATE bloqueado pelo trigger append-only (MAT-RPT-01)
+      await expect(
+        prisma.$executeRaw`UPDATE "match_ai_extraction_telemetry" SET "model" = 'tampered' WHERE "id" = ${telemetryId}`,
+      ).rejects.toThrow(/MAT-RPT-01.*append-only/);
+
+      // DELETE bloqueado pelo trigger append-only (inclusive 0 linhas via statement trigger)
+      await expect(
+        prisma.$executeRaw`DELETE FROM "match_ai_extraction_telemetry" WHERE "id" = ${telemetryId}`,
+      ).rejects.toThrow(/MAT-RPT-01.*append-only/);
+
+      await expect(
+        prisma.$executeRaw`DELETE FROM "match_ai_extraction_telemetry" WHERE 1 = 0`,
+      ).rejects.toThrow(/MAT-RPT-01.*append-only/);
+
+      // TRUNCATE bloqueado pelo trigger append-only
+      await expect(
+        prisma.$executeRaw`TRUNCATE TABLE "match_ai_extraction_telemetry"`,
+      ).rejects.toThrow(/MAT-RPT-01.*append-only/);
+
+      // Cross-tenant playerB1 em match_events de fedA -> rejeitado por FK composta
+      await expect(
+        prisma.matchEvent.create({
+          data: {
+            id: `test-m10r-evt-xten-${s}`,
+            federationId: fedA,
+            seasonId: seasonA,
+            matchId: leagueMatchA,
+            clubId: clubA1,
+            playerId: playerB1,
+            type: 'goal',
+            minute: 12,
+            createdAt: t0,
+          },
+        }),
+      ).rejects.toThrow(/mevt_tenant_player_fkey/);
+    } finally {
+      await cleanupSyntheticFederation(prisma, {
+        federationId: fedA,
+        userIds: [],
+      });
+      await cleanupSyntheticFederation(prisma, {
+        federationId: fedB,
+        userIds: [ownerA, ownerB],
       });
     }
   });

@@ -39,8 +39,18 @@ model User {
   authoredDraftPicks        DraftPick[]                    @relation("DraftPickActor")
   authoredDraftBids         DraftAuctionBid[]            @relation("DraftBidActor")
   updatedDraftShortlists    DraftShortlist[]             @relation("DraftShortlistUpdater")
-  authoredDraftRoomEvents   DraftRoomEvent[]             @relation("DraftRoomEventActor")
-  deployIdempotencyRecords  DeployIdempotencyRecord[]    @relation("DeployIdempotencyOwner")
+  authoredDraftRoomEvents        DraftRoomEvent[]               @relation("DraftRoomEventActor")
+  deployIdempotencyRecords       DeployIdempotencyRecord[]      @relation("DeployIdempotencyOwner")
+  confirmedCompetitionParticipants CompetitionParticipant[]     @relation("ParticipantConfirmer")
+  trophies                       Trophy[]                       @relation("UserTrophies")
+  complementedMatches            Match[]                        @relation("MatchComplementAuthor")
+  rectifiedMatches               Match[]                        @relation("MatchRectifier")
+  submittedMatchReports          MatchReport[]                  @relation("MatchReportAuthor")
+  uploadedMatchReportAttachments MatchReportAttachment[]        @relation("MatchAttachmentUploader")
+  openedMatchConflicts           MatchConflict[]                @relation("MatchConflictOpener")
+  resolvedMatchConflicts         MatchConflict[]                @relation("MatchConflictResolver")
+  requestedConflictEvidence      MatchConflictEvidenceRequest[] @relation("ConflictEvidenceRequester")
+  uploadedConflictAttachments    MatchConflictAttachment[]      @relation("ConflictAttachmentUploader")
 
   @@map("users")
 }
@@ -228,9 +238,26 @@ model Federation {
   draftPicks                DraftPick[]
   draftAuctionLots          DraftAuctionLot[]
   draftAuctionBids          DraftAuctionBid[]
-  draftShortlists           DraftShortlist[]
-  draftRoomEvents           DraftRoomEvent[]
-  deployIdempotencyRecords  DeployIdempotencyRecord[]
+  draftShortlists                DraftShortlist[]
+  draftRoomEvents                DraftRoomEvent[]
+  deployIdempotencyRecords       DeployIdempotencyRecord[]
+  stageGroups                    StageGroup[]
+  stageStandings                 StageStanding[]
+  knockoutRounds                 KnockoutRound[]
+  knockoutTies                   KnockoutTie[]
+  competitionParticipants        CompetitionParticipant[]
+  trophies                       Trophy[]
+  competitionRounds              CompetitionRound[]
+  matches                        Match[]
+  matchReports                   MatchReport[]
+  matchReportAttachments         MatchReportAttachment[]
+  matchEvents                    MatchEvent[]
+  matchPlayerAppearances         MatchPlayerAppearance[]
+  matchConflicts                 MatchConflict[]
+  matchConflictEvidenceRequests  MatchConflictEvidenceRequest[]
+  matchConflictAttachments       MatchConflictAttachment[]
+  playerSuspensions              PlayerSuspension[]
+  matchAiExtractionTelemetry     MatchAiExtractionTelemetry[]
 
   @@index([ownerId])
   @@index([optSnapshotId])
@@ -259,6 +286,7 @@ model FederationMember {
   preferenceRequests ClubPreferenceRequest[]
   clubChangeRequests ClubChangeRequest[]
   clubDrawCheckins   ClubDrawCheckin[]
+  trophies           Trophy[]
 
   @@unique([federationId, id])
   @@unique([federationId, userId])
@@ -497,8 +525,25 @@ model Season {
   clubDrawSessions       ClubDrawSession[]
   financialLedgerEntries  FinancialLedgerEntry[]
   divisionPayrollBillings SeasonDivisionPayrollBilling[]
-  draftSessions           DraftSession[]
-  draftPicks             DraftPick[]
+  draftSessions                  DraftSession[]
+  draftPicks                     DraftPick[]
+  stageGroups                    StageGroup[]
+  stageStandings                 StageStanding[]
+  knockoutRounds                 KnockoutRound[]
+  knockoutTies                   KnockoutTie[]
+  competitionParticipants        CompetitionParticipant[]
+  trophies                       Trophy[]
+  competitionRounds              CompetitionRound[]
+  matches                        Match[]
+  matchReports                   MatchReport[]
+  matchReportAttachments         MatchReportAttachment[]
+  matchEvents                    MatchEvent[]
+  matchPlayerAppearances         MatchPlayerAppearance[]
+  matchConflicts                 MatchConflict[]
+  matchConflictEvidenceRequests  MatchConflictEvidenceRequest[]
+  matchConflictAttachments       MatchConflictAttachment[]
+  playerSuspensions              PlayerSuspension[]
+  matchAiExtractionTelemetry     MatchAiExtractionTelemetry[]
 
   @@unique([federationId, id])
   @@unique([federationId, number])
@@ -524,7 +569,9 @@ model CompetitionSeries {
   federation           Federation                     @relation(fields: [federationId], references: [id], onDelete: Cascade)
   competitions         Competition[]
   sourceQualifications CompetitionQualificationRule[] @relation("SourceSeries")
+  trophies             Trophy[]
 
+  @@unique([federationId, id])
   @@index([federationId, kind])
   @@index([federationId, divisionLevel])
   @@map("competition_series")
@@ -566,6 +613,15 @@ model Competition {
   divisionSeasonClubs      SeasonClub[]                   @relation("SeasonClubDivision")
   clubDrawPotCheckins      ClubDrawCheckin[]              @relation("ClubDrawCheckinPotDivision")
   payrollRoundBillings     SeasonDivisionPayrollBilling[] @relation("PayrollRoundBillingDivision")
+  stageGroups              StageGroup[]
+  stageStandings           StageStanding[]
+  knockoutRounds           KnockoutRound[]
+  knockoutTies             KnockoutTie[]
+  participants             CompetitionParticipant[]
+  trophies                 Trophy[]
+  rounds                   CompetitionRound[]
+  matches                  Match[]
+  suspensions              PlayerSuspension[]
 
   @@unique([federationId, id])
   @@unique([federationId, seasonId, id])
@@ -588,9 +644,16 @@ model CompetitionStage {
   createdAt     DateTime @db.Timestamptz(3)
   updatedAt     DateTime @updatedAt @db.Timestamptz(3)
 
-  federation  Federation  @relation(fields: [federationId], references: [id], onDelete: Cascade)
-  competition Competition @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  federation        Federation         @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  competition       Competition        @relation(fields: [competitionId], references: [id], onDelete: Cascade)
+  groups            StageGroup[]
+  standings         StageStanding[]
+  knockoutRounds    KnockoutRound[]
+  knockoutTies      KnockoutTie[]
+  competitionRounds CompetitionRound[]
+  matches           Match[]
 
+  @@unique([federationId, competitionId, id])
   @@unique([competitionId, order])
   @@index([federationId, competitionId])
   @@map("competition_stages")
@@ -610,11 +673,13 @@ model CompetitionQualificationRule {
   priority            Int      @default(0)
   createdAt           DateTime @db.Timestamptz(3)
 
-  federation        Federation         @relation(fields: [federationId], references: [id], onDelete: Cascade)
-  targetCompetition Competition        @relation("TargetCompetition", fields: [targetCompetitionId], references: [id], onDelete: Cascade)
-  sourceCompetition Competition?       @relation("SourceCompetition", fields: [sourceCompetitionId], references: [id], onDelete: Restrict)
-  sourceSeries      CompetitionSeries? @relation("SourceSeries", fields: [sourceSeriesId], references: [id], onDelete: SetNull)
+  federation        Federation               @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  targetCompetition Competition              @relation("TargetCompetition", fields: [targetCompetitionId], references: [id], onDelete: Cascade)
+  sourceCompetition Competition?             @relation("SourceCompetition", fields: [sourceCompetitionId], references: [id], onDelete: Restrict)
+  sourceSeries      CompetitionSeries?       @relation("SourceSeries", fields: [sourceSeriesId], references: [id], onDelete: SetNull)
+  participants      CompetitionParticipant[]
 
+  @@unique([federationId, targetCompetitionId, id], map: "cqr_tenant_target_id_key")
   @@index([federationId, targetCompetitionId])
   @@index([sourceCompetitionId])
   @@index([sourceSeriesId])
@@ -652,9 +717,27 @@ model Club {
   draftPicks                DraftPick[]
   nominatedDraftLots        DraftAuctionLot[]       @relation("DraftLotNominator")
   leadingDraftLots          DraftAuctionLot[]       @relation("DraftLotLeader")
-  draftAuctionBids          DraftAuctionBid[]
-  draftShortlists           DraftShortlist[]
+  draftAuctionBids               DraftAuctionBid[]
+  draftShortlists                DraftShortlist[]
+  stageStandings                 StageStanding[]
+  homeKnockoutTies               KnockoutTie[]                  @relation("KnockoutTieHomeClub")
+  awayKnockoutTies               KnockoutTie[]                  @relation("KnockoutTieAwayClub")
+  wonKnockoutTies                KnockoutTie[]                  @relation("KnockoutTieWinnerClub")
+  lostKnockoutTies               KnockoutTie[]                  @relation("KnockoutTieLoserClub")
+  competitionParticipants        CompetitionParticipant[]
+  trophies                       Trophy[]
+  homeMatches                    Match[]                        @relation("MatchHomeClub")
+  awayMatches                    Match[]                        @relation("MatchAwayClub")
+  proposedScheduleMatches        Match[]                        @relation("MatchScheduleProposerClub")
+  submittedMatchReports          MatchReport[]                  @relation("MatchReportClub")
+  matchEvents                    MatchEvent[]
+  matchPlayerAppearances         MatchPlayerAppearance[]
+  openedMatchConflicts           MatchConflict[]                @relation("MatchConflictOpenerClub")
+  targetedConflictEvidence       MatchConflictEvidenceRequest[] @relation("ConflictEvidenceTargetClub")
+  uploadedConflictAttachments    MatchConflictAttachment[]      @relation("ConflictAttachmentUploaderClub")
+  playerSuspensions              PlayerSuspension[]
 
+  @@unique([federationId, id])
   @@unique([federationId, optClubIndex])
   @@index([federationId])
   @@map("clubs")
@@ -713,11 +796,19 @@ model Player {
   createdAt          DateTime @db.Timestamptz(3)
   updatedAt          DateTime @updatedAt @db.Timestamptz(3)
 
-  federation       Federation        @relation(fields: [federationId], references: [id], onDelete: Cascade)
-  clubPlayers      ClubPlayer[]
-  draftPicks       DraftPick[]
-  draftAuctionLots DraftAuctionLot[]
+  federation             Federation              @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  clubPlayers            ClubPlayer[]
+  draftPicks             DraftPick[]
+  draftAuctionLots       DraftAuctionLot[]
+  trophies               Trophy[]
+  motmMatches            Match[]                 @relation("MatchMotmPlayer")
+  motmMatchReports       MatchReport[]           @relation("MatchReportMotmPlayer")
+  matchEvents            MatchEvent[]            @relation("MatchEventPlayer")
+  assistedMatchEvents    MatchEvent[]            @relation("MatchEventRelatedPlayer")
+  matchPlayerAppearances MatchPlayerAppearance[]
+  suspensions            PlayerSuspension[]
 
+  @@unique([federationId, id])
   @@unique([federationId, optPlayerId])
   @@index([federationId, registeredPosition])
   @@index([federationId, overall])
@@ -1081,4 +1172,662 @@ model DraftRoomEvent {
   @@index([federationId, sessionId, sequence])
   @@index([actorUserId])
   @@map("draft_room_events")
+}
+
+// =============================================================================
+// FASE 5 (M10) — Competições Vivas, Copas, Rodadas, Partidas, Provas,
+// Participação/Notas, Conflitos, Disciplina, Telemetria IA e Troféus
+// Regras: CMP-FMT-01, CMP-STG-01, CMP-STG-02, CMP-QLF-01..03, MAT-RPT-01,
+//         MAT-EVT-01, MAT-PRZ-01, MAT-WO-01, MAT-DIS-01, MAT-RET-01,
+//         MAT-AUT-01, FIN-CAP-01, GAM-TRF-01, PLT-TEN-01, PLT-TIM-01, IDN-DEL-01
+// =============================================================================
+
+model StageGroup {
+  id            String   @id
+  federationId  String
+  seasonId      String
+  competitionId String
+  stageId       String
+  name          String
+  shortName     String
+  order         Int
+  createdAt     DateTime @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+
+  federation  Federation       @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season      Season           @relation(fields: [federationId, seasonId], references: [federationId, id], onDelete: Cascade, map: "stage_groups_tenant_season_fkey")
+  competition Competition      @relation(fields: [federationId, seasonId, competitionId], references: [federationId, seasonId, id], onDelete: Cascade, map: "stage_groups_tenant_comp_fkey")
+  stage       CompetitionStage @relation(fields: [federationId, competitionId, stageId], references: [federationId, competitionId, id], onDelete: Cascade, map: "stage_groups_tenant_stage_fkey")
+  standings   StageStanding[]
+  matches     Match[]
+
+  @@unique([federationId, stageId, id], map: "stage_groups_tenant_stage_id_key")
+  @@unique([stageId, order])
+  @@unique([stageId, name])
+  @@index([federationId, seasonId, competitionId], map: "stage_groups_tenant_season_comp_idx")
+  @@map("stage_groups")
+}
+
+model StageStanding {
+  id                String   @id
+  federationId      String
+  seasonId          String
+  competitionId     String
+  stageId           String
+  groupId           String?
+  clubId            String
+  position          Int
+  previousRank      Int?
+  played            Int      @default(0)
+  won               Int      @default(0)
+  drawn             Int      @default(0)
+  lost              Int      @default(0)
+  goalsFor          Int      @default(0)
+  goalsAgainst      Int      @default(0)
+  goalDifference    Int      @default(0)
+  points            Int      @default(0)
+  pointsDeduction   Int      @default(0)
+  yellowCards       Int      @default(0)
+  secondYellowCards Int      @default(0)
+  redCards          Int      @default(0)
+  formJson          Json     @default("[]")
+  homePlayed        Int      @default(0)
+  homeWon           Int      @default(0)
+  homeDrawn         Int      @default(0)
+  homeLost          Int      @default(0)
+  homeGoalsFor      Int      @default(0)
+  homeGoalsAgainst  Int      @default(0)
+  homePoints        Int      @default(0)
+  homeFormJson      Json     @default("[]")
+  awayPlayed        Int      @default(0)
+  awayWon           Int      @default(0)
+  awayDrawn         Int      @default(0)
+  awayLost          Int      @default(0)
+  awayGoalsFor      Int      @default(0)
+  awayGoalsAgainst  Int      @default(0)
+  awayPoints        Int      @default(0)
+  awayFormJson      Json     @default("[]")
+  version           Int      @default(1)
+  createdAt         DateTime @db.Timestamptz(3)
+  updatedAt         DateTime @updatedAt @db.Timestamptz(3)
+
+  federation  Federation       @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season      Season           @relation(fields: [federationId, seasonId], references: [federationId, id], onDelete: Cascade, map: "stage_standings_tenant_season_fkey")
+  competition Competition      @relation(fields: [federationId, seasonId, competitionId], references: [federationId, seasonId, id], onDelete: Cascade, map: "stage_standings_tenant_comp_fkey")
+  stage       CompetitionStage @relation(fields: [federationId, competitionId, stageId], references: [federationId, competitionId, id], onDelete: Cascade, map: "stage_standings_tenant_stage_fkey")
+  group       StageGroup?      @relation(fields: [federationId, stageId, groupId], references: [federationId, stageId, id], onDelete: Cascade, map: "stage_standings_tenant_group_fkey")
+  club        Club             @relation(fields: [federationId, clubId], references: [federationId, id], onDelete: Restrict, map: "stage_standings_tenant_club_fkey")
+
+  @@unique([stageId, clubId])
+  @@index([federationId, stageId, groupId, position], map: "stage_standings_tenant_stage_pos_idx")
+  @@index([federationId, seasonId, competitionId], map: "stage_standings_tenant_season_comp_idx")
+  @@index([federationId, clubId])
+  @@map("stage_standings")
+}
+
+model KnockoutRound {
+  id            String   @id
+  federationId  String
+  seasonId      String
+  competitionId String
+  stageId       String
+  name          String
+  shortName     String
+  roundOrder    Int
+  roundType     String
+  legsFormat    String
+  isThirdPlace  Boolean  @default(false)
+  version       Int      @default(1)
+  createdAt     DateTime @db.Timestamptz(3)
+  updatedAt     DateTime @updatedAt @db.Timestamptz(3)
+
+  federation  Federation       @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season      Season           @relation(fields: [federationId, seasonId], references: [federationId, id], onDelete: Cascade, map: "ko_rounds_tenant_season_fkey")
+  competition Competition      @relation(fields: [federationId, seasonId, competitionId], references: [federationId, seasonId, id], onDelete: Cascade, map: "ko_rounds_tenant_comp_fkey")
+  stage       CompetitionStage @relation(fields: [federationId, competitionId, stageId], references: [federationId, competitionId, id], onDelete: Cascade, map: "ko_rounds_tenant_stage_fkey")
+  ties        KnockoutTie[]
+
+  @@unique([federationId, stageId, id], map: "ko_rounds_tenant_stage_id_key")
+  @@unique([stageId, roundOrder])
+  @@index([federationId, seasonId, competitionId], map: "ko_rounds_tenant_season_comp_idx")
+  @@map("knockout_rounds")
+}
+
+model KnockoutTie {
+  id               String   @id
+  federationId     String
+  seasonId         String
+  competitionId    String
+  stageId          String
+  roundId          String
+  tieCode          String
+  slotOrder        Int
+  status           String   @default("tbd")
+  isBye            Boolean  @default(false)
+  homeClubId       String?
+  awayClubId       String?
+  homeSeedLabel    String
+  awaySeedLabel    String
+  nextTieId        String?
+  nextTieSlot      String?
+  loserNextTieId   String?
+  loserNextTieSlot String?
+  aggregateHome    Int?
+  aggregateAway    Int?
+  penaltiesHome    Int?
+  penaltiesAway    Int?
+  winnerClubId     String?
+  loserClubId      String?
+  decidedBy        String?
+  version          Int      @default(1)
+  createdAt        DateTime @db.Timestamptz(3)
+  updatedAt        DateTime @updatedAt @db.Timestamptz(3)
+
+  federation   Federation       @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season       Season           @relation(fields: [federationId, seasonId], references: [federationId, id], onDelete: Cascade, map: "ko_ties_tenant_season_fkey")
+  competition  Competition      @relation(fields: [federationId, seasonId, competitionId], references: [federationId, seasonId, id], onDelete: Cascade, map: "ko_ties_tenant_comp_fkey")
+  stage        CompetitionStage @relation(fields: [federationId, competitionId, stageId], references: [federationId, competitionId, id], onDelete: Cascade, map: "ko_ties_tenant_stage_fkey")
+  round        KnockoutRound    @relation(fields: [federationId, stageId, roundId], references: [federationId, stageId, id], onDelete: Cascade, map: "ko_ties_tenant_round_fkey")
+  homeClub     Club?            @relation("KnockoutTieHomeClub", fields: [federationId, homeClubId], references: [federationId, id], onDelete: Restrict, map: "ko_ties_tenant_home_club_fkey")
+  awayClub     Club?            @relation("KnockoutTieAwayClub", fields: [federationId, awayClubId], references: [federationId, id], onDelete: Restrict, map: "ko_ties_tenant_away_club_fkey")
+  winnerClub   Club?            @relation("KnockoutTieWinnerClub", fields: [federationId, winnerClubId], references: [federationId, id], onDelete: Restrict, map: "ko_ties_tenant_winner_club_fkey")
+  loserClub    Club?            @relation("KnockoutTieLoserClub", fields: [federationId, loserClubId], references: [federationId, id], onDelete: Restrict, map: "ko_ties_tenant_loser_club_fkey")
+  nextTie      KnockoutTie?     @relation("KnockoutTieWinnerPath", fields: [federationId, stageId, nextTieId], references: [federationId, stageId, id], onDelete: NoAction, onUpdate: NoAction, map: "ko_ties_tenant_next_tie_fkey")
+  prevWinTies  KnockoutTie[]    @relation("KnockoutTieWinnerPath")
+  loserNextTie KnockoutTie?     @relation("KnockoutTieLoserPath", fields: [federationId, stageId, loserNextTieId], references: [federationId, stageId, id], onDelete: NoAction, onUpdate: NoAction, map: "ko_ties_tenant_loser_next_fkey")
+  prevLoseTies KnockoutTie[]    @relation("KnockoutTieLoserPath")
+  matches      Match[]
+
+  @@unique([federationId, stageId, id], map: "ko_ties_tenant_stage_id_key")
+  @@unique([stageId, tieCode])
+  @@unique([roundId, slotOrder])
+  @@index([federationId, seasonId, competitionId], map: "ko_ties_tenant_season_comp_idx")
+  @@index([roundId])
+  @@index([nextTieId])
+  @@index([loserNextTieId])
+  @@map("knockout_ties")
+}
+
+model CompetitionParticipant {
+  id                  String   @id
+  federationId        String
+  seasonId            String
+  competitionId       String
+  clubId              String
+  qualificationRuleId String?
+  originType          String
+  originPosition      Int?
+  manualOrder         Int?
+  seedRank            Int?
+  entryStage          String   @default("initial")
+  drawSeed            String?
+  confirmedByUserId   String?
+  confirmedAt         DateTime @db.Timestamptz(3)
+  createdAt           DateTime @db.Timestamptz(3)
+  updatedAt           DateTime @updatedAt @db.Timestamptz(3)
+
+  federation        Federation                    @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season            Season                        @relation(fields: [federationId, seasonId], references: [federationId, id], onDelete: Cascade, map: "comp_part_tenant_season_fkey")
+  competition       Competition                   @relation(fields: [federationId, seasonId, competitionId], references: [federationId, seasonId, id], onDelete: Cascade, map: "comp_part_tenant_comp_fkey")
+  club              Club                          @relation(fields: [federationId, clubId], references: [federationId, id], onDelete: Restrict, map: "comp_part_tenant_club_fkey")
+  // Em SQL (M10): FK composta com ON DELETE SET NULL ("qualificationRuleId") (PostgreSQL 15+) para preservar federationId/competitionId NOT NULL
+  qualificationRule CompetitionQualificationRule? @relation(fields: [federationId, competitionId, qualificationRuleId], references: [federationId, targetCompetitionId, id], onDelete: NoAction, map: "comp_part_tenant_qrule_fkey")
+  confirmedBy       User?                         @relation("ParticipantConfirmer", fields: [confirmedByUserId], references: [id], onDelete: Restrict)
+
+  @@unique([competitionId, clubId])
+  @@index([federationId, seasonId, competitionId], map: "comp_part_tenant_season_comp_idx")
+  @@index([federationId, clubId])
+  @@index([qualificationRuleId])
+  @@index([confirmedByUserId])
+  @@map("competition_participants")
+}
+
+model Trophy {
+  id                  String   @id
+  federationId        String
+  seasonId            String
+  competitionSeriesId String?
+  competitionId       String?
+  clubId              String?
+  managerMemberId     String?
+  userId              String?
+  playerId            String?
+  category            String
+  title               String
+  trophyAssetUrl      String?
+  snapshotMeta        Json     @default("{}")
+  awardedAt           DateTime @db.Timestamptz(3)
+  createdAt           DateTime @db.Timestamptz(3)
+
+  federation        Federation         @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season            Season             @relation(fields: [federationId, seasonId], references: [federationId, id], onDelete: Cascade, map: "trophies_tenant_season_fkey")
+  competitionSeries CompetitionSeries? @relation(fields: [federationId, competitionSeriesId], references: [federationId, id], onDelete: Restrict, map: "trophies_tenant_series_fkey")
+  competition       Competition?       @relation(fields: [federationId, seasonId, competitionId], references: [federationId, seasonId, id], onDelete: Restrict, map: "trophies_tenant_comp_fkey")
+  club              Club?              @relation(fields: [federationId, clubId], references: [federationId, id], onDelete: Restrict, map: "trophies_tenant_club_fkey")
+  managerMember     FederationMember?  @relation(fields: [federationId, managerMemberId], references: [federationId, id], onDelete: Restrict, map: "trophies_tenant_member_fkey")
+  user              User?              @relation("UserTrophies", fields: [userId], references: [id], onDelete: Restrict)
+  player            Player?            @relation(fields: [federationId, playerId], references: [federationId, id], onDelete: Restrict, map: "trophies_tenant_player_fkey")
+
+  @@index([userId, awardedAt(sort: Desc)], map: "trophies_userId_awardedAt_desc_idx")
+  @@index([federationId, seasonId])
+  @@index([federationId, competitionSeriesId])
+  @@index([federationId, competitionId, category], map: "trophies_tenant_comp_cat_idx")
+  @@index([federationId, clubId])
+  @@index([federationId, playerId])
+  @@index([managerMemberId])
+  @@map("trophies")
+}
+
+model CompetitionRound {
+  id                  String    @id
+  federationId        String
+  seasonId            String
+  competitionId       String
+  stageId             String
+  roundNumber         Int
+  label               String
+  opensAt             DateTime? @db.Timestamptz(3)
+  closesAt            DateTime? @db.Timestamptz(3)
+  graceEndsAt         DateTime? @db.Timestamptz(3)
+  extendedClosesAt    DateTime? @db.Timestamptz(3)
+  status              String    @default("pending")
+  closedAt            DateTime? @db.Timestamptz(3)
+  payrollBilledAt     DateTime? @db.Timestamptz(3)
+  trainingProcessedAt DateTime? @db.Timestamptz(3)
+  version             Int       @default(1)
+  createdAt           DateTime  @db.Timestamptz(3)
+  updatedAt           DateTime  @updatedAt @db.Timestamptz(3)
+
+  federation  Federation       @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season      Season           @relation(fields: [federationId, seasonId], references: [federationId, id], onDelete: Cascade, map: "comp_rounds_tenant_season_fkey")
+  competition Competition      @relation(fields: [federationId, seasonId, competitionId], references: [federationId, seasonId, id], onDelete: Cascade, map: "comp_rounds_tenant_comp_fkey")
+  stage       CompetitionStage @relation(fields: [federationId, competitionId, stageId], references: [federationId, competitionId, id], onDelete: Cascade, map: "comp_rounds_tenant_stage_fkey")
+  matches     Match[]
+
+  @@unique([federationId, stageId, id], map: "comp_rounds_tenant_stage_id_key")
+  @@unique([stageId, roundNumber])
+  @@index([federationId, seasonId, competitionId], map: "comp_rounds_tenant_season_comp_idx")
+  @@index([federationId, status, closesAt], map: "comp_rounds_tenant_status_closes_idx")
+  @@map("competition_rounds")
+}
+
+model Match {
+  id                            String    @id
+  federationId                  String
+  seasonId                      String
+  competitionId                 String
+  stageId                       String
+  competitionRoundId            String?
+  groupId                       String?
+  knockoutTieId                 String?
+  legNumber                     Int?
+  roundNumber                   Int?
+  homeClubId                    String
+  awayClubId                    String
+  homeScore                     Int?
+  awayScore                     Int?
+  penaltiesHome                 Int?
+  penaltiesAway                 Int?
+  outcomeKind                   String    @default("normal")
+  status                        String    @default("scheduled")
+  registrationMethod            String?
+  scheduleStatus                String    @default("unscheduled")
+  scheduledAt                   DateTime? @db.Timestamptz(3)
+  proposedByClubId              String?
+  serverRoom                    String?
+  scheduleNote                  String?
+  autoApprovalAt                DateTime? @db.Timestamptz(3)
+  complementSubmittedAt         DateTime? @db.Timestamptz(3)
+  complementSubmittedByUserId   String?
+  confirmedAt                   DateTime? @db.Timestamptz(3)
+  rectifiedAt                   DateTime? @db.Timestamptz(3)
+  rectifiedByUserId             String?
+  motmPlayerId                  String?
+  technicalStatsJson            Json?
+  version                       Int       @default(1)
+  createdAt                     DateTime  @db.Timestamptz(3)
+  updatedAt                     DateTime  @updatedAt @db.Timestamptz(3)
+
+  federation            Federation                     @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season                Season                         @relation(fields: [federationId, seasonId], references: [federationId, id], onDelete: Cascade, map: "matches_tenant_season_fkey")
+  competition           Competition                    @relation(fields: [federationId, seasonId, competitionId], references: [federationId, seasonId, id], onDelete: Cascade, map: "matches_tenant_comp_fkey")
+  stage                 CompetitionStage               @relation(fields: [federationId, competitionId, stageId], references: [federationId, competitionId, id], onDelete: Cascade, map: "matches_tenant_stage_fkey")
+  // Em SQL (M10): FK composta com ON DELETE SET NULL ("competitionRoundId") (PostgreSQL 15+)
+  competitionRound      CompetitionRound?              @relation(fields: [federationId, stageId, competitionRoundId], references: [federationId, stageId, id], onDelete: NoAction, map: "matches_tenant_round_fkey")
+  group                 StageGroup?                    @relation(fields: [federationId, stageId, groupId], references: [federationId, stageId, id], onDelete: Cascade, map: "matches_tenant_group_fkey")
+  knockoutTie           KnockoutTie?                   @relation(fields: [federationId, stageId, knockoutTieId], references: [federationId, stageId, id], onDelete: Cascade, map: "matches_tenant_ko_tie_fkey")
+  homeClub              Club                           @relation("MatchHomeClub", fields: [federationId, homeClubId], references: [federationId, id], onDelete: Restrict, map: "matches_tenant_home_club_fkey")
+  awayClub              Club                           @relation("MatchAwayClub", fields: [federationId, awayClubId], references: [federationId, id], onDelete: Restrict, map: "matches_tenant_away_club_fkey")
+  proposedByClub        Club?                          @relation("MatchScheduleProposerClub", fields: [federationId, proposedByClubId], references: [federationId, id], onDelete: Restrict, map: "matches_tenant_prop_club_fkey")
+  motmPlayer            Player?                        @relation("MatchMotmPlayer", fields: [federationId, motmPlayerId], references: [federationId, id], onDelete: Restrict, map: "matches_tenant_motm_player_fkey")
+  complementSubmittedBy User?                          @relation("MatchComplementAuthor", fields: [complementSubmittedByUserId], references: [id], onDelete: Restrict)
+  rectifiedBy           User?                          @relation("MatchRectifier", fields: [rectifiedByUserId], references: [id], onDelete: Restrict)
+  reports               MatchReport[]
+  attachments           MatchReportAttachment[]
+  events                MatchEvent[]
+  appearances           MatchPlayerAppearance[]
+  conflicts             MatchConflict[]
+  evidenceRequests      MatchConflictEvidenceRequest[]
+  conflictAttachments   MatchConflictAttachment[]
+  suspensions           PlayerSuspension[]
+  aiTelemetry           MatchAiExtractionTelemetry[]
+
+  @@unique([federationId, seasonId, id], map: "matches_tenant_season_id_key")
+  @@index([federationId, seasonId, competitionId, status], map: "matches_tenant_season_comp_status_idx")
+  @@index([federationId, stageId, roundNumber], map: "matches_tenant_stage_round_idx")
+  @@index([federationId, competitionRoundId])
+  @@index([federationId, homeClubId])
+  @@index([federationId, awayClubId])
+  @@index([status, autoApprovalAt])
+  @@index([groupId])
+  @@index([knockoutTieId])
+  @@index([motmPlayerId])
+  @@map("matches")
+}
+
+model MatchReport {
+  id                      String   @id
+  federationId            String
+  seasonId                String
+  matchId                 String
+  submittedByUserId       String
+  submittedByClubId       String?
+  reportRole              String
+  homeScore               Int
+  awayScore               Int
+  penaltiesHome           Int?
+  penaltiesAway           Int?
+  proposedEventsJson      Json     @default("[]")
+  proposedAppearancesJson Json?
+  motmPlayerId            String?
+  technicalStatsJson      Json?
+  note                    String?
+  isWalkoverRequest       Boolean  @default(false)
+  walkoverWinnerSide      String?
+  method                  String
+  idempotencyKey          String
+  submittedAt             DateTime @db.Timestamptz(3)
+  createdAt               DateTime @db.Timestamptz(3)
+
+  federation      Federation                   @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season          Season                       @relation(fields: [federationId, seasonId], references: [federationId, id], onDelete: Cascade, map: "mrep_tenant_season_fkey")
+  match           Match                        @relation(fields: [federationId, seasonId, matchId], references: [federationId, seasonId, id], onDelete: Cascade, map: "mrep_tenant_match_fkey")
+  submittedBy     User                         @relation("MatchReportAuthor", fields: [submittedByUserId], references: [id], onDelete: Restrict)
+  submittedByClub Club?                        @relation("MatchReportClub", fields: [federationId, submittedByClubId], references: [federationId, id], onDelete: Restrict, map: "mrep_tenant_club_fkey")
+  motmPlayer      Player?                      @relation("MatchReportMotmPlayer", fields: [federationId, motmPlayerId], references: [federationId, id], onDelete: Restrict, map: "mrep_tenant_motm_player_fkey")
+  attachments     MatchReportAttachment[]
+  homeConflicts   MatchConflict[]              @relation("ConflictHomeReport")
+  awayConflicts   MatchConflict[]              @relation("ConflictAwayReport")
+  aiTelemetry     MatchAiExtractionTelemetry[]
+
+  @@unique([federationId, matchId, id], map: "mrep_tenant_match_id_key")
+  @@unique([federationId, idempotencyKey])
+  @@index([federationId, matchId, submittedAt], map: "mrep_tenant_match_submitted_idx")
+  @@index([submittedByUserId])
+  @@index([submittedByClubId])
+  @@index([motmPlayerId])
+  @@map("match_reports")
+}
+
+model MatchReportAttachment {
+  id               String    @id
+  federationId     String
+  seasonId         String
+  matchId          String
+  reportId         String?
+  uploadedByUserId String
+  status           String    @default("pending")
+  screenType       String
+  classifiedBy     String
+  storageKey       String
+  mimeType         String
+  sizeBytes        Int
+  sha256           String
+  originalFileName String?
+  expiresAt        DateTime? @db.Timestamptz(3)
+  createdAt        DateTime  @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(3)
+
+  federation Federation   @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season     Season       @relation(fields: [federationId, seasonId], references: [federationId, id], onDelete: Cascade, map: "matt_tenant_season_fkey")
+  match      Match        @relation(fields: [federationId, seasonId, matchId], references: [federationId, seasonId, id], onDelete: Cascade, map: "matt_tenant_match_fkey")
+  report     MatchReport? @relation(fields: [federationId, matchId, reportId], references: [federationId, matchId, id], onDelete: Cascade, map: "matt_tenant_report_fkey")
+  uploadedBy User         @relation("MatchAttachmentUploader", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
+
+  @@index([federationId, matchId, status], map: "matt_tenant_match_status_idx")
+  @@index([federationId, reportId])
+  @@index([uploadedByUserId])
+  @@map("match_report_attachments")
+}
+
+model MatchEvent {
+  id              String   @id
+  federationId    String
+  seasonId        String
+  matchId         String
+  clubId          String
+  playerId        String?
+  relatedPlayerId String?
+  type            String
+  goalStyle       String?
+  minute          Int?
+  createdAt       DateTime @db.Timestamptz(3)
+
+  federation    Federation         @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season        Season             @relation(fields: [federationId, seasonId], references: [federationId, id], onDelete: Cascade, map: "mevt_tenant_season_fkey")
+  match         Match              @relation(fields: [federationId, seasonId, matchId], references: [federationId, seasonId, id], onDelete: Cascade, map: "mevt_tenant_match_fkey")
+  club          Club               @relation(fields: [federationId, clubId], references: [federationId, id], onDelete: Restrict, map: "mevt_tenant_club_fkey")
+  player        Player?            @relation("MatchEventPlayer", fields: [federationId, playerId], references: [federationId, id], onDelete: Restrict, map: "mevt_tenant_player_fkey")
+  relatedPlayer Player?            @relation("MatchEventRelatedPlayer", fields: [federationId, relatedPlayerId], references: [federationId, id], onDelete: Restrict, map: "mevt_tenant_rel_player_fkey")
+  suspensions   PlayerSuspension[]
+
+  @@unique([federationId, matchId, id], map: "mevt_tenant_match_id_key")
+  @@index([federationId, seasonId, matchId], map: "mevt_tenant_season_match_idx")
+  @@index([federationId, seasonId, playerId, type], map: "mevt_tenant_season_player_type_idx")
+  @@index([federationId, seasonId, relatedPlayerId], map: "mevt_tenant_season_rel_player_idx")
+  @@index([federationId, seasonId, clubId, type], map: "mevt_tenant_season_club_type_idx")
+  @@map("match_events")
+}
+
+model MatchPlayerAppearance {
+  id                        String   @id
+  federationId              String
+  seasonId                  String
+  matchId                   String
+  clubId                    String
+  playerId                  String
+  isStarter                 Boolean  @default(false)
+  participated              Boolean  @default(true)
+  playedPosition            String?
+  isGoalkeeperAppearance    Boolean  @default(false)
+  rating                    Decimal? @db.Decimal(4, 2)
+  isMotm                    Boolean  @default(false)
+  flaggedSuspendedIrregular Boolean  @default(false)
+  source                    String
+  createdAt                 DateTime @db.Timestamptz(3)
+  updatedAt                 DateTime @updatedAt @db.Timestamptz(3)
+
+  federation Federation @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season     Season     @relation(fields: [federationId, seasonId], references: [federationId, id], onDelete: Cascade, map: "mapp_tenant_season_fkey")
+  match      Match      @relation(fields: [federationId, seasonId, matchId], references: [federationId, seasonId, id], onDelete: Cascade, map: "mapp_tenant_match_fkey")
+  club       Club       @relation(fields: [federationId, clubId], references: [federationId, id], onDelete: Restrict, map: "mapp_tenant_club_fkey")
+  player     Player     @relation(fields: [federationId, playerId], references: [federationId, id], onDelete: Restrict, map: "mapp_tenant_player_fkey")
+
+  @@unique([matchId, playerId])
+  @@index([federationId, seasonId, clubId], map: "mapp_tenant_season_club_idx")
+  @@index([federationId, seasonId, playerId], map: "mapp_tenant_season_player_idx")
+  @@index([federationId, matchId, clubId], map: "mapp_tenant_match_club_idx")
+  @@map("match_player_appearances")
+}
+
+model MatchConflict {
+  id                 String    @id
+  federationId       String
+  seasonId           String
+  matchId            String
+  scope              String
+  homeReportId       String?
+  awayReportId       String?
+  openedByUserId     String
+  openedByClubId     String?
+  reason             String?
+  discrepanciesJson  Json      @default("[]")
+  status             String    @default("open")
+  resolvedByUserId   String?
+  isSelfArbitration  Boolean   @default(false)
+  verdict            String?
+  officialEventsJson Json?
+  justification      String?
+  version            Int       @default(1)
+  openedAt           DateTime  @db.Timestamptz(3)
+  resolvedAt         DateTime? @db.Timestamptz(3)
+  createdAt          DateTime  @db.Timestamptz(3)
+  updatedAt          DateTime  @updatedAt @db.Timestamptz(3)
+
+  federation       Federation                     @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season           Season                         @relation(fields: [federationId, seasonId], references: [federationId, id], onDelete: Cascade, map: "mcnf_tenant_season_fkey")
+  match            Match                          @relation(fields: [federationId, seasonId, matchId], references: [federationId, seasonId, id], onDelete: Cascade, map: "mcnf_tenant_match_fkey")
+  // Em SQL (M10): FKs compostas com ON DELETE SET NULL ("homeReportId" / "awayReportId") (PostgreSQL 15+)
+  homeReport       MatchReport?                   @relation("ConflictHomeReport", fields: [federationId, matchId, homeReportId], references: [federationId, matchId, id], onDelete: NoAction, map: "mcnf_tenant_home_rep_fkey")
+  awayReport       MatchReport?                   @relation("ConflictAwayReport", fields: [federationId, matchId, awayReportId], references: [federationId, matchId, id], onDelete: NoAction, map: "mcnf_tenant_away_rep_fkey")
+  openedBy         User                           @relation("MatchConflictOpener", fields: [openedByUserId], references: [id], onDelete: Restrict)
+  openedByClub     Club?                          @relation("MatchConflictOpenerClub", fields: [federationId, openedByClubId], references: [federationId, id], onDelete: Restrict, map: "mcnf_tenant_open_club_fkey")
+  resolvedBy       User?                          @relation("MatchConflictResolver", fields: [resolvedByUserId], references: [id], onDelete: Restrict)
+  evidenceRequests MatchConflictEvidenceRequest[]
+  attachments      MatchConflictAttachment[]
+
+  @@unique([federationId, matchId, id], map: "mcnf_tenant_match_id_key")
+  @@index([federationId, seasonId, status], map: "mcnf_tenant_season_status_idx")
+  @@index([federationId, matchId])
+  @@index([openedByUserId])
+  @@index([resolvedByUserId])
+  @@map("match_conflicts")
+}
+
+model MatchConflictEvidenceRequest {
+  id                String    @id
+  federationId      String
+  seasonId          String
+  matchId           String
+  conflictId        String
+  requestedByUserId String
+  targetClubId      String?
+  targetSide        String
+  message           String
+  status            String    @default("pending")
+  dueAt             DateTime? @db.Timestamptz(3)
+  fulfilledAt       DateTime? @db.Timestamptz(3)
+  createdAt         DateTime  @db.Timestamptz(3)
+  updatedAt         DateTime  @updatedAt @db.Timestamptz(3)
+
+  federation  Federation                @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season      Season                    @relation(fields: [federationId, seasonId], references: [federationId, id], onDelete: Cascade, map: "mcer_tenant_season_fkey")
+  match       Match                     @relation(fields: [federationId, seasonId, matchId], references: [federationId, seasonId, id], onDelete: Cascade, map: "mcer_tenant_match_fkey")
+  conflict    MatchConflict             @relation(fields: [federationId, matchId, conflictId], references: [federationId, matchId, id], onDelete: Cascade, map: "mcer_tenant_conflict_fkey")
+  requestedBy User                      @relation("ConflictEvidenceRequester", fields: [requestedByUserId], references: [id], onDelete: Restrict)
+  targetClub  Club?                     @relation("ConflictEvidenceTargetClub", fields: [federationId, targetClubId], references: [federationId, id], onDelete: Restrict, map: "mcer_tenant_target_club_fkey")
+  attachments MatchConflictAttachment[]
+
+  @@unique([federationId, conflictId, id], map: "mcer_tenant_conflict_id_key")
+  @@index([federationId, conflictId, status], map: "mcer_tenant_conflict_status_idx")
+  @@index([federationId, matchId])
+  @@index([requestedByUserId])
+  @@index([targetClubId])
+  @@map("match_conflict_evidence_requests")
+}
+
+model MatchConflictAttachment {
+  id                String   @id
+  federationId      String
+  seasonId          String
+  matchId           String
+  conflictId        String
+  evidenceRequestId String?
+  uploadedByUserId  String
+  uploadedByClubId  String?
+  storageKey        String
+  mimeType          String
+  sizeBytes         Int
+  sha256            String
+  originalFileName  String?
+  note              String?
+  createdAt         DateTime @db.Timestamptz(3)
+
+  federation      Federation                    @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season          Season                        @relation(fields: [federationId, seasonId], references: [federationId, id], onDelete: Cascade, map: "mcat_tenant_season_fkey")
+  match           Match                         @relation(fields: [federationId, seasonId, matchId], references: [federationId, seasonId, id], onDelete: Cascade, map: "mcat_tenant_match_fkey")
+  conflict        MatchConflict                 @relation(fields: [federationId, matchId, conflictId], references: [federationId, matchId, id], onDelete: Cascade, map: "mcat_tenant_conflict_fkey")
+  // Em SQL (M10): FK composta com ON DELETE SET NULL ("evidenceRequestId") (PostgreSQL 15+)
+  evidenceRequest MatchConflictEvidenceRequest? @relation(fields: [federationId, conflictId, evidenceRequestId], references: [federationId, conflictId, id], onDelete: NoAction, map: "mcat_tenant_evreq_fkey")
+  uploadedBy      User                          @relation("ConflictAttachmentUploader", fields: [uploadedByUserId], references: [id], onDelete: Restrict)
+  uploadedByClub  Club?                         @relation("ConflictAttachmentUploaderClub", fields: [federationId, uploadedByClubId], references: [federationId, id], onDelete: Restrict, map: "mcat_tenant_club_fkey")
+
+  @@index([federationId, conflictId, createdAt], map: "mcat_tenant_conflict_created_idx")
+  @@index([federationId, matchId])
+  @@index([evidenceRequestId])
+  @@index([uploadedByUserId])
+  @@map("match_conflict_attachments")
+}
+
+model PlayerSuspension {
+  id               String    @id
+  federationId     String
+  seasonId         String
+  competitionId    String?
+  playerId         String
+  clubId           String
+  sourceMatchId    String?
+  sourceEventId    String?
+  reason           String
+  cardScopeApplied String
+  matchesRequired  Int
+  matchesServed    Int       @default(0)
+  status           String    @default("active")
+  resetRuleApplied String?
+  version          Int       @default(1)
+  createdAt        DateTime  @db.Timestamptz(3)
+  resolvedAt       DateTime? @db.Timestamptz(3)
+  updatedAt        DateTime  @updatedAt @db.Timestamptz(3)
+
+  federation  Federation   @relation(fields: [federationId], references: [id], onDelete: Cascade)
+  season      Season       @relation(fields: [federationId, seasonId], references: [federationId, id], onDelete: Cascade, map: "psus_tenant_season_fkey")
+  competition Competition? @relation(fields: [federationId, seasonId, competitionId], references: [federationId, seasonId, id], onDelete: Cascade, map: "psus_tenant_comp_fkey")
+  player      Player       @relation(fields: [federationId, playerId], references: [federationId, id], onDelete: Restrict, map: "psus_tenant_player_fkey")
+  club        Club         @relation(fields: [federationId, clubId], references: [federationId, id], onDelete: Restrict, map: "psus_tenant_club_fkey")
+  sourceMatch Match?       @relation(fields: [federationId, seasonId, sourceMatchId], references: [federationId, seasonId, id], onDelete: Cascade, map: "psus_tenant_match_fkey")
+  // Em SQL (M10): FK composta com ON DELETE SET NULL ("sourceEventId") (PostgreSQL 15+)
+  sourceEvent MatchEvent?  @relation(fields: [federationId, sourceMatchId, sourceEventId], references: [federationId, matchId, id], onDelete: NoAction, map: "psus_tenant_event_fkey")
+
+  @@index([federationId, seasonId, playerId, status], map: "psus_tenant_season_player_st_idx")
+  @@index([federationId, seasonId, clubId, status], map: "psus_tenant_season_club_st_idx")
+  @@index([federationId, competitionId, status], map: "psus_tenant_comp_status_idx")
+  @@index([sourceMatchId])
+  @@index([sourceEventId])
+  @@map("player_suspensions")
+}
+
+model MatchAiExtractionTelemetry {
+  id             String   @id
+  federationId   String
+  seasonId       String
+  matchId        String
+  reportId       String
+  screenType     String
+  promptVersion  String
+  model          String
+  fieldDiffsJson Json     @default("{}")
+  editRate       Decimal  @db.Decimal(5, 4)
+  createdAt      DateTime @db.Timestamptz(3)
+
+  // Tabela append-only (triggers SQL BEFORE UPDATE/DELETE/TRUNCATE): todas as FKs usam Restrict
+  federation Federation  @relation(fields: [federationId], references: [id], onDelete: Restrict)
+  season     Season      @relation(fields: [federationId, seasonId], references: [federationId, id], onDelete: Restrict, map: "mait_tenant_season_fkey")
+  match      Match       @relation(fields: [federationId, seasonId, matchId], references: [federationId, seasonId, id], onDelete: Restrict, map: "mait_tenant_match_fkey")
+  report     MatchReport @relation(fields: [federationId, matchId, reportId], references: [federationId, matchId, id], onDelete: Restrict, map: "mait_tenant_report_fkey")
+
+  @@index([federationId, createdAt(sort: Desc)], map: "mait_tenant_created_desc_idx")
+  @@index([federationId, matchId])
+  @@index([federationId, reportId])
+  @@index([screenType, promptVersion, createdAt(sort: Desc)], map: "mait_screen_prompt_created_idx")
+  @@map("match_ai_extraction_telemetry")
 }

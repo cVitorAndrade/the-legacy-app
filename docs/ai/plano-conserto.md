@@ -1,6 +1,6 @@
 # THE LEGACY — Plano Consolidado de Conserto e Evolução (`A01`–`A19` + `T00`)
 
-> **Propósito:** consolidar **100% dos achados** das 19 micro-auditorias (`A01`–`A19`), dos 5 eixos transversais de código (`T01`–`T05`) e da reconciliação documental (`T06`), organizados em **10 Ondas divididas em 42 blocos sequenciais de código (1 bloco = 1 chat limpo = 1 branch = 1 PR) + 1 checkpoint operacional de ativação real (`7D`, zero código) + 1 Marco documental**, por ordem estrita de dependência técnica — **infra & CI/Docker → contratos puros & `.opt` → Wizard & Deploy → Onboarding & `club_draw` → Finanças → Sala de Draft → Elenco & Shell + Hardening Wizard Pré-Beta + Smoke Test Real (Beta Comunidade) → Fase 5 (Standings/Matches) → Fase 6 (Training/Market/Virada) → Fase 7 (Exporter `.opt`)** — garantindo **zero retrabalho** e **zero achado esquecido**.
+> **Propósito:** consolidar **100% dos achados** das 19 micro-auditorias (`A01`–`A19`), dos 5 eixos transversais de código (`T01`–`T05`) e da reconciliação documental (`T06`), organizados em **10 Ondas divididas em 42 blocos sequenciais de código (1 bloco = 1 chat limpo = 1 branch = 1 PR) + 1 checkpoint operacional de ativação real (`7D`, zero código, posicionado ao final após `10C` para concluir toda a V1 antes de subir em produção) + 1 Marco documental**, por ordem estrita de dependência técnica — **infra & CI/Docker → contratos puros & `.opt` → Wizard & Deploy → Onboarding & `club_draw` → Finanças → Sala de Draft → Elenco & Shell + Hardening Wizard → Fase 5 (Standings/Matches) → Fase 6 (Training/Market/Virada) → Fase 7 (Exporter `.opt`) → Smoke Test & Ativação Real em Produção (`7D`)** — garantindo **zero retrabalho** e **zero achado esquecido**.
 >
 > **Fontes canônicas:** `docs/ai/plano-micro-auditoria.md` (30 Premissas Globais), `docs/ai/auditoria/A01..A19` + `T00-varredura-transversal.md`, `docs/ai/catalogo-de-regras.md`, `docs/ai/produto-e-dominio.md`, `docs/ai/politica-de-testes.md`, `docs/adr/0001`–`0008`.
 >
@@ -45,13 +45,13 @@ flowchart TD
     O3 --> O4["Onda 4: Onboarding, Convites, Resgate & Club Draw Cego (A12-A13)"]
     O4 --> O5["Onda 5: Financeiro & Tesouraria Real (A15)"]
     O5 --> O6["Onda 6: Sala de Draft ao Vivo, WS & BullMQ (A14)"]
-    O6 --> O7["Onda 7: Elenco/Táticas 364B + Shell/Dashboard/Catálogo + Ponte Protótipos (A16 + A02)"]
-    O7 --> G7D["Checkpoint 7D (Zero Código): Ativação & Smoke Test Real (Oracle + DuckDNS + B2; antecipável pós-1D)"]
-    G7D --> BETA{{"MARCO BETA COMUNIDADE ONLINE (Pré-Temporada, Draft, Elenco & Finanças)"}}
+    O6 --> O7["Onda 7: Elenco/Táticas 364B + Shell/Dashboard/Catálogo + Ponte Protótipos + Hardening Wizard (A16 + A02 + A06/A07)"]
+    O7 --> BETA{{"MARCO BASE INTEGRADA PRONTA (Pré-Temporada, Draft, Elenco & Finanças — 0 Mocks)"}}
     BETA --> O8["Onda 8 (Fase 5): Competições Vivas, /standings, /matches IA-First & /rules (A17 + A18)"]
     O8 --> O9["Onda 9 (Fase 6): CT /training, TRN-AGE-01, Mercado 4 Abas /market & Virada T1->T2 (A19)"]
     O9 --> O10["Onda 10 (Fase 7): Exporter Binário .opt (PC/PS2 .max) & BullMQ (A03-03)"]
-    O10 --> GA{{"MARCO V1 COMPLETA (Ciclo Multi-Temporada Ponta a Ponta)"}}
+    O10 --> G7D["Checkpoint 7D (Zero Código): Ativação & Smoke Test Real em Produção (Oracle + DuckDNS + B2; antecipável pós-1D)"]
+    G7D --> GA{{"MARCO V1 COMPLETA EM PRODUÇÃO (Ciclo Multi-Temporada Ponta a Ponta)"}}
 ```
 
 ### 2.1 Painel Resumo das Ondas
@@ -65,16 +65,16 @@ flowchart TD
 | **O4**  | Onboarding, Convites, Resgate & `club_draw` Cego          |     `4A`–`4C` (3)      |  **Sim** (1)  | `A12`, `A13`, `T05-04/05`                | Convites/FIFO/potes cegos blindados contra escalação, vazamento e corridas                                        |   `concluida`   |
 | **O5**  | Financeiro & Tesouraria Real (`/finances`)                |     `5A`–`5C` (3)      |  **Sim** (1)  | `A15`, `T02/T03/T04/T05`                 | Ledger multi-tenant, `FIN-AUT-01`/`FIN-VAL-01`, folha por divisão, sem mocks                                      |   `concluida`   |
 | **O6**  | Sala de Draft ao Vivo (`/draft`, WS & BullMQ)             |     `6A`–`6C` (3)      |  **Sim** (1)  | `A14`, `T01/T02/T03/T05`                 | Draft/Leilão resiliente, `DRF-FIN-01` no Lobby, deltas WS, teste concorrência DB                                  |   `concluida`   |
-| **O7**  | Elenco 364B (`/squad`), Shell/Dashboard/Catálogo & Gate   | `7A`–`7C-2` (4) + `7D`\* |  **Sim** (1)  | `A16`, `A02`, `A10-04`, ponte `A17–19`, `A06/A07` | **Beta Comunidade Online** — 0 mocks + Wizard blindado (`CMP-QLF-02`/`CMP-CAL-02`) + **Checkpoint `7D`** (Oracle/DuckDNS/B2 validados, zero código novo) |   `pendente`    |
+| **O7**  | Elenco 364B (`/squad`), Shell/Dashboard/Catálogo & Hardening | `7A`–`7C-2` (4) |  **Sim** (1)  | `A16`, `A02`, `A10-04`, ponte `A17–19`, `A06/A07` | **Base Integrada Pronta** — 0 mocks + Wizard blindado (`CMP-QLF-02`/`CMP-CAL-02`) |  `concluida`    |
 | **O8**  | **Fase 5:** `/standings`, `/matches` IA-First & `/rules`  |    `8A`–`8D-2` (6)     |  **Sim** (1)  | `A17`, `A18`, `A06/07/09`, `T02/T04`     | Temporada jogável ponta a ponta (tabelas, copas, súmula IA, disciplina, folha auto)                               |   `pendente`    |
 | **O9**  | **Fase 6:** `/training`, `TRN-AGE-01`, `/market` & Virada |    `9A`–`9D-2` (6)     |  **Sim** (1)  | `A19`, `A16-04`, `A02-11`, `Prem. #30`   | CT + envelhecimento/aposentadoria + Mercado 4 abas + virada `T1 → T2` completa                                    |   `pendente`    |
-| **O10** | **Fase 7:** Exporter Binário `.opt` (PC/PS2 `.max`)       |    `10A`–`10C` (3)     |  **Sim** (1)  | `A03-03` (`OPT-EXP-01..03`)              | **V1 Completa** — exportação `.opt` round-trip (PC, `.psu`, `.xps`, `.max`) via BullMQ                            |   `pendente`    |
+| **O10** | **Fase 7:** Exporter `.opt` (PC/PS2 `.max`) & Gate Prod   | `10A`–`10C` (3) + `7D`\* |  **Sim** (1)  | `A03-03` (`OPT-EXP-01..03`), `A01-21..24` | **V1 Completa em Produção** — exportação `.opt` round-trip via BullMQ + **Checkpoint `7D`** (Oracle/DuckDNS/B2 validados, zero código novo) |   `pendente`    |
 
-_\* `7D` é um checkpoint puramente operacional (zero código novo — apenas preenchimento de variáveis/secrets e execução do smoke test real). Pode ser antecipado em qualquer momento após `1D`._
+_\* `7D` é um checkpoint puramente operacional (zero código novo — apenas preenchimento de variáveis/secrets e execução do smoke test real). Reposicionado para o final (`#43`, pós-`10C`) para finalizar toda a V1 antes do deploy em produção; continua podendo ser antecipado em qualquer momento após `1D`._
 
 ### 2.2 Fila Sequencial Oficial de Execução (`#01` a `#43` — Fonte Única de Ordem)
 
-> **Regra de trava operacional:** a execução avança **estritamente de cima para baixo** nesta tabela (`#01` → `#02` → ... → `#43`). Quando o desenvolvedor pedir **"execute o próximo bloco pendente"**, o agente seleciona **exclusivamente a primeira linha com `Status = pendente`**, verifica a coluna **`Plan Mode?`** (apresentando plano curto para aprovação antes de editar se **`SIM`**, ou executando diretamente se **`NÃO`**), e marca a linha como `concluido` ao fechar o bloco. É **proibido** executar uma Onda inteira em um único chat ou pular qualquer bloco de código `pendente` anterior. **Única exceção permitida:** o Checkpoint Operacional **`7D`** (`#28`, zero código) pode ser antecipado pelo desenvolvedor em qualquer momento após `1D` (quando provisionar a VM Oracle) sem quebrar a ordem dos blocos de código.
+> **Regra de trava operacional:** a execução avança **estritamente de cima para baixo** nesta tabela (`#01` → `#02` → ... → `#43`). Quando o desenvolvedor pedir **"execute o próximo bloco pendente"**, o agente seleciona **exclusivamente a primeira linha com `Status = pendente`**, verifica a coluna **`Plan Mode?`** (apresentando plano curto para aprovação antes de editar se **`SIM`**, ou executando diretamente se **`NÃO`**), e marca a linha como `concluido` ao fechar o bloco. É **proibido** executar uma Onda inteira em um único chat ou pular qualquer bloco de código `pendente` anterior. **Única exceção permitida:** o Checkpoint Operacional **`7D`** (`#43`, zero código, movido para após `10C` para concluir toda a V1 antes da ativação em produção) pode ser antecipado pelo desenvolvedor em qualquer momento após `1D` (quando provisionar a VM Oracle) sem quebrar a ordem dos blocos de código.
 
 | Ord. | Bloco      | Onda | Escopo Resumido (1 Bloco = 1 Chat = 1 Branch = 1 PR; `7D` = Checkpoint Operacional)                     | Migração | Plan Mode? |   Status    |
 | :--: | :--------- | :--: | :------------------------------------------------------------------------------------------------------ | :------: | :--------: | :---------: |
@@ -105,22 +105,22 @@ _\* `7D` é um checkpoint puramente operacional (zero código novo — apenas pr
 | #25  | **`7B`**   |  O7  | Backend & Frontend Shell Global, Dashboard (`/app`), `/my-federations` & Catálogo (`/federations`)      |    —     |   `NÃO`    | `concluido` |
 | #26  | **`7C`**   |  O7  | Desacoplamento & Ponte Segura das Rotas Protótipo + Limpeza Stores Mortos                               |    —     |   `NÃO`    | `concluido` |
 | #27  | **`7C-2`** |  O7  | Hardening Wizard Passo 02/06 & Deploy: Contingência Explícita `CMP-QLF-02` e Calendário de Jogo Único   |    —     |   `NÃO`    | `concluido` |
-| #28  | **`7D`**   |  O7  | **Checkpoint Operacional (Zero Código):** Ativação & Smoke Test Real (Oracle + DuckDNS + B2 → **Beta**) |    —     |   `NÃO`    | `pendente`  |
-| #29  | **`8A`**   |  O8  | Migração M10 (Fase 5: Tabelas, Copas, `competition_rounds`, Partidas, Provas, Notas & Disciplina)       |   M10    |   `NÃO`    | `pendente`  |
-| #30  | **`8B`**   |  O8  | Backend `modules/competition` (Gerador automático, Copas `2..140`, `CMP-QLF-02/03`, Rankings/MVP)       |    —     |   `NÃO`    | `pendente`  |
-| #31  | **`8C-1`** |  O8  | Backend `modules/match` Core (Súmula 3 camadas, Disciplina, Arbitragem, W.O., Retificação, Rodadas)     |    —     | **`SIM`**  | `pendente`  |
-| #32  | **`8C-2`** |  O8  | Backend Extração **IA-First** PES 6 (`@google/genai`, 5 telas + `own_goal_events`, Notas `1.0–10.0`, Provas) |    —     | **`SIM`**  | `pendente`  |
-| #33  | **`8D-1`** |  O8  | Frontend `/standings` & `/standings/[ranking]` (incl. `/standings/mvp`, `points_knockout`, Copas)       |    —     |   `NÃO`    | `pendente`  |
-| #34  | **`8D-2`** |  O8  | Frontend `/matches` (5 blocos inline IA-first + `own_goal_events`, Arbitragem, Rodadas), `/rules` & Matchday |    —     | **`SIM`**  | `pendente`  |
-| #35  | **`9A`**   |  O9  | Migração M11 (Fase 6: Treinos, `player_progression_events` append-only, Janelas, Leilões, Propostas)    |   M11    |   `NÃO`    | `pendente`  |
-| #36  | **`9B`**   |  O9  | Backend `modules/training` (`GK ↔ Linha`, drills puros), Motor `TRN-AGE-01` & Virada `T1 → T2`         |    —     | **`SIM`**  | `pendente`  |
-| #37  | **`9C-1`** |  O9  | Backend `modules/market` (Janelas + Emergência, Propostas/Trocas N×M, Empréstimos, Agentes Livres)      |    —     | **`SIM`**  | `pendente`  |
-| #38  | **`9C-2`** |  O9  | Backend `modules/auction` (Leilões Contínuos Socket.IO/BullMQ, `FOR UPDATE`, Reserva Oculta/Virtual)    |    —     | **`SIM`**  | `pendente`  |
-| #39  | **`9D-1`** |  O9  | Frontend `/training` (6 estações, `growthType`, Gráfico, Selo Aposentadoria em `/squad`/`/finances`)    |    —     |   `NÃO`    | `pendente`  |
-| #40  | **`9D-2`** |  O9  | Frontend `/market` (4 Abas: Leilões WS, Propostas/Trocas, Agentes Livres, Gestão + Selo Aposent.)       |    —     | **`SIM`**  | `pendente`  |
-| #41  | **`10A`**  | O10  | Migração M12 (`option_file_exports`) & Storage Versionado                                               |   M12    | **`SIM`**  | `pendente`  |
-| #42  | **`10B`**  | O10  | Exporter Binário Puro TS (`OptMutationPatch`), Codec PS2 `.max` (`LZARI`+`CRC32`) & Golden Tests        |    —     | **`SIM`**  | `pendente`  |
-| #43  | **`10C`**  | O10  | Worker BullMQ de Exportação `.opt`, Endpoints de Download & UI (**→ V1 Completa**)                      |    —     | **`SIM`**  | `pendente`  |
+| #28  | **`8A`**   |  O8  | Migração M10 (Fase 5: Tabelas, Copas, `competition_rounds`, Partidas, Provas, Notas & Disciplina)       |   M10    |   `NÃO`    | `concluido` |
+| #29  | **`8B`**   |  O8  | Backend `modules/competition` (Gerador automático, Copas `2..140`, `CMP-QLF-02/03`, Rankings/MVP)       |    —     |   `NÃO`    | `pendente`  |
+| #30  | **`8C-1`** |  O8  | Backend `modules/match` Core (Súmula 3 camadas, Disciplina, Arbitragem, W.O., Retificação, Rodadas)     |    —     | **`SIM`**  | `pendente`  |
+| #31  | **`8C-2`** |  O8  | Backend Extração **IA-First** PES 6 (`@google/genai`, 5 telas + `own_goal_events`, Notas `1.0–10.0`, Provas) |    —     | **`SIM`**  | `pendente`  |
+| #32  | **`8D-1`** |  O8  | Frontend `/standings` & `/standings/[ranking]` (incl. `/standings/mvp`, `points_knockout`, Copas)       |    —     |   `NÃO`    | `pendente`  |
+| #33  | **`8D-2`** |  O8  | Frontend `/matches` (5 blocos inline IA-first + `own_goal_events`, Arbitragem, Rodadas), `/rules` & Matchday |    —     | **`SIM`**  | `pendente`  |
+| #34  | **`9A`**   |  O9  | Migração M11 (Fase 6: Treinos, `player_progression_events` append-only, Janelas, Leilões, Propostas)    |   M11    |   `NÃO`    | `pendente`  |
+| #35  | **`9B`**   |  O9  | Backend `modules/training` (`GK ↔ Linha`, drills puros), Motor `TRN-AGE-01` & Virada `T1 → T2`         |    —     | **`SIM`**  | `pendente`  |
+| #36  | **`9C-1`** |  O9  | Backend `modules/market` (Janelas + Emergência, Propostas/Trocas N×M, Empréstimos, Agentes Livres)      |    —     | **`SIM`**  | `pendente`  |
+| #37  | **`9C-2`** |  O9  | Backend `modules/auction` (Leilões Contínuos Socket.IO/BullMQ, `FOR UPDATE`, Reserva Oculta/Virtual)    |    —     | **`SIM`**  | `pendente`  |
+| #38  | **`9D-1`** |  O9  | Frontend `/training` (6 estações, `growthType`, Gráfico, Selo Aposentadoria em `/squad`/`/finances`)    |    —     |   `NÃO`    | `pendente`  |
+| #39  | **`9D-2`** |  O9  | Frontend `/market` (4 Abas: Leilões WS, Propostas/Trocas, Agentes Livres, Gestão + Selo Aposent.)       |    —     | **`SIM`**  | `pendente`  |
+| #40  | **`10A`**  | O10  | Migração M12 (`option_file_exports`) & Storage Versionado                                               |   M12    | **`SIM`**  | `pendente`  |
+| #41  | **`10B`**  | O10  | Exporter Binário Puro TS (`OptMutationPatch`), Codec PS2 `.max` (`LZARI`+`CRC32`) & Golden Tests        |    —     | **`SIM`**  | `pendente`  |
+| #42  | **`10C`**  | O10  | Worker BullMQ de Exportação `.opt`, Endpoints de Download & UI (**→ V1 Completa em Código**)            |    —     | **`SIM`**  | `pendente`  |
+| #43  | **`7D`**   | O10  | **Checkpoint Operacional (Zero Código):** Ativação & Smoke Test Real (Oracle + DuckDNS + B2 → **Produção V1**) |    —     |   `NÃO`    | `pendente`  |
 
 ---
 
@@ -157,7 +157,7 @@ _\* `7D` é um checkpoint puramente operacional (zero código novo — apenas pr
 
 ## 5. ONDA 1 — Fundação: Auth, Segurança, Observabilidade, Banco Core & Empacotamento Prod/CI (`A01` + `ADR 0007` + `Premissa #30`)
 
-> **Marco de saída:** Stack 100% pronta para produção validada localmente em Docker + build nativo `linux/arm64` no runner `ubuntu-24.04-arm` do GitHub Actions (Caddy origem única, `GET /health`, Redis AOF + `noeviction`, scripts S3, `.env.prod.example`, runbook e CI verde). A ativação real na VM Oracle Always Free (`1 OCPU / 6 GB RAM`, `us-ashburn-1`, DuckDNS + Backblaze B2) é **desacoplada** no **Checkpoint Operacional `7D`** (zero código novo — antecipável após `1D` ou obrigatório antes de abrir o Beta Comunidade).
+> **Marco de saída:** Stack 100% pronta para produção validada localmente em Docker + build nativo `linux/arm64` no runner `ubuntu-24.04-arm` do GitHub Actions (Caddy origem única, `GET /health`, Redis AOF + `noeviction`, scripts S3, `.env.prod.example`, runbook e CI verde). A ativação real na VM Oracle Always Free (`1 OCPU / 6 GB RAM`, `us-ashburn-1`, DuckDNS + Backblaze B2) é **desacoplada** no **Checkpoint Operacional `7D`** (zero código novo — reposicionado para `#43` após `10C` para concluir toda a V1 antes do deploy em produção, mantendo-se antecipável a qualquer momento após `1D`).
 
 ### Bloco `1A` — Migrações SQL de Identidade, Imutabilidade `audit_logs`, Outbox & Constraints Fases 0–1
 
@@ -262,7 +262,7 @@ _\* `7D` é um checkpoint puramente operacional (zero código novo — apenas pr
   1. `docker compose -f docker-compose.prod.yml up --build` sobe a stack completa localmente (`caddy` + `web` + `api` + `postgres` + `redis`), `GET /api/health` responde `200`, login/cadastro/refresh/logout funcionam atrás do Caddy sem loop e `/app/federations/join/[code]` preserva sessão sob `sameSite=lax`;
   2. `scripts/backup-postgres-s3.sh` + `scripts/restore-postgres.sh` testados em container local (Postgres + storage S3 local/MinIO efêmero ou arquivo local em teste);
   3. GitHub Actions verde tanto no job padrão quanto no build **`linux/arm64`** nativo (`ubuntu-24.04-arm`).
-- **Ativação em Nuvem (Zero código adicional):** quando o desenvolvedor provisionar a VM Oracle + DuckDNS + Backblaze B2 e preencher as variáveis/secrets da tabela acima, basta executar o **Checkpoint Operacional `7D`** (antecipável a qualquer momento após `1D` ou executado no seu lugar natural antes de abrir o Beta Comunidade).
+- **Ativação em Nuvem (Zero código adicional):** quando o desenvolvedor provisionar a VM Oracle + DuckDNS + Backblaze B2 e preencher as variáveis/secrets da tabela acima, basta executar o **Checkpoint Operacional `7D`** (posicionado em `#43`, após `10C`, para finalizar toda a V1 antes de colocar em produção — ou antecipável a qualquer momento após `1D`).
 
 ---
 
@@ -549,7 +549,7 @@ _\* `7D` é um checkpoint puramente operacional (zero código novo — apenas pr
 
 ## 11. ONDA 7 — Elenco/Táticas 364B (`/squad`), Shell Global/Dashboard/Catálogo & Ponte Limpa dos Protótipos (`A16` + `A02` + `A10-04`)
 
-> **Marco de saída:** **BETA COMUNIDADE ONLINE** — 100% dos módulos já existentes no backend (`auth`, `option-file`, `federation`, `onboarding`, `invites`, `club_draw`, `draft`, `finance`, `squad`, `dashboard`, `catalog`) saneados, sem mocks, sem vazamentos, sem _"Federação Não Encontrada"_, com dados vivos do PostgreSQL, cobertura completa de testes e **Checkpoint Operacional `7D`** (ativação + smoke test real na Oracle + DuckDNS + Backblaze B2, zero código novo) validado.
+> **Marco de saída:** **BASE INTEGRADA PRONTA** — 100% dos módulos já existentes no backend (`auth`, `option-file`, `federation`, `onboarding`, `invites`, `club_draw`, `draft`, `finance`, `squad`, `dashboard`, `catalog`) saneados, sem mocks, sem vazamentos, sem _"Federação Não Encontrada"_, com dados vivos do PostgreSQL, Wizard blindado (`CMP-QLF-02`/`CMP-CAL-02`) e cobertura completa de testes. _(Nota: o **Checkpoint Operacional `7D`** — ativação real Oracle + DuckDNS + Backblaze B2, zero código — foi reposicionado para `#43`, logo após `10C` na Onda 10, para finalizar todas as Ondas 8–10 antes de colocar em produção.)_
 
 ### Bloco `7A` — Banco M9, Backend & Frontend de `/squad`, `club` e `season` (Pré-Virada)
 
@@ -597,7 +597,7 @@ _\* `7D` é um checkpoint puramente operacional (zero código novo — apenas pr
 
 - **Branch sugerida:** `fix/wave-7c2-wizard-cup-contingency-and-single-match-schedule`
 - **IDs cobertos:** `A06-01`, `A06-12`, `A06-13`, `A07-04`, `A07-06`, `A07-10` (refinamento pré-Beta de `CMP-QLF-02` e `CMP-CAL-02` levantado em validação manual do Wizard)
-- **Por que entra aqui (logo antes do Checkpoint `7D` — Beta Comunidade):** no Beta Comunidade o Wizard já estará em produção para organizadores reais criarem federações; corrigir esses pontos antes de `7D` impede que federações do Beta nasçam com contingência `"MANUAL"` silenciosa sem ciência do admin ou com Supercopas de jogo único configuradas em recorrência semanal, e já deixa os dados 100% prontos para a Onda 8 (`8B` / `8D-1`) sem retrabalho.
+- **Por que entrou no fechamento da Onda 7 (pré-Onda 8):** corrigir esses pontos antes de iniciar a Fase 5 impede que federações nasçam com contingência `"MANUAL"` silenciosa sem ciência do admin ou com Supercopas de jogo único configuradas em recorrência semanal, deixando os dados 100% prontos para a Onda 8 (`8B` / `8D-1`) sem retrabalho.
 - **Escopo técnico:**
   1. **Fonte Única em `@repo/contracts` & Backend (`DeployCupDto`, `ProvisionSeasonCompetitionsUseCase`):**
      - Promover a avaliação pura de origens pendentes na T1 (`evaluateCupMissingOrigins`) para `@repo/contracts` (fonte única entre UI e API, cobrindo `league_positions`, `cup_champion`, fechamento transitivo de `after_competition` e propagação de `SKIP` por qualificação ou `startTrigger`);
@@ -611,36 +611,7 @@ _\* `7D` é um checkpoint puramente operacional (zero código novo — apenas pr
      - **Clareza de copy na regra `1º` de liga:** exibir *"Classifica o 1º colocado (Campeão) da tabela final..."* quando `sourceType === 'league_positions' && positionFrom === 1 && slotsCount === 1`.
   3. **Testes:** `@repo/contracts` (`evaluateCupMissingOrigins`), `ProvisionSeasonCompetitionsUseCase` (rejeição de pendência sem contingência, persistência de `status = 'skipped'`, bloqueio `recurrent`/`autoOpenNextRound` em jogo único), `competition-validation.test.ts`, `use-competitions-wizard.test.tsx`, `competitions-ui.test.tsx` e `review` com IDs `CMP-QLF-02` e `CMP-CAL-02`.
 
-### Checkpoint Operacional `7D` — Ativação & Smoke Test Real (Oracle + DuckDNS + Backblaze B2 — Zero Código)
-
-- **Natureza:** **100% operacional / validação em ambiente real — ZERO desenvolvimento novo.** Todo o código, Dockerfiles, `Caddyfile`, `docker-compose.prod.yml`, workflows, `scripts/backup-postgres-s3.sh`, `scripts/restore-postgres.sh`, `.env.prod.example` e `docs/infra/deploy-staging-runbook.md` já nascem prontos e testados no Bloco `1D`.
-- **Quando executar:** pode ser **antecipado em qualquer momento após `1D`** assim que a VM Oracle, DuckDNS e Backblaze B2 estiverem criados, ou executado no seu ponto natural (**`#28`**, logo após `7C-2`) como **Gate Pré-Beta** obrigatório antes de abrir a plataforma para a comunidade.
-- **IDs validados em ambiente real:** `A01-02`, `A01-21`, `A01-22`, `A01-23`, `A01-24` (`ADR 0007`)
-- **Checklist Exato de Execução (seguir na ordem, usando `docs/infra/deploy-staging-runbook.md`):**
-  1. **Provisionar recursos gratuitos (fora do código):**
-     - VM Oracle Cloud Always Free (`us-ashburn-1`, `VM.Standard.A1.Flex`, `1 OCPU / 6 GB RAM`, Ubuntu 24.04 ARM64, IPv4 público reservado, portas `80/443/22` abertas na OCI Security List + `iptables`, swap 2 GB, Docker + Compose plugin instalados);
-     - Subdomínio gratuito **DuckDNS** apontando para o IPv4 reservado da VM;
-     - Bucket privado no **Backblaze B2** + Application Key restrita somente a esse bucket.
-  2. **Preencher variáveis e secrets:**
-     - Na VM, copiar `.env.prod.example` → `/opt/the-legacy/.env.prod` (permissão `chmod 600`) e preencher todas as variáveis listadas na tabela do Bloco `1D` (`DOMAIN`, `NEXT_PUBLIC_API_URL`, `WEB_URL`, `CORS_ORIGINS`, `POSTGRES_*`, `DATABASE_URL`, `REDIS_URL`, `ACCESS_TOKEN_SECRET`, `OPT_STORAGE_DIR=/data/opt`, `TRUST_PROXY=1`, `COOKIE_SAME_SITE=lax`, `BACKUP_S3_*`);
-     - No GitHub (`Settings → Secrets and variables → Actions`), cadastrar `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_PORT` e `DEPLOY_PATH`.
-  3. **Validar pipeline de deploy real (`deploy.yml`) e build ARM64 na VM:**
-     - Disparar `.github/workflows/deploy.yml` manualmente (`workflow_dispatch`);
-     - Confirmar que o SSH conecta, faz `git pull`, compila as imagens `linux/arm64` dentro do teto de `1 OCPU / 6 GB RAM`, roda `prisma migrate deploy` sem erro e deixa todos os serviços `healthy` em `docker compose -f docker-compose.prod.yml ps`.
-  4. **Validar TLS automático (Let's Encrypt) e Healthcheck:**
-     - Executar `curl -fsS https://<DOMAIN>/api/health` e confirmar HTTP `200` com PostgreSQL e Redis saudáveis;
-     - Abrir `https://<DOMAIN>` no navegador e confirmar cadeado HTTPS válido (sem avisos de certificado).
-  5. **Validar Auth, Cookies e Convites sob Origem Única (`A01-02`):**
-     - Criar conta de teste, fazer login e conferir no DevTools o cookie `refresh_token` (`HttpOnly`, `Secure`, `SameSite=Lax`, sem `Domain`);
-     - Recarregar `/app` (sessão mantida sem loop de `/login`), abrir um link externo `/app/federations/join/<codigo>` (cookie preservado sob `SameSite=Lax`) e testar logout (cookie limpo).
-  6. **Validar WebSocket, Persistência `.opt` e Redis AOF:**
-     - Abrir a Sala de Draft ou testar handshake `wss://<DOMAIN>/api/socket.io` confirmando upgrade WebSocket sem erro `404`/CORS;
-     - Subir 1 arquivo `.opt` de teste, rodar `docker compose -f docker-compose.prod.yml restart` e confirmar que o binário continua presente em `/data/opt` (`opt_data`) e que o Redis AOF (`appendonly yes` + `noeviction`) manteve o estado.
-  7. **Validar Backup & Restore Real no Backblaze B2 (`A01-23`):**
-     - Executar `./scripts/backup-postgres-s3.sh` manualmente na VM e confirmar no painel/CLI do Backblaze B2 que o objeto `.sql.gz` foi gravado no bucket privado com tamanho `> 0`;
-     - Testar `./scripts/restore-postgres.sh` restaurando esse arquivo em um banco temporário de verificação (sem tocar no banco principal) e confirmar as tabelas restauradas;
-     - Ativar o `cron` diário de backup na VM e cadastrar monitor externo gratuito apontando para `https://<DOMAIN>/api/health` (ex.: UptimeRobot / Better Stack).
-- **Saída esperada:** se os 7 itens passarem, **nenhum código é alterado** — apenas marcar `7D` como `concluido` na §2.2 e abrir o Beta Comunidade. _(Somente se algum teste real revelar um ajuste pontual de infra/config, abrir uma branch pequena `fix/infra-smoke-...` exclusivamente para esse ajuste.)_
+_(O **Checkpoint Operacional `7D`** foi reposicionado para o encerramento da Onda 10 — item `#43` após `10C`, §14 — para concluir todas as funcionalidades da V1 antes de colocar o sistema em produção.)_
 
 ---
 
@@ -849,6 +820,37 @@ _\* `7D` é um checkpoint puramente operacional (zero código novo — apenas pr
   2. Endpoints `POST /federations/:id/seasons/:seasonId/opt-exports`, `GET .../opt-exports`, `GET .../opt-exports/:exportId/download` devolvendo `Content-Disposition` com o nome exato esperado pelo PES 6 (`KONAMI-WIN32PES6OPT` / `.psu` / `.xps` / `.max`).
   3. UI de geração/histórico/download de `.opt` no Dashboard e em `/squad`, com status assíncrono (`carregando`, `pronto`, `erro por code`) + testes completos backend e frontend.
 
+### Checkpoint Operacional `7D` — Ativação & Smoke Test Real em Produção (Oracle + DuckDNS + Backblaze B2 — Zero Código)
+
+- **Natureza:** **100% operacional / validação em ambiente real — ZERO desenvolvimento novo.** Todo o código, Dockerfiles, `Caddyfile`, `docker-compose.prod.yml`, workflows, `scripts/backup-postgres-s3.sh`, `scripts/restore-postgres.sh`, `.env.prod.example` e `docs/infra/deploy-staging-runbook.md` já nascem prontos e testados no Bloco `1D` (com variáveis adicionais da Fase 5, como `GEMINI_API_KEY` e `MATCH_PROOF_STORAGE_DIR`, incorporadas no Bloco `8C-2`).
+- **Quando executar:** reposicionado para o encerramento da V1 (**`#43`**, logo após `10C`) como **Gate Final de Produção** para finalizar todas as funcionalidades antes de colocar online; continua podendo ser **antecipado em qualquer momento após `1D`** assim que a VM Oracle, DuckDNS e Backblaze B2 estiverem criados.
+- **IDs validados em ambiente real:** `A01-02`, `A01-21`, `A01-22`, `A01-23`, `A01-24` (`ADR 0007`)
+- **Checklist Exato de Execução (seguir na ordem, usando `docs/infra/deploy-staging-runbook.md`):**
+  1. **Provisionar recursos gratuitos (fora do código):**
+     - VM Oracle Cloud Always Free (`us-ashburn-1`, `VM.Standard.A1.Flex`, `1 OCPU / 6 GB RAM`, Ubuntu 24.04 ARM64, IPv4 público reservado, portas `80/443/22` abertas na OCI Security List + `iptables`, swap 2 GB, Docker + Compose plugin instalados);
+     - Subdomínio gratuito **DuckDNS** apontando para o IPv4 reservado da VM;
+     - Bucket privado no **Backblaze B2** + Application Key restrita somente a esse bucket.
+  2. **Preencher variáveis e secrets:**
+     - Na VM, copiar `.env.prod.example` → `/opt/the-legacy/.env.prod` (permissão `chmod 600`) e preencher todas as variáveis listadas na tabela do Bloco `1D` + `8C-2` (`DOMAIN`, `NEXT_PUBLIC_API_URL`, `WEB_URL`, `CORS_ORIGINS`, `POSTGRES_*`, `DATABASE_URL`, `REDIS_URL`, `ACCESS_TOKEN_SECRET`, `OPT_STORAGE_DIR=/data/opt`, `MATCH_PROOF_STORAGE_DIR=/data/proofs`, `GEMINI_API_KEY`, `TRUST_PROXY=1`, `COOKIE_SAME_SITE=lax`, `BACKUP_S3_*`);
+     - No GitHub (`Settings → Secrets and variables → Actions`), cadastrar `DEPLOY_HOST`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_PORT` e `DEPLOY_PATH`.
+  3. **Validar pipeline de deploy real (`deploy.yml`) e build ARM64 na VM:**
+     - Disparar `.github/workflows/deploy.yml` manualmente (`workflow_dispatch`);
+     - Confirmar que o SSH conecta, faz `git pull`, compila as imagens `linux/arm64` dentro do teto de `1 OCPU / 6 GB RAM`, roda `prisma migrate deploy` sem erro e deixa todos os serviços `healthy` em `docker compose -f docker-compose.prod.yml ps`.
+  4. **Validar TLS automático (Let's Encrypt) e Healthcheck:**
+     - Executar `curl -fsS https://<DOMAIN>/api/health` e confirmar HTTP `200` com PostgreSQL e Redis saudáveis;
+     - Abrir `https://<DOMAIN>` no navegador e confirmar cadeado HTTPS válido (sem avisos de certificado).
+  5. **Validar Auth, Cookies e Convites sob Origem Única (`A01-02`):**
+     - Criar conta de teste, fazer login e conferir no DevTools o cookie `refresh_token` (`HttpOnly`, `Secure`, `SameSite=Lax`, sem `Domain`);
+     - Recarregar `/app` (sessão mantida sem loop de `/login`), abrir um link externo `/app/federations/join/<codigo>` (cookie preservado sob `SameSite=Lax`) e testar logout (cookie limpo).
+  6. **Validar WebSocket, Persistência `.opt`/Provas e Redis AOF:**
+     - Abrir a Sala de Draft/Leilão ou testar handshake `wss://<DOMAIN>/api/socket.io` confirmando upgrade WebSocket sem erro `404`/CORS;
+     - Subir 1 arquivo `.opt` de teste, rodar `docker compose -f docker-compose.prod.yml restart` e confirmar que os volumes persistentes (`opt_data` e `proofs_data`) e o Redis AOF (`appendonly yes` + `noeviction`) mantiveram o estado.
+  7. **Validar Backup & Restore Real no Backblaze B2 (`A01-23`):**
+     - Executar `./scripts/backup-postgres-s3.sh` manualmente na VM e confirmar no painel/CLI do Backblaze B2 que o objeto `.sql.gz` foi gravado no bucket privado com tamanho `> 0`;
+     - Testar `./scripts/restore-postgres.sh` restaurando esse arquivo em um banco temporário de verificação (sem tocar no banco principal) e confirmar as tabelas restauradas;
+     - Ativar o `cron` diário de backup na VM e cadastrar monitor externo gratuito apontando para `https://<DOMAIN>/api/health` (ex.: UptimeRobot / Better Stack).
+- **Saída esperada:** se os 7 itens passarem, **nenhum código é alterado** — apenas marcar `7D` como `concluido` na §2.2 e abrir a V1 em produção. _(Somente se algum teste real revelar um ajuste pontual de infra/config, abrir uma branch pequena `fix/infra-smoke-...` exclusivamente para esse ajuste.)_
+
 ---
 
 ## 15. Matriz Mestre de Rastreabilidade 100% (`386 / 386` IDs)
@@ -903,7 +905,7 @@ _(Você não precisa informar o ID do bloco nem escolher entre prompts diferente
 4. **Leitura enxuta focada no bloco:** ler apenas a seção do bloco neste plano, os achados listados nele em `docs/ai/auditoria/` e as regras da área em `.agents/rules/` e `.claude/rules/` (sem desperdiçar contexto carregando blocos de outras ondas).
 5. **Infra em Nuvem Desacoplada (`1D` vs. `7D`):**
    - No Bloco **`1D`**, validar 100% localmente com Docker + build nativo `linux/arm64` no runner `ubuntu-24.04-arm` do GitHub Actions + teste local de backup/restore S3, sem exigir VM Oracle ativa;
-   - O Checkpoint **`7D`** (`#28`) é **puramente operacional (zero código novo)** e é a **única linha da §2.2 que pode ser antecipada** pelo usuário em qualquer momento após `1D` (sem violar a ordem dos blocos de código). Ao executá-lo, o agente não abre PR de feature: apenas auxilia o usuário a conferir as variáveis/secrets da tabela do `1D`, guiar os 7 passos de validação real (Oracle + DuckDNS + Backblaze B2) e marcar `7D` como `concluido` na §2.2.
+   - O Checkpoint **`7D`** (`#43`, reposicionado para após `10C` para concluir toda a V1 antes do deploy em produção) é **puramente operacional (zero código novo)** e é a **única linha da §2.2 que pode ser antecipada** pelo usuário em qualquer momento após `1D` (sem violar a ordem dos blocos de código). Ao executá-lo, o agente não abre PR de feature: apenas auxilia o usuário a conferir as variáveis/secrets da tabela do `1D` (+ `8C-2`), guiar os 7 passos de validação real (Oracle + DuckDNS + Backblaze B2) e marcar `7D` como `concluido` na §2.2.
 
 ### 16.3 Checklist de Definition of Done por Bloco
 
