@@ -361,4 +361,44 @@ export class Competition {
   get updatedAt(): Date {
     return this.props.updatedAt;
   }
+
+  // Regra: CMP-CAL-02, CMP-QLF-02 — transições explícitas de ciclo de vida da competição
+  start(now: Date): void {
+    if (this.props.status === 'skipped') {
+      throw new DomainError(
+        `A competição "${this.props.name}" foi pulada nesta temporada ("skipped") e não pode ser iniciada.`,
+        { code: 'COMPETITION_SKIPPED' },
+      );
+    }
+    if (this.props.status !== 'pending') {
+      throw new DomainError(
+        `A competição "${this.props.name}" já está com status "${this.props.status}" e não pode ser iniciada novamente.`,
+        { code: 'COMPETITION_ALREADY_STARTED' },
+      );
+    }
+    this.props.status = 'active';
+    this.props.updatedAt = now;
+  }
+
+  finish(now: Date): void {
+    if (this.props.status !== 'active') {
+      throw new DomainError(
+        `A competição "${this.props.name}" precisa estar ativa para ser encerrada.`,
+        { code: 'INVALID_COMPETITION_STATUS_TRANSITION' },
+      );
+    }
+    this.props.status = 'finished';
+    this.props.updatedAt = now;
+  }
+
+  markSkipped(now: Date): void {
+    if (this.props.status !== 'pending' && this.props.status !== 'skipped') {
+      throw new DomainError(
+        `A competição "${this.props.name}" já foi iniciada ou encerrada e não pode ser marcada como pulada.`,
+        { code: 'INVALID_COMPETITION_STATUS_TRANSITION' },
+      );
+    }
+    this.props.status = 'skipped';
+    this.props.updatedAt = now;
+  }
 }

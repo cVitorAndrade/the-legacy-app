@@ -10,8 +10,10 @@ describe('PrismaCompetitionRepository', () => {
   const findManySeries = jest.fn();
   const createManyComp = jest.fn();
   const updateManyComp = jest.fn();
+  const findFirstComp = jest.fn();
   const findManyComp = jest.fn();
   const createManyStages = jest.fn();
+  const updateManyStages = jest.fn();
   const createManyRules = jest.fn();
 
   const prismaService = {
@@ -22,10 +24,12 @@ describe('PrismaCompetitionRepository', () => {
     competition: {
       createMany: createManyComp,
       updateMany: updateManyComp,
+      findFirst: findFirstComp,
       findMany: findManyComp,
     },
     competitionStage: {
       createMany: createManyStages,
+      updateMany: updateManyStages,
     },
     competitionQualificationRule: {
       createMany: createManyRules,
@@ -154,5 +158,44 @@ describe('PrismaCompetitionRepository', () => {
         },
       }),
     );
+
+    findFirstComp.mockResolvedValueOnce(null);
+    expect(await repository.findById('fed-1', 'comp-missing')).toBeNull();
+    expect(findFirstComp).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: 'comp-missing', federationId: 'fed-1' },
+      }),
+    );
+
+    const now = new Date('2026-06-01T12:00:00.000Z');
+    updateManyComp.mockResolvedValueOnce({ count: 1 });
+    expect(
+      await repository.updateCompetitionStatus(
+        'fed-1',
+        'comp-a',
+        'active',
+        now,
+        'pending',
+      ),
+    ).toBe(true);
+    expect(updateManyComp).toHaveBeenCalledWith({
+      where: { id: 'comp-a', federationId: 'fed-1', status: 'pending' },
+      data: { status: 'active', updatedAt: now },
+    });
+
+    updateManyStages.mockResolvedValueOnce({ count: 0 });
+    expect(
+      await repository.updateStageStatus(
+        'fed-1',
+        'stage-1',
+        'active',
+        now,
+        'pending',
+      ),
+    ).toBe(false);
+    expect(updateManyStages).toHaveBeenCalledWith({
+      where: { id: 'stage-1', federationId: 'fed-1', status: 'pending' },
+      data: { status: 'active', updatedAt: now },
+    });
   });
 });

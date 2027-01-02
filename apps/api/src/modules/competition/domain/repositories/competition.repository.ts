@@ -2,6 +2,7 @@ import { CompetitionQualificationRule } from '../entities/competition-qualificat
 import { CompetitionSeries } from '../entities/competition-series.entity';
 import { CompetitionStage } from '../entities/competition-stage.entity';
 import { Competition } from '../entities/competition.entity';
+import { CompetitionStatus } from '../enums/competition.enum';
 
 export interface CompetitionWithStageList {
   competition: Competition;
@@ -22,6 +23,10 @@ export abstract class CompetitionRepository {
   abstract createManyQualificationRules(
     rules: CompetitionQualificationRule[],
   ): Promise<void>;
+  abstract findById(
+    federationId: string,
+    competitionId: string,
+  ): Promise<CompetitionWithStages | null>;
   abstract findManyBySeason(
     federationId: string,
     seasonId: string,
@@ -30,4 +35,18 @@ export abstract class CompetitionRepository {
     federationIds: string[],
     seasonIds: string[],
   ): Promise<Map<string, CompetitionWithStageList[]>>;
+  abstract updateCompetitionStatus(
+    federationId: string,
+    competitionId: string,
+    status: CompetitionStatus,
+    updatedAt: Date,
+    expectedCurrentStatus?: CompetitionStatus,
+  ): Promise<boolean>;
+  abstract updateStageStatus(
+    federationId: string,
+    stageId: string,
+    status: CompetitionStatus,
+    updatedAt: Date,
+    expectedCurrentStatus?: CompetitionStatus,
+  ): Promise<boolean>;
 }

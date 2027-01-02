@@ -3,6 +3,7 @@ import { CompetitionQualificationRule } from 'src/modules/competition/domain/ent
 import { CompetitionSeries } from 'src/modules/competition/domain/entities/competition-series.entity';
 import { CompetitionStage } from 'src/modules/competition/domain/entities/competition-stage.entity';
 import { Competition } from 'src/modules/competition/domain/entities/competition.entity';
+import { CompetitionStatus } from 'src/modules/competition/domain/enums/competition.enum';
 import {
   CompetitionRepository,
   CompetitionWithStageList,
@@ -148,5 +149,71 @@ export class PrismaCompetitionRepository implements CompetitionRepository {
     }
 
     return map;
+  }
+
+  async findById(
+    federationId: string,
+    competitionId: string,
+  ): Promise<CompetitionWithStages | null> {
+    // Regra: PLT-TEN-01 — leitura escopada explicitamente por federationId
+    const row = await this.prismaService.competition.findFirst({
+      where: {
+        id: competitionId,
+        federationId,
+      },
+      include: {
+        stages: {
+          orderBy: { order: 'asc' },
+        },
+        targetQualifications: {
+          orderBy: [{ priority: 'asc' }, { positionFrom: 'asc' }],
+        },
+      },
+    });
+    if (!row) return null;
+
+    return {
+      competition: PrismaCompetitionMapper.toCompetitionDomain(row),
+      stages: row.stages.map((s) => PrismaCompetitionMapper.toStageDomain(s)),
+      qualificationRules: row.targetQualifications.map((r) =>
+        PrismaCompetitionMapper.toQualificationRuleDomain(r),
+      ),
+    };
+  }
+
+  async updateCompetitionStatus(
+    federationId: string,
+    competitionId: string,
+    status: CompetitionStatus,
+    updatedAt: Date,
+    expectedCurrentStatus?: CompetitionStatus,
+  ): Promise<boolean> {
+    const result = await this.prismaService.competition.updateMany({
+      where: {
+        id: competitionId,
+        federationId,
+        ...(expectedCurrentStatus ? { status: expectedCurrentStatus } : {}),
+      },
+      data: { status, updatedAt },
+    });
+    return result.count > 0;
+  }
+
+  async updateStageStatus(
+    federationId: string,
+    stageId: string,
+    status: CompetitionStatus,
+    updatedAt: Date,
+    expectedCurrentStatus?: CompetitionStatus,
+  ): Promise<boolean> {
+    const result = await this.prismaService.competitionStage.updateMany({
+      where: {
+        id: stageId,
+        federationId,
+        ...(expectedCurrentStatus ? { status: expectedCurrentStatus } : {}),
+      },
+      data: { status, updatedAt },
+    });
+    return result.count > 0;
   }
 }

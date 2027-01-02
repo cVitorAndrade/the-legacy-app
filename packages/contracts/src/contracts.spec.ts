@@ -11,6 +11,17 @@ import {
   CLUB_MARKET_VALUE_BASES,
   COMPETITION_PARTICIPANT_ORIGIN_TYPES,
   COMPETITION_ROUND_STATUSES,
+  COMPETITION_ZONE_KINDS,
+  COMPETITION_ZONE_PRECEDENCE,
+  DISCIPLINE_RANKING_MODES,
+  MVP_RANKING_MODES,
+  NON_PLAYED_MATCH_OUTCOME_KINDS,
+  STANDING_RANKING_SLUGS,
+  TABLE_SCOPE_FILTERS,
+  calculateFairPlayPoints,
+  calculateHighestAvgRatingMinMatches,
+  isPlayedMatchOutcome,
+  resolveAvailableStandingRankings,
   DEFAULT_AGING_POLICY_CONFIG,
   DEFAULT_CLUB_DRAW_SEED,
   DEFAULT_PUBLIC_FEDERATIONS_PAGE_SIZE,
@@ -2569,5 +2580,105 @@ describe("@repo/contracts — Contratos Canônicos da Fase 5 (M10 — Standings,
     assert.equal(FAIR_PLAY_YELLOW_POINTS, 1);
     assert.equal(FAIR_PLAY_SECOND_YELLOW_POINTS, 3);
     assert.equal(FAIR_PLAY_RED_POINTS, 4);
+  });
+
+  it("FIN-PRZ-01 / MAT-DIS-01 / MAT-WO-01 / CMP-ZON-01 (8B): expõe helpers puros de standings, zonas sem playoffs, Fair Play FIFA e corte de Nota Média", () => {
+    assert.deepEqual(STANDING_RANKING_SLUGS, [
+      "scorers",
+      "assists",
+      "goalkeepers",
+      "mvp",
+      "discipline",
+    ]);
+    assert.deepEqual(TABLE_SCOPE_FILTERS, ["overall", "home", "away"]);
+    assert.deepEqual(MVP_RANKING_MODES, ["motm", "rating"]);
+    assert.deepEqual(DISCIPLINE_RANKING_MODES, ["players", "clubs"]);
+    assert.deepEqual(COMPETITION_ZONE_KINDS, [
+      "promotion",
+      "knockout",
+      "cup_bye",
+      "cup_initial",
+      "cup_advance",
+      "relegation",
+    ]);
+    assert.deepEqual(NON_PLAYED_MATCH_OUTCOME_KINDS, [
+      "wo_home",
+      "wo_away",
+      "wo_double",
+      "not_played",
+    ]);
+
+    assert.equal(COMPETITION_ZONE_PRECEDENCE.promotion, 1);
+    assert.equal(COMPETITION_ZONE_PRECEDENCE.knockout, 1);
+    assert.equal(COMPETITION_ZONE_PRECEDENCE.cup_bye, 2);
+    assert.equal(COMPETITION_ZONE_PRECEDENCE.cup_initial, 3);
+    assert.equal(COMPETITION_ZONE_PRECEDENCE.relegation, 5);
+
+    assert.deepEqual(resolveAvailableStandingRankings("score_only", "required"), {
+      availableSlugs: ["goalkeepers"],
+      mvpModes: [],
+      hasCards: false,
+      hasRatings: false,
+    });
+    assert.deepEqual(
+      resolveAvailableStandingRankings("score_and_scorers", "optional"),
+      {
+        availableSlugs: ["scorers", "goalkeepers"],
+        mvpModes: [],
+        hasCards: false,
+        hasRatings: false,
+      },
+    );
+    assert.deepEqual(resolveAvailableStandingRankings("full_with_cards", "off"), {
+      availableSlugs: ["scorers", "assists", "goalkeepers", "mvp", "discipline"],
+      mvpModes: ["motm"],
+      hasCards: true,
+      hasRatings: false,
+    });
+    assert.deepEqual(
+      resolveAvailableStandingRankings("full_with_cards", "optional"),
+      {
+        availableSlugs: [
+          "scorers",
+          "assists",
+          "goalkeepers",
+          "mvp",
+          "discipline",
+        ],
+        mvpModes: ["motm", "rating"],
+        hasCards: true,
+        hasRatings: true,
+      },
+    );
+
+    assert.equal(calculateHighestAvgRatingMinMatches(0), 1);
+    assert.equal(calculateHighestAvgRatingMinMatches(1), 1);
+    assert.equal(calculateHighestAvgRatingMinMatches(7), 4);
+    assert.equal(calculateHighestAvgRatingMinMatches(30), 15);
+
+    assert.equal(
+      calculateFairPlayPoints({
+        yellowCards: 2,
+        secondYellowCards: 1,
+        redCards: 1,
+      }),
+      9,
+    );
+    assert.equal(
+      calculateFairPlayPoints({
+        yellowCards: 0,
+        secondYellowCards: 0,
+        redCards: 0,
+      }),
+      0,
+    );
+
+    assert.equal(isPlayedMatchOutcome("normal"), true);
+    assert.equal(isPlayedMatchOutcome("extra_time"), true);
+    assert.equal(isPlayedMatchOutcome("penalties"), true);
+    assert.equal(isPlayedMatchOutcome("wo_home"), false);
+    assert.equal(isPlayedMatchOutcome("wo_away"), false);
+    assert.equal(isPlayedMatchOutcome("wo_double"), false);
+    assert.equal(isPlayedMatchOutcome("not_played"), false);
   });
 });

@@ -82,6 +82,7 @@ import {
   ProvisionScheduleConfigInput,
   ProvisionSeasonCompetitionsUseCase,
 } from 'src/modules/competition/application/use-cases/provision-season-competitions/provision-season-competitions.use-case';
+import { InitializeSeasonLeagueFixturesUseCase } from 'src/modules/competition/application/use-cases/initialize-season-league-fixtures/initialize-season-league-fixtures.use-case';
 import {
   DeployIdempotencyKeyConflictError,
   InvalidDeployIdempotencyKeyError,
@@ -1020,6 +1021,7 @@ export class DeployFederationUseCase {
     private readonly createSeasonUseCase: CreateSeasonUseCase,
     private readonly updateSeasonConfigsUseCase: UpdateSeasonConfigsUseCase,
     private readonly provisionSeasonCompetitionsUseCase: ProvisionSeasonCompetitionsUseCase,
+    private readonly initializeSeasonLeagueFixturesUseCase: InitializeSeasonLeagueFixturesUseCase,
     private readonly provisionSeasonClubsUseCase: ProvisionSeasonClubsUseCase,
     private readonly initializeClubFinancialAccountsUseCase: InitializeClubFinancialAccountsUseCase,
     private readonly initializeClubSquadGamePlansUseCase: InitializeClubSquadGamePlansUseCase,
@@ -2070,6 +2072,32 @@ export class DeployFederationUseCase {
                 clubPlayers: clubPlayersInput,
                 createdAt: now,
               });
+
+            // Regra: CMP-CAL-01 (8B) — gera grade automática Berger, rodadas e standings iniciais das ligas no Deploy
+            await this.initializeSeasonLeagueFixturesUseCase.execute({
+              federationId,
+              seasonId,
+              clubs: clubsInput
+                .map((clubInput) => {
+                  const clubId = provisionedClubs.clubIdByOptIndex.get(
+                    clubInput.optClubIndex,
+                  );
+                  if (!clubId) return null;
+                  return {
+                    clubId,
+                    divisionCompetitionId: clubInput.divisionCompetitionId,
+                  };
+                })
+                .filter(
+                  (
+                    item,
+                  ): item is {
+                    clubId: string;
+                    divisionCompetitionId: string | null;
+                  } => item !== null,
+                ),
+              createdAt: now,
+            });
 
             // Regra: A11-05, A07-02, A08-01, A10-02, T04-02, T05-08 — traduz 100% para UUIDs reais na mesma tx ACID
             const translatedConfigs = translateSeasonConfigsToRealUuids({

@@ -3,6 +3,9 @@
  * Regras: CMP-DIV-01, CMP-FMT-01, FIN-PRZ-01, T02-05, T02-06, ADR 0008.
  */
 import {
+  FAIR_PLAY_RED_POINTS,
+  FAIR_PLAY_SECOND_YELLOW_POINTS,
+  FAIR_PLAY_YELLOW_POINTS,
   MAX_CLUBS,
   MAX_CLUBS_PER_LEAGUE,
   MAX_DIVISIONS,
@@ -15,13 +18,19 @@ import {
   MIN_POINTS_VALUE,
 } from "../constants";
 import {
+  NON_PLAYED_MATCH_OUTCOME_KINDS,
   TIEBREAKER_IDS,
+  type ContractCompetitionZoneKind,
+  type ContractStandingRankingSlug,
   type CupFormat,
   type KnockoutLegsFormat,
   type LeagueFormat,
   type LeagueMatchFormat,
   type MissingOriginContingency,
+  type MvpRankingMode,
+  type PlayerRatingsMode,
   type QualificationSourceType,
+  type ResultDetailLevel,
   type StartTrigger,
   type TiebreakerId,
 } from "../enums";
@@ -1379,4 +1388,107 @@ export function evaluateCupMissingOrigins(
     inheritedSkipFromCupIds,
     effectiveSkippedInSeason1,
   };
+}
+
+// ============================================================================
+// Regras Puras de Standings, Zonas, Rankings Individuais & Fair Play (8B / A17)
+// ============================================================================
+
+const NON_PLAYED_OUTCOME_SET = new Set<string>(NON_PLAYED_MATCH_OUTCOME_KINDS);
+
+/**
+ * Regra: CMP-ZON-01 (A17-D3) — Ordem oficial de precedência da borda lateral quando
+ * uma mesma posição acumula múltiplos destinos simultâneos.
+ */
+export const COMPETITION_ZONE_PRECEDENCE: Readonly<
+  Record<ContractCompetitionZoneKind, number>
+> = {
+  promotion: 1,
+  knockout: 1,
+  cup_bye: 2,
+  cup_initial: 3,
+  cup_advance: 4,
+  relegation: 5,
+};
+
+export interface AvailableStandingRankingsResult {
+  readonly availableSlugs: readonly ContractStandingRankingSlug[];
+  readonly mvpModes: readonly MvpRankingMode[];
+  readonly hasCards: boolean;
+  readonly hasRatings: boolean;
+}
+
+/**
+ * Regra: FIN-PRZ-01, MAT-RPT-01 (A17-D1, A17-D5) — Fonte única de visibilidade das abas
+ * de rankings individuais conforme `resultDetailLevel` e `playerRatingsMode`.
+ */
+export function resolveAvailableStandingRankings(
+  resultDetailLevel: ResultDetailLevel,
+  playerRatingsMode: PlayerRatingsMode,
+): AvailableStandingRankingsResult {
+  if (resultDetailLevel === "score_only") {
+    return {
+      availableSlugs: ["goalkeepers"],
+      mvpModes: [],
+      hasCards: false,
+      hasRatings: false,
+    };
+  }
+
+  if (resultDetailLevel === "score_and_scorers") {
+    return {
+      availableSlugs: ["scorers", "goalkeepers"],
+      mvpModes: [],
+      hasCards: false,
+      hasRatings: false,
+    };
+  }
+
+  const hasRatings = playerRatingsMode !== "off";
+  return {
+    availableSlugs: ["scorers", "assists", "goalkeepers", "mvp", "discipline"],
+    mvpModes: hasRatings ? ["motm", "rating"] : ["motm"],
+    hasCards: true,
+    hasRatings,
+  };
+}
+
+/**
+ * Regra: FIN-PRZ-01 (T00 D6b) — Corte mínimo fixo de jogos efetivamente disputados
+ * para o prêmio/ranking `Maior Nota Média`: `Math.max(1, Math.ceil(maxClubMatches * 0.5))`.
+ */
+export function calculateHighestAvgRatingMinMatches(
+  maxClubMatches: number,
+): number {
+  if (!Number.isFinite(maxClubMatches) || maxClubMatches <= 0) {
+    return 1;
+  }
+  return Math.max(1, Math.ceil(Math.trunc(maxClubMatches) * 0.5));
+}
+
+/**
+ * Regra: MAT-DIS-01, FIN-PRZ-01 (A17-D2) — Pontos de infração Fair Play FIFA
+ * (`yellow = 1`, `second_yellow = 3`, `red = 4`; menor = melhor).
+ */
+export function calculateFairPlayPoints(cards: {
+  readonly yellowCards: number;
+  readonly secondYellowCards: number;
+  readonly redCards: number;
+}): number {
+  const yellow = Math.max(0, Math.trunc(cards.yellowCards));
+  const secondYellow = Math.max(0, Math.trunc(cards.secondYellowCards));
+  const red = Math.max(0, Math.trunc(cards.redCards));
+  return (
+    yellow * FAIR_PLAY_YELLOW_POINTS +
+    secondYellow * FAIR_PLAY_SECOND_YELLOW_POINTS +
+    red * FAIR_PLAY_RED_POINTS
+  );
+}
+
+/**
+ * Regra: MAT-WO-01, FIN-PRZ-01 (T04-04) — Retorna `true` apenas para partidas efetivamente
+ * jogadas em campo (excluindo `wo_home`, `wo_away`, `wo_double` e `not_played`).
+ */
+export function isPlayedMatchOutcome(outcomeKind: string): boolean {
+  return !NON_PLAYED_OUTCOME_SET.has(outcomeKind);
 }

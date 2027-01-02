@@ -3,6 +3,7 @@ import { ProvisionSeasonClubsUseCase } from 'src/modules/club/application/use-ca
 import { ClubPlayerRepository } from 'src/modules/club/domain/repositories/club-player.repository';
 import { ClubRepository } from 'src/modules/club/domain/repositories/club.repository';
 import { ProvisionSeasonCompetitionsUseCase } from 'src/modules/competition/application/use-cases/provision-season-competitions/provision-season-competitions.use-case';
+import { InitializeSeasonLeagueFixturesUseCase } from 'src/modules/competition/application/use-cases/initialize-season-league-fixtures/initialize-season-league-fixtures.use-case';
 import { CompetitionRepository } from 'src/modules/competition/domain/repositories/competition.repository';
 import {
   DeployIdempotencyKeyConflictError,
@@ -201,8 +202,11 @@ describe('DeployFederationUseCase (Bloco 3B-2)', () => {
       createManyCompetitions: compCreateMany,
       createManyStages: stageCreateMany,
       createManyQualificationRules: ruleCreateMany,
+      findById: jest.fn(),
       findManyBySeason: jest.fn(),
       findManyBySeasonIds: jest.fn(),
+      updateCompetitionStatus: jest.fn(),
+      updateStageStatus: jest.fn(),
     } as CompetitionRepository,
     randomStub,
   );
@@ -225,6 +229,12 @@ describe('DeployFederationUseCase (Bloco 3B-2)', () => {
     } as ClubPlayerRepository,
     randomStub,
   );
+
+  const initLeagueFixtures = jest.fn().mockResolvedValue({
+    leaguesInitialized: 1,
+    roundsCreated: 2,
+    matchesCreated: 2,
+  });
 
   const initFinanceAccounts = jest
     .fn()
@@ -290,6 +300,9 @@ describe('DeployFederationUseCase (Bloco 3B-2)', () => {
     createSeasonUseCase,
     updateSeasonConfigsUseCase,
     provisionCompetitionsUseCase,
+    {
+      execute: initLeagueFixtures,
+    } as unknown as InitializeSeasonLeagueFixturesUseCase,
     provisionClubsUseCase,
     {
       execute: initFinanceAccounts,
@@ -763,6 +776,16 @@ describe('DeployFederationUseCase (Bloco 3B-2)', () => {
       clubPlayerCreateMany.mock.calls[0] as [Array<{ salary: bigint }>]
     )[0];
     expect(clubPlayersArg.every((cp) => cp.salary >= 45_000n)).toBe(true);
+    expect(initLeagueFixtures).toHaveBeenCalledTimes(1);
+    expect(initLeagueFixtures).toHaveBeenCalledWith({
+      federationId: receipt.federationId,
+      seasonId: receipt.seasonId,
+      clubs: [
+        { clubId: club0Uuid, divisionCompetitionId: leagueUuid },
+        { clubId: club1Uuid, divisionCompetitionId: leagueUuid },
+      ],
+      createdAt: now,
+    });
     expect(initSquadGamePlans).toHaveBeenCalledTimes(1);
     expect(auditExecute).toHaveBeenCalledTimes(1);
     const auditCall = (

@@ -7,6 +7,7 @@ import {
   ListSeasonSquadPayrollUseCase,
 } from 'src/modules/club/application/use-cases/club-queries/club-queries.use-case';
 import { CompetitionSummaryDto } from 'src/modules/competition/application/dtos/competition-summary.dto';
+import { GetSeasonDashboardStandingsUseCase } from 'src/modules/competition/application/use-cases/get-season-dashboard-standings/get-season-dashboard-standings.use-case';
 import { ListSeasonCompetitionsUseCase } from 'src/modules/competition/application/use-cases/list-season-competitions/list-season-competitions.use-case';
 import { FederationNotFoundError } from 'src/modules/federation/application/errors/federation-not-found.error';
 import { FederationMember } from 'src/modules/federation/domain/entities/federation-member.entity';
@@ -30,6 +31,7 @@ describe('GetFederationDashboardUseCase (A02-01..16, T05-08)', () => {
   const findMembers = jest.fn();
   const findSeason = jest.fn();
   const listComps = jest.fn();
+  const getDashboardStandings = jest.fn();
   const listClubs = jest.fn();
   const listClubAccounts = jest.fn();
   const getRosterStats = jest.fn();
@@ -46,6 +48,9 @@ describe('GetFederationDashboardUseCase (A02-01..16, T05-08)', () => {
     } as unknown as FederationMemberRepository,
     { execute: findSeason } as unknown as FindActiveSeasonByFederationUseCase,
     { execute: listComps } as unknown as ListSeasonCompetitionsUseCase,
+    {
+      execute: getDashboardStandings,
+    } as unknown as GetSeasonDashboardStandingsUseCase,
     { execute: listClubs } as unknown as ListSeasonClubsUseCase,
     {
       execute: listClubAccounts,
@@ -67,6 +72,10 @@ describe('GetFederationDashboardUseCase (A02-01..16, T05-08)', () => {
   beforeEach(() => {
     jest.clearAllMocks();
     listClubAccounts.mockResolvedValue(new Map());
+    getDashboardStandings.mockResolvedValue({
+      standingByClubId: new Map(),
+      pendingCupParticipantsCount: 0,
+    });
     listSquadPayroll.mockResolvedValue([]);
     countPendingJoins.mockResolvedValue(new Map());
     countPendingPrefs.mockResolvedValue(new Map());
@@ -346,6 +355,8 @@ describe('GetFederationDashboardUseCase (A02-01..16, T05-08)', () => {
     });
     expect(res.cups).toHaveLength(1);
     expect(res.cups[0].name).toBe('Copa Nacional');
+    expect(res.cups[0].color).toBe('#00e3fd');
+    expect(res.cups[0].status).toBe('pending');
 
     // A02-09 / T05-08: managerId é memberId ('mem-1'), não userId ('u1')
     expect(res.clubs[0].managerId).toBe('mem-1');
@@ -1059,5 +1070,117 @@ describe('GetFederationDashboardUseCase (A02-01..16, T05-08)', () => {
     });
     expect(noSeasonRes.season).toBeNull();
     expect(noSeasonRes.viewerClubFinance).toBeNull();
+  });
+
+  it('A17-12 / A06-07: popula club.standing real vindo de GetSeasonDashboardStandingsUseCase e soma copas pendentes em adminPendingActionsCount', async () => {
+    const fed = new Federation(
+      {
+        ownerId: 'u1',
+        name: 'Liga Ativa',
+        slug: 'liga-ativa',
+        visibility: 'public',
+        status: 'open',
+        timezone: 'America/Sao_Paulo',
+        patchUsed: 'PES 6',
+        currencySymbol: '€',
+        currencyPreset: 'EUR',
+        clubAssignmentMode: 'self_pick',
+        clubAssignmentPolicy: {
+          mode: 'self_pick',
+          allowPreferenceList: false,
+          hidePreDrawnRoster: false,
+          respectDivisionsOnDraw: false,
+          allowWaitlistWhenFull: true,
+          allowSpectatorOrAdminWithoutClub: true,
+        },
+      },
+      'fed-live',
+    );
+
+    findFedWithOwner.mockResolvedValueOnce({
+      federation: fed,
+      ownerName: 'Owner',
+    });
+    findMembers.mockResolvedValueOnce([
+      {
+        member: new FederationMember(
+          {
+            federationId: 'fed-live',
+            userId: 'u1',
+            clubId: 'club-1',
+            role: FederationMemberRole.OWNER,
+            status: 'bound',
+          },
+          'mem-1',
+        ),
+        userName: 'Owner',
+        username: 'owner',
+      },
+    ]);
+    findSeason.mockResolvedValueOnce({
+      id: 'season-1',
+      federationId: 'fed-live',
+      number: 1,
+      name: 'Temporada 01',
+      status: 'active',
+      launchMode: 'active_season',
+      rulesVersion: 1,
+      setupConfig: {},
+      financesConfig: {},
+      operationsConfig: {},
+      draftConfig: {},
+      createdAt: new Date(),
+    });
+    listComps.mockResolvedValueOnce([]);
+    getDashboardStandings.mockResolvedValueOnce({
+      standingByClubId: new Map([
+        [
+          'club-1',
+          {
+            position: 1,
+            played: 5,
+            points: 13,
+            wins: 4,
+            draws: 1,
+            losses: 0,
+          },
+        ],
+      ]),
+      pendingCupParticipantsCount: 2,
+    });
+    listClubs.mockResolvedValueOnce([
+      {
+        id: 'club-1',
+        federationId: 'fed-live',
+        seasonId: 'season-1',
+        divisionCompetitionId: 'div-1',
+        optClubIndex: 0,
+        name: 'Milan',
+        abbreviation: 'MIL',
+        logoUrl: null,
+        primaryColor: null,
+        secondaryColor: null,
+        initialBudget: 50_000_000n,
+        isEconomyFrozen: false,
+        version: 1,
+      },
+    ]);
+    getRosterStats.mockResolvedValueOnce(new Map());
+    listAuditLogs.mockResolvedValueOnce([]);
+
+    const res = await useCase.execute({
+      federationId: 'fed-live',
+      userId: 'u1',
+    });
+
+    expect(res.clubs[0].standing).toEqual({
+      position: 1,
+      played: 5,
+      points: 13,
+      wins: 4,
+      draws: 1,
+      losses: 0,
+    });
+    expect(res.membership.adminPendingActionsCount).toBe(2);
   });
 });
