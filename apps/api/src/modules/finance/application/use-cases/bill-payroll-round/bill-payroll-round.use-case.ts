@@ -54,9 +54,10 @@ import { FinanceFederationReadPort } from '../../ports/finance-federation-read.p
 
 export interface BillPayrollRoundRequest {
   federationId: string;
-  actorUserId: string;
+  /** Em `source === 'auto_round_close'` disparado por timers/sistema, `actorUserId` pode ser `null` (FK anulável). */
+  actorUserId: string | null;
   actorName: string;
-  actorRole: FederationMemberRole;
+  actorRole: FederationMemberRole | 'system';
   ipAddress?: string | null;
   roundNumber: number;
   /** Quando informado, cobra apenas o clube indicado; quando omitido, cobra todos os clubes elegíveis da divisão/temporada. */
@@ -248,9 +249,23 @@ export class BillPayrollRoundUseCase {
   async execute(
     request: BillPayrollRoundRequest,
   ): Promise<BillPayrollRoundResponse> {
-    // Regra: FIN-AUT-01 — defesa em profundidade na camada de aplicação
-    if (!isTreasuryWriterRole(request.actorRole)) {
-      throw new TreasuryRoleForbiddenError();
+    const billingSource: PayrollBillingSource =
+      request.source === 'auto_round_close'
+        ? 'auto_round_close'
+        : 'manual_admin';
+
+    // Regra: FIN-AUT-01, FIN-SAL-01 — defesa em profundidade na camada de aplicação;
+    // apenas `auto_round_close` disparado pelo orquestrador de rodadas aceita `actorRole === 'system'` (com `actorUserId` anulável)
+    const isAutoSystemClose =
+      billingSource === 'auto_round_close' && request.actorRole === 'system';
+    if (!isAutoSystemClose) {
+      if (
+        request.actorRole === 'system' ||
+        !isTreasuryWriterRole(request.actorRole) ||
+        !request.actorUserId
+      ) {
+        throw new TreasuryRoleForbiddenError();
+      }
     }
 
     if (
@@ -278,10 +293,6 @@ export class BillPayrollRoundUseCase {
 
     const trimmedDivisionId = request.divisionCompetitionId?.trim() || null;
     const trimmedClubId = request.clubId?.trim() || null;
-    const billingSource: PayrollBillingSource =
-      request.source === 'auto_round_close'
-        ? 'auto_round_close'
-        : 'manual_admin';
 
     const [meta, seasons] = await Promise.all([
       this.financeFederationReadPort.findFederationMeta(request.federationId),
@@ -1089,7 +1100,7 @@ export class BillPayrollRoundUseCase {
         await this.recordAuditLogUseCase.execute({
           federationId: request.federationId,
           actorUserId: request.actorUserId,
-          actorRole: request.actorRole,
+          actorRole: request.actorRole === 'system' ? null : request.actorRole,
           action: 'FINANCE_PAYROLL_ROUND_BILLED',
           entityType: isSingleClubMode ? 'club_financial_account' : 'season',
           entityId: trimmedClubId ?? activeSeason.id,

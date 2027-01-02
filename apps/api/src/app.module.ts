@@ -19,6 +19,7 @@ import { ClubModule } from './modules/club/club.module';
 import { FinanceModule } from './modules/finance/finance.module';
 import { SquadModule } from './modules/squad/squad.module';
 import { DraftModule } from './modules/draft/draft.module';
+import { MatchModule } from './modules/match/match.module';
 import { FederationModule } from './modules/federation/federation.module';
 import { FederationAccessModule } from './modules/federation/infrastructure/authorization/federation-access.module';
 import { PrismaFederationAccessChecker } from './modules/federation/infrastructure/authorization/prisma-federation-access-checker.adapter';
@@ -48,6 +49,7 @@ import { PrismaFederationAccessChecker } from './modules/federation/infrastructu
     FinanceModule,
     SquadModule,
     DraftModule,
+    MatchModule,
     FederationModule,
   ],
   controllers: [],

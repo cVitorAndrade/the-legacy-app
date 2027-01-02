@@ -198,8 +198,17 @@ export const PUBLIC_DASHBOARD_AUDIT_ACTIONS: readonly string[] = [
   'DRAFT_BALANCED_REROLLED',
   'COMPETITION_STARTED',
   'COMPETITION_STAGE_ADVANCED',
+  'COMPETITION_STAGE_FINISHED',
+  'COMPETITION_FINISHED',
   'COMPETITION_PARTICIPANTS_UPDATED',
   'COMPETITION_PARTICIPANTS_DRAWN',
+  'MATCH_CONFIRMED',
+  'MATCH_WALKOVER_APPLIED',
+  'MATCH_CONFLICT_RESOLVED',
+  'MATCH_RECTIFIED',
+  'ROUND_OPENED',
+  'ROUND_CLOSED',
+  'ROUND_EXTENDED',
 ];
 
 const PUBLIC_DASHBOARD_AUDIT_ACTION_SET = new Set<string>(
@@ -271,6 +280,8 @@ function formatAuditSummary(action: string): string {
       return 'Novo sorteio balanceado de elencos executado.';
     case 'FINANCE_PAYROLL_ROUND_BILLED':
       return 'Folha salarial da rodada processada no ledger.';
+    case 'FINANCE_MATCH_SETTLED':
+      return 'Premiações e multas de partida lançadas no ledger financeiro.';
     case 'FINANCE_ADMIN_ADJUSTMENT_POSTED':
       return 'Ajuste administrativo lançado na tesouraria.';
     case 'FINANCE_ENTRY_REVERSED':
@@ -294,10 +305,28 @@ function formatAuditSummary(action: string): string {
       return 'Competição iniciada oficialmente na temporada.';
     case 'COMPETITION_STAGE_ADVANCED':
       return 'Fase eliminatória da competição iniciada oficialmente.';
+    case 'COMPETITION_STAGE_FINISHED':
+      return 'Fase da competição encerrada oficialmente.';
+    case 'COMPETITION_FINISHED':
+      return 'Competição encerrada oficialmente na temporada.';
     case 'COMPETITION_PARTICIPANTS_UPDATED':
       return 'Participantes manuais da copa atualizados pela administração.';
     case 'COMPETITION_PARTICIPANTS_DRAWN':
       return 'Sorteio oficial de participantes da copa executado.';
+    case 'MATCH_CONFIRMED':
+      return 'Resultado de partida oficial homologado na temporada.';
+    case 'MATCH_WALKOVER_APPLIED':
+      return 'W.O. oficial aplicado pela administração em partida.';
+    case 'MATCH_CONFLICT_RESOLVED':
+      return 'Conflito de súmula arbitrado e encerrado.';
+    case 'MATCH_RECTIFIED':
+      return 'Partida confirmada retificada pela administração.';
+    case 'ROUND_OPENED':
+      return 'Rodada de competição aberta oficialmente.';
+    case 'ROUND_EXTENDED':
+      return 'Prazo de rodada prorrogado pela administração.';
+    case 'ROUND_CLOSED':
+      return 'Rodada de competição encerrada oficialmente.';
     default:
       return 'Evento registrado na federação.';
   }

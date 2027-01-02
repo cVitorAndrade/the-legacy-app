@@ -20,6 +20,7 @@ import {
   TABLE_SCOPE_FILTERS,
   calculateFairPlayPoints,
   calculateHighestAvgRatingMinMatches,
+  extractFullMatchPolicy,
   isPlayedMatchOutcome,
   resolveAvailableStandingRankings,
   DEFAULT_AGING_POLICY_CONFIG,
@@ -2680,5 +2681,50 @@ describe("@repo/contracts — Contratos Canônicos da Fase 5 (M10 — Standings,
     assert.equal(isPlayedMatchOutcome("wo_away"), false);
     assert.equal(isPlayedMatchOutcome("wo_double"), false);
     assert.equal(isPlayedMatchOutcome("not_played"), false);
+  });
+
+  it("MAT-RPT-01 / MAT-PRZ-01 / MAT-DIS-01 / MAT-WO-01 (A18-01): extractFullMatchPolicy normaliza política completa e bloqueia combinações inválidas", () => {
+    const policy = extractFullMatchPolicy(
+      {
+        registerMode: "admin",
+        approvalMode: "manual",
+        autoConfirmMatchingScore: true,
+        requireScoreScreenshot: true,
+        expireAction: "auto_wo",
+        expireExtendHours: 48,
+        earlyWarningEnabled: true,
+        earlyWarningHours: 6,
+        woDefaultWinnerGoals: 4,
+        woFineEnabled: true,
+        woFineAmount: 500_000,
+        woSeasonLimitEnabled: true,
+        woSeasonLimitCount: 5,
+        resultDetailLevel: "score_and_scorers",
+        playerRatingsMode: "required",
+        cardCountScope: "federation_wide",
+        yellowCardSuspensionEnabled: true,
+        yellowCardResetMode: "each_knockout_phase",
+        yellowCardResetRounds: 12,
+        redCardSuspensionEnabled: true,
+      },
+      { economyEnabled: true },
+    );
+
+    assert.equal(policy.requireScoreScreenshot, false);
+    assert.equal(policy.autoConfirmMatchingScore, false);
+    assert.equal(policy.expireAction, "notify_admin");
+    assert.equal(policy.expireExtendHours, 48);
+    assert.equal(policy.earlyWarningHours, 6);
+    assert.equal(policy.woDefaultWinnerGoals, 4);
+    assert.equal(policy.woFineEnabled, true);
+    assert.equal(policy.woFineAmount, 500_000);
+    assert.equal(policy.woSeasonLimitEnabled, true);
+    assert.equal(policy.woSeasonLimitCount, 5);
+    assert.equal(policy.playerRatingsMode, "off");
+    assert.equal(policy.yellowCardSuspensionEnabled, false);
+    assert.equal(policy.redCardSuspensionEnabled, false);
+    assert.equal(policy.yellowCardResetMode, "never");
+    assert.equal(policy.yellowCardResetRounds, 12);
+    assert.equal(policy.conflictResolver, "admin");
   });
 });

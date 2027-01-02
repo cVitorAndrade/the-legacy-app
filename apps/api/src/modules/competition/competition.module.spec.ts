@@ -7,6 +7,7 @@ import { EnvConfig } from 'src/shared/infrastructure/env/protocols/env-config.pr
 import { SharedKernelModule } from 'src/shared/infrastructure/shared-kernel.module';
 import { CompetitionFederationReadPort } from './application/ports/competition-federation-read.port';
 import { AdvanceCompetitionKnockoutStageUseCase } from './application/use-cases/advance-competition-knockout-stage/advance-competition-knockout-stage.use-case';
+import { CompleteCompetitionStageUseCase } from './application/use-cases/complete-competition-stage/complete-competition-stage.use-case';
 import { DrawCompetitionParticipantsUseCase } from './application/use-cases/draw-competition-participants/draw-competition-participants.use-case';
 import { GetCompetitionRankingUseCase } from './application/use-cases/get-competition-ranking/get-competition-ranking.use-case';
 import { GetCompetitionStandingsUseCase } from './application/use-cases/get-competition-standings/get-competition-standings.use-case';
@@ -17,6 +18,7 @@ import { ProvisionSeasonCompetitionsUseCase } from './application/use-cases/prov
 import { RecalculateStageStandingsUseCase } from './application/use-cases/recalculate-stage-standings/recalculate-stage-standings.use-case';
 import { SetCompetitionParticipantsUseCase } from './application/use-cases/set-competition-participants/set-competition-participants.use-case';
 import { StartCompetitionUseCase } from './application/use-cases/start-competition/start-competition.use-case';
+import { SyncKnockoutTieOutcomeUseCase } from './application/use-cases/sync-knockout-tie-outcome/sync-knockout-tie-outcome.use-case';
 import { CompetitionModule } from './competition.module';
 import { CompetitionStandingsRepository } from './domain/repositories/competition-standings.repository';
 import { CompetitionRepository } from './domain/repositories/competition.repository';
@@ -109,6 +111,12 @@ describe('CompetitionModule', () => {
     expect(
       moduleRef.get(AdvanceCompetitionKnockoutStageUseCase),
     ).toBeInstanceOf(AdvanceCompetitionKnockoutStageUseCase);
+    expect(moduleRef.get(CompleteCompetitionStageUseCase)).toBeInstanceOf(
+      CompleteCompetitionStageUseCase,
+    );
+    expect(moduleRef.get(SyncKnockoutTieOutcomeUseCase)).toBeInstanceOf(
+      SyncKnockoutTieOutcomeUseCase,
+    );
     expect(moduleRef.get(GetSeasonDashboardStandingsUseCase)).toBeInstanceOf(
       GetSeasonDashboardStandingsUseCase,
     );
