@@ -20,7 +20,9 @@ import {
   POINTS_KNOCKOUT_QUALIFIER_OPTIONS,
   TIEBREAKER_IDS,
   WEEKDAYS,
+  calculateCupTotalCycles,
   distributeClubsInitialPyramid,
+  isSingleCycleCompetition,
   type CupCategory,
   type CupFormat,
   type LeagueFormat,
@@ -192,20 +194,23 @@ export const CUP_FORMAT_LABELS: Record<CupFormat, string> = {
 
 export const MISSING_ORIGIN_CONTINGENCY_LABELS: Record<
   MissingOriginContingency,
-  { title: string; description: string }
+  { title: string; shortTitle: string; description: string }
 > = {
   MANUAL: {
     title: "Definir Manualmente",
+    shortTitle: "Manual",
     description:
       "O organizador escolhe os clubes das vagas pendentes no painel administrativo em /standings antes de iniciar a copa.",
   },
   RANDOM: {
     title: "Sorteio Automático",
+    shortTitle: "Sorteio",
     description:
       "O sistema sorteia deterministicamente clubes elegíveis da federação para preencher as vagas sem histórico prévio.",
   },
   SKIP: {
     title: "Pular Edição",
+    shortTitle: "Pular Edição",
     description:
       "A copa não ocorre nesta temporada (edição pulada) e propaga o aviso/pulo para todas as copas dependentes.",
   },
@@ -417,7 +422,7 @@ export function createDefaultCup(options: {
   startReferenceCompetitionId?: string;
   startReferenceCompetitionIds?: string[];
   startAfterRound?: number;
-  missingOriginContingency?: MissingOriginContingency;
+  missingOriginContingency?: MissingOriginContingency | null;
   qualificationRules?: CupQualificationRule[];
 }): CupConfig {
   const totalSlots = Math.max(MIN_CLUBS, options.totalSlots ?? 16);
@@ -444,6 +449,24 @@ export function createDefaultCup(options: {
         ? "after_round"
         : "manual");
 
+  const qualificationRules = options.qualificationRules ?? [];
+  const totalCycles = calculateCupTotalCycles({
+    cupFormat,
+    totalSlots,
+    groupsCount,
+    advancePerGroup,
+    groupStageMatchFormat: "round_trip",
+    leagueStageQualifiers: defaultQualifiers,
+    qualificationRules,
+    knockoutLegs: "two_legs",
+    finalLegs: "single_leg",
+  });
+  const defaultRoundDateModel: RoundDateModel = isSingleCycleCompetition(
+    totalCycles,
+  )
+    ? "fixed"
+    : "recurrent";
+
   return {
     id: options.id,
     name: options.name,
@@ -465,16 +488,17 @@ export function createDefaultCup(options: {
     awayGoalsRule: false,
     seedingMode: "seeded_ranking",
     thirdPlaceMatch: false,
-    missingOriginContingency: options.missingOriginContingency ?? "MANUAL",
+    // Regra: CMP-QLF-02 (7C-2) — nasce null (sem default silencioso "MANUAL")
+    missingOriginContingency: options.missingOriginContingency ?? null,
     tiebreakers: INITIAL_TIEBREAKERS.map((item) => ({ ...item })),
-    qualificationRules: options.qualificationRules ?? [],
+    qualificationRules,
     startTrigger,
     startDateTime: "",
     startReferenceCompetitionId:
       options.startReferenceCompetitionId ?? "none",
     startReferenceCompetitionIds,
     startAfterRound: options.startAfterRound ?? 1,
-    roundDateModel: "recurrent",
+    roundDateModel: defaultRoundDateModel,
     roundDurationDays: 7,
     roundOpeningWeekdays: ["wed"],
     autoOpenNextRound: false,

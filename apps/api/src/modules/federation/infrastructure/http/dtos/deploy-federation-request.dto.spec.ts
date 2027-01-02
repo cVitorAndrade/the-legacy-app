@@ -677,6 +677,115 @@ describe('Federation HTTP DTOs (com ValidationPipe global real)', () => {
           return p;
         },
       ],
+      [
+        'CMP-CAL-02: Supercopa jogo único (totalCycles === 1) com roundDateModel=recurrent',
+        () => {
+          const p = buildValidDeployPayload();
+          p.competitions.cups[0] = {
+            ...p.competitions.cups[0],
+            totalSlots: 2,
+            cupFormat: 'knockout',
+            finalLegs: 'single_leg',
+            qualificationRules: [
+              {
+                sourceType: 'manual_invite',
+                positionFrom: 1,
+                slotsCount: 2,
+                entryStage: 'initial',
+                priority: 0,
+              },
+            ],
+            scheduleConfig: {
+              startTrigger: 'manual',
+              roundDateModel: 'recurrent',
+              roundOpeningWeekdays: ['wed'],
+              autoOpenNextRound: false,
+            } as unknown as (typeof p.competitions.cups)[0]['scheduleConfig'],
+          };
+          return p;
+        },
+      ],
+      [
+        'CMP-CAL-02: Supercopa jogo único (totalCycles === 1) com fixed e autoOpenNextRound=true',
+        () => {
+          const p = buildValidDeployPayload();
+          p.competitions.cups[0] = {
+            ...p.competitions.cups[0],
+            totalSlots: 2,
+            cupFormat: 'knockout',
+            finalLegs: 'single_leg',
+            qualificationRules: [
+              {
+                sourceType: 'manual_invite',
+                positionFrom: 1,
+                slotsCount: 2,
+                entryStage: 'initial',
+                priority: 0,
+              },
+            ],
+            scheduleConfig: {
+              startTrigger: 'manual',
+              roundDateModel: 'fixed',
+              roundDurationDays: 7,
+              autoOpenNextRound: true,
+            } as unknown as (typeof p.competitions.cups)[0]['scheduleConfig'],
+          };
+          return p;
+        },
+      ],
+      [
+        'CMP-CAL-02: liga de 2 clubes turno único (totalCycles === 1) com roundDateModel=recurrent',
+        () => {
+          const p = buildValidDeployPayload();
+          p.setup.selectedClubIds = ['20', '21'];
+          p.competitions.leagues[0] = {
+            ...p.competitions.leagues[0],
+            clubsCount: 2,
+            clubIds: ['20', '21'],
+            leagueFormat: 'points',
+            format: 'single',
+            scheduleConfig: {
+              startTrigger: 'manual',
+              roundDateModel: 'recurrent',
+              roundOpeningWeekdays: ['mon'],
+              autoOpenNextRound: false,
+            } as unknown as (typeof p.competitions.leagues)[0]['scheduleConfig'],
+          };
+          return p;
+        },
+      ],
+      [
+        'CMP-CAL-02: liga de 2 clubes turno único (totalCycles === 1) com fixed e autoOpenNextRound=true',
+        () => {
+          const p = buildValidDeployPayload();
+          p.setup.selectedClubIds = ['20', '21'];
+          p.competitions.leagues[0] = {
+            ...p.competitions.leagues[0],
+            clubsCount: 2,
+            clubIds: ['20', '21'],
+            leagueFormat: 'points',
+            format: 'single',
+            scheduleConfig: {
+              startTrigger: 'manual',
+              roundDateModel: 'fixed',
+              roundDurationDays: 7,
+              autoOpenNextRound: true,
+            } as unknown as (typeof p.competitions.leagues)[0]['scheduleConfig'],
+          };
+          return p;
+        },
+      ],
+      [
+        'CMP-QLF-02: missingOriginContingency inválido no DeployCupDto',
+        () => {
+          const p = buildValidDeployPayload();
+          p.competitions.cups[0] = {
+            ...p.competitions.cups[0],
+            missingOriginContingency: 'INVALID' as unknown as 'SKIP',
+          };
+          return p;
+        },
+      ],
     ];
 
     for (const [, makeBad] of invalidCompetitionCases) {
@@ -687,6 +796,102 @@ describe('Federation HTTP DTOs (com ValidationPipe global real)', () => {
         }),
       ).rejects.toBeInstanceOf(BadRequestException);
     }
+
+    // Caminho feliz CMP-QLF-02 / CMP-CAL-02: missingOriginContingency null/undefined/SKIP/MANUAL/RANDOM,
+    // Supercopa jogo único (fixed + autoOpen=false, manual, none) e Final Ida e Volta (two_legs + recurrent + autoOpen=true)
+    const validContingencies: Array<
+      'SKIP' | 'MANUAL' | 'RANDOM' | null | undefined
+    > = [undefined, null, 'SKIP', 'MANUAL', 'RANDOM'];
+    for (const contingency of validContingencies) {
+      const p = buildValidDeployPayload();
+      p.competitions.cups[0] = {
+        ...p.competitions.cups[0],
+        totalSlots: 2,
+        cupFormat: 'knockout',
+        finalLegs: 'single_leg',
+        missingOriginContingency: contingency as unknown as 'SKIP',
+        qualificationRules: [
+          {
+            sourceType: 'manual_invite',
+            positionFrom: 1,
+            slotsCount: 2,
+            entryStage: 'initial',
+            priority: 0,
+          },
+        ],
+        scheduleConfig: {
+          startTrigger: 'manual',
+          roundDateModel: 'fixed',
+          roundDurationDays: 5,
+          autoOpenNextRound: false,
+        } as unknown as (typeof p.competitions.cups)[0]['scheduleConfig'],
+      };
+      const transformed: unknown = await validationPipe.transform(p, {
+        type: 'body',
+        metatype: DeployFederationRequestDto,
+      });
+      expect(transformed).toBeInstanceOf(DeployFederationRequestDto);
+    }
+
+    for (const model of ['manual', 'none'] as const) {
+      const p = buildValidDeployPayload();
+      p.competitions.cups[0] = {
+        ...p.competitions.cups[0],
+        totalSlots: 2,
+        cupFormat: 'knockout',
+        finalLegs: 'single_leg',
+        qualificationRules: [
+          {
+            sourceType: 'manual_invite',
+            positionFrom: 1,
+            slotsCount: 2,
+            entryStage: 'initial',
+            priority: 0,
+          },
+        ],
+        scheduleConfig: {
+          startTrigger: 'manual',
+          roundDateModel: model,
+          autoOpenNextRound: false,
+        } as unknown as (typeof p.competitions.cups)[0]['scheduleConfig'],
+      };
+      const transformed: unknown = await validationPipe.transform(p, {
+        type: 'body',
+        metatype: DeployFederationRequestDto,
+      });
+      expect(transformed).toBeInstanceOf(DeployFederationRequestDto);
+    }
+
+    const twoLegFinalPayload = buildValidDeployPayload();
+    twoLegFinalPayload.competitions.cups[0] = {
+      ...twoLegFinalPayload.competitions.cups[0],
+      totalSlots: 2,
+      cupFormat: 'knockout',
+      finalLegs: 'two_legs',
+      qualificationRules: [
+        {
+          sourceType: 'manual_invite',
+          positionFrom: 1,
+          slotsCount: 2,
+          entryStage: 'initial',
+          priority: 0,
+        },
+      ],
+      scheduleConfig: {
+        startTrigger: 'manual',
+        roundDateModel: 'recurrent',
+        roundOpeningWeekdays: ['wed'],
+        autoOpenNextRound: true,
+      } as unknown as (typeof twoLegFinalPayload.competitions.cups)[0]['scheduleConfig'],
+    };
+    const transformedTwoLegs: unknown = await validationPipe.transform(
+      twoLegFinalPayload,
+      {
+        type: 'body',
+        metatype: DeployFederationRequestDto,
+      },
+    );
+    expect(transformedTwoLegs).toBeInstanceOf(DeployFederationRequestDto);
   });
 
   it('FIN-SAL-01 / FIN-ROL-01 / FIN-MOE-01 / FIN-VAL-01 / FIN-LED-03: valida bordas financeiras sem float e cobertura OVR 1..99', async () => {

@@ -18,15 +18,20 @@ import {
   POINTS_KNOCKOUT_QUALIFIER_OPTIONS,
   WEEKDAYS,
   calculateCupStage1TotalRounds,
+  calculateCupTotalCycles,
+  calculateLeagueTotalCycles,
   calculateLeagueTotalRounds,
   computeDivisionBounds,
+  evaluateCupMissingOrigins,
   getEffectiveCupKnockoutSlots,
+  isSingleCycleCompetition,
   isStrictUtcIsoDateTime,
   isValidIanaTimezone,
   validateCompetitionsDag,
   validateDivisionPyramid,
   validatePointsScoring,
   validateTiebreakers,
+  type CupMissingOriginsEvaluation,
 } from "@repo/contracts";
 import {
   MISSING_ORIGIN_CONTINGENCY_LABELS,
@@ -142,6 +147,8 @@ export type ValidationTarget = {
   competitionId: string;
   label: string;
   tab?: CompetitionTabKey;
+  /** ID do elemento DOM para rolar e focar diretamente dentro da aba (`CMP-QLF-02`). */
+  focusElementId?: string;
 };
 
 export type CompetitionValidationItem = {
@@ -170,12 +177,7 @@ export interface ValidateCompetitionsOptions {
   readonly now?: Date;
 }
 
-export interface CupMissingOriginsEvaluation {
-  readonly hasPendingOrigins: boolean;
-  readonly pendingReasons: readonly string[];
-  readonly inheritedSkipFromCupIds: readonly string[];
-  readonly effectiveSkippedInSeason1: boolean;
-}
+export { evaluateCupMissingOrigins, type CupMissingOriginsEvaluation };
 
 const VALID_WEEKDAY_SET = new Set<string>(WEEKDAYS);
 
@@ -568,173 +570,6 @@ export function computeCupQualificationSummary(
   };
 }
 
-/**
- * Calcula o conjunto de competições que garantidamente já terão encerrado antes de `compId` iniciar
- * na Temporada 1 (fechamento transitivo sobre `startTrigger === "after_competition"`).
- */
-function collectFinishedBeforeStart(
-  compId: string,
-  allCompetitions: ReadonlyMap<string, ScheduleSettings>,
-): Set<string> {
-  const finished = new Set<string>();
-  const queue: string[] = [];
-
-  const root = allCompetitions.get(compId);
-  if (root?.startTrigger === "after_competition") {
-    for (const refId of root.startReferenceCompetitionIds) {
-      if (refId && refId !== "none" && refId !== compId && !finished.has(refId)) {
-        finished.add(refId);
-        queue.push(refId);
-      }
-    }
-  }
-
-  while (queue.length > 0) {
-    const currentId = queue.shift()!;
-    const current = allCompetitions.get(currentId);
-    if (current?.startTrigger === "after_competition") {
-      for (const refId of current.startReferenceCompetitionIds) {
-        if (
-          refId &&
-          refId !== "none" &&
-          refId !== compId &&
-          !finished.has(refId)
-        ) {
-          finished.add(refId);
-          queue.push(refId);
-        }
-      }
-    }
-  }
-
-  return finished;
-}
-
-/**
- * Regra: CMP-QLF-02 (A06-01) — Resolução dinâmica na Temporada 1:
- * detecta se a copa depende de resultados (`league_positions` ou `cup_champion`)
- * que ainda não estarão encerrados quando ela começar, propagando `SKIP` de copas puladas.
- */
-export function evaluateCupMissingOrigins(
-  cup: CupConfig,
-  leagues: LeagueConfig[],
-  cups: CupConfig[],
-  visitedCupIds: ReadonlySet<string> = new Set(),
-): CupMissingOriginsEvaluation {
-  if (visitedCupIds.has(cup.id)) {
-    return {
-      hasPendingOrigins: false,
-      pendingReasons: [],
-      inheritedSkipFromCupIds: [],
-      effectiveSkippedInSeason1: false,
-    };
-  }
-
-  const nextVisited = new Set(visitedCupIds);
-  nextVisited.add(cup.id);
-
-  const scheduleById = new Map<string, ScheduleSettings>();
-  for (const league of leagues) {
-    scheduleById.set(league.id, league);
-  }
-  for (const c of cups) {
-    scheduleById.set(c.id, c);
-  }
-
-  const finishedBefore = collectFinishedBeforeStart(cup.id, scheduleById);
-  const pendingReasons: string[] = [];
-  const inheritedSkipFromCupIds: string[] = [];
-
-  for (const rule of cup.qualificationRules) {
-    if (rule.sourceType === "league_positions") {
-      const league = leagues.find((l) => l.id === rule.sourceCompetitionId);
-      if (!league) continue;
-      if (!finishedBefore.has(league.id)) {
-        const leagueName =
-          league.name.trim() || `${league.divisionLevel}ª Divisão`;
-        pendingReasons.push(
-          `Classificação final da ${leagueName} ainda não estará encerrada no início desta copa.`,
-        );
-      }
-      continue;
-    }
-
-    if (rule.sourceType === "cup_champion") {
-      const refCup = cups.find(
-        (c) => c.id === rule.sourceCompetitionId && c.id !== cup.id,
-      );
-      if (!refCup) continue;
-      const refEval = evaluateCupMissingOrigins(
-        refCup,
-        leagues,
-        cups,
-        nextVisited,
-      );
-      const refCupName = refCup.name.trim() || "Copa de origem";
-      if (refEval.effectiveSkippedInSeason1) {
-        if (!inheritedSkipFromCupIds.includes(refCup.id)) {
-          inheritedSkipFromCupIds.push(refCup.id);
-        }
-        pendingReasons.push(
-          `${refCupName} está configurada como "Pular Edição" na T1, deixando esta vaga sem resultado.`,
-        );
-      } else if (!finishedBefore.has(refCup.id)) {
-        pendingReasons.push(
-          `${refCupName} ainda não estará encerrada quando esta copa iniciar.`,
-        );
-      }
-    }
-  }
-
-  // Também propaga Pular Edição se startTrigger (after_competition ou after_round) depender de uma copa pulada na T1
-  const triggerCupRefIds: string[] = [];
-  if (cup.startTrigger === "after_competition") {
-    triggerCupRefIds.push(...cup.startReferenceCompetitionIds);
-  } else if (
-    cup.startTrigger === "after_round" &&
-    cup.startReferenceCompetitionId &&
-    cup.startReferenceCompetitionId !== "none"
-  ) {
-    triggerCupRefIds.push(cup.startReferenceCompetitionId);
-  }
-
-  for (const refId of triggerCupRefIds) {
-    const refCup = cups.find((c) => c.id === refId && c.id !== cup.id);
-    if (!refCup) continue;
-    const refEval = evaluateCupMissingOrigins(
-      refCup,
-      leagues,
-      cups,
-      nextVisited,
-    );
-    if (
-      refEval.effectiveSkippedInSeason1 &&
-      !inheritedSkipFromCupIds.includes(refCup.id)
-    ) {
-      inheritedSkipFromCupIds.push(refCup.id);
-      const triggerVerb =
-        cup.startTrigger === "after_round"
-          ? "dispara após rodada de"
-          : "aguarda o encerramento de";
-      pendingReasons.push(
-        `Esta copa ${triggerVerb} ${refCup.name.trim() || "Copa"}, que será pulada na T1.`,
-      );
-    }
-  }
-
-  const uniqueReasons = Array.from(new Set(pendingReasons));
-  const hasPendingOrigins = uniqueReasons.length > 0;
-  const effectiveSkippedInSeason1 =
-    hasPendingOrigins && cup.missingOriginContingency === "SKIP";
-
-  return {
-    hasPendingOrigins,
-    pendingReasons: uniqueReasons,
-    inheritedSkipFromCupIds,
-    effectiveSkippedInSeason1,
-  };
-}
-
 export function buildCupRelationFlow(
   cup: CupConfig,
   leagues: LeagueConfig[],
@@ -1069,14 +904,23 @@ export function validateCompetitionSchedule(params: {
   competitionName: string;
   settings: ScheduleSettings;
   allReferences: readonly CompetitionReference[];
+  totalCycles?: number;
   now?: Date;
 }): CompetitionValidationItem[] {
-  const { competitionId, competitionName, settings, allReferences, now } =
-    params;
+  const {
+    competitionId,
+    competitionName,
+    settings,
+    allReferences,
+    totalCycles,
+    now,
+  } = params;
   const issues: CompetitionValidationItem[] = [];
   const target: ValidationTarget[] = [
     { competitionId, label: competitionName, tab: "schedule" },
   ];
+  const isSingleCycle =
+    totalCycles !== undefined && isSingleCycleCompetition(totalCycles);
 
   const otherRefsById = new Map<string, CompetitionReference>();
   for (const ref of allReferences) {
@@ -1194,25 +1038,47 @@ export function validateCompetitionSchedule(params: {
   }
 
   if (settings.roundDateModel === "recurrent") {
-    const days = settings.roundOpeningWeekdays;
-    const validUnique =
-      Array.isArray(days) &&
-      days.length >= 1 &&
-      new Set(days).size === days.length &&
-      days.every((day) => VALID_WEEKDAY_SET.has(day));
-    if (!validUnique) {
+    if (isSingleCycle) {
+      // Regra: CMP-CAL-02 (7C-2) — competição de jogo/ciclo único não permite recorrência semanal
       issues.push({
-        id: `schedule-weekdays-${competitionId}`,
+        id: `schedule-single-cycle-recurrent-${competitionId}`,
         severity: "error",
-        title: `${competitionName}: Dias de Abertura Inválidos`,
+        title: `${competitionName}: Recorrente Semanal Indisponível em Jogo Único`,
         description:
-          "Selecione ao menos um dia fixo da semana (Seg a Dom) para o calendário recorrente.",
+          'Competições de jogo/ciclo único não suportam recorrência semanal. Utilize "Duração Fixa" (prazo da partida única), "Manual por Ciclo" ou "Sem Datas".',
         targets: target,
       });
+    } else {
+      const days = settings.roundOpeningWeekdays;
+      const validUnique =
+        Array.isArray(days) &&
+        days.length >= 1 &&
+        new Set(days).size === days.length &&
+        days.every((day) => VALID_WEEKDAY_SET.has(day));
+      if (!validUnique) {
+        issues.push({
+          id: `schedule-weekdays-${competitionId}`,
+          severity: "error",
+          title: `${competitionName}: Dias de Abertura Inválidos`,
+          description:
+            "Selecione ao menos um dia fixo da semana (Seg a Dom) para o calendário recorrente.",
+          targets: target,
+        });
+      }
     }
   }
 
-  if (
+  if (isSingleCycle && settings.autoOpenNextRound) {
+    // Regra: CMP-CAL-02 (7C-2) — competição de jogo/ciclo único trava autoOpenNextRound = false
+    issues.push({
+      id: `schedule-single-cycle-auto-open-${competitionId}`,
+      severity: "error",
+      title: `${competitionName}: Abertura Automática Indisponível em Jogo Único`,
+      description:
+        "Em competições de fase/jogo único não há próxima fase para abrir antecipadamente.",
+      targets: target,
+    });
+  } else if (
     (settings.roundDateModel === "manual" ||
       settings.roundDateModel === "none") &&
     settings.autoOpenNextRound
@@ -1595,14 +1461,62 @@ export function getCupCriticalIssues(
     }
   }
 
-  // Regra: CMP-CAL-02 (A07-01/03/07)
+  // Regra: CMP-QLF-02 (A06-01, 7C-2) — contingência explícita obrigatória quando alguma origem não terá tabela encerrada na T1
+  const missingOriginsEval = evaluateCupMissingOrigins(cup, leagues, cups);
+  if (
+    missingOriginsEval.hasPendingOrigins &&
+    cup.missingOriginContingency === null
+  ) {
+    issues.push({
+      id: `cup-missing-origin-contingency-${cup.id}`,
+      severity: "error",
+      title: `${cupName}: Contingência Obrigatória na T1`,
+      description:
+        missingOriginsEval.inheritedSkipFromCupIds.length > 0
+          ? 'Uma copa de origem será pulada na T1 ("Pular Edição"). Escolha explicitamente a contingência (Pular Edição, Definir Manualmente ou Sorteio Automático) antes de avançar.'
+          : 'Uma ou mais origens ainda não estarão encerradas no início desta copa na T1. Ajuste o calendário para "Após Encerramento" de todas as origens ou escolha explicitamente Pular Edição, Definir Manualmente ou Sorteio Automático.',
+      targets: [
+        {
+          competitionId: cup.id,
+          label: `${cupName} (Classificação)`,
+          tab: "qualification",
+          focusElementId: `${cup.id}-missing-origin-contingency`,
+        },
+        {
+          competitionId: cup.id,
+          label: `${cupName} (Calendário)`,
+          tab: "schedule",
+          focusElementId: `${cup.id}-schedule-missing-origin-contingency`,
+        },
+      ],
+    });
+  }
+
+  // Regra: CMP-CAL-02 (A07-01/03/07, 7C-2)
   if (options?.allReferences) {
+    const effectiveInitialForCycles =
+      summary.initialStageSlots > 0
+        ? summary.initialStageSlots
+        : Math.max(0, cup.totalSlots - byeStageSlots);
+    const totalCycles = calculateCupTotalCycles({
+      cupFormat: cup.cupFormat,
+      totalSlots: cup.totalSlots,
+      initialStageSlots: effectiveInitialForCycles,
+      groupsCount: cup.groupsCount,
+      advancePerGroup: cup.advancePerGroup,
+      groupStageMatchFormat: cup.groupStageMatchFormat,
+      leagueStageQualifiers: cup.leagueStageQualifiers,
+      byeSlots: byeStageSlots,
+      knockoutLegs: cup.knockoutLegs,
+      finalLegs: cup.finalLegs,
+    });
     issues.push(
       ...validateCompetitionSchedule({
         competitionId: cup.id,
         competitionName: cupName,
         settings: cup,
         allReferences: options.allReferences,
+        totalCycles,
         now: options.now,
       }),
     );
@@ -2265,13 +2179,56 @@ export function validateCompetitions(
       });
     }
 
-    // Regra: CMP-CAL-02 (A07-01/03/07)
+    // Regra: CMP-QLF-02 (7C-2) — liga nunca pode aguardar via startTrigger uma copa pulada ("SKIP") na T1
+    const leagueTriggerRefs: string[] =
+      league.startTrigger === "after_competition"
+        ? league.startReferenceCompetitionIds
+        : league.startTrigger === "after_round" &&
+            league.startReferenceCompetitionId !== "none"
+          ? [league.startReferenceCompetitionId]
+          : [];
+    for (const refId of leagueTriggerRefs) {
+      const refCup = cups.find((c) => c.id === refId);
+      if (
+        refCup &&
+        evaluateCupMissingOrigins(refCup, leagues, cups)
+          .effectiveSkippedInSeason1
+      ) {
+        const refCupName = refCup.name.trim() || "Copa";
+        items.push({
+          id: `league-trigger-skipped-cup-${league.id}-${refCup.id}`,
+          severity: "error",
+          title: `${leagueName}: Gatilho Aponta para Copa Pulada`,
+          description: `Esta liga aguarda no calendário a copa ${refCupName}, que está configurada como "Pular Edição" na Temporada 1. Altere o gatilho da liga ou a contingência da copa.`,
+          targets: [
+            { competitionId: league.id, label: leagueName, tab: "schedule" },
+            {
+              competitionId: refCup.id,
+              label: refCupName,
+              tab: "qualification",
+              focusElementId: `${refCup.id}-missing-origin-contingency`,
+            },
+          ],
+        });
+      }
+    }
+
+    // Regra: CMP-CAL-02 (A07-01/03/07, 7C-2)
+    const leagueTotalCycles = calculateLeagueTotalCycles({
+      clubsCount: league.clubsCount,
+      format: league.format,
+      leagueFormat: league.leagueFormat,
+      knockoutQualifiers: league.knockoutQualifiers,
+      knockoutLegs: league.knockoutLegs,
+      knockoutFinalLegs: league.knockoutFinalLegs,
+    });
     items.push(
       ...validateCompetitionSchedule({
         competitionId: league.id,
         competitionName: leagueName,
         settings: league,
         allReferences,
+        totalCycles: leagueTotalCycles,
         now: options.now,
       }),
     );
@@ -2346,23 +2303,54 @@ export function validateCompetitions(
       });
     }
 
-    // Regra: CMP-QLF-02 — aviso informativo quando uma copa depende de outra marcada como Pular Edição na T1
+    // Regra: CMP-QLF-02 (7C-2) — mantém aviso explícito permanente na Sidebar sempre que há contingência ativa na T1
     const missingEval = evaluateCupMissingOrigins(cup, leagues, cups);
     if (
-      missingEval.inheritedSkipFromCupIds.length > 0 &&
-      cup.missingOriginContingency !== "SKIP"
+      missingEval.hasPendingOrigins &&
+      cup.missingOriginContingency !== null
     ) {
-      const contingencyLabel =
-        MISSING_ORIGIN_CONTINGENCY_LABELS[cup.missingOriginContingency].title;
-      items.push({
-        id: `cup-inherited-skip-${cup.id}`,
-        severity: "warning",
-        title: `${cupName}: Origem Pulada na T1`,
-        description: `Esta copa depende de outra copa configurada como "Pular Edição" na T1; como contingência ativa está "${contingencyLabel}", revise a aba Classificação & Vagas.`,
-        targets: [
-          { competitionId: cup.id, label: cupName, tab: "qualification" },
-        ],
-      });
+      const contingencyMeta =
+        MISSING_ORIGIN_CONTINGENCY_LABELS[cup.missingOriginContingency];
+      if (
+        missingEval.inheritedSkipFromCupIds.length > 0 &&
+        cup.missingOriginContingency !== "SKIP"
+      ) {
+        items.push({
+          id: `cup-inherited-skip-${cup.id}`,
+          severity: "warning",
+          title: `${cupName}: Origem Pulada na T1 (${contingencyMeta.shortTitle})`,
+          description: `Esta copa depende de outra copa configurada como "Pular Edição" na T1; contingência ativa: "${contingencyMeta.title}". Revise em Classificação & Vagas.`,
+          targets: [
+            {
+              competitionId: cup.id,
+              label: cupName,
+              tab: "qualification",
+              focusElementId: `${cup.id}-missing-origin-contingency`,
+            },
+          ],
+        });
+      } else {
+        const activeDescription =
+          cup.missingOriginContingency === "SKIP"
+            ? 'Esta copa não será disputada na Temporada 1 (persistida como "Pulada" no deploy) e propaga o aviso às copas dependentes.'
+            : cup.missingOriginContingency === "MANUAL"
+              ? "As vagas sem tabela encerrada na T1 serão definidas manualmente pelo organizador em Classificação & Copas (/standings) antes de iniciar."
+              : "As vagas sem tabela encerrada na T1 serão preenchidas por sorteio automático auditável em Classificação & Copas (/standings).";
+        items.push({
+          id: `cup-contingency-active-${cup.id}`,
+          severity: "warning",
+          title: `${cupName}: Contingência T1 — ${contingencyMeta.title}`,
+          description: activeDescription,
+          targets: [
+            {
+              competitionId: cup.id,
+              label: cupName,
+              tab: "qualification",
+              focusElementId: `${cup.id}-missing-origin-contingency`,
+            },
+          ],
+        });
+      }
     }
   }
 
@@ -2576,6 +2564,24 @@ export function getCompetitionImpactedByRemoval(
 }
 
 /**
+ * Conta erros bloqueantes distintos que apontam para uma competição (`A07-10`, `7C-2`),
+ * evitando contagem dupla quando um mesmo erro aponta para múltiplas abas (ex.: `CMP-QLF-02`).
+ */
+export function getCompetitionErrorCount(
+  validation: CompetitionsValidationSummary,
+  competitionId: string,
+): number {
+  let count = 0;
+  for (const item of validation.items) {
+    if (item.severity !== "error" || !item.targets) continue;
+    if (item.targets.some((target) => target.competitionId === competitionId)) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
+/**
  * Calcula a contagem de erros bloqueantes por aba de uma competição (`A07-10`).
  */
 export function getCompetitionTabErrorCounts(
@@ -2591,8 +2597,14 @@ export function getCompetitionTabErrorCounts(
 
   for (const item of validation.items) {
     if (item.severity !== "error" || !item.targets) continue;
+    const seenTabs = new Set<CompetitionTabKey>();
     for (const target of item.targets) {
-      if (target.competitionId === competitionId && target.tab) {
+      if (
+        target.competitionId === competitionId &&
+        target.tab &&
+        !seenTabs.has(target.tab)
+      ) {
+        seenTabs.add(target.tab);
         counts[target.tab] += 1;
       }
     }

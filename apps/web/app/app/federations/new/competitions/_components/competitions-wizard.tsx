@@ -8,6 +8,7 @@ import type { OptionFileCatalogResponse } from "../../../../../../lib/option-fil
 import { WizardOptCatalogBanner } from "../../_shared/wizard-opt-catalog-banner";
 import {
   buildCompetitionReferences,
+  getCompetitionErrorCount,
   getCompetitionTabErrorCounts,
 } from "./competition-validation";
 import { CompetitionsContextBar } from "./competitions-context-bar";
@@ -286,6 +287,10 @@ export function CompetitionsWizard({
                       )}
                       timezone={timezone}
                       totalFederationClubs={effectiveTotalClubs}
+                      competitionErrorCount={getCompetitionErrorCount(
+                        validation,
+                        cup.id,
+                      )}
                       tabErrorCounts={getCompetitionTabErrorCounts(
                         validation,
                         cup.id,

@@ -10,6 +10,7 @@ import {
   Dices,
   Gavel,
   Shield,
+  ShieldAlert,
   Trophy,
   XCircle,
 } from "lucide-react";
@@ -23,9 +24,11 @@ import { cn } from "@repo/ui/lib/utils";
 import { SectionCard } from "../../_shared/section-card";
 import { WIZARD_ROUTES } from "../../_shared/wizard-steps";
 import type { FederationClub } from "../../setup/_components/draft-setup-types";
+import { evaluateCupMissingOrigins } from "@repo/contracts";
 import {
   CUP_CATEGORY_LABELS,
   CUP_FORMAT_LABELS,
+  MISSING_ORIGIN_CONTINGENCY_LABELS,
 } from "../../competitions/_components/types";
 import {
   BUDGET_MODE_LABELS,
@@ -513,32 +516,81 @@ export function ReviewDossierAccordion({
                   </p>
                 ) : (
                   <ul className="space-y-1.5">
-                    {snapshot.step2.cups.map((cup) => (
-                      <li
-                        key={cup.id}
-                        className="flex items-center justify-between gap-2 rounded-md border border-border/60 bg-card/55 px-3 py-2 text-xs tabular-nums"
-                      >
-                        <div className="min-w-0">
-                          <p className="truncate font-heading font-bold uppercase text-foreground">
-                            {cup.name || "Copa"}
-                          </p>
-                          <p className="font-sans text-[11px] text-muted-foreground">
-                            {CUP_CATEGORY_LABELS[cup.category]} •{" "}
-                            {CUP_FORMAT_LABELS[cup.cupFormat]} •{" "}
-                            {cup.knockoutLegs === "two_legs"
-                              ? "Ida/Volta"
-                              : "Jogo Único"}{" "}
-                            • {cup.qualificationRules.length} regra(s) de
-                            classificação •{" "}
-                            {ROUND_DATE_MODEL_SHORT_LABELS[cup.roundDateModel] ??
-                              cup.roundDateModel}
-                          </p>
-                        </div>
-                        <span className="shrink-0 rounded-sm border border-secondary/35 bg-secondary/10 px-2 py-0.5 font-heading text-[10px] font-bold uppercase text-secondary">
-                          {cup.totalSlots} vagas
-                        </span>
-                      </li>
-                    ))}
+                    {snapshot.step2.cups.map((cup) => {
+                      const missingEval = evaluateCupMissingOrigins(
+                        cup,
+                        snapshot.step2.leagues,
+                        snapshot.step2.cups,
+                      );
+                      const isFinalOnly =
+                        cup.cupFormat === "knockout" && cup.totalSlots <= 2;
+                      const legsLabel = isFinalOnly
+                        ? cup.finalLegs === "two_legs"
+                          ? "Final Ida/Volta"
+                          : "Final Única"
+                        : cup.knockoutLegs === "two_legs"
+                          ? "Ida/Volta"
+                          : "Jogo Único";
+
+                      return (
+                        <li
+                          key={cup.id}
+                          className="flex flex-col gap-1.5 rounded-md border border-border/60 bg-card/55 px-3 py-2 text-xs tabular-nums"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="min-w-0">
+                              <p className="truncate font-heading font-bold uppercase text-foreground">
+                                {cup.name || "Copa"}
+                              </p>
+                              <p className="font-sans text-[11px] text-muted-foreground">
+                                {CUP_CATEGORY_LABELS[cup.category]} •{" "}
+                                {CUP_FORMAT_LABELS[cup.cupFormat]} • {legsLabel}{" "}
+                                • {cup.qualificationRules.length} regra(s) de
+                                classificação •{" "}
+                                {ROUND_DATE_MODEL_SHORT_LABELS[
+                                  cup.roundDateModel
+                                ] ?? cup.roundDateModel}
+                              </p>
+                            </div>
+                            <span className="shrink-0 rounded-sm border border-secondary/35 bg-secondary/10 px-2 py-0.5 font-heading text-[10px] font-bold uppercase text-secondary">
+                              {cup.totalSlots} vagas
+                            </span>
+                          </div>
+
+                          {/* Regra: CMP-QLF-02 (7C-2) — linha dedicada no Dossiê expondo contingência T1 ativa em pt-BR */}
+                          {missingEval.hasPendingOrigins && (
+                            <p
+                              className={cn(
+                                "flex items-center gap-1.5 border-t border-border/40 pt-1.5 font-sans text-[11px] font-semibold",
+                                cup.missingOriginContingency === null
+                                  ? "text-destructive"
+                                  : "text-quaternary",
+                              )}
+                            >
+                              {cup.missingOriginContingency === null ? (
+                                <AlertTriangle
+                                  className="size-3.5 shrink-0"
+                                  aria-hidden="true"
+                                />
+                              ) : (
+                                <ShieldAlert
+                                  className="size-3.5 shrink-0"
+                                  aria-hidden="true"
+                                />
+                              )}
+                              <span>
+                                Contingência T1:{" "}
+                                {cup.missingOriginContingency === null
+                                  ? "Pendente de definição obrigatória no Passo 02"
+                                  : MISSING_ORIGIN_CONTINGENCY_LABELS[
+                                      cup.missingOriginContingency
+                                    ].title}
+                              </span>
+                            </p>
+                          )}
+                        </li>
+                      );
+                    })}
                   </ul>
                 )}
               </div>

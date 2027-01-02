@@ -72,7 +72,10 @@ import {
   MIN_YELLOW_CARD_RESET_ROUNDS,
   MIN_YELLOW_CARDS_THRESHOLD,
   WEEKDAYS,
+  calculateCupTotalCycles,
+  calculateLeagueTotalCycles,
   getEffectiveCupKnockoutSlots,
+  isSingleCycleCompetition,
   isStrictUtcIsoDateTime,
   isValidIanaTimezone,
   type Weekday,
@@ -445,6 +448,27 @@ function normalizeScheduleFields(
   };
 }
 
+function applySingleCycleScheduleGuard<
+  T extends { roundDateModel: LeagueConfig["roundDateModel"]; autoOpenNextRound: boolean },
+>(schedule: T, totalCycles: number): T {
+  const isSingleCycle = isSingleCycleCompetition(totalCycles);
+  const autoOpenNextRound =
+    isSingleCycle ||
+    schedule.roundDateModel === "manual" ||
+    schedule.roundDateModel === "none"
+      ? false
+      : schedule.autoOpenNextRound;
+  const roundDateModel =
+    isSingleCycle && schedule.roundDateModel === "recurrent"
+      ? ("fixed" as const)
+      : schedule.roundDateModel;
+  return {
+    ...schedule,
+    roundDateModel,
+    autoOpenNextRound,
+  };
+}
+
 export const step2ScheduleSettingsSchema = step2RawScheduleSettingsSchema.transform(
   (raw) => normalizeScheduleFields(raw, "mon", DEFAULT_FEDERATION_TIMEZONE),
 );
@@ -593,8 +617,22 @@ export const step2LeagueStorageSchema = step2RawScheduleSettingsSchema
         ? "none"
         : raw.relegationDestinationId.trim() || "none";
 
+    // Regra: CMP-CAL-02 (7C-2) — competição de ciclo único não suporta recurrent nem autoOpenNextRound
+    const totalCycles = calculateLeagueTotalCycles({
+      clubsCount,
+      format: raw.format,
+      leagueFormat: raw.leagueFormat,
+      knockoutQualifiers,
+      knockoutLegs,
+      knockoutFinalLegs,
+    });
+    const sanitizedSchedule = applySingleCycleScheduleGuard(
+      schedule,
+      totalCycles,
+    );
+
     return {
-      ...schedule,
+      ...sanitizedSchedule,
       id: raw.id,
       name: raw.name,
       acronym: raw.acronym,
@@ -747,10 +785,11 @@ export const step2CupStorageSchema = step2RawScheduleSettingsSchema
       .boolean()
       .nullish()
       .transform((v) => v ?? false),
+    // Regra: CMP-QLF-02 (7C-2) — sem default silencioso "MANUAL"; nasce null até escolha explícita
     missingOriginContingency: z
       .enum(["SKIP", "MANUAL", "RANDOM"])
       .nullish()
-      .transform((v) => v ?? "MANUAL"),
+      .transform((v) => v ?? null),
     tiebreakers: z
       .array(step2TiebreakerCriterionSchema)
       .nullish()
@@ -792,8 +831,26 @@ export const step2CupStorageSchema = step2RawScheduleSettingsSchema
       ? raw.finalLegs === "two_legs"
       : raw.knockoutLegs === "two_legs" || raw.finalLegs === "two_legs";
 
+    // Regra: CMP-CAL-02 (7C-2) — competição de jogo/ciclo único não suporta recurrent nem autoOpenNextRound
+    const totalCycles = calculateCupTotalCycles({
+      cupFormat: raw.cupFormat,
+      totalSlots: raw.totalSlots,
+      initialStageSlots: Math.max(0, raw.totalSlots - byeSlots),
+      groupsCount: raw.groupsCount,
+      advancePerGroup: raw.advancePerGroup,
+      groupStageMatchFormat: raw.groupStageMatchFormat,
+      leagueStageQualifiers: raw.leagueStageQualifiers,
+      byeSlots,
+      knockoutLegs: raw.knockoutLegs,
+      finalLegs: raw.finalLegs,
+    });
+    const sanitizedSchedule = applySingleCycleScheduleGuard(
+      schedule,
+      totalCycles,
+    );
+
     return {
-      ...schedule,
+      ...sanitizedSchedule,
       id: raw.id,
       name: raw.name,
       acronym: raw.acronym,
@@ -906,46 +963,68 @@ export function sanitizeStep2CompetitionsForStorage(
     hasManualInitialCupCustomization: Boolean(
       input.hasManualInitialCupCustomization,
     ),
-    leagues: input.leagues.map((league) => ({
-      ...league,
-      clubIds: deduplicateStrings(league.clubIds),
-      startReferenceCompetitionIds: deduplicateStrings(
-        league.startReferenceCompetitionIds,
-      ),
-      roundOpeningWeekdays: normalizeWeekdaysList(
-        league.roundOpeningWeekdays,
-        undefined,
-        "mon",
-      ),
-      autoOpenNextRound:
-        league.roundDateModel === "manual" || league.roundDateModel === "none"
-          ? false
-          : league.autoOpenNextRound,
-      tiebreakers: normalizeTiebreakers(league.tiebreakers),
-    })),
-    cups: input.cups.map((cup) => ({
-      ...cup,
-      startReferenceCompetitionIds: deduplicateStrings(
-        cup.startReferenceCompetitionIds,
-      ),
-      roundOpeningWeekdays: normalizeWeekdaysList(
-        cup.roundOpeningWeekdays,
-        undefined,
-        "wed",
-      ),
-      autoOpenNextRound:
-        cup.roundDateModel === "manual" || cup.roundDateModel === "none"
-          ? false
-          : cup.autoOpenNextRound,
-      tiebreakers: normalizeTiebreakers(cup.tiebreakers),
-      qualificationRules: cup.qualificationRules.map((rule) => ({
+    leagues: input.leagues.map((league) => {
+      const totalCycles = calculateLeagueTotalCycles({
+        clubsCount: league.clubsCount,
+        format: league.format,
+        leagueFormat: league.leagueFormat,
+        knockoutQualifiers: league.knockoutQualifiers,
+        knockoutLegs: league.knockoutLegs,
+        knockoutFinalLegs: league.knockoutFinalLegs,
+      });
+      return applySingleCycleScheduleGuard(
+        {
+          ...league,
+          clubIds: deduplicateStrings(league.clubIds),
+          startReferenceCompetitionIds: deduplicateStrings(
+            league.startReferenceCompetitionIds,
+          ),
+          roundOpeningWeekdays: normalizeWeekdaysList(
+            league.roundOpeningWeekdays,
+            undefined,
+            "mon",
+          ),
+          tiebreakers: normalizeTiebreakers(league.tiebreakers),
+        },
+        totalCycles,
+      );
+    }),
+    cups: input.cups.map((cup) => {
+      const sanitizedRules = cup.qualificationRules.map((rule) => ({
         ...rule,
         positionFrom:
           rule.sourceType === "league_positions" ? rule.positionFrom : 1,
         entryStage:
-          cup.cupFormat === "knockout" ? "initial" : rule.entryStage,
-      })),
-    })),
+          cup.cupFormat === "knockout" ? ("initial" as const) : rule.entryStage,
+      }));
+      const totalCycles = calculateCupTotalCycles({
+        cupFormat: cup.cupFormat,
+        totalSlots: cup.totalSlots,
+        groupsCount: cup.groupsCount,
+        advancePerGroup: cup.advancePerGroup,
+        groupStageMatchFormat: cup.groupStageMatchFormat,
+        leagueStageQualifiers: cup.leagueStageQualifiers,
+        qualificationRules: sanitizedRules,
+        knockoutLegs: cup.knockoutLegs,
+        finalLegs: cup.finalLegs,
+      });
+      return applySingleCycleScheduleGuard(
+        {
+          ...cup,
+          startReferenceCompetitionIds: deduplicateStrings(
+            cup.startReferenceCompetitionIds,
+          ),
+          roundOpeningWeekdays: normalizeWeekdaysList(
+            cup.roundOpeningWeekdays,
+            undefined,
+            "wed",
+          ),
+          tiebreakers: normalizeTiebreakers(cup.tiebreakers),
+          qualificationRules: sanitizedRules,
+        },
+        totalCycles,
+      );
+    }),
   };
 }
 

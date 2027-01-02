@@ -635,4 +635,97 @@ describe("useCompetitionsWizard hook (T05-06, T04-07, A05-05, A07-03/12)", () =>
     );
     assert.equal(rawAfter, customPayload);
   });
+
+  it("CMP-QLF-02 / CMP-CAL-02 (7C-2): ADD_CUP cria Supercopa em fixed (missingOriginContingency=null) e reducer migra automaticamente recurrent->fixed ao reduzir para 1 ciclo", () => {
+    const clubs8 = makeClubs(8);
+    let state = competitionsWizardReducer(INITIAL_COMPETITIONS_WIZARD_STATE, {
+      type: "SYNC_WITH_STEP1_CLUBS",
+      selectedClubIds: clubs8,
+    });
+
+    // Adiciona Supercopa (2 clubes, Final Única = 1 ciclo)
+    state = competitionsWizardReducer(state, { type: "ADD_CUP" });
+    const supercup = state.cups.find((c) => c.name === "Supercopa")!;
+    assert.ok(supercup);
+    assert.equal(supercup.missingOriginContingency, null);
+    assert.equal(supercup.roundDateModel, "fixed");
+    assert.equal(supercup.autoOpenNextRound, false);
+
+    // Reduz a Copa Nacional (8 clubes, recurrent + autoOpenNextRound=true) para 2 clubes em Final Única -> migra p/ fixed e trava autoOpenNextRound=false
+    const mainCupId = state.cups[0]!.id;
+    state = competitionsWizardReducer(state, {
+      type: "UPDATE_CUP",
+      cupId: mainCupId,
+      patch: {
+        roundDateModel: "recurrent",
+        autoOpenNextRound: true,
+      },
+    });
+    assert.equal(state.cups[0]!.roundDateModel, "recurrent");
+    assert.equal(state.cups[0]!.autoOpenNextRound, true);
+
+    state = competitionsWizardReducer(state, {
+      type: "UPDATE_CUP",
+      cupId: mainCupId,
+      patch: {
+        totalSlots: 2,
+        finalLegs: "single_leg",
+      },
+    });
+    assert.equal(state.cups[0]!.roundDateModel, "fixed");
+    assert.equal(state.cups[0]!.autoOpenNextRound, false);
+
+    // Reduz uma liga de 2 clubes de round_trip (recurrent, autoOpen=true) para single (1 ciclo) -> migra p/ fixed + false
+    let state2 = competitionsWizardReducer(INITIAL_COMPETITIONS_WIZARD_STATE, {
+      type: "SYNC_WITH_STEP1_CLUBS",
+      selectedClubIds: makeClubs(2),
+    });
+    const leagueId = state2.leagues[0]!.id;
+    state2 = competitionsWizardReducer(state2, {
+      type: "UPDATE_LEAGUE",
+      leagueId,
+      patch: {
+        format: "round_trip",
+        roundDateModel: "recurrent",
+        autoOpenNextRound: true,
+      },
+    });
+    assert.equal(state2.leagues[0]!.roundDateModel, "recurrent");
+    assert.equal(state2.leagues[0]!.autoOpenNextRound, true);
+
+    state2 = competitionsWizardReducer(state2, {
+      type: "UPDATE_LEAGUE",
+      leagueId,
+      patch: { format: "single" },
+    });
+    assert.equal(state2.leagues[0]!.roundDateModel, "fixed");
+    assert.equal(state2.leagues[0]!.autoOpenNextRound, false);
+
+    // Regressão 7C-2: ADD_CUP em federação de 2+ divisões (24 clubes -> [12, 12]) gera copas válidas
+    // já aguardando encerramento quando distribui regras league_positions entre divisões
+    const clubs24 = makeClubs(24);
+    let state24 = competitionsWizardReducer(INITIAL_COMPETITIONS_WIZARD_STATE, {
+      type: "SYNC_WITH_STEP1_CLUBS",
+      selectedClubIds: clubs24,
+    });
+    assert.deepEqual(
+      state24.leagues.map((l) => l.clubsCount),
+      [12, 12],
+    );
+    // Adiciona Supercopa (2ª copa) e Copa da Liga (3ª copa: 16 vagas = 12 da Série A + 4 da Série B)
+    state24 = competitionsWizardReducer(state24, { type: "ADD_CUP" });
+    state24 = competitionsWizardReducer(state24, { type: "ADD_CUP" });
+    const copaDaLiga = state24.cups.find((c) => c.name === "Copa da Liga")!;
+    assert.ok(copaDaLiga);
+    assert.equal(copaDaLiga.startTrigger, "after_competition");
+    assert.deepEqual(copaDaLiga.startReferenceCompetitionIds, [
+      state24.leagues[1]!.id,
+    ]);
+    assert.equal(
+      validateCompetitions(state24.leagues, state24.cups, {
+        step1ClubIds: clubs24,
+      }).isValid,
+      true,
+    );
+  });
 });

@@ -2,6 +2,10 @@ import axios from "axios";
 import {
   DEFAULT_PUBLIC_FEDERATIONS_PAGE_SIZE,
   MAX_PATCH_LABEL_LENGTH,
+  calculateCupTotalCycles,
+  calculateLeagueTotalCycles,
+  evaluateCupMissingOrigins,
+  isSingleCycleCompetition,
   type FederationCatalogSortOption,
   type FederationCatalogStatusFilter,
   type SeasonOperationsPublicSummary,
@@ -246,7 +250,7 @@ export interface DeployFederationApiPayload {
       awayGoalsRule: boolean;
       seedingMode: "random" | "seeded_ranking" | "fixed_bracket";
       thirdPlaceMatch: boolean;
-      missingOriginContingency: MissingOriginContingency;
+      missingOriginContingency?: MissingOriginContingency;
       tiebreakers?: string[];
       qualificationRules: Array<{
         sourceType:
@@ -686,110 +690,148 @@ export function buildDeployFederationApiPayload(params: {
             ? { roundOpeningWeekdays: [...league.roundOpeningWeekdays] }
             : {}),
           autoOpenNextRound:
-            league.roundDateModel === "fixed" ||
-            league.roundDateModel === "recurrent"
+            !isSingleCycleCompetition(
+              calculateLeagueTotalCycles({
+                clubsCount: league.clubsCount,
+                format: league.format,
+                leagueFormat: league.leagueFormat,
+                knockoutQualifiers: league.knockoutQualifiers,
+                knockoutLegs: league.knockoutLegs,
+                knockoutFinalLegs: league.knockoutFinalLegs,
+              }),
+            ) &&
+            (league.roundDateModel === "fixed" ||
+              league.roundDateModel === "recurrent")
               ? league.autoOpenNextRound
               : false,
         },
       })),
-      cups: snapshot.step2.cups.map((cup) => ({
-        id: cup.id,
-        name: cup.name.trim(),
-        acronym: cup.acronym.trim(),
-        category: cup.category,
-        color: cup.color,
-        totalSlots: cup.totalSlots,
-        cupFormat: cup.cupFormat,
-        ...(cup.cupFormat === "groups_knockout"
-          ? {
-              groupsCount: cup.groupsCount,
-              advancePerGroup: cup.advancePerGroup,
-            }
-          : {}),
-        ...(cup.cupFormat === "league_knockout"
-          ? {
-              leagueStageQualifiers: cup.leagueStageQualifiers,
-            }
-          : {}),
-        ...(cup.cupFormat !== "knockout"
-          ? {
-              groupStageMatchFormat: cup.groupStageMatchFormat,
-              pointsWin: cup.pointsWin,
-              pointsDraw: cup.pointsDraw,
-              pointsLoss: cup.pointsLoss,
-              tiebreakers: getActiveTiebreakerIds(cup.tiebreakers),
-            }
-          : {}),
-        knockoutLegs: cup.knockoutLegs,
-        finalLegs: cup.finalLegs,
-        knockoutTiebreak: cup.knockoutTiebreak,
-        awayGoalsRule: cup.awayGoalsRule,
-        seedingMode: cup.seedingMode,
-        thirdPlaceMatch: cup.thirdPlaceMatch,
-        missingOriginContingency: cup.missingOriginContingency,
-        qualificationRules: cup.qualificationRules.map((rule, ruleIndex) => {
-          const requiresCompetitionRef =
-            rule.sourceType === "league_positions" ||
-            rule.sourceType === "league_all" ||
-            rule.sourceType === "cup_champion";
-          const trimmedSourceId = rule.sourceCompetitionId.trim();
-          const hasValidCompetitionRef =
-            requiresCompetitionRef &&
-            trimmedSourceId.length > 0 &&
-            trimmedSourceId !== "none";
+      cups: snapshot.step2.cups.map((cup) => {
+        const missingEval = evaluateCupMissingOrigins(
+          cup,
+          sortedLeagues,
+          snapshot.step2.cups,
+        );
+        const isSingleCycle = isSingleCycleCompetition(
+          calculateCupTotalCycles({
+            cupFormat: cup.cupFormat,
+            totalSlots: cup.totalSlots,
+            groupsCount: cup.groupsCount,
+            advancePerGroup: cup.advancePerGroup,
+            groupStageMatchFormat: cup.groupStageMatchFormat,
+            leagueStageQualifiers: cup.leagueStageQualifiers,
+            qualificationRules: cup.qualificationRules,
+            knockoutLegs: cup.knockoutLegs,
+            finalLegs: cup.finalLegs,
+          }),
+        );
 
-          // Regra: CMP-QLF-01 — calcula slotsCount dinâmico a partir das ligas reais em all_federation/league_all
-          const resolvedSlotsCount =
-            rule.sourceType === "all_federation"
-              ? totalFederationClubsCount
-              : rule.sourceType === "league_all"
-                ? (leagueClubsCountById.get(trimmedSourceId) ?? rule.slotsCount)
-                : rule.slotsCount;
+        return {
+          id: cup.id,
+          name: cup.name.trim(),
+          acronym: cup.acronym.trim(),
+          category: cup.category,
+          color: cup.color,
+          totalSlots: cup.totalSlots,
+          cupFormat: cup.cupFormat,
+          ...(cup.cupFormat === "groups_knockout"
+            ? {
+                groupsCount: cup.groupsCount,
+                advancePerGroup: cup.advancePerGroup,
+              }
+            : {}),
+          ...(cup.cupFormat === "league_knockout"
+            ? {
+                leagueStageQualifiers: cup.leagueStageQualifiers,
+              }
+            : {}),
+          ...(cup.cupFormat !== "knockout"
+            ? {
+                groupStageMatchFormat: cup.groupStageMatchFormat,
+                pointsWin: cup.pointsWin,
+                pointsDraw: cup.pointsDraw,
+                pointsLoss: cup.pointsLoss,
+                tiebreakers: getActiveTiebreakerIds(cup.tiebreakers),
+              }
+            : {}),
+          knockoutLegs: cup.knockoutLegs,
+          finalLegs: cup.finalLegs,
+          knockoutTiebreak: cup.knockoutTiebreak,
+          awayGoalsRule: cup.awayGoalsRule,
+          seedingMode: cup.seedingMode,
+          thirdPlaceMatch: cup.thirdPlaceMatch,
+          // Regra: CMP-QLF-02 (7C-2) — envia missingOriginContingency apenas quando há origens pendentes na T1
+          ...(missingEval.hasPendingOrigins &&
+          cup.missingOriginContingency !== null
+            ? { missingOriginContingency: cup.missingOriginContingency }
+            : {}),
+          qualificationRules: cup.qualificationRules.map((rule, ruleIndex) => {
+            const requiresCompetitionRef =
+              rule.sourceType === "league_positions" ||
+              rule.sourceType === "league_all" ||
+              rule.sourceType === "cup_champion";
+            const trimmedSourceId = rule.sourceCompetitionId.trim();
+            const hasValidCompetitionRef =
+              requiresCompetitionRef &&
+              trimmedSourceId.length > 0 &&
+              trimmedSourceId !== "none";
 
-          return {
-            sourceType: rule.sourceType,
-            ...(hasValidCompetitionRef
-              ? { sourceCompetitionId: trimmedSourceId }
+            // Regra: CMP-QLF-01 — calcula slotsCount dinâmico a partir das ligas reais em all_federation/league_all
+            const resolvedSlotsCount =
+              rule.sourceType === "all_federation"
+                ? totalFederationClubsCount
+                : rule.sourceType === "league_all"
+                  ? (leagueClubsCountById.get(trimmedSourceId) ??
+                    rule.slotsCount)
+                  : rule.slotsCount;
+
+            return {
+              sourceType: rule.sourceType,
+              ...(hasValidCompetitionRef
+                ? { sourceCompetitionId: trimmedSourceId }
+                : {}),
+              positionFrom:
+                rule.sourceType === "league_positions" ? rule.positionFrom : 1,
+              slotsCount: resolvedSlotsCount,
+              entryStage:
+                cup.cupFormat === "knockout" ? "initial" : rule.entryStage,
+              priority: ruleIndex,
+            };
+          }),
+          scheduleConfig: {
+            startTrigger: cup.startTrigger,
+            ...(cup.startTrigger === "date"
+              ? { startDateTime: cup.startDateTime }
               : {}),
-            positionFrom:
-              rule.sourceType === "league_positions" ? rule.positionFrom : 1,
-            slotsCount: resolvedSlotsCount,
-            entryStage: cup.cupFormat === "knockout" ? "initial" : rule.entryStage,
-            priority: ruleIndex,
-          };
-        }),
-        scheduleConfig: {
-          startTrigger: cup.startTrigger,
-          ...(cup.startTrigger === "date"
-            ? { startDateTime: cup.startDateTime }
-            : {}),
-          ...(cup.startTrigger === "after_round"
-            ? {
-                startReferenceCompetitionId: cup.startReferenceCompetitionId,
-                startAfterRound: cup.startAfterRound,
-              }
-            : {}),
-          ...(cup.startTrigger === "after_competition"
-            ? {
-                startReferenceCompetitionIds: filterStartRefIds(
-                  cup.startReferenceCompetitionIds,
-                ),
-              }
-            : {}),
-          roundDateModel: cup.roundDateModel,
-          ...(cup.roundDateModel === "fixed"
-            ? { roundDurationDays: cup.roundDurationDays }
-            : {}),
-          ...(cup.roundDateModel === "recurrent"
-            ? { roundOpeningWeekdays: [...cup.roundOpeningWeekdays] }
-            : {}),
-          autoOpenNextRound:
-            cup.roundDateModel === "fixed" ||
-            cup.roundDateModel === "recurrent"
-              ? cup.autoOpenNextRound
-              : false,
-        },
-      })),
+            ...(cup.startTrigger === "after_round"
+              ? {
+                  startReferenceCompetitionId: cup.startReferenceCompetitionId,
+                  startAfterRound: cup.startAfterRound,
+                }
+              : {}),
+            ...(cup.startTrigger === "after_competition"
+              ? {
+                  startReferenceCompetitionIds: filterStartRefIds(
+                    cup.startReferenceCompetitionIds,
+                  ),
+                }
+              : {}),
+            roundDateModel: cup.roundDateModel,
+            ...(cup.roundDateModel === "fixed"
+              ? { roundDurationDays: cup.roundDurationDays }
+              : {}),
+            ...(cup.roundDateModel === "recurrent"
+              ? { roundOpeningWeekdays: [...cup.roundOpeningWeekdays] }
+              : {}),
+            autoOpenNextRound:
+              !isSingleCycle &&
+              (cup.roundDateModel === "fixed" ||
+                cup.roundDateModel === "recurrent")
+                ? cup.autoOpenNextRound
+                : false,
+          },
+        };
+      }),
     },
     finances: {
       ...snapshot.step3,

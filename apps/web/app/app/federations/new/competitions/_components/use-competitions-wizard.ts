@@ -5,6 +5,7 @@ import {
   useEffect,
   useMemo,
   useReducer,
+  useRef,
 } from "react";
 import { useRouter } from "next/navigation";
 import {
@@ -17,9 +18,12 @@ import {
   MIN_CLUBS,
   MIN_CLUBS_PER_LEAGUE,
   addDivisionToPyramid,
+  calculateCupTotalCycles,
+  calculateLeagueTotalCycles,
   computeDivisionBounds,
   computeEditableDivisionClubBounds,
   getEffectiveCupKnockoutSlots,
+  isSingleCycleCompetition,
   moveClubBetweenDivisions,
   rebalancePyramidOnCountChange,
   removeDivisionFromPyramid,
@@ -314,6 +318,22 @@ function clampSingleLeagueInvariants(
       : league.knockoutLegs === "two_legs" ||
         league.knockoutFinalLegs === "two_legs";
 
+  // Regra: CMP-CAL-02 (7C-2) — competição de ciclo único migra recurrent -> fixed e trava autoOpenNextRound = false
+  const totalCycles = calculateLeagueTotalCycles({
+    clubsCount,
+    format: league.format,
+    leagueFormat: league.leagueFormat,
+    knockoutQualifiers,
+    knockoutLegs: league.knockoutLegs,
+    knockoutFinalLegs: league.knockoutFinalLegs,
+  });
+  const isSingleCycle = isSingleCycleCompetition(totalCycles);
+  const roundDateModel =
+    isSingleCycle && league.roundDateModel === "recurrent"
+      ? ("fixed" as const)
+      : league.roundDateModel;
+  const autoOpenNextRound = isSingleCycle ? false : league.autoOpenNextRound;
+
   return {
     ...league,
     divisionLevel,
@@ -325,6 +345,8 @@ function clampSingleLeagueInvariants(
     knockoutAwayGoalsRule: hasTwoLegs ? league.knockoutAwayGoalsRule : false,
     knockoutThirdPlaceMatch:
       knockoutQualifiers >= 4 ? league.knockoutThirdPlaceMatch : false,
+    roundDateModel,
+    autoOpenNextRound,
   };
 }
 
@@ -414,6 +436,26 @@ function sanitizeCupFormatInvariants(
       ? Math.min(Math.max(MIN_CLUBS, cup.totalSlots), MAX_CLUBS)
       : Math.max(MIN_CLUBS, cup.totalSlots);
 
+  // Regra: CMP-CAL-02 (7C-2) — ao reduzir uma copa para 1 fase/jogo único, migra automaticamente recurrent -> fixed e trava autoOpenNextRound = false
+  const totalCycles = calculateCupTotalCycles({
+    cupFormat: cup.cupFormat,
+    totalSlots: clampedTotalSlots,
+    initialStageSlots: Math.max(0, clampedTotalSlots - byeSlots),
+    groupsCount,
+    advancePerGroup,
+    groupStageMatchFormat: cup.groupStageMatchFormat,
+    leagueStageQualifiers,
+    byeSlots,
+    knockoutLegs: cup.knockoutLegs,
+    finalLegs: cup.finalLegs,
+  });
+  const isSingleCycle = isSingleCycleCompetition(totalCycles);
+  const roundDateModel =
+    isSingleCycle && cup.roundDateModel === "recurrent"
+      ? ("fixed" as const)
+      : cup.roundDateModel;
+  const autoOpenNextRound = isSingleCycle ? false : cup.autoOpenNextRound;
+
   return {
     ...cup,
     totalSlots: clampedTotalSlots,
@@ -424,6 +466,8 @@ function sanitizeCupFormatInvariants(
     awayGoalsRule: hasTwoLeggedMatch ? cup.awayGoalsRule : false,
     thirdPlaceMatch: effectiveKoSlots >= 4 ? cup.thirdPlaceMatch : false,
     qualificationRules: rules,
+    roundDateModel,
+    autoOpenNextRound,
   };
 }
 
@@ -1478,19 +1522,30 @@ export function competitionsWizardReducer(
       } else {
         // Distribui entre as divisões até completar exatamente targetSlots
         let remaining = targetSlots;
+        const positionLeagueIds: string[] = [];
         for (const league of state.leagues) {
           if (remaining <= 0) break;
           const take = Math.min(remaining, league.clubsCount);
+          const sourceType =
+            take === league.clubsCount ? "league_all" : "league_positions";
           defaultRules.push({
             id: `qual-${nextRuleSeq++}`,
-            sourceType:
-              take === league.clubsCount ? "league_all" : "league_positions",
+            sourceType,
             sourceCompetitionId: league.id,
             positionFrom: 1,
             slotsCount: take,
             entryStage: "initial",
           });
+          if (sourceType === "league_positions") {
+            positionLeagueIds.push(league.id);
+          }
           remaining -= take;
+        }
+        // Regra: CMP-QLF-02 (7C-2) — quando ADD_CUP gera league_positions em 2+ divisões,
+        // já inicia aguardando o encerramento das ligas de origem para nascer 100% válida
+        if (positionLeagueIds.length > 0) {
+          startTrigger = "after_competition";
+          startReferenceCompetitionIds = positionLeagueIds;
         }
       }
 
@@ -2062,28 +2117,89 @@ export function useCompetitionsWizard(
     [],
   );
 
-  const focusCompetition = useCallback(
-    (competitionId: string, tab?: CompetitionTabKey) => {
-      dispatch({ type: "OPEN_COMPETITION", competitionId, tab });
+  const pendingFocusRafRef = useRef<{ outer?: number; inner?: number }>({});
 
-      const element = document.getElementById(
-        `competition-accordion-${competitionId}`,
-      );
-      if (!element) return;
+  useEffect(() => {
+    const rafRef = pendingFocusRafRef;
+    return () => {
+      if (rafRef.current.outer !== undefined) {
+        window.cancelAnimationFrame(rafRef.current.outer);
+      }
+      if (rafRef.current.inner !== undefined) {
+        window.cancelAnimationFrame(rafRef.current.inner);
+      }
+    };
+  }, []);
+
+  const focusCompetition = useCallback(
+    (
+      competitionId: string,
+      tab?: CompetitionTabKey,
+      focusElementId?: string,
+    ) => {
+      if (pendingFocusRafRef.current.outer !== undefined) {
+        window.cancelAnimationFrame(pendingFocusRafRef.current.outer);
+        pendingFocusRafRef.current.outer = undefined;
+      }
+      if (pendingFocusRafRef.current.inner !== undefined) {
+        window.cancelAnimationFrame(pendingFocusRafRef.current.inner);
+        pendingFocusRafRef.current.inner = undefined;
+      }
+
+      dispatch({ type: "OPEN_COMPETITION", competitionId, tab });
 
       const prefersReducedMotion = window.matchMedia(
         "(prefers-reduced-motion: reduce)",
       ).matches;
+      const scrollBehavior: ScrollBehavior = prefersReducedMotion
+        ? "auto"
+        : "smooth";
 
-      element.scrollIntoView({
-        behavior: prefersReducedMotion ? "auto" : "smooth",
-        block: "start",
-      });
+      const focusTargetElement = () => {
+        if (focusElementId) {
+          const targetEl = document.getElementById(focusElementId);
+          if (targetEl) {
+            targetEl.scrollIntoView({
+              behavior: scrollBehavior,
+              block: "center",
+            });
+            const focusableChild = targetEl.querySelector<HTMLElement>(
+              'button:not([disabled]), [role="radio"]:not([aria-disabled="true"]), input:not([disabled]), select:not([disabled])',
+            );
+            (focusableChild ?? targetEl).focus({ preventScroll: true });
+            return;
+          }
+        }
 
-      const trigger = element.querySelector<HTMLButtonElement>(
-        '[data-competition-trigger="true"]',
-      );
-      trigger?.focus({ preventScroll: true });
+        const element = document.getElementById(
+          `competition-accordion-${competitionId}`,
+        );
+        if (!element) return;
+
+        element.scrollIntoView({
+          behavior: scrollBehavior,
+          block: "start",
+        });
+
+        const trigger = element.querySelector<HTMLButtonElement>(
+          '[data-competition-trigger="true"]',
+        );
+        trigger?.focus({ preventScroll: true });
+      };
+
+      if (focusElementId) {
+        pendingFocusRafRef.current.outer = window.requestAnimationFrame(() => {
+          pendingFocusRafRef.current.outer = undefined;
+          pendingFocusRafRef.current.inner = window.requestAnimationFrame(
+            () => {
+              pendingFocusRafRef.current.inner = undefined;
+              focusTargetElement();
+            },
+          );
+        });
+      } else {
+        focusTargetElement();
+      }
     },
     [],
   );

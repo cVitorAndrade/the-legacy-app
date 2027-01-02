@@ -3,8 +3,12 @@ import {
   MAX_PATCH_LABEL_LENGTH,
   MAX_SEASON_NAME_LENGTH,
   MIN_SEASON_NAME_LENGTH,
+  calculateCupTotalCycles,
   calculateLeagueMatchesPerClub,
+  calculateLeagueTotalCycles,
   calculateLeagueTotalRounds,
+  evaluateCupMissingOrigins,
+  isSingleCycleCompetition,
 } from "@repo/contracts";
 import {
   createDefaultClubAssignmentPolicy,
@@ -778,7 +782,10 @@ function buildScheduleSummary(
     | "roundOpeningWeekdays"
     | "autoOpenNextRound"
   >,
+  totalCycles?: number,
 ): ManifestScheduleSummary {
+  const isSingleCycle =
+    totalCycles !== undefined && isSingleCycleCompetition(totalCycles);
   const refIds = Array.from(
     new Set(
       item.startReferenceCompetitionIds
@@ -806,7 +813,8 @@ function buildScheduleSummary(
         ? [...item.roundOpeningWeekdays]
         : [],
     autoOpenNextRound:
-      item.roundDateModel === "fixed" || item.roundDateModel === "recurrent"
+      !isSingleCycle &&
+      (item.roundDateModel === "fixed" || item.roundDateModel === "recurrent")
         ? item.autoOpenNextRound
         : false,
   };
@@ -954,63 +962,97 @@ export function buildDeployManifest(params: {
         promotionDestinationId: league.promotionDestinationId,
         relegationSlots: league.relegationSlots,
         relegationDestinationId: league.relegationDestinationId,
-        scheduleConfig: buildScheduleSummary(league),
+        scheduleConfig: buildScheduleSummary(
+          league,
+          calculateLeagueTotalCycles({
+            clubsCount: league.clubsCount,
+            format: league.format,
+            leagueFormat: league.leagueFormat,
+            knockoutQualifiers: league.knockoutQualifiers,
+            knockoutLegs: league.knockoutLegs,
+            knockoutFinalLegs: league.knockoutFinalLegs,
+          }),
+        ),
       })),
-      cups: snapshot.step2.cups.map((cup) => ({
-        id: cup.id,
-        name: cup.name.trim(),
-        acronym: cup.acronym.trim(),
-        category: cup.category,
-        color: cup.color,
-        cupFormat: cup.cupFormat,
-        totalSlots: cup.totalSlots,
-        groupsCount:
-          cup.cupFormat === "groups_knockout" ? cup.groupsCount : null,
-        advancePerGroup:
-          cup.cupFormat === "groups_knockout" ? cup.advancePerGroup : null,
-        groupStageMatchFormat:
-          cup.cupFormat !== "knockout" ? cup.groupStageMatchFormat : null,
-        leagueStageQualifiers:
-          cup.cupFormat === "league_knockout" ? cup.leagueStageQualifiers : null,
-        pointsWin: cup.cupFormat !== "knockout" ? cup.pointsWin : null,
-        pointsDraw: cup.cupFormat !== "knockout" ? cup.pointsDraw : null,
-        pointsLoss: cup.cupFormat !== "knockout" ? cup.pointsLoss : null,
-        knockoutLegs: cup.knockoutLegs,
-        finalLegs: cup.finalLegs,
-        knockoutTiebreak: cup.knockoutTiebreak,
-        awayGoalsRule: cup.awayGoalsRule,
-        seedingMode: cup.seedingMode,
-        thirdPlaceMatch: cup.thirdPlaceMatch,
-        missingOriginContingency: cup.missingOriginContingency,
-        tiebreakers:
-          cup.cupFormat !== "knockout"
-            ? getActiveTiebreakerIds(cup.tiebreakers)
-            : [],
-        qualificationRules: cup.qualificationRules.map((rule, ruleIndex) => {
-          const trimmedSourceId = rule.sourceCompetitionId.trim();
-          const resolvedSlotsCount =
-            rule.sourceType === "all_federation"
-              ? totalFederationClubsCount
-              : rule.sourceType === "league_all"
-                ? (leagueClubsCountById.get(trimmedSourceId) ?? rule.slotsCount)
-                : rule.slotsCount;
-          return {
-            sourceType: rule.sourceType,
-            sourceCompetitionId:
-              rule.sourceType === "all_federation" ||
-              rule.sourceType === "manual_invite"
-                ? null
-                : trimmedSourceId || null,
-            positionFrom:
-              rule.sourceType === "league_positions" ? rule.positionFrom : 1,
-            slotsCount: resolvedSlotsCount,
-            entryStage:
-              cup.cupFormat === "knockout" ? "initial" : rule.entryStage,
-            priority: ruleIndex,
-          };
-        }),
-        scheduleConfig: buildScheduleSummary(cup),
-      })),
+      cups: snapshot.step2.cups.map((cup) => {
+        const missingEval = evaluateCupMissingOrigins(
+          cup,
+          sortedLeagues,
+          snapshot.step2.cups,
+        );
+        const totalCycles = calculateCupTotalCycles({
+          cupFormat: cup.cupFormat,
+          totalSlots: cup.totalSlots,
+          groupsCount: cup.groupsCount,
+          advancePerGroup: cup.advancePerGroup,
+          groupStageMatchFormat: cup.groupStageMatchFormat,
+          leagueStageQualifiers: cup.leagueStageQualifiers,
+          qualificationRules: cup.qualificationRules,
+          knockoutLegs: cup.knockoutLegs,
+          finalLegs: cup.finalLegs,
+        });
+
+        return {
+          id: cup.id,
+          name: cup.name.trim(),
+          acronym: cup.acronym.trim(),
+          category: cup.category,
+          color: cup.color,
+          cupFormat: cup.cupFormat,
+          totalSlots: cup.totalSlots,
+          groupsCount:
+            cup.cupFormat === "groups_knockout" ? cup.groupsCount : null,
+          advancePerGroup:
+            cup.cupFormat === "groups_knockout" ? cup.advancePerGroup : null,
+          groupStageMatchFormat:
+            cup.cupFormat !== "knockout" ? cup.groupStageMatchFormat : null,
+          leagueStageQualifiers:
+            cup.cupFormat === "league_knockout"
+              ? cup.leagueStageQualifiers
+              : null,
+          pointsWin: cup.cupFormat !== "knockout" ? cup.pointsWin : null,
+          pointsDraw: cup.cupFormat !== "knockout" ? cup.pointsDraw : null,
+          pointsLoss: cup.cupFormat !== "knockout" ? cup.pointsLoss : null,
+          knockoutLegs: cup.knockoutLegs,
+          finalLegs: cup.finalLegs,
+          knockoutTiebreak: cup.knockoutTiebreak,
+          awayGoalsRule: cup.awayGoalsRule,
+          seedingMode: cup.seedingMode,
+          thirdPlaceMatch: cup.thirdPlaceMatch,
+          missingOriginContingency: missingEval.hasPendingOrigins
+            ? cup.missingOriginContingency
+            : null,
+          tiebreakers:
+            cup.cupFormat !== "knockout"
+              ? getActiveTiebreakerIds(cup.tiebreakers)
+              : [],
+          qualificationRules: cup.qualificationRules.map((rule, ruleIndex) => {
+            const trimmedSourceId = rule.sourceCompetitionId.trim();
+            const resolvedSlotsCount =
+              rule.sourceType === "all_federation"
+                ? totalFederationClubsCount
+                : rule.sourceType === "league_all"
+                  ? (leagueClubsCountById.get(trimmedSourceId) ??
+                    rule.slotsCount)
+                  : rule.slotsCount;
+            return {
+              sourceType: rule.sourceType,
+              sourceCompetitionId:
+                rule.sourceType === "all_federation" ||
+                rule.sourceType === "manual_invite"
+                  ? null
+                  : trimmedSourceId || null,
+              positionFrom:
+                rule.sourceType === "league_positions" ? rule.positionFrom : 1,
+              slotsCount: resolvedSlotsCount,
+              entryStage:
+                cup.cupFormat === "knockout" ? "initial" : rule.entryStage,
+              priority: ruleIndex,
+            };
+          }),
+          scheduleConfig: buildScheduleSummary(cup, totalCycles),
+        };
+      }),
     },
     finances: {
       ...snapshot.step3,

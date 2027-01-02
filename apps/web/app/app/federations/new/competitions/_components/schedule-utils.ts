@@ -1,8 +1,8 @@
 import {
   DEFAULT_FEDERATION_TIMEZONE,
-  calculateCupStage1TotalRounds,
-  calculateLeagueTotalRounds,
-  getEffectiveCupKnockoutSlots,
+  calculateCupTotalCycles,
+  calculateLeagueTotalCycles,
+  isSingleCycleCompetition,
   isStrictUtcIsoDateTime,
   isValidIanaTimezone,
   type Weekday,
@@ -48,7 +48,12 @@ export function formatWeekdaysShort(weekdays: readonly Weekday[]): string {
   return weekdays.map((day) => byValue.get(day) ?? day).join(", ");
 }
 
-export function summarizeScheduleCompact(settings: ScheduleSettings): string {
+export function summarizeScheduleCompact(
+  settings: ScheduleSettings,
+  totalCycles?: number,
+): string {
+  const isSingleCycle =
+    totalCycles !== undefined && isSingleCycleCompetition(totalCycles);
   const triggerPart =
     settings.startTrigger === "manual"
       ? "Início manual"
@@ -64,7 +69,9 @@ export function summarizeScheduleCompact(settings: ScheduleSettings): string {
 
   const cadencePart =
     settings.roundDateModel === "fixed"
-      ? `${settings.roundDurationDays}d/ciclo`
+      ? isSingleCycle
+        ? `Prazo ${settings.roundDurationDays}d`
+        : `${settings.roundDurationDays}d/ciclo`
       : settings.roundDateModel === "recurrent"
         ? formatWeekdaysShort(settings.roundOpeningWeekdays)
         : settings.roundDateModel === "manual"
@@ -82,59 +89,39 @@ export interface CompetitionDurationEstimate {
 }
 
 /**
- * Calcula total de ciclos (rodadas/fases) de uma liga para estimativa informativa de duração (`A07-04`).
+ * Calcula total de ciclos (rodadas/fases) de uma liga delegando à fonte única `@repo/contracts` (`CMP-CAL-02`).
  */
 export function estimateLeagueTotalCycles(league: LeagueConfig): number {
-  const stage1Rounds = calculateLeagueTotalRounds(
-    league.clubsCount,
-    league.format,
-  );
-  if (league.leagueFormat !== "points_knockout") {
-    return stage1Rounds;
-  }
-
-  const qualifiers = Math.max(2, Math.min(league.knockoutQualifiers, league.clubsCount));
-  const knockoutPhases = Math.max(1, Math.ceil(Math.log2(qualifiers)));
-  const nonFinalPhases = Math.max(0, knockoutPhases - 1);
-  const nonFinalCycles =
-    nonFinalPhases * (league.knockoutLegs === "two_legs" ? 2 : 1);
-  const finalCycles = league.knockoutFinalLegs === "two_legs" ? 2 : 1;
-  return stage1Rounds + nonFinalCycles + finalCycles;
+  return calculateLeagueTotalCycles({
+    clubsCount: league.clubsCount,
+    format: league.format,
+    leagueFormat: league.leagueFormat,
+    knockoutQualifiers: league.knockoutQualifiers,
+    knockoutLegs: league.knockoutLegs,
+    knockoutFinalLegs: league.knockoutFinalLegs,
+  });
 }
 
 /**
- * Calcula total de ciclos (rodadas/fases) de uma copa para estimativa informativa de duração (`A07-04`).
+ * Calcula total de ciclos (rodadas/fases) de uma copa delegando à fonte única `@repo/contracts` (`CMP-CAL-02`).
  */
 export function estimateCupTotalCycles(
   cup: CupConfig,
   initialStageSlots: number,
   byeStageSlots: number,
 ): number {
-  const stage1Rounds =
-    calculateCupStage1TotalRounds({
-      cupFormat: cup.cupFormat,
-      initialStageSlots,
-      groupsCount: cup.groupsCount,
-      groupStageMatchFormat: cup.groupStageMatchFormat,
-    }) ?? 0;
-
-  const koSlots = getEffectiveCupKnockoutSlots({
+  return calculateCupTotalCycles({
     cupFormat: cup.cupFormat,
     totalSlots: cup.totalSlots,
+    initialStageSlots,
     groupsCount: cup.groupsCount,
     advancePerGroup: cup.advancePerGroup,
+    groupStageMatchFormat: cup.groupStageMatchFormat,
     leagueStageQualifiers: cup.leagueStageQualifiers,
     byeSlots: byeStageSlots,
+    knockoutLegs: cup.knockoutLegs,
+    finalLegs: cup.finalLegs,
   });
-
-  const knockoutPhases = koSlots >= 2 ? Math.ceil(Math.log2(koSlots)) : 0;
-  const nonFinalPhases = Math.max(0, knockoutPhases - 1);
-  const nonFinalCycles =
-    nonFinalPhases * (cup.knockoutLegs === "two_legs" ? 2 : 1);
-  const finalCycles =
-    knockoutPhases >= 1 ? (cup.finalLegs === "two_legs" ? 2 : 1) : 0;
-
-  return stage1Rounds + nonFinalCycles + finalCycles;
 }
 
 /**

@@ -1,5 +1,6 @@
 import { Competition } from 'src/modules/competition/domain/entities/competition.entity';
 import { CompetitionQualificationRule } from 'src/modules/competition/domain/entities/competition-qualification-rule.entity';
+import { CompetitionStage } from 'src/modules/competition/domain/entities/competition-stage.entity';
 import { CompetitionRepository } from 'src/modules/competition/domain/repositories/competition.repository';
 import { DomainError } from 'src/shared/domain/errors/domain.error';
 import { Random } from 'src/shared/domain/protocols/random.protocol';
@@ -268,15 +269,17 @@ describe('ProvisionSeasonCompetitionsUseCase', () => {
       missingOriginContingency: 'RANDOM',
     });
 
-    // Multi-origem after_competition traduzida para UUIDs + seriesIds
+    // Multi-origem after_competition traduzida para UUIDs + seriesIds; como todas as origens
+    // encerram antes e nenhuma foi pulada (hasPendingOrigins = false), missingOriginContingency é omitido (CMP-QLF-02)
     expect(compSuper.scheduleConfig).toEqual({
       startTrigger: 'after_competition',
       startReferenceCompetitionIds: [compLeagueA.id, compCopa.id],
       startReferenceSeriesIds: [compLeagueA.seriesId, compCopa.seriesId],
       roundDateModel: 'none',
       autoOpenNextRound: false,
-      missingOriginContingency: 'SKIP',
     });
+    expect(compCopa.status).toBe('pending');
+    expect(compSuper.status).toBe('pending');
 
     const persistedRules = (
       createRules.mock.calls[0] as [CompetitionQualificationRule[]]
@@ -901,6 +904,12 @@ describe('ProvisionSeasonCompetitionsUseCase', () => {
             clubsCount: 2,
             clubIds: ['c1', 'c2'],
             format: 'single',
+            scheduleConfig: {
+              startTrigger: 'manual',
+              roundDateModel: 'fixed',
+              roundDurationDays: 7,
+              autoOpenNextRound: false,
+            },
           }),
         ],
         cups: [
@@ -997,5 +1006,455 @@ describe('ProvisionSeasonCompetitionsUseCase', () => {
         createdAt: now,
       }),
     ).rejects.toBeInstanceOf(DomainError);
+  });
+
+  it('CMP-QLF-02: exige missingOriginContingency explícito quando há origens pendentes na T1, omite quando não há e persiste status skipped inclusive em cascata', async () => {
+    const leagueA = makeLeague();
+
+    // 1. Rejeita undefined e null quando hasPendingOrigins === true (manual / date / after_round)
+    for (const contingency of [undefined, null] as const) {
+      await expect(
+        useCase.execute({
+          federationId: 'fed-1',
+          seasonId: 'season-1',
+          leagues: [leagueA],
+          cups: [
+            makeCup({
+              id: 'cup-pending',
+              totalSlots: 4,
+              missingOriginContingency: contingency,
+              qualificationRules: [
+                {
+                  sourceType: 'league_positions',
+                  sourceCompetitionId: 'league-a',
+                  positionFrom: 1,
+                  slotsCount: 4,
+                  entryStage: 'initial',
+                },
+              ],
+              scheduleConfig: {
+                startTrigger: 'manual',
+                roundDateModel: 'fixed',
+                roundDurationDays: 7,
+                autoOpenNextRound: false,
+              },
+            }),
+          ],
+          createdAt: now,
+        }),
+      ).rejects.toMatchObject({ code: 'INVALID_COMPETITION_SCHEDULE' });
+    }
+
+    // 2. Cascata SKIP: copa dependente sem contingência explícita é rejeitada
+    const cupOriginSkipped = makeCup({
+      id: 'cup-orig',
+      name: 'Copa Origem',
+      acronym: 'CPO',
+      totalSlots: 4,
+      missingOriginContingency: 'SKIP',
+      qualificationRules: [
+        {
+          sourceType: 'league_positions',
+          sourceCompetitionId: 'league-a',
+          positionFrom: 1,
+          slotsCount: 4,
+          entryStage: 'initial',
+        },
+      ],
+      scheduleConfig: {
+        startTrigger: 'date',
+        startDateTime: '2027-01-10T20:00:00Z',
+        roundDateModel: 'fixed',
+        roundDurationDays: 7,
+        autoOpenNextRound: false,
+      },
+    });
+    await expect(
+      useCase.execute({
+        federationId: 'fed-1',
+        seasonId: 'season-1',
+        leagues: [leagueA],
+        cups: [
+          cupOriginSkipped,
+          makeCup({
+            id: 'cup-super',
+            name: 'Supercopa',
+            acronym: 'SUP',
+            category: 'supercup',
+            totalSlots: 2,
+            missingOriginContingency: null,
+            qualificationRules: [
+              {
+                sourceType: 'league_positions',
+                sourceCompetitionId: 'league-a',
+                positionFrom: 1,
+                slotsCount: 1,
+                entryStage: 'initial',
+              },
+              {
+                sourceType: 'cup_champion',
+                sourceCompetitionId: 'cup-orig',
+                positionFrom: 1,
+                slotsCount: 1,
+                entryStage: 'initial',
+              },
+            ],
+            scheduleConfig: {
+              startTrigger: 'after_competition',
+              startReferenceCompetitionIds: ['league-a', 'cup-orig'],
+              roundDateModel: 'fixed',
+              roundDurationDays: 7,
+              autoOpenNextRound: false,
+            },
+          }),
+        ],
+        createdAt: now,
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_COMPETITION_SCHEDULE' });
+
+    // 3. Cascata SKIP confirmada: ambas persistem status = 'skipped' e contingência 'SKIP';
+    // outra dependente com 'MANUAL' persiste status = 'pending' e contingência 'MANUAL'
+    await useCase.execute({
+      federationId: 'fed-1',
+      seasonId: 'season-1',
+      leagues: [leagueA],
+      cups: [
+        cupOriginSkipped,
+        makeCup({
+          id: 'cup-super-skip',
+          name: 'Supercopa Skip',
+          acronym: 'SPS',
+          category: 'supercup',
+          totalSlots: 2,
+          missingOriginContingency: 'SKIP',
+          qualificationRules: [
+            {
+              sourceType: 'league_positions',
+              sourceCompetitionId: 'league-a',
+              positionFrom: 1,
+              slotsCount: 1,
+              entryStage: 'initial',
+            },
+            {
+              sourceType: 'cup_champion',
+              sourceCompetitionId: 'cup-orig',
+              positionFrom: 1,
+              slotsCount: 1,
+              entryStage: 'initial',
+            },
+          ],
+          scheduleConfig: {
+            startTrigger: 'after_competition',
+            startReferenceCompetitionIds: ['league-a', 'cup-orig'],
+            roundDateModel: 'fixed',
+            roundDurationDays: 7,
+            autoOpenNextRound: false,
+          },
+        }),
+        makeCup({
+          id: 'cup-super-manual',
+          name: 'Supercopa Manual',
+          acronym: 'SPM',
+          category: 'supercup',
+          totalSlots: 2,
+          missingOriginContingency: 'MANUAL',
+          qualificationRules: [
+            {
+              sourceType: 'league_positions',
+              sourceCompetitionId: 'league-a',
+              positionFrom: 1,
+              slotsCount: 1,
+              entryStage: 'initial',
+            },
+            {
+              sourceType: 'cup_champion',
+              sourceCompetitionId: 'cup-orig',
+              positionFrom: 1,
+              slotsCount: 1,
+              entryStage: 'initial',
+            },
+          ],
+          scheduleConfig: {
+            startTrigger: 'after_competition',
+            startReferenceCompetitionIds: ['league-a', 'cup-orig'],
+            roundDateModel: 'manual',
+            autoOpenNextRound: false,
+          },
+        }),
+      ],
+      createdAt: now,
+    });
+
+    const persistedComps = (createComps.mock.calls[0] as [Competition[]])[0];
+    const persistedStages = (
+      createStages.mock.calls[0] as [CompetitionStage[]]
+    )[0];
+    const compOrig = persistedComps.find(
+      (c) => c.sourceClientId === 'cup-orig',
+    )!;
+    const compSkip = persistedComps.find(
+      (c) => c.sourceClientId === 'cup-super-skip',
+    )!;
+    const compManual = persistedComps.find(
+      (c) => c.sourceClientId === 'cup-super-manual',
+    )!;
+
+    expect(compOrig.status).toBe('skipped');
+    expect(compOrig.scheduleConfig['missingOriginContingency']).toBe('SKIP');
+    expect(compSkip.status).toBe('skipped');
+    expect(compSkip.scheduleConfig['missingOriginContingency']).toBe('SKIP');
+    expect(compManual.status).toBe('pending');
+    expect(compManual.scheduleConfig['missingOriginContingency']).toBe(
+      'MANUAL',
+    );
+    expect(
+      persistedStages
+        .filter((s) => s.competitionId === compOrig.id)
+        .every((s) => s.status === 'skipped'),
+    ).toBe(true);
+    expect(
+      persistedStages
+        .filter((s) => s.competitionId === compSkip.id)
+        .every((s) => s.status === 'skipped'),
+    ).toBe(true);
+    expect(
+      persistedStages
+        .filter((s) => s.competitionId === compManual.id)
+        .every((s) => s.status === 'pending'),
+    ).toBe(true);
+
+    // 4. Cascata SKIP disparada exclusivamente por startTrigger (after_competition) sem regra cup_champion
+    await expect(
+      useCase.execute({
+        federationId: 'fed-1',
+        seasonId: 'season-1',
+        leagues: [leagueA],
+        cups: [
+          cupOriginSkipped,
+          makeCup({
+            id: 'cup-trigger-only',
+            name: 'Copa Trigger',
+            acronym: 'CTR',
+            totalSlots: 8,
+            missingOriginContingency: null,
+            qualificationRules: [
+              {
+                sourceType: 'all_federation',
+                positionFrom: 1,
+                slotsCount: 8,
+                entryStage: 'initial',
+              },
+            ],
+            scheduleConfig: {
+              startTrigger: 'after_competition',
+              startReferenceCompetitionIds: ['cup-orig'],
+              roundDateModel: 'fixed',
+              roundDurationDays: 7,
+              autoOpenNextRound: false,
+            },
+          }),
+        ],
+        createdAt: now,
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_COMPETITION_SCHEDULE' });
+
+    // 5. Liga aguardando via startTrigger uma copa pulada ('skipped') é rejeitada
+    await expect(
+      useCase.execute({
+        federationId: 'fed-1',
+        seasonId: 'season-1',
+        leagues: [
+          makeLeague({
+            id: 'league-a',
+            name: 'Série A',
+            acronym: 'SRA',
+            divisionLevel: 1,
+            clubsCount: 4,
+            clubIds: ['c1', 'c2', 'c3', 'c4'],
+          }),
+          makeLeague({
+            id: 'league-b',
+            name: 'Série B',
+            acronym: 'SRB',
+            divisionLevel: 2,
+            clubsCount: 4,
+            clubIds: ['c5', 'c6', 'c7', 'c8'],
+            scheduleConfig: {
+              startTrigger: 'after_competition',
+              startReferenceCompetitionIds: ['cup-orig'],
+              roundDateModel: 'fixed',
+              roundDurationDays: 7,
+              autoOpenNextRound: false,
+            },
+          }),
+        ],
+        cups: [cupOriginSkipped],
+        createdAt: now,
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_COMPETITION_SCHEDULE' });
+
+    // 6. Valor inválido de missingOriginContingency é rejeitado diretamente no Use Case
+    await expect(
+      useCase.execute({
+        federationId: 'fed-1',
+        seasonId: 'season-1',
+        leagues: [leagueA],
+        cups: [
+          makeCup({
+            missingOriginContingency:
+              'INVALID' as unknown as ProvisionCupInput['missingOriginContingency'],
+          }),
+        ],
+        createdAt: now,
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_COMPETITION_SCHEDULE' });
+  });
+
+  it('CMP-CAL-02: rejeita roundDateModel recurrent e autoOpenNextRound=true em competições de jogo/ciclo único (totalCycles === 1) e aceita fixed/manual/none ou final ida e volta', async () => {
+    const makeSingleMatchSupercup = (
+      scheduleConfig: ProvisionCupInput['scheduleConfig'],
+      finalLegs: 'single_leg' | 'two_legs' = 'single_leg',
+    ) =>
+      makeCup({
+        id: 'cup-super',
+        name: 'Supercopa',
+        acronym: 'SUP',
+        category: 'supercup',
+        totalSlots: 2,
+        cupFormat: 'knockout',
+        finalLegs,
+        qualificationRules: [
+          {
+            sourceType: 'manual_invite',
+            positionFrom: 1,
+            slotsCount: 2,
+            entryStage: 'initial',
+          },
+        ],
+        scheduleConfig,
+      });
+
+    // Rejeita recurrent em Supercopa Final Única (totalCycles === 1)
+    await expect(
+      useCase.execute({
+        federationId: 'fed-1',
+        seasonId: 'season-1',
+        leagues: [makeLeague()],
+        cups: [
+          makeSingleMatchSupercup({
+            startTrigger: 'manual',
+            roundDateModel: 'recurrent',
+            roundOpeningWeekdays: ['wed'],
+            autoOpenNextRound: false,
+          }),
+        ],
+        createdAt: now,
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_COMPETITION_SCHEDULE' });
+
+    // Rejeita autoOpenNextRound = true em Supercopa Final Única com fixed
+    await expect(
+      useCase.execute({
+        federationId: 'fed-1',
+        seasonId: 'season-1',
+        leagues: [makeLeague()],
+        cups: [
+          makeSingleMatchSupercup({
+            startTrigger: 'manual',
+            roundDateModel: 'fixed',
+            roundDurationDays: 7,
+            autoOpenNextRound: true,
+          }),
+        ],
+        createdAt: now,
+      }),
+    ).rejects.toMatchObject({ code: 'INVALID_COMPETITION_SCHEDULE' });
+
+    // Rejeita liga de ciclo único (2 clubes turno único) com recurrent e com fixed + autoOpenNextRound=true
+    for (const badSchedule of [
+      {
+        startTrigger: 'manual' as const,
+        roundDateModel: 'recurrent' as const,
+        roundOpeningWeekdays: ['mon' as const],
+        autoOpenNextRound: false,
+      },
+      {
+        startTrigger: 'manual' as const,
+        roundDateModel: 'fixed' as const,
+        roundDurationDays: 7,
+        autoOpenNextRound: true,
+      },
+    ]) {
+      await expect(
+        useCase.execute({
+          federationId: 'fed-1',
+          seasonId: 'season-1',
+          leagues: [
+            makeLeague({
+              clubsCount: 2,
+              clubIds: ['c1', 'c2'],
+              format: 'single',
+              leagueFormat: 'points',
+              scheduleConfig: badSchedule,
+            }),
+          ],
+          cups: [],
+          createdAt: now,
+        }),
+      ).rejects.toMatchObject({ code: 'INVALID_COMPETITION_SCHEDULE' });
+    }
+
+    // Aceita fixed + autoOpenNextRound=false em Final Única, e aceita recurrent + autoOpenNextRound=true em Final Ida e Volta (2 ciclos)
+    await useCase.execute({
+      federationId: 'fed-1',
+      seasonId: 'season-1',
+      leagues: [makeLeague()],
+      cups: [
+        makeSingleMatchSupercup(
+          {
+            startTrigger: 'manual',
+            roundDateModel: 'fixed',
+            roundDurationDays: 5,
+            autoOpenNextRound: false,
+          },
+          'single_leg',
+        ),
+        {
+          ...makeSingleMatchSupercup(
+            {
+              startTrigger: 'manual',
+              roundDateModel: 'recurrent',
+              roundOpeningWeekdays: ['wed'],
+              autoOpenNextRound: true,
+            },
+            'two_legs',
+          ),
+          id: 'cup-super-2l',
+          name: 'Supercopa Ida e Volta',
+          acronym: 'SP2',
+        },
+      ],
+      createdAt: now,
+    });
+
+    const persistedComps = (createComps.mock.calls[0] as [Competition[]])[0];
+    expect(
+      persistedComps.find((c) => c.sourceClientId === 'cup-super')!
+        .scheduleConfig,
+    ).toEqual({
+      startTrigger: 'manual',
+      roundDateModel: 'fixed',
+      roundDurationDays: 5,
+      autoOpenNextRound: false,
+    });
+    expect(
+      persistedComps.find((c) => c.sourceClientId === 'cup-super-2l')!
+        .scheduleConfig,
+    ).toEqual({
+      startTrigger: 'manual',
+      roundDateModel: 'recurrent',
+      roundOpeningWeekdays: ['wed'],
+      autoOpenNextRound: true,
+    });
   });
 });

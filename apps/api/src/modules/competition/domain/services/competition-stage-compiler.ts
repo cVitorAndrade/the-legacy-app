@@ -19,7 +19,10 @@ import {
 import { DomainError } from 'src/shared/domain/errors/domain.error';
 import { JsonObject } from 'src/shared/domain/types/json.type';
 import { CompetitionStage } from '../entities/competition-stage.entity';
-import { QualificationEntryStage } from '../enums/competition.enum';
+import {
+  CompetitionStatus,
+  QualificationEntryStage,
+} from '../enums/competition.enum';
 
 const VALID_POINTS_KNOCKOUT_QUALIFIERS = new Set<number>(
   POINTS_KNOCKOUT_QUALIFIER_OPTIONS,
@@ -67,6 +70,7 @@ export interface CupStageCompileInput {
   awayGoalsRule: boolean;
   seedingMode: CupSeedingMode;
   thirdPlaceMatch: boolean;
+  initialStatus?: CompetitionStatus;
   createdAt: Date;
   generateId: () => string;
 }
@@ -273,6 +277,8 @@ export function compileCupStages(
     );
   }
 
+  const stageStatus: CompetitionStatus = input.initialStatus ?? 'pending';
+
   if (input.cupFormat === 'knockout') {
     // Regra: CMP-QLF-01 (A06-04) — knockout_bye restrito a copas de 2 fases
     if (byeStageSlots > 0) {
@@ -298,6 +304,7 @@ export function compileCupStages(
           order: 1,
           name: 'Mata-Mata',
           type: 'KNOCKOUT',
+          status: stageStatus,
           config: {
             totalSlots: input.totalSlots,
             totalKnockoutClubs: input.totalSlots,
@@ -397,6 +404,7 @@ export function compileCupStages(
           order: 1,
           name: 'Fase de Grupos',
           type: 'GROUP_STAGE',
+          status: stageStatus,
           config: {
             initialStageSlots,
             groupsCount,
@@ -424,6 +432,7 @@ export function compileCupStages(
           order: 2,
           name: 'Fase Eliminatória',
           type: 'KNOCKOUT',
+          status: stageStatus,
           config: {
             legs: isFinalOnly ? input.finalLegs : input.knockoutLegs,
             finalLegs: input.finalLegs,
@@ -490,6 +499,7 @@ export function compileCupStages(
         order: 1,
         name: 'Fase de Liga',
         type: 'LEAGUE',
+        status: stageStatus,
         config: {
           initialStageSlots,
           totalSlots: initialStageSlots,
@@ -515,6 +525,7 @@ export function compileCupStages(
         order: 2,
         name: 'Fase Eliminatória',
         type: 'KNOCKOUT',
+        status: stageStatus,
         config: {
           legs: isFinalOnly ? input.finalLegs : input.knockoutLegs,
           finalLegs: input.finalLegs,

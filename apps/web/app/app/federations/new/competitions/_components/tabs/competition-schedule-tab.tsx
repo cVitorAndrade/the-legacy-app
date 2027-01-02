@@ -14,6 +14,9 @@ import {
 import {
   MAX_ROUND_DURATION_DAYS,
   MIN_ROUND_DURATION_DAYS,
+  isSingleCycleCompetition,
+  type CupMissingOriginsEvaluation,
+  type MissingOriginContingency,
   type Weekday,
 } from "@repo/contracts";
 import { Button } from "@repo/ui/components/ui/button";
@@ -48,6 +51,7 @@ import {
   SelectableOptionGroup,
 } from "../../../_shared/selectable-option-card";
 import { ToggleSettingRow } from "../../../_shared/toggle-setting-row";
+import { CupMissingOriginContingencyPanel } from "../shared/cup-missing-origin-contingency-panel";
 
 interface CompetitionScheduleTabProps {
   competitionId: string;
@@ -57,6 +61,12 @@ interface CompetitionScheduleTabProps {
   otherCompetitions: CompetitionReference[];
   /** Origens de classificação da copa para o atalho "Aguardar todas as origens" (`A06-01`). */
   cupQualificationOriginIds?: readonly string[];
+  /** Avaliação de origens pendentes na T1 para alerta + seletor rápido inline na aba Calendário (`CMP-QLF-02`, `7C-2`). */
+  missingOriginsEval?: CupMissingOriginsEvaluation;
+  missingOriginContingency?: MissingOriginContingency | null;
+  onUpdateMissingOriginContingency?: (
+    contingency: MissingOriginContingency,
+  ) => void;
   accent?: "primary" | "secondary";
   unitLabel?: "rodada" | "fase";
   onUpdate: (patch: Partial<ScheduleSettings>) => void;
@@ -123,13 +133,19 @@ export function CompetitionScheduleTab({
   estimatedCycles,
   otherCompetitions,
   cupQualificationOriginIds = [],
+  missingOriginsEval,
+  missingOriginContingency = null,
+  onUpdateMissingOriginContingency,
   accent = "primary",
   unitLabel = "rodada",
   onUpdate,
 }: CompetitionScheduleTabProps) {
+  // Regra: CMP-CAL-02 (7C-2) — competição de ciclo único (ex.: Supercopa Final Única) desabilita recurrent e trava autoOpenNextRound = false
+  const isSingleCycle = isSingleCycleCompetition(estimatedCycles);
   const supportsAutoOpen =
-    settings.roundDateModel === "fixed" ||
-    settings.roundDateModel === "recurrent";
+    !isSingleCycle &&
+    (settings.roundDateModel === "fixed" ||
+      settings.roundDateModel === "recurrent");
   const borderAccent =
     accent === "secondary" ? "border-secondary/30" : "border-primary/30";
   const iconAccent =
@@ -158,6 +174,17 @@ export function CompetitionScheduleTab({
       ),
     [cupQualificationOriginIds, otherCompetitions],
   );
+
+  const resolvableResultOriginIds = useMemo(() => {
+    const source =
+      missingOriginsEval &&
+      missingOriginsEval.requiredResultOriginIds.length > 0
+        ? missingOriginsEval.requiredResultOriginIds
+        : validCupOriginIds;
+    return source.filter((id) =>
+      otherCompetitions.some((ref) => ref.id === id),
+    );
+  }, [missingOriginsEval, validCupOriginIds, otherCompetitions]);
 
   const localDateTimeValue = useMemo(
     () => utcIsoToLocalDateTimeInput(settings.startDateTime, timezone),
@@ -253,9 +280,12 @@ export function CompetitionScheduleTab({
   };
 
   const handleRoundDateModelChange = (nextModel: RoundDateModel) => {
+    if (isSingleCycle && nextModel === "recurrent") {
+      return;
+    }
     onUpdate({
       roundDateModel: nextModel,
-      ...(nextModel === "manual" || nextModel === "none"
+      ...(isSingleCycle || nextModel === "manual" || nextModel === "none"
         ? { autoOpenNextRound: false }
         : {}),
     });
@@ -563,6 +593,31 @@ export function CompetitionScheduleTab({
               )}
             </div>
           )}
+
+          {/* Regra: CMP-QLF-02 (7C-2) — Alerta contextual + 1-clique + seletor rápido SKIP/MANUAL/RANDOM direto na aba Calendário */}
+          {missingOriginsEval?.hasPendingOrigins &&
+            onUpdateMissingOriginContingency && (
+              <CupMissingOriginContingencyPanel
+                id={`${competitionId}-schedule-missing-origin-contingency`}
+                idPrefix={`${competitionId}-schedule`}
+                variant="inline"
+                evaluation={missingOriginsEval}
+                selectedContingency={missingOriginContingency}
+                onSelectContingency={onUpdateMissingOriginContingency}
+                resolvableOriginIds={resolvableResultOriginIds}
+                onAdjustToAfterAllOrigins={() => {
+                  if (resolvableResultOriginIds.length === 0) return;
+                  onUpdate({
+                    startTrigger: "after_competition",
+                    startReferenceCompetitionIds: [
+                      ...resolvableResultOriginIds,
+                    ],
+                    startReferenceCompetitionId:
+                      resolvableResultOriginIds[0] ?? "none",
+                  });
+                }}
+              />
+            )}
         </div>
 
         <div className="flex flex-col gap-3 pt-2 border-t border-border/40">
@@ -572,17 +627,36 @@ export function CompetitionScheduleTab({
             accent={accent}
             gridClassName="grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5"
           >
-            {ROUND_MODEL_OPTIONS.map((opt) => (
-              <SelectableOptionCard
-                key={opt.value}
-                compact
-                accent={accent}
-                selected={settings.roundDateModel === opt.value}
-                onSelect={() => handleRoundDateModelChange(opt.value)}
-                title={opt.label}
-                description={opt.description}
-              />
-            ))}
+            {ROUND_MODEL_OPTIONS.map((opt) => {
+              const isRecurrentLocked =
+                opt.value === "recurrent" && isSingleCycle;
+              const description =
+                opt.value === "fixed" && isSingleCycle
+                  ? unitLabel === "fase"
+                    ? `Prazo da final única (${MIN_ROUND_DURATION_DAYS} a ${MAX_ROUND_DURATION_DAYS} dias).`
+                    : `Prazo da rodada única (${MIN_ROUND_DURATION_DAYS} a ${MAX_ROUND_DURATION_DAYS} dias).`
+                  : opt.description;
+
+              return (
+                <SelectableOptionCard
+                  key={opt.value}
+                  compact
+                  accent={accent}
+                  selected={settings.roundDateModel === opt.value}
+                  disabled={isRecurrentLocked}
+                  lockedHint={
+                    isRecurrentLocked
+                      ? unitLabel === "fase"
+                        ? "Disponível para competições com 2 ou mais fases — para final única use Duração Fixa, Manual ou Sem Datas"
+                        : "Disponível para competições com 2 ou mais rodadas — para jogo único use Duração Fixa, Manual ou Sem Datas"
+                      : undefined
+                  }
+                  onSelect={() => handleRoundDateModelChange(opt.value)}
+                  title={opt.label}
+                  description={description}
+                />
+              );
+            })}
           </SelectableOptionGroup>
 
           {settings.roundDateModel === "fixed" && (
@@ -597,12 +671,21 @@ export function CompetitionScheduleTab({
                   htmlFor={`${competitionId}-round-duration`}
                   className="text-[10px] font-bold text-muted-foreground uppercase tracking-widest"
                 >
-                  Duração de cada {unitLabel} ({MIN_ROUND_DURATION_DAYS} a{" "}
-                  {MAX_ROUND_DURATION_DAYS} dias)
+                  {isSingleCycle
+                    ? unitLabel === "fase"
+                      ? `Prazo da final única (${MIN_ROUND_DURATION_DAYS} a ${MAX_ROUND_DURATION_DAYS} dias)`
+                      : `Prazo da rodada única (${MIN_ROUND_DURATION_DAYS} a ${MAX_ROUND_DURATION_DAYS} dias)`
+                    : `Duração de cada ${unitLabel} (${MIN_ROUND_DURATION_DAYS} a ${MAX_ROUND_DURATION_DAYS} dias)`}
                 </Label>
                 <NumberStepper
                   id={`${competitionId}-round-duration`}
-                  label={`Duração da ${unitLabel} em dias`}
+                  label={
+                    isSingleCycle
+                      ? unitLabel === "fase"
+                        ? "Prazo da final única em dias"
+                        : "Prazo da rodada única em dias"
+                      : `Duração da ${unitLabel} em dias`
+                  }
                   value={settings.roundDurationDays}
                   onChange={(roundDurationDays) =>
                     onUpdate({ roundDurationDays })

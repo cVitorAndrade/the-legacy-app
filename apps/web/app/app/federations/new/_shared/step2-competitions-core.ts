@@ -127,7 +127,7 @@ export type CupConfig = ScheduleSettings & {
   awayGoalsRule: boolean;
   seedingMode: BracketSeedingMode;
   thirdPlaceMatch: boolean;
-  missingOriginContingency: MissingOriginContingency;
+  missingOriginContingency: MissingOriginContingency | null;
   tiebreakers: TiebreakerCriterion[];
   qualificationRules: CupQualificationRule[];
 };

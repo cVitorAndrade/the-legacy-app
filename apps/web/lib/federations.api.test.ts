@@ -563,7 +563,8 @@ describe("federations.api mappers", () => {
     assert.equal("leagueStageQualifiers" in cupPayload, false);
     assert.equal("pointsWin" in cupPayload, false);
     assert.equal("tiebreakers" in cupPayload, false);
-    assert.equal(cupPayload.missingOriginContingency, "SKIP");
+    // Regra: CMP-QLF-02 (7C-2) — all_federation não possui origens pendentes -> missingOriginContingency omitido
+    assert.equal("missingOriginContingency" in cupPayload, false);
     assert.deepEqual(cupPayload.scheduleConfig.startReferenceCompetitionIds, [
       "league-serie-a",
     ]);
@@ -577,7 +578,8 @@ describe("federations.api mappers", () => {
       },
     ]);
 
-    // Copa league_knockout envia groupStageMatchFormat ("single"), leagueStageQualifiers e pontuação, omitindo groupsCount/advancePerGroup
+    // Copa league_knockout com origens pendentes (league_positions + manual) envia missingOriginContingency explícito
+    // e Supercopa de 2 clubes em final única (totalCycles === 1) força autoOpenNextRound = false (CMP-QLF-02 / CMP-CAL-02)
     snapshot.step2.cups.push({
       ...snapshot.step2.cups[0]!,
       id: "cup-league-ko",
@@ -589,6 +591,45 @@ describe("federations.api mappers", () => {
       pointsWin: 3,
       pointsDraw: 1,
       pointsLoss: 0,
+      startTrigger: "manual",
+      startReferenceCompetitionIds: [],
+      missingOriginContingency: "SKIP",
+      qualificationRules: [
+        {
+          id: "r-lpos",
+          sourceType: "league_positions",
+          sourceCompetitionId: "league-serie-a",
+          positionFrom: 1,
+          slotsCount: 8,
+          entryStage: "initial",
+        },
+      ],
+    });
+    snapshot.step2.cups.push({
+      ...snapshot.step2.cups[0]!,
+      id: "cup-super-single",
+      name: "Supercopa Única",
+      acronym: "SPU",
+      category: "supercup",
+      totalSlots: 2,
+      cupFormat: "knockout",
+      finalLegs: "single_leg",
+      startTrigger: "manual",
+      startReferenceCompetitionIds: [],
+      roundDateModel: "fixed",
+      roundDurationDays: 5,
+      autoOpenNextRound: true,
+      missingOriginContingency: "RANDOM",
+      qualificationRules: [
+        {
+          id: "r-man",
+          sourceType: "manual_invite",
+          sourceCompetitionId: "manual",
+          positionFrom: 1,
+          slotsCount: 2,
+          entryStage: "initial",
+        },
+      ],
     });
     const payloadWithLeagueCup = buildDeployFederationApiPayload({
       snapshot,
@@ -598,6 +639,10 @@ describe("federations.api mappers", () => {
     });
     const leagueCupPayload = payloadWithLeagueCup.competitions.cups[1]!;
     assert.equal(leagueCupPayload.groupStageMatchFormat, "single");
+    assert.equal(leagueCupPayload.missingOriginContingency, "SKIP");
+    const singleMatchCupPayload = payloadWithLeagueCup.competitions.cups[2]!;
+    assert.equal(singleMatchCupPayload.scheduleConfig.autoOpenNextRound, false);
+    assert.equal("missingOriginContingency" in singleMatchCupPayload, false);
     assert.equal(leagueCupPayload.leagueStageQualifiers, 4);
     assert.equal(leagueCupPayload.pointsWin, 3);
     assert.ok(Array.isArray(leagueCupPayload.tiebreakers));

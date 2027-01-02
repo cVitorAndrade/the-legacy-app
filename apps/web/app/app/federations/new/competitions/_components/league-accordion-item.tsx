@@ -107,8 +107,8 @@ export function LeagueAccordionItem({
   const formatLabel =
     league.format === "round_trip" ? "Ida e Volta" : "Turno Único";
   const displayName = league.name.trim() || "Liga sem nome";
-  const scheduleSummary = summarizeScheduleCompact(league);
   const totalCycles = estimateLeagueTotalCycles(league);
+  const scheduleSummary = summarizeScheduleCompact(league, totalCycles);
   const totalErrors =
     tabErrorCounts.general + tabErrorCounts.zones + tabErrorCounts.schedule;
   const impactedByRemoval = getCompetitionImpactedByRemoval(
