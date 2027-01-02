@@ -6,6 +6,7 @@ import {
   computeCupQualificationSummary,
   computeStandingsSlots,
   evaluateCupMissingOrigins,
+  getCompetitionErrorCount,
   getCompetitionImpactedByRemoval,
   getCompetitionTabErrorCounts,
   getCupCriticalIssues,
@@ -1161,6 +1162,184 @@ describe("competition-validation (A05, A06, A07, T04-08)", () => {
         [cup2StageSkipped, cupAfterRoundOfSkipped],
       );
       assert.deepEqual(depEval.inheritedSkipFromCupIds, ["c-2s"]);
+    });
+
+    it("CMP-QLF-02 (7C-2): exige contingência explícita (null bloqueia nas abas Classificação e Calendário) e mantém aviso explícito permanente após escolha", () => {
+      const league = createDefaultLeague(1, {
+        id: "l1",
+        name: "Série A",
+        acronym: "SRA",
+        clubIds: makeClubs(8),
+      });
+      const cupPending = createDefaultCup({
+        id: "c-pend",
+        name: "Copa Elite",
+        acronym: "CPE",
+        totalSlots: 4,
+        startTrigger: "date",
+        qualificationRules: [
+          {
+            id: "r1",
+            sourceType: "league_positions",
+            sourceCompetitionId: "l1",
+            positionFrom: 1,
+            slotsCount: 4,
+            entryStage: "initial",
+          },
+        ],
+      });
+      cupPending.startDateTime = "2027-02-01T20:00:00.000Z";
+
+      // Nasce com missingOriginContingency === null (zero default silencioso "MANUAL")
+      assert.equal(cupPending.missingOriginContingency, null);
+
+      const blocked = validateCompetitions([league], [cupPending], {
+        now: new Date("2027-01-01T00:00:00.000Z"),
+      });
+      assert.equal(blocked.isValid, false);
+      const errItem = blocked.items.find(
+        (i) => i.id === "cup-missing-origin-contingency-c-pend",
+      );
+      assert.ok(errItem);
+      assert.equal(errItem.severity, "error");
+      assert.deepEqual(
+        errItem.targets?.map((t) => t.tab),
+        ["qualification", "schedule"],
+      );
+      assert.ok(errItem.targets?.every((t) => Boolean(t.focusElementId)));
+
+      // Liga que aguarda via startTrigger uma copa pulada ("SKIP") é bloqueada (CMP-QLF-02)
+      const leagueWaitingSkippedCup = createDefaultLeague(2, {
+        id: "l2",
+        name: "Série B",
+        acronym: "SRB",
+        clubIds: makeClubs(4).map((c) => `b-${c}`),
+      });
+      leagueWaitingSkippedCup.startTrigger = "after_competition";
+      leagueWaitingSkippedCup.startReferenceCompetitionIds = ["c-pend"];
+      const leagueWaitRes = validateCompetitions(
+        [league, leagueWaitingSkippedCup],
+        [{ ...cupPending, missingOriginContingency: "SKIP" }],
+        { now: new Date("2027-01-01T00:00:00.000Z") },
+      );
+      assert.equal(leagueWaitRes.isValid, false);
+      assert.ok(
+        leagueWaitRes.items.some(
+          (i) => i.id === "league-trigger-skipped-cup-l2-c-pend",
+        ),
+      );
+
+      // Badge de pendência aparece em ambas as abas, mas contagem distinta da copa é 1
+      const tabCounts = getCompetitionTabErrorCounts(blocked, "c-pend");
+      assert.equal(tabCounts.qualification, 1);
+      assert.equal(tabCounts.schedule, 1);
+      assert.equal(getCompetitionErrorCount(blocked, "c-pend"), 1);
+
+      // Ao escolher explicitamente SKIP, MANUAL ou RANDOM -> libera validação e mantém aviso permanente na Sidebar
+      for (const choice of ["SKIP", "MANUAL", "RANDOM"] as const) {
+        const chosen = validateCompetitions(
+          [league],
+          [{ ...cupPending, missingOriginContingency: choice }],
+          { now: new Date("2027-01-01T00:00:00.000Z") },
+        );
+        assert.equal(chosen.isValid, true);
+        const warning = chosen.items.find(
+          (i) => i.id === "cup-contingency-active-c-pend",
+        );
+        assert.ok(warning);
+        assert.equal(warning.severity, "warning");
+      }
+
+      // Ao ajustar gatilho para after_competition cobrindo a liga de origem -> zero erro e zero aviso de contingência
+      const resolvedBySchedule = validateCompetitions(
+        [league],
+        [
+          {
+            ...cupPending,
+            startTrigger: "after_competition",
+            startReferenceCompetitionIds: ["l1"],
+            missingOriginContingency: null,
+          },
+        ],
+        { now: new Date("2027-01-01T00:00:00.000Z") },
+      );
+      assert.equal(resolvedBySchedule.isValid, true);
+      assert.equal(
+        resolvedBySchedule.items.some((i) =>
+          i.id.startsWith("cup-contingency-active-"),
+        ),
+        false,
+      );
+    });
+
+    it("CMP-CAL-02 (7C-2): bloqueia roundDateModel recurrent e autoOpenNextRound=true em competições de jogo/ciclo único (totalCycles === 1)", () => {
+      const league = createDefaultLeague(1, {
+        id: "l1",
+        name: "Série A",
+        acronym: "SRA",
+        clubIds: makeClubs(8),
+      });
+      const supercup = createDefaultCup({
+        id: "c-sup",
+        name: "Supercopa",
+        acronym: "SUP",
+        category: "supercup",
+        totalSlots: 2,
+        cupFormat: "knockout",
+        qualificationRules: [
+          {
+            id: "r1",
+            sourceType: "manual_invite",
+            sourceCompetitionId: "manual",
+            positionFrom: 1,
+            slotsCount: 2,
+            entryStage: "initial",
+          },
+        ],
+      });
+
+      // Default de Supercopa Final Única já nasce em fixed com autoOpenNextRound = false
+      assert.equal(supercup.roundDateModel, "fixed");
+      assert.equal(supercup.autoOpenNextRound, false);
+
+      // Forçar recurrent ou autoOpenNextRound=true em Final Única gera erros bloqueantes
+      const badRecurrent = validateCompetitions(
+        [league],
+        [
+          {
+            ...supercup,
+            roundDateModel: "recurrent",
+            roundOpeningWeekdays: ["wed"],
+            autoOpenNextRound: true,
+          },
+        ],
+      );
+      assert.equal(badRecurrent.isValid, false);
+      assert.ok(
+        badRecurrent.items.some(
+          (i) => i.id === "schedule-single-cycle-recurrent-c-sup",
+        ),
+      );
+      assert.ok(
+        badRecurrent.items.some(
+          (i) => i.id === "schedule-single-cycle-auto-open-c-sup",
+        ),
+      );
+
+      // Final em Ida e Volta (2 ciclos) libera recurrent e autoOpenNextRound=true
+      const twoLegsAllowed = validateCompetitions(
+        [league],
+        [
+          {
+            ...supercup,
+            finalLegs: "two_legs",
+            roundDateModel: "recurrent",
+            roundOpeningWeekdays: ["wed"],
+            autoOpenNextRound: true,
+          },
+        ],
+      );
+      assert.equal(twoLegsAllowed.isValid, true);
     });
   });
 });

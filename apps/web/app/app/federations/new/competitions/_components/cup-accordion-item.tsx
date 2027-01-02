@@ -17,6 +17,7 @@ import {
 import { cn } from "@repo/ui/lib/utils";
 import {
   computeCupQualificationSummary,
+  evaluateCupMissingOrigins,
   getCompetitionImpactedByRemoval,
   getCupCriticalIssues,
   type CompetitionTabKey,
@@ -28,6 +29,7 @@ import {
 import {
   CUP_CATEGORY_LABELS,
   CUP_FORMAT_LABELS,
+  MISSING_ORIGIN_CONTINGENCY_LABELS,
   type CompetitionReference,
   type CupConfig,
   type CupQualificationRule,
@@ -46,6 +48,7 @@ interface CupAccordionItemProps {
   otherCompetitions: CompetitionReference[];
   timezone: string;
   totalFederationClubs: number;
+  competitionErrorCount: number;
   tabErrorCounts: Record<CompetitionTabKey, number>;
   activeTab: CupTabValue;
   onTabChange: (tab: CupTabValue) => void;
@@ -82,6 +85,7 @@ export function CupAccordionItem({
   otherCompetitions,
   timezone,
   totalFederationClubs,
+  competitionErrorCount,
   tabErrorCounts,
   activeTab,
   onTabChange,
@@ -134,7 +138,6 @@ export function CupAccordionItem({
         ? "Final Única"
         : "Jogo Único";
 
-  const scheduleSummary = summarizeScheduleCompact(cup);
   const totalCycles = estimateCupTotalCycles(
     cup,
     summary.initialStageSlots > 0
@@ -142,6 +145,19 @@ export function CupAccordionItem({
       : Math.max(0, cup.totalSlots - summary.byeStageSlots),
     summary.byeStageSlots,
   );
+  const scheduleSummary = summarizeScheduleCompact(cup, totalCycles);
+  const missingOriginsEval = evaluateCupMissingOrigins(
+    cup,
+    allLeagues,
+    allCups,
+  );
+  const activeContingencyMeta =
+    missingOriginsEval.hasPendingOrigins && cup.missingOriginContingency
+      ? MISSING_ORIGIN_CONTINGENCY_LABELS[cup.missingOriginContingency]
+      : null;
+  const isContingencyPending =
+    missingOriginsEval.hasPendingOrigins &&
+    cup.missingOriginContingency === null;
   const impactedByRemoval = getCompetitionImpactedByRemoval(
     cup.id,
     allLeagues,
@@ -164,11 +180,10 @@ export function CupAccordionItem({
     ),
   );
 
-  const totalTabErrors =
-    tabErrorCounts.general +
-    tabErrorCounts.qualification +
-    tabErrorCounts.schedule;
-  const effectiveErrorCount = Math.max(criticalIssues.length, totalTabErrors);
+  const effectiveErrorCount = Math.max(
+    criticalIssues.length,
+    competitionErrorCount,
+  );
 
   const statusBadge =
     effectiveErrorCount > 0
@@ -262,17 +277,29 @@ export function CupAccordionItem({
                 </span>
               </span>
 
-              <span
-                className={cn(
-                  "flex items-center gap-2 px-3 py-1.5 text-xs font-semibold border rounded-none shrink-0 tabular-nums",
-                  statusBadge.className,
+              <span className="flex flex-wrap items-center justify-end gap-2 shrink-0">
+                {isContingencyPending && (
+                  <span className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-mono font-bold uppercase tracking-wider border border-destructive/40 bg-destructive/10 text-destructive">
+                    Contingência T1 pendente
+                  </span>
                 )}
-              >
+                {activeContingencyMeta && (
+                  <span className="inline-flex items-center gap-1 px-2 py-1 text-[10px] font-mono font-bold uppercase tracking-wider border border-quaternary/40 bg-quaternary/10 text-quaternary">
+                    T1: {activeContingencyMeta.shortTitle}
+                  </span>
+                )}
                 <span
-                  aria-hidden="true"
-                  className={cn("w-1.5 h-1.5", statusBadge.dotClass)}
-                />
-                {statusBadge.label}
+                  className={cn(
+                    "flex items-center gap-2 px-3 py-1.5 text-xs font-semibold border rounded-none shrink-0 tabular-nums",
+                    statusBadge.className,
+                  )}
+                >
+                  <span
+                    aria-hidden="true"
+                    className={cn("w-1.5 h-1.5", statusBadge.dotClass)}
+                  />
+                  {statusBadge.label}
+                </span>
               </span>
             </span>
           </AccordionTrigger>
@@ -376,6 +403,11 @@ export function CupAccordionItem({
                 estimatedCycles={totalCycles}
                 otherCompetitions={otherCompetitions}
                 cupQualificationOriginIds={cupOriginIds}
+                missingOriginsEval={missingOriginsEval}
+                missingOriginContingency={cup.missingOriginContingency}
+                onUpdateMissingOriginContingency={(missingOriginContingency) =>
+                  onUpdate({ missingOriginContingency })
+                }
                 accent="secondary"
                 unitLabel="fase"
                 onUpdate={onUpdate}

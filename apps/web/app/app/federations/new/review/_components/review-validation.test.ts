@@ -504,4 +504,71 @@ describe("validateReviewAudit (FED-CAD-01, DRF-FIN-01, T04-01, A11-01/08/16)", (
       ),
     );
   });
+
+  it("CMP-QLF-02 (7C-2): bloqueia deploy no Passo 06 quando copa com origens pendentes está sem contingência explícita e propaga contingência no manifesto quando escolhida", () => {
+    const snapshot = createAlignedSampleSnapshot();
+    // Altera gatilho da copa para manual (origens league_positions ficam pendentes na T1)
+    snapshot.step2.cups[0]!.startTrigger = "manual";
+    snapshot.step2.cups[0]!.startReferenceCompetitionIds = [];
+    snapshot.step2.cups[0]!.missingOriginContingency = null;
+
+    const identity = {
+      ...createInitialReviewIdentity(),
+      confirmRulesReviewed: true,
+      confirmLedgerImmutability: true,
+    };
+    const draftSetup = buildDraftSetupContext(
+      snapshot,
+      SAMPLE_PLAYERS,
+      SAMPLE_CLUBS,
+    );
+    const simulation = simulateBalancedDraft(draftSetup, snapshot.step5);
+
+    const blockedAudit = validateReviewAudit({
+      snapshot,
+      identity,
+      allPlayers: SAMPLE_PLAYERS,
+      catalogClubs: SAMPLE_CLUBS,
+      simulation,
+    });
+    assert.equal(blockedAudit.canDeploy, false);
+    assert.equal(blockedAudit.step2Validation.isValid, false);
+
+    // Ao escolher SKIP explicitamente -> deploy libera e manifesto carrega SKIP
+    snapshot.step2.cups[0]!.missingOriginContingency = "SKIP";
+    const allowedAudit = validateReviewAudit({
+      snapshot,
+      identity,
+      allPlayers: SAMPLE_PLAYERS,
+      catalogClubs: SAMPLE_CLUBS,
+      simulation,
+    });
+    assert.equal(allowedAudit.canDeploy, true);
+    assert.ok(allowedAudit.step2Validation.warningCount >= 1);
+
+    const manifestWithSkip = buildDeployManifest({
+      snapshot,
+      identity,
+      simulation,
+    });
+    assert.equal(
+      manifestWithSkip.competitions.cups[0]!.missingOriginContingency,
+      "SKIP",
+    );
+
+    // Quando after_competition encerra todas as origens, manifesto normaliza missingOriginContingency para null
+    snapshot.step2.cups[0]!.startTrigger = "after_competition";
+    snapshot.step2.cups[0]!.startReferenceCompetitionIds = [
+      snapshot.step2.leagues[0]!.id,
+    ];
+    const manifestNoPending = buildDeployManifest({
+      snapshot,
+      identity,
+      simulation,
+    });
+    assert.equal(
+      manifestNoPending.competitions.cups[0]!.missingOriginContingency,
+      null,
+    );
+  });
 });

@@ -55,6 +55,7 @@ import type {
 import {
   DEFAULT_FEDERATION_TIMEZONE,
   WEEKDAYS,
+  evaluateCupMissingOrigins,
   hasCupSemifinals,
   normalizeClubAssignmentPolicy as normalizeClubAssignmentPolicyContract,
 } from '@repo/contracts';
@@ -170,7 +171,7 @@ export interface ManifestCupInput {
   seedingMode?: CupSeedingMode;
   thirdPlaceMatch?: boolean;
   tiebreakers?: readonly string[];
-  missingOriginContingency?: MissingOriginContingency;
+  missingOriginContingency?: MissingOriginContingency | null;
   qualificationRules?: readonly ManifestCupQualificationInput[];
   scheduleConfig?: ManifestScheduleConfigInput;
 }
@@ -1244,7 +1245,14 @@ export function buildCanonicalDeployManifest(
         seedingMode: cup.seedingMode ?? null,
         thirdPlaceMatch: cup.thirdPlaceMatch ?? false,
         tiebreakers: cup.tiebreakers ? [...cup.tiebreakers] : null,
-        missingOriginContingency: cup.missingOriginContingency ?? null,
+        // Regra: CMP-QLF-02 (7C-2) — normaliza contingência no manifesto apenas quando há origens pendentes na T1
+        missingOriginContingency: evaluateCupMissingOrigins(
+          cup,
+          input.leagues,
+          input.cups,
+        ).hasPendingOrigins
+          ? (cup.missingOriginContingency ?? null)
+          : null,
         qualificationRules: (cup.qualificationRules ?? []).map((rule, idx) => ({
           sourceType: rule.sourceType,
           sourceCompetitionId: rule.sourceCompetitionId?.trim() ?? null,

@@ -37,6 +37,7 @@ let cleanup: typeof import("@testing-library/react").cleanup;
 let fireEvent: typeof import("@testing-library/react").fireEvent;
 let render: typeof import("@testing-library/react").render;
 let ReviewSummarySidebar: typeof import("./review-summary-sidebar").ReviewSummarySidebar;
+let ReviewDossierAccordion: typeof import("./review-dossier-accordion").ReviewDossierAccordion;
 let DeployConfirmDialog: typeof import("./deploy-confirm-dialog").DeployConfirmDialog;
 
 const LONG_SHA256_FINGERPRINT =
@@ -82,6 +83,9 @@ describe("Passo 06 (Review) — Regressão de overflow da Sidebar e layout do De
 
     const sidebarMod = await import("./review-summary-sidebar");
     ReviewSummarySidebar = sidebarMod.ReviewSummarySidebar;
+
+    const dossierMod = await import("./review-dossier-accordion");
+    ReviewDossierAccordion = dossierMod.ReviewDossierAccordion;
 
     const dialogMod = await import("./deploy-confirm-dialog");
     DeployConfirmDialog = dialogMod.DeployConfirmDialog;
@@ -216,5 +220,116 @@ describe("Passo 06 (Review) — Regressão de overflow da Sidebar e layout do De
       ).disabled,
       true,
     );
+  });
+
+  it("CMP-QLF-02 (7C-2): ReviewDossierAccordion exibe linha dedicada em pt-BR para pendente (null), escolhida (SKIP/MANUAL/RANDOM) e omite sem origens pendentes", () => {
+    const { snapshot, identity } = buildFixture();
+    const leagueId = snapshot.step2.leagues[0]!.id;
+    const baseCup = {
+      ...snapshot.step2.cups[0]!,
+      name: "Supercopa T1",
+      totalSlots: 2,
+      cupFormat: "knockout" as const,
+      finalLegs: "single_leg" as const,
+      startTrigger: "manual" as const,
+      startReferenceCompetitionIds: [] as string[],
+      qualificationRules: [
+        {
+          id: "q-sup",
+          sourceType: "league_positions" as const,
+          sourceCompetitionId: leagueId,
+          positionFrom: 1,
+          slotsCount: 1,
+          entryStage: "initial" as const,
+        },
+        {
+          id: "q-man",
+          sourceType: "manual_invite" as const,
+          sourceCompetitionId: "manual",
+          positionFrom: 1,
+          slotsCount: 1,
+          entryStage: "initial" as const,
+        },
+      ],
+    };
+
+    // 1. Pendente (null)
+    snapshot.step2.cups[0] = { ...baseCup, missingOriginContingency: null };
+    let audit = validateReviewAudit({
+      snapshot,
+      identity,
+      allPlayers: [],
+      simulation: null,
+    });
+    const view = render(
+      React.createElement(ReviewDossierAccordion, {
+        snapshot,
+        audit,
+        simulation: null,
+        catalogClubs: [],
+      }),
+    );
+    assert.ok(view.getByText(/Final Única/i));
+    assert.ok(
+      view.getByText(
+        /Contingência T1: Pendente de definição obrigatória no Passo 02/i,
+      ),
+    );
+
+    // 2. Escolhida (SKIP) — rótulo limpo em pt-BR sem código cru de enum inglês
+    const skipSnapshot = {
+      ...snapshot,
+      step2: {
+        ...snapshot.step2,
+        cups: [{ ...baseCup, missingOriginContingency: "SKIP" as const }],
+      },
+    };
+    audit = validateReviewAudit({
+      snapshot: skipSnapshot,
+      identity,
+      allPlayers: [],
+      simulation: null,
+    });
+    view.rerender(
+      React.createElement(ReviewDossierAccordion, {
+        snapshot: skipSnapshot,
+        audit,
+        simulation: null,
+        catalogClubs: [],
+      }),
+    );
+    assert.ok(view.getByText(/Contingência T1: Pular Edição/i));
+    assert.equal(view.queryByText(/\(SKIP\)/), null);
+
+    // 3. Sem origens pendentes (after_competition) — linha de contingência omitida
+    const resolvedSnapshot = {
+      ...snapshot,
+      step2: {
+        ...snapshot.step2,
+        cups: [
+          {
+            ...baseCup,
+            startTrigger: "after_competition" as const,
+            startReferenceCompetitionIds: [leagueId],
+            missingOriginContingency: null,
+          },
+        ],
+      },
+    };
+    audit = validateReviewAudit({
+      snapshot: resolvedSnapshot,
+      identity,
+      allPlayers: [],
+      simulation: null,
+    });
+    view.rerender(
+      React.createElement(ReviewDossierAccordion, {
+        snapshot: resolvedSnapshot,
+        audit,
+        simulation: null,
+        catalogClubs: [],
+      }),
+    );
+    assert.equal(view.queryByText(/Contingência T1:/i), null);
   });
 });

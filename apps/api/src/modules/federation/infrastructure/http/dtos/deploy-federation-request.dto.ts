@@ -42,7 +42,10 @@ import {
   START_TRIGGERS,
   WEEKDAYS,
   calculateCupStage1TotalRounds,
+  calculateCupTotalCycles,
+  calculateLeagueTotalCycles,
   calculateLeagueTotalRounds,
+  isSingleCycleCompetition,
   isStrictUtcIsoDateTime,
   validatePointsScoring,
   type ClubDrawMode,
@@ -579,10 +582,36 @@ export class DeployLeagueDto {
   @IsString()
   relegationDestinationId?: string;
 
+  // Regra: CMP-CAL-02 (7C-2) — competição de jogo/ciclo único proíbe recurrent e autoOpenNextRound = true
   @IsOptionalNonNull()
   @IsObject()
   @ValidateNested()
   @Type(() => DeployScheduleConfigDto)
+  @SatisfiesConstraint<DeployLeagueDto>(
+    'validSingleCycleLeagueSchedule',
+    (value, obj) => {
+      if (!value || typeof value !== 'object') {
+        return true;
+      }
+      const totalCycles = calculateLeagueTotalCycles({
+        clubsCount: obj.clubsCount,
+        format: obj.format,
+        leagueFormat: obj.leagueFormat,
+        knockoutQualifiers: obj.knockoutQualifiers,
+        knockoutLegs: obj.knockoutLegs,
+        knockoutFinalLegs: obj.knockoutFinalLegs,
+      });
+      if (!isSingleCycleCompetition(totalCycles)) {
+        return true;
+      }
+      const schedule = value as DeployScheduleConfigDto;
+      return (
+        schedule.roundDateModel !== 'recurrent' &&
+        schedule.autoOpenNextRound !== true
+      );
+    },
+    'Competições de jogo/ciclo único não suportam roundDateModel "recurrent" nem autoOpenNextRound = true.',
+  )
   scheduleConfig?: DeployScheduleConfigDto;
 }
 
@@ -770,10 +799,10 @@ export class DeployCupDto {
   @IsCanonicalTiebreakers()
   tiebreakers?: TiebreakerId[];
 
-  // Regra: CMP-QLF-02 (A06-01) — contingência quando alguma origem ainda não tem resultado encerrado
-  @IsOptionalNonNull()
+  // Regra: CMP-QLF-02 (A06-01, 7C-2) — contingência explícita quando alguma origem ainda não tem resultado encerrado
+  @IsOptional()
   @IsIn(MISSING_ORIGIN_CONTINGENCIES)
-  missingOriginContingency?: MissingOriginContingency;
+  missingOriginContingency?: MissingOriginContingency | null;
 
   @IsArray()
   @ArrayMinSize(1)
@@ -782,10 +811,42 @@ export class DeployCupDto {
   @Type(() => DeployCupQualificationRuleDto)
   qualificationRules!: DeployCupQualificationRuleDto[];
 
+  // Regra: CMP-CAL-02 (7C-2) — competição de jogo/ciclo único proíbe recurrent e autoOpenNextRound = true
   @IsOptionalNonNull()
   @IsObject()
   @ValidateNested()
   @Type(() => DeployScheduleConfigDto)
+  @SatisfiesConstraint<DeployCupDto>(
+    'validSingleCycleCupSchedule',
+    (value, obj) => {
+      if (!value || typeof value !== 'object') {
+        return true;
+      }
+      const rules = Array.isArray(obj.qualificationRules)
+        ? obj.qualificationRules
+        : [];
+      const totalCycles = calculateCupTotalCycles({
+        cupFormat: obj.cupFormat,
+        totalSlots: obj.totalSlots,
+        groupsCount: obj.groupsCount,
+        advancePerGroup: obj.advancePerGroup,
+        groupStageMatchFormat: obj.groupStageMatchFormat ?? 'round_trip',
+        leagueStageQualifiers: obj.leagueStageQualifiers,
+        qualificationRules: obj.cupFormat === 'knockout' ? [] : rules,
+        knockoutLegs: obj.knockoutLegs,
+        finalLegs: obj.finalLegs,
+      });
+      if (!isSingleCycleCompetition(totalCycles)) {
+        return true;
+      }
+      const schedule = value as DeployScheduleConfigDto;
+      return (
+        schedule.roundDateModel !== 'recurrent' &&
+        schedule.autoOpenNextRound !== true
+      );
+    },
+    'Competições de jogo/ciclo único não suportam roundDateModel "recurrent" nem autoOpenNextRound = true.',
+  )
   scheduleConfig?: DeployScheduleConfigDto;
 }
 

@@ -866,4 +866,134 @@ describe('deploy-manifest.service', () => {
       },
     ]);
   });
+
+  it('CMP-QLF-02 (7C-2): buildCanonicalDeployManifest preserva missingOriginContingency quando há origens pendentes na T1, normaliza para null sem pendências e reflete a escolha no manifestFingerprint', () => {
+    const leagues: ManifestLeagueInput[] = [
+      {
+        id: 'league-a',
+        name: 'Série A',
+        acronym: 'SRA',
+        divisionLevel: 1,
+        clubsCount: 4,
+        clubIds: ['0', '1', '2', '3'],
+        color: '#9cff93',
+        leagueFormat: 'points',
+        format: 'round_trip',
+        scheduleConfig: {
+          startTrigger: 'manual',
+          roundDateModel: 'fixed',
+          roundDurationDays: 7,
+          autoOpenNextRound: false,
+        },
+      },
+    ];
+
+    const buildForCup = (cup: ManifestCupInput) =>
+      buildCanonicalDeployManifest({
+        identity: {
+          name: 'Liga Manifest',
+          slug: 'liga-manifest',
+          seasonName: 'T1',
+          patchLabel: 'PES 6',
+          visibility: 'public',
+          launchMode: 'open_registrations',
+        },
+        clubAssignment: {
+          mode: 'self_pick',
+          allowPreferenceList: false,
+          hidePreDrawnRoster: false,
+          respectDivisionsOnDraw: false,
+          allowWaitlistWhenFull: true,
+          allowSpectatorOrAdminWithoutClub: true,
+        },
+        optSnapshot: {
+          id: 'snap-1',
+          sha256: 'a'.repeat(64),
+          platform: 'pc_raw',
+        },
+        setup: {
+          positionCounts: {
+            goalkeepers: 1,
+            defenders: 4,
+            midfielders: 4,
+            forwards: 2,
+          },
+          selectedClubIds: ['0', '1', '2', '3'],
+          selectedPlayerIds: ['1', '2', '3', '4'],
+          overallRules: [],
+          preAllocatedPlayers: [],
+        },
+        leagues,
+        cups: [cup],
+        finances: makeBaseFinances(),
+        operations: makeBaseOperations(),
+        draft: makeBaseDraft(),
+        effectiveIsDrawLocked: true,
+      });
+
+    const baseCup: ManifestCupInput = {
+      id: 'cup-super',
+      name: 'Supercopa',
+      acronym: 'SUP',
+      category: 'supercup',
+      color: '#ffe333',
+      totalSlots: 2,
+      cupFormat: 'knockout',
+      missingOriginContingency: 'SKIP',
+      qualificationRules: [
+        {
+          sourceType: 'league_positions',
+          sourceCompetitionId: 'league-a',
+          positionFrom: 1,
+          slotsCount: 1,
+          entryStage: 'initial',
+        },
+        {
+          sourceType: 'manual_invite',
+          positionFrom: 1,
+          slotsCount: 1,
+          entryStage: 'initial',
+        },
+      ],
+      scheduleConfig: {
+        startTrigger: 'manual',
+        roundDateModel: 'fixed',
+        roundDurationDays: 7,
+        autoOpenNextRound: false,
+      },
+    };
+
+    const withSkip = buildForCup(baseCup);
+    const withManual = buildForCup({
+      ...baseCup,
+      missingOriginContingency: 'MANUAL',
+    });
+    const withoutPending = buildForCup({
+      ...baseCup,
+      missingOriginContingency: 'SKIP',
+      scheduleConfig: {
+        startTrigger: 'after_competition',
+        startReferenceCompetitionIds: ['league-a'],
+        roundDateModel: 'fixed',
+        roundDurationDays: 7,
+        autoOpenNextRound: false,
+      },
+    });
+
+    const extractContingency = (
+      res: ReturnType<typeof buildCanonicalDeployManifest>,
+    ) => {
+      const comps = res.manifestSnapshot['competitions'] as {
+        cups: Array<{ missingOriginContingency: string | null }>;
+      };
+      return comps.cups[0]?.missingOriginContingency;
+    };
+
+    expect(extractContingency(withSkip)).toBe('SKIP');
+    expect(extractContingency(withManual)).toBe('MANUAL');
+    expect(withSkip.manifestFingerprint).not.toBe(
+      withManual.manifestFingerprint,
+    );
+    expect(extractContingency(withoutPending)).toBeNull();
+  });
 });

@@ -76,8 +76,12 @@ import {
   applyPercentHalfUpNumber,
   calculateAverageOverall,
   calculateCupStage1TotalRounds,
+  calculateCupTotalCycles,
   calculateLeagueMatchesPerClub,
+  calculateLeagueTotalCycles,
   calculateLeagueTotalRounds,
+  evaluateCupMissingOrigins,
+  isSingleCycleCompetition,
   calculateStartingElevenAverageOverall,
   calculateTopElevenAverageOverall,
   canAutoAllocateRuleForPosition,
@@ -1955,5 +1959,393 @@ describe("@repo/contracts — Match Reporting Summary & Catálogo Público (MAT-
     assert.equal(restricted.loansEnabled, false);
     assert.equal(restricted.auctionOpenerRole, "admin_only");
     assert.equal(restricted.auctionHiddenReserveEnabled, true);
+  });
+});
+
+describe("@repo/contracts — evaluateCupMissingOrigins & Total de Ciclos (CMP-QLF-02, CMP-CAL-02)", () => {
+  it("CMP-CAL-02: calcula totalCycles para ligas e copas e identifica competições de ciclo único (totalCycles === 1)", () => {
+    // Supercopa de 2 clubes em Final Única = 1 ciclo
+    const supercupSingle = calculateCupTotalCycles({
+      cupFormat: "knockout",
+      totalSlots: 2,
+      knockoutLegs: "two_legs",
+      finalLegs: "single_leg",
+    });
+    assert.equal(supercupSingle, 1);
+    assert.equal(isSingleCycleCompetition(supercupSingle), true);
+
+    // Supercopa de 2 clubes em Final Ida e Volta = 2 ciclos
+    const supercupTwoLegs = calculateCupTotalCycles({
+      cupFormat: "knockout",
+      totalSlots: 2,
+      knockoutLegs: "single_leg",
+      finalLegs: "two_legs",
+    });
+    assert.equal(supercupTwoLegs, 2);
+    assert.equal(isSingleCycleCompetition(supercupTwoLegs), false);
+
+    // Copa 4 clubes (semifinais ida/volta + final única) = 3 ciclos
+    assert.equal(
+      calculateCupTotalCycles({
+        cupFormat: "knockout",
+        totalSlots: 4,
+        knockoutLegs: "two_legs",
+        finalLegs: "single_leg",
+      }),
+      3,
+    );
+
+    // Copa groups_knockout 8 clubes (2 grupos turno único = 3 rodadas + 4 classificados semi única + final única = 2) = 5 ciclos
+    assert.equal(
+      calculateCupTotalCycles({
+        cupFormat: "groups_knockout",
+        totalSlots: 8,
+        groupsCount: 2,
+        advancePerGroup: 2,
+        groupStageMatchFormat: "single",
+        knockoutLegs: "single_leg",
+        finalLegs: "single_leg",
+      }),
+      5,
+    );
+
+    // Liga 2 clubes turno único pontos corridos = 1 ciclo
+    const miniLeagueSingle = calculateLeagueTotalCycles({
+      clubsCount: 2,
+      format: "single",
+      leagueFormat: "points",
+    });
+    assert.equal(miniLeagueSingle, 1);
+    assert.equal(isSingleCycleCompetition(miniLeagueSingle), true);
+
+    // Liga 2 clubes turno e returno = 2 ciclos
+    const miniLeagueRoundTrip = calculateLeagueTotalCycles({
+      clubsCount: 2,
+      format: "round_trip",
+      leagueFormat: "points",
+    });
+    assert.equal(miniLeagueRoundTrip, 2);
+    assert.equal(isSingleCycleCompetition(miniLeagueRoundTrip), false);
+
+    // Liga 4 clubes turno único + Mata-Mata Final Top 4 (semi ida/volta + final única) = 3 + 2 + 1 = 6
+    assert.equal(
+      calculateLeagueTotalCycles({
+        clubsCount: 4,
+        format: "single",
+        leagueFormat: "points_knockout",
+        knockoutQualifiers: 4,
+        knockoutLegs: "two_legs",
+        knockoutFinalLegs: "single_leg",
+      }),
+      6,
+    );
+
+    // Entradas inválidas ou Stage 1 inválida não devem produzir falso ciclo único (1) nem NaN
+    assert.equal(
+      calculateLeagueTotalCycles({
+        clubsCount: 1,
+        format: "single",
+        leagueFormat: "points_knockout",
+        knockoutQualifiers: 2,
+      }),
+      0,
+    );
+    assert.equal(
+      calculateLeagueTotalCycles({
+        clubsCount: 4,
+        format: "single",
+        leagueFormat: "points_knockout",
+        knockoutQualifiers: Number.NaN,
+      }),
+      6,
+    );
+    assert.equal(
+      calculateCupTotalCycles({
+        cupFormat: "groups_knockout",
+        totalSlots: 4,
+        groupsCount: 1, // inválido -> stage1Rounds = 0
+        advancePerGroup: 2,
+        byeSlots: 2,
+        finalLegs: "single_leg",
+      }),
+      0,
+    );
+  });
+
+  it("CMP-QLF-02 [regressão 7C-2]: não atravessa copa efetivamente pulada (SKIP) no fechamento transitivo after_competition e honra argumento cup mesmo fora/divergente de cups", () => {
+    const leagues = [
+      {
+        id: "league-a",
+        name: "Série A",
+        divisionLevel: 1,
+        scheduleConfig: { startTrigger: "manual" as const },
+      },
+    ];
+
+    // Cenário DAG: cup-0 (SKIP) <- cup-1 (after_competition [league-a, cup-0], SKIP) <- cup-2 (after_competition [cup-1], MANUAL) <- cup-3 (after_competition [cup-2], league_positions(league-a))
+    const cup0 = {
+      id: "cup-0",
+      name: "Copa 0",
+      scheduleConfig: { startTrigger: "manual" as const },
+      missingOriginContingency: "SKIP" as const,
+      qualificationRules: [
+        { sourceType: "league_positions" as const, sourceCompetitionId: "league-a" },
+      ],
+    };
+    const cup1 = {
+      id: "cup-1",
+      name: "Copa 1",
+      scheduleConfig: {
+        startTrigger: "after_competition" as const,
+        startReferenceCompetitionIds: ["league-a", "cup-0"],
+      },
+      missingOriginContingency: "SKIP" as const,
+      qualificationRules: [
+        { sourceType: "cup_champion" as const, sourceCompetitionId: "cup-0" },
+      ],
+    };
+    const cup2 = {
+      id: "cup-2",
+      name: "Copa 2",
+      scheduleConfig: {
+        startTrigger: "after_competition" as const,
+        startReferenceCompetitionIds: ["cup-1"],
+      },
+      missingOriginContingency: "MANUAL" as const,
+      qualificationRules: [
+        { sourceType: "all_federation" as const, sourceCompetitionId: null },
+      ],
+    };
+    const cup3 = {
+      id: "cup-3",
+      name: "Copa 3",
+      scheduleConfig: {
+        startTrigger: "after_competition" as const,
+        startReferenceCompetitionIds: ["cup-2"],
+      },
+      missingOriginContingency: null,
+      qualificationRules: [
+        { sourceType: "league_positions" as const, sourceCompetitionId: "league-a" },
+      ],
+    };
+
+    const evalCup3 = evaluateCupMissingOrigins(cup3, leagues, [
+      cup0,
+      cup1,
+      cup2,
+      cup3,
+    ]);
+    assert.equal(evalCup3.hasPendingOrigins, true);
+    assert.deepEqual(evalCup3.pendingOriginCompetitionIds, ["league-a"]);
+
+    // Pureza: cup passada fora do array cups ou com schedule editado diferente do item em cups usa o próprio argumento cup
+    const detachedCup = {
+      id: "cup-detached",
+      name: "Copa Isolada",
+      scheduleConfig: {
+        startTrigger: "after_competition" as const,
+        startReferenceCompetitionIds: ["league-a"],
+      },
+      missingOriginContingency: null,
+      qualificationRules: [
+        { sourceType: "league_positions" as const, sourceCompetitionId: "league-a" },
+      ],
+    };
+    assert.equal(
+      evaluateCupMissingOrigins(detachedCup, leagues, []).hasPendingOrigins,
+      false,
+    );
+
+    const editedCopy = {
+      ...cup0,
+      scheduleConfig: {
+        startTrigger: "after_competition" as const,
+        startReferenceCompetitionIds: ["league-a"],
+      },
+      missingOriginContingency: null,
+    };
+    assert.equal(
+      evaluateCupMissingOrigins(editedCopy, leagues, [cup0]).hasPendingOrigins,
+      false,
+    );
+  });
+
+  it("CMP-QLF-02: evaluateCupMissingOrigins cobre league_positions, cup_champion, fechamento transitivo after_competition, gatilhos manual/date/after_round e cascata SKIP", () => {
+    const leagues = [
+      {
+        id: "league-a",
+        name: "Série A",
+        divisionLevel: 1,
+        scheduleConfig: { startTrigger: "manual" as const },
+      },
+      {
+        id: "league-b",
+        name: "Série B",
+        divisionLevel: 2,
+        scheduleConfig: {
+          startTrigger: "after_competition" as const,
+          startReferenceCompetitionIds: ["league-a"],
+        },
+      },
+    ];
+
+    // Copa com league_all / all_federation não tem origens pendentes mesmo em início manual
+    const copaAll = {
+      id: "cup-all",
+      name: "Copa Nacional",
+      scheduleConfig: { startTrigger: "manual" as const },
+      missingOriginContingency: null,
+      qualificationRules: [
+        { sourceType: "all_federation" as const, sourceCompetitionId: null },
+      ],
+    };
+    const evalAll = evaluateCupMissingOrigins(copaAll, leagues, [copaAll]);
+    assert.equal(evalAll.hasPendingOrigins, false);
+    assert.equal(evalAll.effectiveSkippedInSeason1, false);
+    assert.deepEqual(evalAll.requiredResultOriginIds, []);
+
+    // Supercopa aguardando apenas league-b (que já aguarda league-a transitivamente) + cup-all
+    const supercopaTransitive = {
+      id: "cup-super",
+      name: "Supercopa",
+      scheduleConfig: {
+        startTrigger: "after_competition" as const,
+        startReferenceCompetitionIds: ["league-b", "cup-all"],
+      },
+      missingOriginContingency: null,
+      qualificationRules: [
+        { sourceType: "league_positions" as const, sourceCompetitionId: "league-a" },
+        { sourceType: "cup_champion" as const, sourceCompetitionId: "cup-all" },
+      ],
+    };
+    const evalTransitive = evaluateCupMissingOrigins(
+      supercopaTransitive,
+      leagues,
+      [copaAll, supercopaTransitive],
+    );
+    assert.equal(evalTransitive.hasPendingOrigins, false);
+    assert.deepEqual(evalTransitive.requiredResultOriginIds, [
+      "league-a",
+      "cup-all",
+    ]);
+
+    // Gatilhos manual, date e after_round deixam league_positions pendente
+    for (const scheduleConfig of [
+      { startTrigger: "manual" as const },
+      { startTrigger: "date" as const },
+      {
+        startTrigger: "after_round" as const,
+        startReferenceCompetitionId: "league-a",
+      },
+    ]) {
+      const pendingCup = {
+        id: "cup-pending",
+        name: "Copa Pendente",
+        scheduleConfig,
+        missingOriginContingency: null,
+        qualificationRules: [
+          {
+            sourceType: "league_positions" as const,
+            sourceCompetitionId: "league-a",
+          },
+        ],
+      };
+      const result = evaluateCupMissingOrigins(pendingCup, leagues, [pendingCup]);
+      assert.equal(result.hasPendingOrigins, true);
+      assert.deepEqual(result.pendingOriginCompetitionIds, ["league-a"]);
+      assert.equal(result.effectiveSkippedInSeason1, false);
+    }
+
+    // Propagação de SKIP via cup_champion e via startTrigger (after_round / after_competition)
+    const cupSkipped = {
+      id: "cup-orig",
+      name: "Copa Origem",
+      startTrigger: "manual" as const,
+      missingOriginContingency: "SKIP" as const,
+      qualificationRules: [
+        {
+          sourceType: "league_positions" as const,
+          sourceCompetitionId: "league-a",
+        },
+      ],
+    };
+    const cupDepByRule = {
+      id: "cup-dep-rule",
+      name: "Supercopa Dep",
+      startTrigger: "after_competition" as const,
+      startReferenceCompetitionIds: ["league-a", "cup-orig"],
+      missingOriginContingency: "SKIP" as const,
+      qualificationRules: [
+        {
+          sourceType: "league_positions" as const,
+          sourceCompetitionId: "league-a",
+        },
+        {
+          sourceType: "cup_champion" as const,
+          sourceCompetitionId: "cup-orig",
+        },
+      ],
+    };
+    const cupDepByTrigger = {
+      id: "cup-dep-trigger",
+      name: "Copa Dep Trigger",
+      startTrigger: "after_round" as const,
+      startReferenceCompetitionId: "cup-orig",
+      missingOriginContingency: "MANUAL" as const,
+      qualificationRules: [
+        {
+          sourceType: "league_all" as const,
+          sourceCompetitionId: "league-a",
+        },
+      ],
+    };
+
+    const allCups = [cupSkipped, cupDepByRule, cupDepByTrigger];
+    const evalOrig = evaluateCupMissingOrigins(cupSkipped, leagues, allCups);
+    assert.equal(evalOrig.hasPendingOrigins, true);
+    assert.equal(evalOrig.effectiveSkippedInSeason1, true);
+
+    const evalDepRule = evaluateCupMissingOrigins(
+      cupDepByRule,
+      leagues,
+      allCups,
+    );
+    assert.equal(evalDepRule.hasPendingOrigins, true);
+    assert.deepEqual(evalDepRule.inheritedSkipFromCupIds, ["cup-orig"]);
+    assert.equal(evalDepRule.effectiveSkippedInSeason1, true);
+
+    const evalDepTrigger = evaluateCupMissingOrigins(
+      cupDepByTrigger,
+      leagues,
+      allCups,
+    );
+    assert.equal(evalDepTrigger.hasPendingOrigins, true);
+    assert.deepEqual(evalDepTrigger.inheritedSkipFromCupIds, ["cup-orig"]);
+    assert.equal(evalDepTrigger.effectiveSkippedInSeason1, false);
+
+    // Proteção contra loop (ciclo A <-> B não estoura pilha)
+    const cycleA = {
+      id: "cycle-a",
+      name: "Ciclo A",
+      startTrigger: "manual" as const,
+      missingOriginContingency: "SKIP" as const,
+      qualificationRules: [
+        { sourceType: "cup_champion" as const, sourceCompetitionId: "cycle-b" },
+      ],
+    };
+    const cycleB = {
+      id: "cycle-b",
+      name: "Ciclo B",
+      startTrigger: "manual" as const,
+      missingOriginContingency: "SKIP" as const,
+      qualificationRules: [
+        { sourceType: "cup_champion" as const, sourceCompetitionId: "cycle-a" },
+      ],
+    };
+    const evalCycle = evaluateCupMissingOrigins(cycleA, leagues, [
+      cycleA,
+      cycleB,
+    ]);
+    assert.equal(evalCycle.hasPendingOrigins, true);
   });
 });

@@ -314,9 +314,87 @@ describe("wizard-storage-schemas (T05-06, A04-01, A04-03, T04-07)", () => {
     const cup = recovered.cups[0]!;
     assert.equal(cup.awayGoalsRule, false);
     assert.equal(cup.thirdPlaceMatch, false);
+    // Regra: CMP-QLF-02 / CMP-CAL-02 (7C-2) — sem default silencioso "MANUAL" e jogo único sanitizado para fixed/autoOpen=false
+    assert.equal(cup.missingOriginContingency, null);
+    assert.equal(cup.roundDateModel, "fixed");
+    assert.equal(cup.autoOpenNextRound, false);
     assert.deepEqual(cup.startReferenceCompetitionIds, ["l-legacy"]);
     assert.equal(cup.qualificationRules[0]?.positionFrom, 1);
     assert.equal(cup.qualificationRules[0]?.entryStage, "initial");
+
+    // Jogo único com recurrent + autoOpenNextRound=true vindos do storage é migrado para fixed + false
+    const sanitizedSingleCycle = parseStep2CompetitionsStorage({
+      timezone: "America/Sao_Paulo",
+      leagues: [
+        {
+          id: "l-2c",
+          name: "Mini Liga",
+          acronym: "MNL",
+          divisionLevel: 1,
+          clubsCount: 2,
+          clubIds: ["c1", "c2"],
+          leagueFormat: "points",
+          format: "single",
+          roundDateModel: "recurrent",
+          roundOpeningWeekdays: ["mon"],
+          autoOpenNextRound: true,
+        },
+      ],
+      cups: [
+        {
+          id: "c-sup",
+          name: "Supercopa",
+          acronym: "SUP",
+          totalSlots: 2,
+          cupFormat: "knockout",
+          finalLegs: "single_leg",
+          roundDateModel: "recurrent",
+          roundOpeningWeekdays: ["wed"],
+          autoOpenNextRound: true,
+          missingOriginContingency: "RANDOM",
+          qualificationRules: [],
+        },
+      ],
+    });
+    assert.ok(sanitizedSingleCycle);
+    assert.equal(sanitizedSingleCycle.leagues[0]!.roundDateModel, "fixed");
+    assert.equal(sanitizedSingleCycle.leagues[0]!.autoOpenNextRound, false);
+    assert.equal(sanitizedSingleCycle.cups[0]!.roundDateModel, "fixed");
+    assert.equal(sanitizedSingleCycle.cups[0]!.autoOpenNextRound, false);
+    assert.equal(
+      sanitizedSingleCycle.cups[0]!.missingOriginContingency,
+      "RANDOM",
+    );
+
+    // Paridade na escrita (writeStep2CompetitionsStorage / sanitizeStep2CompetitionsForStorage):
+    // ciclo único com recurrent + autoOpenNextRound=true é sanitizado antes de gravar no storage
+    writeStep2CompetitionsStorage({
+      timezone: "America/Sao_Paulo",
+      leagues: [
+        {
+          ...sanitizedSingleCycle.leagues[0]!,
+          roundDateModel: "recurrent",
+          autoOpenNextRound: true,
+        },
+      ],
+      cups: [
+        {
+          ...sanitizedSingleCycle.cups[0]!,
+          roundDateModel: "recurrent",
+          autoOpenNextRound: true,
+        },
+      ],
+    });
+    const rawSaved = JSON.parse(
+      window.sessionStorage.getItem(WIZARD_STORAGE_KEYS.step2Competitions)!,
+    ) as {
+      leagues: Array<{ roundDateModel: string; autoOpenNextRound: boolean }>;
+      cups: Array<{ roundDateModel: string; autoOpenNextRound: boolean }>;
+    };
+    assert.equal(rawSaved.leagues[0]!.roundDateModel, "fixed");
+    assert.equal(rawSaved.leagues[0]!.autoOpenNextRound, false);
+    assert.equal(rawSaved.cups[0]!.roundDateModel, "fixed");
+    assert.equal(rawSaved.cups[0]!.autoOpenNextRound, false);
 
     writeStep2CompetitionsStorage({
       timezone: "America/Manaus",

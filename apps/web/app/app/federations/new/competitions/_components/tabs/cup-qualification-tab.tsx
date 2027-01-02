@@ -7,14 +7,10 @@ import {
   Info,
   Network,
   PlusCircle,
-  ShieldAlert,
   Trash2,
   Users,
 } from "lucide-react";
-import {
-  MAX_QUALIFICATION_RULES_PER_CUP,
-  MISSING_ORIGIN_CONTINGENCIES,
-} from "@repo/contracts";
+import { MAX_QUALIFICATION_RULES_PER_CUP } from "@repo/contracts";
 import { Button } from "@repo/ui/components/ui/button";
 import { Label } from "@repo/ui/components/ui/label";
 import {
@@ -37,7 +33,6 @@ import {
   formatPositionRange,
 } from "../competition-validation";
 import {
-  MISSING_ORIGIN_CONTINGENCY_LABELS,
   type CupConfig,
   type CupEntryStage,
   type CupQualificationRule,
@@ -45,12 +40,9 @@ import {
   type LeagueConfig,
 } from "../types";
 import { CupRelationsModal } from "../cup-relations-modal";
+import { CupMissingOriginContingencyPanel } from "../shared/cup-missing-origin-contingency-panel";
 import { NumberStepper } from "../../../_shared/number-stepper";
 import { SectionCard } from "../../../_shared/section-card";
-import {
-  SelectableOptionCard,
-  SelectableOptionGroup,
-} from "../../../_shared/selectable-option-card";
 import { TiebreakersSortableSection } from "./tiebreakers-sortable-section";
 
 interface CupQualificationTabProps {
@@ -136,6 +128,29 @@ export function CupQualificationTab({
 
   return (
     <div className="flex flex-col gap-5 motion-safe:animate-in motion-safe:fade-in motion-safe:slide-in-from-bottom-2 duration-200">
+      {/* Regra: CMP-QLF-02 (A06-01, 7C-2) — Destaque no topo da aba quando houver origens pendentes na T1 */}
+      {missingOriginsEval.hasPendingOrigins && (
+        <CupMissingOriginContingencyPanel
+          id={`${cup.id}-missing-origin-contingency`}
+          idPrefix={cup.id}
+          evaluation={missingOriginsEval}
+          selectedContingency={cup.missingOriginContingency}
+          onSelectContingency={(missingOriginContingency) =>
+            onUpdateCup({ missingOriginContingency })
+          }
+          resolvableOriginIds={missingOriginsEval.requiredResultOriginIds}
+          onAdjustToAfterAllOrigins={() => {
+            const originIds = [...missingOriginsEval.requiredResultOriginIds];
+            if (originIds.length === 0) return;
+            onUpdateCup({
+              startTrigger: "after_competition",
+              startReferenceCompetitionIds: originIds,
+              startReferenceCompetitionId: originIds[0] ?? "none",
+            });
+          }}
+        />
+      )}
+
       <SectionCard
         title="Distribuição de Vagas"
         description="Todas as vagas da copa precisam ter origem explícita (100% preenchidas)."
@@ -746,7 +761,9 @@ export function CupQualificationTab({
                       {rule.sourceType === "league_positions" &&
                         (selectedLeague
                           ? rule.slotsCount === 1
-                            ? `Classifica o ${rule.positionFrom}º colocado da tabela final da ${selectedLeague.name.trim() || `${selectedLeague.divisionLevel}ª Divisão`}`
+                            ? rule.positionFrom === 1
+                              ? `Classifica o 1º colocado (Campeão) da tabela final da ${selectedLeague.name.trim() || `${selectedLeague.divisionLevel}ª Divisão`}`
+                              : `Classifica o ${rule.positionFrom}º colocado da tabela final da ${selectedLeague.name.trim() || `${selectedLeague.divisionLevel}ª Divisão`}`
                             : `Classifica do ${formatPositionRange(rule.positionFrom, positionEnd)} da tabela final da ${selectedLeague.name.trim() || `${selectedLeague.divisionLevel}ª Divisão`}`
                           : "Selecione a liga de origem para contabilizar as vagas")}
                       {rule.sourceType === "league_all" &&
@@ -797,64 +814,6 @@ export function CupQualificationTab({
           </div>
         )}
       </SectionCard>
-
-      {/* Regra: CMP-QLF-02 (A06-01) — Contingência condicional na Temporada 1 / Expansão */}
-      {missingOriginsEval.hasPendingOrigins && (
-        <SectionCard
-          title="Edição Sem Resultado Prévio (T1 / Expansão)"
-          description="Uma ou mais origens desta copa ainda não terão classificação encerrada quando ela iniciar na Temporada 1. Escolha a contingência aplicada à edição inaugural:"
-          icon={<ShieldAlert className="w-4 h-4" />}
-          accent="secondary"
-        >
-          <ul className="list-disc pl-5 space-y-1 text-xs text-quaternary">
-            {missingOriginsEval.pendingReasons.map((reason) => (
-              <li key={reason}>{reason}</li>
-            ))}
-          </ul>
-
-          <SelectableOptionGroup
-            id={`${cup.id}-missing-origin-contingency-label`}
-            label="Política de Contingência da Copa"
-            accent="secondary"
-            gridClassName="grid-cols-1 md:grid-cols-3 gap-2.5"
-          >
-            {MISSING_ORIGIN_CONTINGENCIES.map((option) => {
-              const meta = MISSING_ORIGIN_CONTINGENCY_LABELS[option];
-              return (
-                <SelectableOptionCard
-                  key={option}
-                  compact
-                  accent="secondary"
-                  selected={cup.missingOriginContingency === option}
-                  onSelect={() =>
-                    onUpdateCup({ missingOriginContingency: option })
-                  }
-                  title={meta.title}
-                  description={meta.description}
-                />
-              );
-            })}
-          </SelectableOptionGroup>
-
-          {missingOriginsEval.inheritedSkipFromCupIds.length > 0 && (
-            <div
-              role="status"
-              className="flex items-start gap-2 rounded-md border border-quaternary/40 bg-quaternary/10 px-3 py-2 text-xs text-quaternary"
-            >
-              <AlertTriangle
-                className="w-4 h-4 shrink-0 mt-0.5"
-                aria-hidden="true"
-              />
-              <span>
-                Atenção: uma copa de origem está configurada como{" "}
-                <strong>Pular Edição</strong> na Temporada 1. Caso deseje pular
-                esta edição em cascata, selecione <strong>Pular Edição</strong>{" "}
-                acima.
-              </span>
-            </div>
-          )}
-        </SectionCard>
-      )}
 
       {hasPointsStage && (
         <TiebreakersSortableSection

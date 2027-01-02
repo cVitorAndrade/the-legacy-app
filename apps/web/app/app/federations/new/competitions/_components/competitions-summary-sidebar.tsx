@@ -26,15 +26,21 @@ import {
   buildCompetitionReferences,
   calculateTotalRounds,
   computeCupQualificationSummary,
+  evaluateCupMissingOrigins,
   getCompetitionTabErrorCounts,
   getCupCriticalIssues,
   getDerivedLeagueCupQualifications,
   type CompetitionsValidationSummary,
   type CompetitionTabKey,
 } from "./competition-validation";
-import { summarizeScheduleCompact } from "./schedule-utils";
+import {
+  estimateCupTotalCycles,
+  estimateLeagueTotalCycles,
+  summarizeScheduleCompact,
+} from "./schedule-utils";
 import {
   CUP_FORMAT_LABELS,
+  MISSING_ORIGIN_CONTINGENCY_LABELS,
   getDivisionStyle,
   type CupConfig,
   type LeagueConfig,
@@ -51,6 +57,7 @@ interface CompetitionsSummarySidebarProps {
   onSelectCompetition: (
     competitionId: string,
     tab?: CompetitionTabKey,
+    focusElementId?: string,
   ) => void;
   onContinue: () => void;
 }
@@ -226,7 +233,10 @@ export function CompetitionsSummarySidebar({
                           <span>{rounds} rod.</span>
                           <span aria-hidden="true">•</span>
                           <span className="truncate">
-                            {summarizeScheduleCompact(league)}
+                            {summarizeScheduleCompact(
+                              league,
+                              estimateLeagueTotalCycles(league),
+                            )}
                           </span>
                         </span>
                       </span>
@@ -324,6 +334,27 @@ export function CompetitionsSummarySidebar({
                     cupTabErrors.schedule;
                   const hasCupBlockingError =
                     cupCriticalIssues.length > 0 || cupCrossErrors > 0;
+                  const missingEval = evaluateCupMissingOrigins(
+                    cup,
+                    leagues,
+                    cups,
+                  );
+                  const cupCycles = estimateCupTotalCycles(
+                    cup,
+                    summary.initialStageSlots > 0
+                      ? summary.initialStageSlots
+                      : Math.max(0, cup.totalSlots - summary.byeStageSlots),
+                    summary.byeStageSlots,
+                  );
+                  const contingencyLabel =
+                    missingEval.hasPendingOrigins && cup.missingOriginContingency
+                      ? MISSING_ORIGIN_CONTINGENCY_LABELS[
+                          cup.missingOriginContingency
+                        ].title
+                      : null;
+                  const isContingencyPending =
+                    missingEval.hasPendingOrigins &&
+                    cup.missingOriginContingency === null;
 
                   // Regra: A06-13 — badge da sidebar alinhado com getCupCriticalIssues
                   const quotaColor = hasCupBlockingError
@@ -361,9 +392,19 @@ export function CompetitionsSummarySidebar({
                             </span>
                             <span aria-hidden="true">•</span>
                             <span className="truncate">
-                              {summarizeScheduleCompact(cup)}
+                              {summarizeScheduleCompact(cup, cupCycles)}
                             </span>
                           </span>
+                          {isContingencyPending && (
+                            <span className="mt-1 inline-flex items-center rounded-sm border border-destructive/35 bg-destructive/10 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-destructive">
+                              Contingência T1 pendente
+                            </span>
+                          )}
+                          {contingencyLabel && (
+                            <span className="mt-1 inline-flex items-center rounded-sm border border-quaternary/35 bg-quaternary/10 px-1.5 py-0.5 font-mono text-[9px] font-bold uppercase tracking-wider text-quaternary">
+                              T1: {contingencyLabel}
+                            </span>
+                          )}
                         </span>
 
                         <span
@@ -414,7 +455,11 @@ export function CompetitionsSummarySidebar({
                     key: `${item.id}-${target.competitionId}-${target.tab ?? "default"}`,
                     label: `Ir para ${target.label}`,
                     onClick: () =>
-                      onSelectCompetition(target.competitionId, target.tab),
+                      onSelectCompetition(
+                        target.competitionId,
+                        target.tab,
+                        target.focusElementId,
+                      ),
                   }))}
                 />
               ))}

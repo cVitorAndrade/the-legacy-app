@@ -7,7 +7,10 @@ import type {
   OptionFileCatalogResponse,
 } from "../../../../../../lib/option-file.api";
 import { writeStep2CompetitionsStorage } from "../../_shared/wizard-storage-schemas";
-import { buildCompetitionReferences } from "./competition-validation";
+import {
+  buildCompetitionReferences,
+  evaluateCupMissingOrigins,
+} from "./competition-validation";
 import {
   INITIAL_TIEBREAKERS,
   createDefaultCup,
@@ -56,9 +59,13 @@ let LeagueZonesTab: typeof import("./tabs/league-zones-tab").LeagueZonesTab;
 let CompetitionScheduleTab: typeof import("./tabs/competition-schedule-tab").CompetitionScheduleTab;
 let DivisionsDistributionSection: typeof import("./divisions-distribution-section").DivisionsDistributionSection;
 let CupQualificationTab: typeof import("./tabs/cup-qualification-tab").CupQualificationTab;
+let CupAccordionItem: typeof import("./cup-accordion-item").CupAccordionItem;
 let CompetitionsWizard: typeof import("./competitions-wizard").CompetitionsWizard;
 let CompetitionsSummarySidebar: typeof import("./competitions-summary-sidebar").CompetitionsSummarySidebar;
 let validateCompetitions: typeof import("./competition-validation").validateCompetitions;
+let getCompetitionErrorCount: typeof import("./competition-validation").getCompetitionErrorCount;
+let getCompetitionTabErrorCounts: typeof import("./competition-validation").getCompetitionTabErrorCounts;
+let Accordion: typeof import("@repo/ui/components/ui/accordion").Accordion;
 
 function buildCatalogForUi(clubsCount: number): OptionFileCatalogResponse {
   return {
@@ -111,12 +118,16 @@ before(async () => {
   ).DivisionsDistributionSection;
   CupQualificationTab = (await import("./tabs/cup-qualification-tab"))
     .CupQualificationTab;
+  CupAccordionItem = (await import("./cup-accordion-item")).CupAccordionItem;
   CompetitionsWizard = (await import("./competitions-wizard"))
     .CompetitionsWizard;
   CompetitionsSummarySidebar = (await import("./competitions-summary-sidebar"))
     .CompetitionsSummarySidebar;
-  validateCompetitions = (await import("./competition-validation"))
-    .validateCompetitions;
+  const validationMod = await import("./competition-validation");
+  validateCompetitions = validationMod.validateCompetitions;
+  getCompetitionErrorCount = validationMod.getCompetitionErrorCount;
+  getCompetitionTabErrorCounts = validationMod.getCompetitionTabErrorCounts;
+  Accordion = (await import("@repo/ui/components/ui/accordion")).Accordion;
 });
 
 afterEach(() => {
@@ -276,7 +287,7 @@ describe("Componentes UI do Passo 02 (A05, A06, A07, T04-08)", () => {
       ],
     });
 
-    let updatedContingency: string | undefined;
+    let updatedContingency: string | null | undefined;
     render(
       <CupQualificationTab
         cup={cup}
@@ -462,5 +473,282 @@ describe("Componentes UI do Passo 02 (A05, A06, A07, T04-08)", () => {
     await waitFor(() => {
       assert.ok(screen.getByText(/Nenhuma Copa Criada/i));
     });
+  });
+
+  it("CMP-QLF-02 (7C-2): promove card de contingência ao topo da aba Classificação, exibe '(Campeão)' no 1º colocado, expõe alerta + 1-clique + seletor na aba Calendário e badge permanente na Sidebar", () => {
+    const clubs = Array.from({ length: 8 }, (_, idx) => `club-${idx + 1}`);
+    const league = createDefaultLeague(1, {
+      id: "l1",
+      name: "Série A",
+      acronym: "SRA",
+      clubIds: clubs,
+    });
+    const cupPending = createDefaultCup({
+      id: "c-sup",
+      name: "Supercopa",
+      acronym: "SUP",
+      category: "supercup",
+      totalSlots: 2,
+      startTrigger: "date",
+      qualificationRules: [
+        {
+          id: "q1",
+          sourceType: "league_positions",
+          sourceCompetitionId: "l1",
+          positionFrom: 1,
+          slotsCount: 1,
+          entryStage: "initial",
+        },
+        {
+          id: "q2",
+          sourceType: "manual_invite",
+          sourceCompetitionId: "manual",
+          positionFrom: 1,
+          slotsCount: 1,
+          entryStage: "initial",
+        },
+      ],
+    });
+    cupPending.startDateTime = "2027-02-10T20:00:00.000Z";
+
+    // 1. CupQualificationTab: card de contingência no TOPO (antes de "Distribuição de Vagas") + copy "(Campeão)" no 1º colocado
+    let adjustedSchedulePatch: Record<string, unknown> = {};
+    const { container, unmount: unmountQual } = render(
+      <CupQualificationTab
+        cup={cupPending}
+        allLeagues={[league]}
+        allCups={[cupPending]}
+        totalFederationClubs={8}
+        onUpdateCup={(patch) => {
+          adjustedSchedulePatch = patch;
+        }}
+        onAddRule={() => {}}
+        onUpdateRule={() => {}}
+        onChangeRuleSourceType={() => {}}
+        onRemoveRule={() => {}}
+      />,
+    );
+
+    const html = container.innerHTML;
+    const contingencyPos = html.indexOf("Edição Sem Resultado Prévio");
+    const distributionPos = html.indexOf("Distribuição de Vagas");
+    assert.ok(contingencyPos >= 0 && distributionPos >= 0);
+    assert.ok(
+      contingencyPos < distributionPos,
+      "Card de contingência deve aparecer no topo da aba, antes de Distribuição de Vagas",
+    );
+    assert.ok(screen.getByText(/Ação Obrigatória na T1/i));
+    assert.ok(
+      screen.getByText(/Classifica o 1º colocado \(Campeão\) da tabela final/i),
+    );
+    // Acessibilidade teclado (Roving tabindex WAI-ARIA): quando missingOriginContingency === null,
+    // o primeiro radio da contingência T1 deve ser focável via Tab (tabIndex === 0)
+    const contingencyRadios = screen.getAllByRole("radio");
+    assert.equal(contingencyRadios[0]?.getAttribute("tabindex"), "0");
+    assert.equal(contingencyRadios[1]?.getAttribute("tabindex"), "-1");
+    assert.equal(contingencyRadios[2]?.getAttribute("tabindex"), "-1");
+
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /Ajustar para Após Encerramento de todas as origens/i,
+      }),
+    );
+    assert.equal(adjustedSchedulePatch.startTrigger, "after_competition");
+    assert.deepEqual(adjustedSchedulePatch.startReferenceCompetitionIds, [
+      "l1",
+    ]);
+    unmountQual();
+
+    // 2. CompetitionScheduleTab: alerta inline + botão 1-clique + seletor SKIP/MANUAL/RANDOM + travas de jogo único (CMP-CAL-02)
+    const missingEval = evaluateCupMissingOrigins(
+      cupPending,
+      [league],
+      [cupPending],
+    );
+    const refs = buildCompetitionReferences([league], [cupPending]).filter(
+      (r) => r.id !== cupPending.id,
+    );
+    let scheduleUpdate: Record<string, unknown> = {};
+    let chosenContingency: string | null = null;
+    const { unmount: unmountSched } = render(
+      <CompetitionScheduleTab
+        competitionId={cupPending.id}
+        settings={cupPending}
+        timezone="America/Sao_Paulo"
+        estimatedCycles={1}
+        otherCompetitions={refs}
+        cupQualificationOriginIds={["l1"]}
+        missingOriginsEval={missingEval}
+        missingOriginContingency={cupPending.missingOriginContingency}
+        onUpdateMissingOriginContingency={(c) => {
+          chosenContingency = c;
+        }}
+        accent="secondary"
+        unitLabel="fase"
+        onUpdate={(patch) => {
+          scheduleUpdate = patch;
+        }}
+      />,
+    );
+
+    // Alerta + seletor rápido na aba Calendário
+    assert.ok(screen.getByText(/Edição Sem Resultado Prévio/i));
+    fireEvent.click(screen.getByRole("radio", { name: /Sorteio Automático/i }));
+    assert.equal(chosenContingency, "RANDOM");
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /Ajustar para Após Encerramento de todas as origens/i,
+      }),
+    );
+    assert.equal(scheduleUpdate.startTrigger, "after_competition");
+    assert.deepEqual(scheduleUpdate.startReferenceCompetitionIds, ["l1"]);
+
+    // Jogo único (estimatedCycles === 1): Recorrente Semanal desabilitado com lockedHint, label "Prazo da final única", autoOpen oculto
+    const recurrentRadio = screen.getByRole("radio", {
+      name: /Recorrente Semanal/i,
+    });
+    assert.equal(recurrentRadio.getAttribute("aria-disabled"), "true");
+    assert.ok(
+      screen.getByText(
+        /Disponível para competições com 2 ou mais fases — para final única use Duração Fixa, Manual ou Sem Datas/i,
+      ),
+    );
+    assert.ok(
+      screen.getAllByText(/Prazo da final única \(1 a 30 dias\)/i).length >= 2,
+    );
+    assert.ok(
+      screen.getByRole("button", {
+        name: /Aumentar Prazo da final única em dias/i,
+      }),
+    );
+    assert.equal(
+      screen.queryByText(/Liberar Próxima Fase Antecipadamente/i),
+      null,
+    );
+    unmountSched();
+
+    // 3. CupAccordionItem: badge de pendência no cabeçalho e em ambas as abas Classificação & Calendário; após escolha exibe badge permanente "T1: Pular Edição"
+    const blockedValidation = validateCompetitions([league], [cupPending], {
+      step1ClubIds: clubs,
+      now: new Date("2027-01-01T00:00:00.000Z"),
+    });
+    const cupWithSkip = {
+      ...cupPending,
+      missingOriginContingency: "SKIP" as const,
+    };
+    const warningValidation = validateCompetitions([league], [cupWithSkip], {
+      step1ClubIds: clubs,
+      now: new Date("2027-01-01T00:00:00.000Z"),
+    });
+
+    const { rerender: rerenderAccordion, unmount: unmountAccordion } = render(
+      <Accordion type="multiple" value={[cupPending.id]}>
+        <CupAccordionItem
+          cup={cupPending}
+          allLeagues={[league]}
+          allCups={[cupPending]}
+          otherCompetitions={refs}
+          timezone="America/Sao_Paulo"
+          totalFederationClubs={8}
+          competitionErrorCount={getCompetitionErrorCount(
+            blockedValidation,
+            cupPending.id,
+          )}
+          tabErrorCounts={getCompetitionTabErrorCounts(
+            blockedValidation,
+            cupPending.id,
+          )}
+          activeTab="qualification"
+          onTabChange={() => {}}
+          onUpdate={() => {}}
+          onRemove={() => {}}
+          onAddRule={() => {}}
+          onUpdateRule={() => {}}
+          onChangeRuleSourceType={() => {}}
+          onRemoveRule={() => {}}
+        />
+      </Accordion>,
+    );
+
+    assert.ok(screen.getByText(/Contingência T1 pendente/i));
+    assert.ok(screen.getByText(/1 Pendência/i));
+    assert.ok(
+      screen.getByLabelText(/1 erro\(s\) na aba Classificação & Vagas/i),
+    );
+    assert.ok(screen.getByLabelText(/1 erro\(s\) na aba Calendário/i));
+
+    rerenderAccordion(
+      <Accordion type="multiple" value={[cupWithSkip.id]}>
+        <CupAccordionItem
+          cup={cupWithSkip}
+          allLeagues={[league]}
+          allCups={[cupWithSkip]}
+          otherCompetitions={refs}
+          timezone="America/Sao_Paulo"
+          totalFederationClubs={8}
+          competitionErrorCount={getCompetitionErrorCount(
+            warningValidation,
+            cupWithSkip.id,
+          )}
+          tabErrorCounts={getCompetitionTabErrorCounts(
+            warningValidation,
+            cupWithSkip.id,
+          )}
+          activeTab="qualification"
+          onTabChange={() => {}}
+          onUpdate={() => {}}
+          onRemove={() => {}}
+          onAddRule={() => {}}
+          onUpdateRule={() => {}}
+          onChangeRuleSourceType={() => {}}
+          onRemoveRule={() => {}}
+        />
+      </Accordion>,
+    );
+    assert.ok(screen.getAllByText(/T1: Pular Edição/i).length >= 1);
+    assert.ok(screen.getByText(/Configurada/i));
+    unmountAccordion();
+
+    // 4. CompetitionsSummarySidebar: erro bloqueante clicável passando focusSelector + badge permanente após escolha
+    let selectedArgs: unknown[] = [];
+    const { rerender } = render(
+      <CompetitionsSummarySidebar
+        leagues={[league]}
+        cups={[cupPending]}
+        totalFederationClubs={8}
+        validation={blockedValidation}
+        submitError={null}
+        onSelectCompetition={(id, tab, selector) => {
+          selectedArgs = [id, tab, selector];
+        }}
+        onContinue={() => {}}
+      />,
+    );
+
+    assert.ok(screen.getByText(/Contingência T1 pendente/i));
+    fireEvent.click(
+      screen.getByRole("button", {
+        name: /Ir para Supercopa \(Classificação\)/i,
+      }),
+    );
+    assert.deepEqual(selectedArgs, [
+      "c-sup",
+      "qualification",
+      "c-sup-missing-origin-contingency",
+    ]);
+
+    rerender(
+      <CompetitionsSummarySidebar
+        leagues={[league]}
+        cups={[cupWithSkip]}
+        totalFederationClubs={8}
+        validation={warningValidation}
+        submitError={null}
+        onSelectCompetition={() => {}}
+        onContinue={() => {}}
+      />,
+    );
+    assert.ok(screen.getByText(/T1: Pular Edição/i));
+    assert.ok(screen.getByText(/Contingência T1 — Pular Edição/i));
   });
 });

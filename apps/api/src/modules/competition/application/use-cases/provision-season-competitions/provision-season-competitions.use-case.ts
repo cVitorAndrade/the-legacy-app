@@ -12,10 +12,15 @@ import {
   START_TRIGGERS,
   WEEKDAYS,
   calculateCupStage1TotalRounds,
+  calculateCupTotalCycles,
+  calculateLeagueTotalCycles,
   calculateLeagueTotalRounds,
+  evaluateCupMissingOrigins,
+  isSingleCycleCompetition,
   isStrictUtcIsoDateTime,
   validateCompetitionsDag,
   type CupFormat,
+  type CupMissingOriginsEvaluation,
   type CupSeedingMode,
   type KnockoutLegsFormat,
   type KnockoutTiebreakMode,
@@ -123,7 +128,7 @@ export interface ProvisionCupInput {
   seedingMode?: CupSeedingMode;
   thirdPlaceMatch?: boolean;
   tiebreakers?: readonly string[];
-  missingOriginContingency?: MissingOriginContingency;
+  missingOriginContingency?: MissingOriginContingency | null;
   qualificationRules?: ProvisionCupQualificationInput[];
   scheduleConfig?: ProvisionScheduleConfigInput;
 }
@@ -157,8 +162,8 @@ function isEmptyRef(value: string | null | undefined): boolean {
 function validateAndNormalizeScheduleConfig(params: {
   competitionTempId: string;
   competitionName: string;
+  totalCycles: number;
   raw?: ProvisionScheduleConfigInput;
-  missingOriginContingency?: MissingOriginContingency;
   referenceNow: Date;
   metaByTempId: Map<string, CompetitionMeta>;
   competitionIdByTempId: Map<string, string>;
@@ -167,8 +172,8 @@ function validateAndNormalizeScheduleConfig(params: {
   const {
     competitionTempId,
     competitionName,
+    totalCycles,
     raw,
-    missingOriginContingency,
     referenceNow,
     metaByTempId,
     competitionIdByTempId,
@@ -321,6 +326,21 @@ function validateAndNormalizeScheduleConfig(params: {
     normalized['startReferenceSeriesIds'] = resolvedSeriesIds;
   }
 
+  // Regra: CMP-CAL-02 (7C-2) — competição de jogo/ciclo único proíbe recurrent e autoOpenNextRound = true
+  const isSingleCycle = isSingleCycleCompetition(totalCycles);
+  if (isSingleCycle && roundDateModel === 'recurrent') {
+    throw new DomainError(
+      `Competições de jogo/ciclo único ("${competitionName}") não suportam roundDateModel "recurrent" (use "fixed", "manual" ou "none").`,
+      { code: 'INVALID_COMPETITION_SCHEDULE' },
+    );
+  }
+  if (isSingleCycle && autoOpenNextRound === true) {
+    throw new DomainError(
+      `autoOpenNextRound não pode ser habilitado em competições de jogo/ciclo único ("${competitionName}").`,
+      { code: 'INVALID_COMPETITION_SCHEDULE' },
+    );
+  }
+
   if (roundDateModel === 'fixed') {
     const duration = raw?.roundDurationDays;
     if (
@@ -335,7 +355,9 @@ function validateAndNormalizeScheduleConfig(params: {
       );
     }
     normalized['roundDurationDays'] = duration;
-    normalized['autoOpenNextRound'] = Boolean(autoOpenNextRound);
+    normalized['autoOpenNextRound'] = isSingleCycle
+      ? false
+      : Boolean(autoOpenNextRound);
   } else if (roundDateModel === 'recurrent') {
     const weekdays: readonly Weekday[] = raw?.roundOpeningWeekdays ?? [];
     if (weekdays.length === 0) {
@@ -365,16 +387,6 @@ function validateAndNormalizeScheduleConfig(params: {
       );
     }
     normalized['autoOpenNextRound'] = false;
-  }
-
-  if (missingOriginContingency !== undefined) {
-    if (!VALID_MISSING_ORIGIN_CONTINGENCIES.has(missingOriginContingency)) {
-      throw new DomainError(
-        `Contingência de origem ausente inválida "${missingOriginContingency}" em "${competitionName}".`,
-        { code: 'INVALID_COMPETITION_SCHEDULE' },
-      );
-    }
-    normalized['missingOriginContingency'] = missingOriginContingency;
   }
 
   return { normalized, scheduleDependencies };
@@ -791,10 +803,19 @@ export class ProvisionSeasonCompetitionsUseCase {
 
     for (const league of params.leagues) {
       const tempId = league.id.trim();
+      const totalCycles = calculateLeagueTotalCycles({
+        clubsCount: league.clubsCount,
+        format: league.format,
+        leagueFormat: league.leagueFormat,
+        knockoutQualifiers: league.knockoutQualifiers,
+        knockoutLegs: league.knockoutLegs,
+        knockoutFinalLegs: league.knockoutFinalLegs,
+      });
       const { normalized, scheduleDependencies } =
         validateAndNormalizeScheduleConfig({
           competitionTempId: tempId,
           competitionName: league.name.trim(),
+          totalCycles,
           raw: league.scheduleConfig,
           referenceNow: params.createdAt,
           metaByTempId,
@@ -807,19 +828,36 @@ export class ProvisionSeasonCompetitionsUseCase {
 
     for (const cup of params.cups) {
       const tempId = cup.id.trim();
+      const breakdown = cupSlotBreakdown.get(tempId)!;
+      const effectiveGroupsCount =
+        cup.cupFormat === 'groups_knockout'
+          ? (cup.groupsCount ?? 4)
+          : cup.groupsCount;
+      const totalCycles = calculateCupTotalCycles({
+        cupFormat: cup.cupFormat,
+        totalSlots: cup.totalSlots,
+        initialStageSlots: breakdown.initialStageSlots,
+        groupsCount: effectiveGroupsCount,
+        advancePerGroup: cup.advancePerGroup,
+        groupStageMatchFormat: cup.groupStageMatchFormat ?? 'round_trip',
+        leagueStageQualifiers: cup.leagueStageQualifiers,
+        byeSlots: breakdown.byeStageSlots,
+        knockoutLegs: cup.knockoutLegs ?? 'two_legs',
+        finalLegs: cup.finalLegs ?? 'single_leg',
+      });
       const { normalized, scheduleDependencies } =
         validateAndNormalizeScheduleConfig({
           competitionTempId: tempId,
           competitionName: cup.name.trim(),
+          totalCycles,
           raw: cup.scheduleConfig,
-          missingOriginContingency: cup.missingOriginContingency,
           referenceNow: params.createdAt,
           metaByTempId,
           competitionIdByTempId,
           seriesIdByTempId,
         });
       normalizedScheduleByTempId.set(tempId, normalized);
-      const qualDeps = cupSlotBreakdown.get(tempId)?.deps ?? [];
+      const qualDeps = breakdown.deps;
       dagNodes.push({
         id: tempId,
         dependencies: Array.from(
@@ -841,6 +879,75 @@ export class ProvisionSeasonCompetitionsUseCase {
           details: { cycle: [...dagResult.cycle] },
         },
       );
+    }
+
+    // Regra: CMP-QLF-02 (A06-01, 7C-2) — avaliação de origens pendentes na T1 via função única (@repo/contracts):
+    // exige contingência explícita (SKIP | MANUAL | RANDOM) quando há pendência, omite quando não há e
+    // persiste Competition.status = 'skipped' quando effectiveSkippedInSeason1 === true (inclusive em cascata).
+    const missingOriginsEvalByTempId = new Map<
+      string,
+      CupMissingOriginsEvaluation
+    >();
+    for (const cup of params.cups) {
+      const tempId = cup.id.trim();
+      if (
+        cup.missingOriginContingency !== undefined &&
+        cup.missingOriginContingency !== null &&
+        !VALID_MISSING_ORIGIN_CONTINGENCIES.has(cup.missingOriginContingency)
+      ) {
+        throw new DomainError(
+          `Contingência de origem ausente inválida "${String(cup.missingOriginContingency)}" em "${cup.name.trim()}".`,
+          { code: 'INVALID_COMPETITION_SCHEDULE' },
+        );
+      }
+
+      const missingOriginsEval = evaluateCupMissingOrigins(
+        cup,
+        params.leagues,
+        params.cups,
+      );
+      missingOriginsEvalByTempId.set(tempId, missingOriginsEval);
+
+      const normalizedSchedule = normalizedScheduleByTempId.get(tempId)!;
+      if (missingOriginsEval.hasPendingOrigins) {
+        if (
+          cup.missingOriginContingency === undefined ||
+          cup.missingOriginContingency === null
+        ) {
+          throw new DomainError(
+            `A copa "${cup.name.trim()}" possui origens sem classificação encerrada na Temporada 1 e exige missingOriginContingency explícito ("SKIP", "MANUAL" ou "RANDOM").`,
+            { code: 'INVALID_COMPETITION_SCHEDULE' },
+          );
+        }
+        normalizedSchedule['missingOriginContingency'] =
+          cup.missingOriginContingency;
+      }
+    }
+
+    // Regra: CMP-QLF-02 (7C-2) — liga nunca pode aguardar via startTrigger uma copa pulada na T1
+    for (const league of params.leagues) {
+      const startTrigger = league.scheduleConfig?.startTrigger ?? 'manual';
+      const triggerRefs: string[] = [];
+      if (startTrigger === 'after_competition') {
+        triggerRefs.push(
+          ...(league.scheduleConfig?.startReferenceCompetitionIds ?? []),
+        );
+      } else if (
+        startTrigger === 'after_round' &&
+        league.scheduleConfig?.startReferenceCompetitionId
+      ) {
+        triggerRefs.push(league.scheduleConfig.startReferenceCompetitionId);
+      }
+      for (const rawRef of triggerRefs) {
+        const refId = rawRef.trim();
+        if (missingOriginsEvalByTempId.get(refId)?.effectiveSkippedInSeason1) {
+          const refName = metaByTempId.get(refId)?.name ?? refId;
+          throw new DomainError(
+            `A liga "${league.name.trim()}" não pode depender no calendário da copa "${refName}", que será pulada ("SKIP") na Temporada 1.`,
+            { code: 'INVALID_COMPETITION_SCHEDULE' },
+          );
+        }
+      }
     }
 
     // Monta agregados e stages
@@ -1037,6 +1144,11 @@ export class ProvisionSeasonCompetitionsUseCase {
         ),
       );
 
+      const missingOriginsEval = missingOriginsEvalByTempId.get(tempId);
+      const cupInitialStatus = missingOriginsEval?.effectiveSkippedInSeason1
+        ? ('skipped' as const)
+        : ('pending' as const);
+
       const entity = new Competition(
         {
           federationId: params.federationId,
@@ -1051,6 +1163,8 @@ export class ProvisionSeasonCompetitionsUseCase {
           clubsCount: cup.totalSlots,
           format: cup.cupFormat,
           scheduleConfig: normalizedScheduleByTempId.get(tempId) ?? {},
+          // Regra: CMP-QLF-02 (7C-2) — persiste status 'skipped' já no deploy quando pulada na T1
+          status: cupInitialStatus,
           createdAt: params.createdAt,
           updatedAt: params.createdAt,
         },
@@ -1079,6 +1193,7 @@ export class ProvisionSeasonCompetitionsUseCase {
         seedingMode: cup.seedingMode ?? 'seeded_ranking',
         thirdPlaceMatch: cup.thirdPlaceMatch ?? false,
         tiebreakers: cup.tiebreakers,
+        initialStatus: cupInitialStatus,
         createdAt: params.createdAt,
         generateId: () => this.random.uuid(),
       });
