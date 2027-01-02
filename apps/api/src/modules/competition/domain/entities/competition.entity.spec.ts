@@ -453,4 +453,85 @@ describe('CompetitionSeries, Competition, CompetitionStage & CompetitionQualific
         }),
     ).toThrow(DomainError);
   });
+
+  it('CMP-FMT-01 / CMP-QLF-02: valida transições de ciclo de vida start(), finish() e markSkipped() em Competition e CompetitionStage', () => {
+    const t0 = new Date('2026-06-01T12:00:00.000Z');
+    const t1 = new Date('2026-06-02T12:00:00.000Z');
+
+    const comp = new Competition(
+      {
+        federationId: 'fed-1',
+        seasonId: 'season-1',
+        seriesId: 'series-1',
+        kind: 'cup',
+        category: 'main',
+        name: 'Copa A',
+        acronym: 'CPA',
+        color: '#00e3fd',
+        clubsCount: 4,
+        format: 'knockout',
+        scheduleConfig: {},
+      },
+      'comp-life',
+    );
+    comp.start(t0);
+    expect(comp.status).toBe('active');
+    expect(() => comp.start(t1)).toThrow(DomainError);
+    comp.finish(t1);
+    expect(comp.status).toBe('finished');
+    expect(() => comp.markSkipped(t1)).toThrow(DomainError);
+
+    const skippedComp = new Competition(
+      {
+        federationId: 'fed-1',
+        seasonId: 'season-1',
+        seriesId: 'series-2',
+        kind: 'cup',
+        category: 'supercup',
+        name: 'Supercopa',
+        acronym: 'SUP',
+        color: '#f59e0b',
+        clubsCount: 2,
+        format: 'knockout',
+        scheduleConfig: {},
+      },
+      'comp-skip',
+    );
+    skippedComp.markSkipped(t0);
+    expect(skippedComp.status).toBe('skipped');
+    expect(() => skippedComp.start(t1)).toThrow(DomainError);
+
+    const stage = new CompetitionStage(
+      {
+        federationId: 'fed-1',
+        competitionId: 'comp-life',
+        order: 1,
+        name: 'Fase 1',
+        type: 'LEAGUE',
+        config: {},
+      },
+      'stage-life',
+    );
+    stage.start(t0);
+    expect(stage.status).toBe('active');
+    expect(() => stage.start(t1)).toThrow(DomainError);
+    stage.finish(t1);
+    expect(stage.status).toBe('finished');
+    expect(() => stage.finish(t1)).toThrow(DomainError);
+
+    const skippedStage = new CompetitionStage(
+      {
+        federationId: 'fed-1',
+        competitionId: 'comp-skip',
+        order: 1,
+        name: 'Final',
+        type: 'KNOCKOUT',
+        config: {},
+      },
+      'stage-skip',
+    );
+    skippedStage.markSkipped(t0);
+    expect(skippedStage.status).toBe('skipped');
+    expect(() => skippedStage.start(t1)).toThrow(DomainError);
+  });
 });

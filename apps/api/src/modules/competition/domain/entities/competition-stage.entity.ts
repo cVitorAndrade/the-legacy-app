@@ -117,4 +117,43 @@ export class CompetitionStage {
   get updatedAt(): Date {
     return this.props.updatedAt;
   }
+
+  start(now: Date): void {
+    if (this.props.status === 'skipped') {
+      throw new DomainError(
+        `A fase "${this.props.name}" está marcada como pulada e não pode ser iniciada.`,
+        { code: 'COMPETITION_SKIPPED' },
+      );
+    }
+    if (this.props.status !== 'pending') {
+      throw new DomainError(
+        `A fase "${this.props.name}" já está com status "${this.props.status}".`,
+        { code: 'INVALID_COMPETITION_STAGE' },
+      );
+    }
+    this.props.status = 'active';
+    this.props.updatedAt = now;
+  }
+
+  finish(now: Date): void {
+    if (this.props.status !== 'active') {
+      throw new DomainError(
+        `A fase "${this.props.name}" precisa estar ativa para ser encerrada.`,
+        { code: 'INVALID_COMPETITION_STAGE' },
+      );
+    }
+    this.props.status = 'finished';
+    this.props.updatedAt = now;
+  }
+
+  markSkipped(now: Date): void {
+    if (this.props.status !== 'pending' && this.props.status !== 'skipped') {
+      throw new DomainError(
+        `A fase "${this.props.name}" não pode ser marcada como pulada no status "${this.props.status}".`,
+        { code: 'INVALID_COMPETITION_STAGE' },
+      );
+    }
+    this.props.status = 'skipped';
+    this.props.updatedAt = now;
+  }
 }

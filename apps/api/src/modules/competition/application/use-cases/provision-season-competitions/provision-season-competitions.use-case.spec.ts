@@ -32,8 +32,11 @@ describe('ProvisionSeasonCompetitionsUseCase', () => {
       createManyCompetitions: createComps,
       createManyStages: createStages,
       createManyQualificationRules: createRules,
+      findById: jest.fn(),
       findManyBySeason: jest.fn(),
       findManyBySeasonIds: jest.fn(),
+      updateCompetitionStatus: jest.fn(),
+      updateStageStatus: jest.fn(),
     } as CompetitionRepository,
     random,
   );

@@ -174,3 +174,10 @@ export const SECOND_YELLOW_SUSPENSION_MATCHES = 1;
 export const FAIR_PLAY_YELLOW_POINTS = 1;
 export const FAIR_PLAY_SECOND_YELLOW_POINTS = 3;
 export const FAIR_PLAY_RED_POINTS = 4;
+
+// Regra: A17-16, CMP-QLF-02 — limites de borda HTTP de rankings e sorteio de copas
+export const DEFAULT_RANKING_PAGE_LIMIT = 50;
+export const MAX_RANKING_PAGE_LIMIT = 100;
+export const MAX_RANKING_POSITION_LENGTH = 10;
+export const MAX_RANKING_SEARCH_LENGTH = 80;
+export const MAX_COMPETITION_DRAW_TAG_LENGTH = 40;

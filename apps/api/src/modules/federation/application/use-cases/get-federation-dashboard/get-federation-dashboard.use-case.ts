@@ -10,6 +10,8 @@ import {
   ListSeasonSquadPayrollUseCase,
 } from 'src/modules/club/application/use-cases/club-queries/club-queries.use-case';
 import { CompetitionStageSummaryDto } from 'src/modules/competition/application/dtos/competition-summary.dto';
+import { DashboardClubStandingSnapshotDto } from 'src/modules/competition/application/dtos/standings-response.dto';
+import { GetSeasonDashboardStandingsUseCase } from 'src/modules/competition/application/use-cases/get-season-dashboard-standings/get-season-dashboard-standings.use-case';
 import { ListSeasonCompetitionsUseCase } from 'src/modules/competition/application/use-cases/list-season-competitions/list-season-competitions.use-case';
 import { FederationNotFoundError } from 'src/modules/federation/application/errors/federation-not-found.error';
 import {
@@ -72,7 +74,7 @@ export interface FederationDashboardClubItem {
     overall: number;
     isPreAllocated: boolean;
   }>;
-  standing: null;
+  standing: DashboardClubStandingSnapshotDto | null;
   isEconomyFrozen: boolean;
   managerId: string | null;
   managerName: string | null;
@@ -154,8 +156,11 @@ export interface FederationDashboardResponse {
     name: string;
     acronym: string;
     category: string;
+    color: string;
     format: string;
     clubsCount: number;
+    status: string;
+    stages: CompetitionStageSummaryDto[];
   }>;
   clubs: FederationDashboardClubItem[];
   occupancy: {
@@ -191,6 +196,10 @@ export const PUBLIC_DASHBOARD_AUDIT_ACTIONS: readonly string[] = [
   'DRAFT_STARTED',
   'DRAFT_COMPLETED',
   'DRAFT_BALANCED_REROLLED',
+  'COMPETITION_STARTED',
+  'COMPETITION_STAGE_ADVANCED',
+  'COMPETITION_PARTICIPANTS_UPDATED',
+  'COMPETITION_PARTICIPANTS_DRAWN',
 ];
 
 const PUBLIC_DASHBOARD_AUDIT_ACTION_SET = new Set<string>(
@@ -281,6 +290,14 @@ function formatAuditSummary(action: string): string {
       return 'Numeração de camisas do elenco atualizada.';
     case 'SQUAD_TRANSFER_LISTING_UPDATED':
       return 'Vitrine de transferências do elenco atualizada.';
+    case 'COMPETITION_STARTED':
+      return 'Competição iniciada oficialmente na temporada.';
+    case 'COMPETITION_STAGE_ADVANCED':
+      return 'Fase eliminatória da competição iniciada oficialmente.';
+    case 'COMPETITION_PARTICIPANTS_UPDATED':
+      return 'Participantes manuais da copa atualizados pela administração.';
+    case 'COMPETITION_PARTICIPANTS_DRAWN':
+      return 'Sorteio oficial de participantes da copa executado.';
     default:
       return 'Evento registrado na federação.';
   }
@@ -294,6 +311,7 @@ export class GetFederationDashboardUseCase {
     private readonly federationMemberRepository: FederationMemberRepository,
     private readonly findActiveSeasonByFederationUseCase: FindActiveSeasonByFederationUseCase,
     private readonly listSeasonCompetitionsUseCase: ListSeasonCompetitionsUseCase,
+    private readonly getSeasonDashboardStandingsUseCase: GetSeasonDashboardStandingsUseCase,
     private readonly listSeasonClubsUseCase: ListSeasonClubsUseCase,
     private readonly listFederationClubAccountsUseCase: ListFederationClubAccountsUseCase,
     private readonly getClubsRosterStatsUseCase: GetClubsRosterStatsUseCase,
@@ -402,6 +420,7 @@ export class GetFederationDashboardUseCase {
 
     const [
       competitions,
+      dashboardStandings,
       seasonClubs,
       auditLogs,
       viewerPayrollPlayers,
@@ -412,6 +431,19 @@ export class GetFederationDashboardUseCase {
       season
         ? this.listSeasonCompetitionsUseCase.execute(federation.id, season.id)
         : Promise.resolve([]),
+      season
+        ? this.getSeasonDashboardStandingsUseCase.execute({
+            federationId: federation.id,
+            seasonId: season.id,
+            seasonStatus: season.status,
+          })
+        : Promise.resolve({
+            standingByClubId: new Map<
+              string,
+              DashboardClubStandingSnapshotDto
+            >(),
+            pendingCupParticipantsCount: 0,
+          }),
       season
         ? this.listSeasonClubsUseCase.execute(federation.id, season.id)
         : Promise.resolve([]),
@@ -485,8 +517,11 @@ export class GetFederationDashboardUseCase {
         name: comp.name,
         acronym: comp.acronym,
         category: comp.category ?? 'secondary',
+        color: comp.color,
         format: comp.format,
         clubsCount: comp.clubsCount,
+        status: comp.status,
+        stages: comp.stages ?? [],
       }));
 
     // Regra: FED-MEM-02 (A02-03, A16-02) — isPreDrawnRoster deriva da config real e desativa em temporadas encerradas
@@ -556,7 +591,7 @@ export class GetFederationDashboardUseCase {
               overall: hp.overall,
               isPreAllocated: hp.isPreAllocated,
             })),
-        standing: null,
+        standing: dashboardStandings.standingByClubId.get(club.id) ?? null,
         isEconomyFrozen: club.isEconomyFrozen,
         // Regra: A02-09, T05-08 — managerId padronizado como memberId em todos os endpoints
         managerId: manager?.member.id ?? null,
@@ -620,7 +655,8 @@ export class GetFederationDashboardUseCase {
     const adminPendingActionsCount = isAdminViewer
       ? (pendingJoinCounts.get(federation.id) ?? 0) +
         (pendingPrefCounts.get(federation.id) ?? 0) +
-        (pendingChangeCounts.get(federation.id) ?? 0)
+        (pendingChangeCounts.get(federation.id) ?? 0) +
+        dashboardStandings.pendingCupParticipantsCount
       : 0;
 
     const visibleAuditLogs = auditLogs

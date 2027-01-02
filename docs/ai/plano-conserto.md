@@ -106,7 +106,7 @@ _\* `7D` é um checkpoint puramente operacional (zero código novo — apenas pr
 | #26  | **`7C`**   |  O7  | Desacoplamento & Ponte Segura das Rotas Protótipo + Limpeza Stores Mortos                               |    —     |   `NÃO`    | `concluido` |
 | #27  | **`7C-2`** |  O7  | Hardening Wizard Passo 02/06 & Deploy: Contingência Explícita `CMP-QLF-02` e Calendário de Jogo Único   |    —     |   `NÃO`    | `concluido` |
 | #28  | **`8A`**   |  O8  | Migração M10 (Fase 5: Tabelas, Copas, `competition_rounds`, Partidas, Provas, Notas & Disciplina)       |   M10    |   `NÃO`    | `concluido` |
-| #29  | **`8B`**   |  O8  | Backend `modules/competition` (Gerador automático, Copas `2..140`, `CMP-QLF-02/03`, Rankings/MVP)       |    —     |   `NÃO`    | `pendente`  |
+| #29  | **`8B`**   |  O8  | Backend `modules/competition` (Gerador automático, Copas `2..140`, `CMP-QLF-02/03`, Rankings/MVP)       |    —     |   `NÃO`    | `concluido` |
 | #30  | **`8C-1`** |  O8  | Backend `modules/match` Core (Súmula 3 camadas, Disciplina, Arbitragem, W.O., Retificação, Rodadas)     |    —     | **`SIM`**  | `pendente`  |
 | #31  | **`8C-2`** |  O8  | Backend Extração **IA-First** PES 6 (`@google/genai`, 5 telas + `own_goal_events`, Notas `1.0–10.0`, Provas) |    —     | **`SIM`**  | `pendente`  |
 | #32  | **`8D-1`** |  O8  | Frontend `/standings` & `/standings/[ranking]` (incl. `/standings/mvp`, `points_knockout`, Copas)       |    —     |   `NÃO`    | `pendente`  |

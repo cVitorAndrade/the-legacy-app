@@ -834,3 +834,43 @@ export const PLAYER_SUSPENSION_RESET_RULES = [
 ] as const;
 export type PlayerSuspensionResetRule =
   (typeof PLAYER_SUSPENSION_RESET_RULES)[number];
+
+// Regra: CMP-ZON-01, FIN-PRZ-01, MAT-DIS-01, MAT-WO-01 (Fase 5 — 8B / A17)
+export const STANDING_RANKING_SLUGS = [
+  "scorers",
+  "assists",
+  "goalkeepers",
+  "mvp",
+  "discipline",
+] as const;
+export type ContractStandingRankingSlug =
+  (typeof STANDING_RANKING_SLUGS)[number];
+
+export const TABLE_SCOPE_FILTERS = ["overall", "home", "away"] as const;
+export type ContractTableScopeFilter = (typeof TABLE_SCOPE_FILTERS)[number];
+
+export const MVP_RANKING_MODES = ["motm", "rating"] as const;
+export type MvpRankingMode = (typeof MVP_RANKING_MODES)[number];
+
+export const DISCIPLINE_RANKING_MODES = ["players", "clubs"] as const;
+export type DisciplineRankingMode = (typeof DISCIPLINE_RANKING_MODES)[number];
+
+// Regra: CMP-ZON-01 (A17-02, A17-D3) — zero playoffs; precedência oficial de zonas múltiplas
+export const COMPETITION_ZONE_KINDS = [
+  "promotion",
+  "knockout",
+  "cup_bye",
+  "cup_initial",
+  "cup_advance",
+  "relegation",
+] as const;
+export type ContractCompetitionZoneKind =
+  (typeof COMPETITION_ZONE_KINDS)[number];
+
+// Regra: MAT-WO-01, FIN-PRZ-01 (T04-04) — desfechos excluídos de estatísticas individuais e Luva de Ouro
+export const NON_PLAYED_MATCH_OUTCOME_KINDS = [
+  "wo_home",
+  "wo_away",
+  "wo_double",
+  "not_played",
+] as const satisfies readonly ContractMatchOutcomeKind[];
